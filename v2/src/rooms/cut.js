@@ -15,13 +15,13 @@ import { FX, FX_KEYS, MOODS, hasFx, imageFilter, drawPanelFx } from '../core/pan
 
 const SIZES = [[800, 4000, '웹툰 세로 스크롤 (800 × 4000)'], [800, 1280, '웹툰 한 화면 (800 × 1280)'], [1000, 1414, '만화 페이지 (1000 × 1414)'], [1080, 1350, '인스타툰 세로 (1080 × 1350)'], [1080, 1920, '세로 (1080 × 1920)'], [1600, 2260, '만화 원고 (1600 × 2260)'], [1920, 1080, '가로 (1920 × 1080)'], [1080, 1080, '정사각형 (1080 × 1080)']];
 const LAYOUTS = [['1', '한 컷', [[0, 0, 1, 1]]], ['2', '위아래 2컷', [[0, 0, 1, .5], [0, .5, 1, .5]]], ['3', '위아래 3컷', [[0, 0, 1, 1 / 3], [0, 1 / 3, 1, 1 / 3], [0, 2 / 3, 1, 1 / 3]]], ['4', '4컷 (2 × 2)', [[0, 0, .5, .5], [.5, 0, .5, .5], [0, .5, .5, .5], [.5, .5, .5, .5]]], ['t', '위 큰 컷 + 아래 2컷', [[0, 0, 1, .6], [0, .6, .5, .4], [.5, .6, .5, .4]]]];
-const FONTS = [['', '기본 (고딕)'], ['"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif', '또렷한 고딕'], ['"NanumSquareRound", "나눔스퀘어라운드", "Nanum Gothic", "Malgun Gothic", sans-serif', '둥근 고딕'], ['"Batang", "Nanum Myeongjo", "Noto Serif KR", serif', '명조'], ['"Gungsuh", serif', '궁서'], ['"Nanum Pen Script", "나눔손글씨 펜", "Comic Sans MS", cursive', '손글씨 (펜)'], ['"Nanum Brush Script", "나눔손글씨 붓", "Gungsuh", cursive', '손글씨 (붓)']];
+export const FONTS = [['', '기본 (고딕)'], ['"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif', '또렷한 고딕'], ['"NanumSquareRound", "나눔스퀘어라운드", "Nanum Gothic", "Malgun Gothic", sans-serif', '둥근 고딕'], ['"Batang", "Nanum Myeongjo", "Noto Serif KR", serif', '명조'], ['"Gungsuh", serif', '궁서'], ['"Nanum Pen Script", "나눔손글씨 펜", "Comic Sans MS", cursive', '손글씨 (펜)'], ['"Nanum Brush Script", "나눔손글씨 붓", "Gungsuh", cursive', '손글씨 (붓)']];
 // 글꼴 파일(TTF·OTF·WOFF): 작업에 같이 저장하고, 작업을 열 때마다 다시 올려요. 다른 컴퓨터에서 열어도 같은 글꼴로 보여요
 const fontsLoaded = new Set();
-async function loadProjectFonts() {
+export async function loadProjectFonts() {
   for (const f of state.project.fonts || []) { if (fontsLoaded.has(f.id)) continue; fontsLoaded.add(f.id); try { const { idb } = await import('../core/store.js'), b = await idb.get('blobs', 'font:' + f.id); if (!b) continue; const ff = new FontFace(f.name, await b.arrayBuffer()); await ff.load(); document.fonts.add(ff); emit(); } catch (_) { /* 못 읽는 글꼴은 기본 글꼴로 보여요 */ } }
 }
-function addFontFile(then) {
+export function addFontFile(then) {
   const i = h('input', { type: 'file', accept: '.ttf,.otf,.woff,.woff2' }); i.onchange = async () => { const f = i.files[0]; if (!f) return;
     try { const name = f.name.replace(/\.[a-z0-9]+$/i, '').replace(/["\\]/g, '').slice(0, 40) || '내 글꼴'; if ((state.project.fonts || []).some(x => x.name === name)) { then(`"${name}"`); toast(`'${name}' 글꼴은 이미 이 작업에 있어요. 그 글꼴로 바꿨어요.`); return; }   // 같은 글꼴을 또 넣으면 두 번 저장하지 않아요
       const ff = new FontFace(name, await f.arrayBuffer()); await ff.load(); document.fonts.add(ff); const { idb } = await import('../core/store.js'), id = uid('f'); await idb.put('blobs', 'font:' + id, f); fontsLoaded.add(id); (state.project.fonts || (state.project.fonts = [])).push({ id, name }); then(`"${name}"`); toast(`'${name}' 글꼴을 이 작업에 넣었어요.`); }
@@ -29,7 +29,7 @@ function addFontFile(then) {
 }
 // 내 컴퓨터 글꼴: 브라우저가 허락하면 깔려 있는 글꼴 이름을 받아 와서 목록에 더해요 (이름만 기억해요)
 const localFonts = () => settings.get('localFonts') || [];
-async function loadLocalFonts() {
+export async function loadLocalFonts() {
   if (!window.queryLocalFonts) { toast('이 환경에서는 컴퓨터 글꼴 목록을 볼 수 없어요. 설치판이나 크롬·엣지에서 써 주세요.', 'err'); return; }
   try { const fs = await window.queryLocalFonts(), names = [...new Set(fs.map(f => f.family))].sort((a, b) => a.localeCompare(b, 'ko')); settings.set('localFonts', names.slice(0, 600)); emit(); toast(names.length ? `컴퓨터 글꼴 ${names.length}개를 글꼴 목록에 더했어요.` : '글꼴을 찾지 못했어요. 글꼴 접근을 허용해 주세요.'); }
   catch (_) { toast('글꼴 목록을 받지 못했어요. 글꼴 접근을 허용해 주세요.', 'err'); }

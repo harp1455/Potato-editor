@@ -1,5 +1,6 @@
 # 영상 작업실 시험 2: 시간 막대(장면 안을 눌러 그 자리로, 끌어서 순서·길이, 위 눈금, 확대·축소), 재생 키(← → ↑ ↓ Home End J K L),
 # 장면 복제·나누기의 움직임 점, 움짤의 장마다 길이, 오른쪽 칸의 초점(Tab·적는 중 저장), 내보낼 파일 이름
+# 2부: 미리보기에서 글자·장면 그림을 끌어 옮기기·키우기·돌리기, 둘째 줄 막대 고르기·끌기, 고른 것만 보이는 오른쪽 칸, 글자 크기·빠른 꾸미기·자막·SRT, 소리 되풀이
 import base64, os, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,13 +53,13 @@ with sync_playwright() as pw:
     assert page.locator('.vid-frame').inner_text().endswith('/ 144장')
     # 2. 장면을 끌면 끼울 자리가 보이고, 놓으면 순서가 바뀌어요. 재생 막대는 옮긴 장면 안의 같은 자리를 따라가요
     b0 = sc(0); page.mouse.move(b['x'] + b['width'] * 0.6, b['y'] + 30); page.mouse.down(); page.mouse.move(b0['x'] + 40, b0['y'] + 30, steps=6); page.mouse.move(b0['x'] + 4, b0['y'] + 30, steps=2)
-    assert page.locator('.vid-ins:not([hidden])').count() == 1 and '1번째 자리로' in page.locator('.vid-tip').inner_text(); shot(page, '80-drag')
+    assert page.locator('.vid-strip .vid-ins:not([hidden])').count() == 1 and '1번째 자리로' in page.locator('.vid-strip .vid-tip').inner_text(); shot(page, '80-drag')
     page.mouse.up(); assert P(page, SQ + ".scenes.map(x => x.id)") == [ids[1], ids[0], ids[2]] and near(VW()['t'], 1.2, 0.03), VW()
     page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes.map(x => x.id)") == ids
     page.keyboard.press('Control+Shift+z'); assert P(page, SQ + ".scenes.map(x => x.id)") == [ids[1], ids[0], ids[2]]
     # 3. 장면 오른쪽 끝을 끌면 길이가 바뀌고(+60px = 0.75초), 재생 막대 가까이 가면 거기에 붙어요
     b0 = sc(0); page.mouse.move(b0['x'] + b0['width'] - 2, b0['y'] + 30); page.mouse.down(); page.mouse.move(b0['x'] + b0['width'] + 58, b0['y'] + 30, steps=5)
-    assert '2.75초' in page.locator('.vid-tip').inner_text(); page.mouse.up()
+    assert '2.75초' in page.locator('.vid-strip .vid-tip').inner_text(); page.mouse.up()
     assert P(page, SQ + ".scenes[0].dur") == 2.75; page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes[0].dur") == 2
     P(page, "__potato.video.seek(2.5)"); b0 = sc(0); page.mouse.move(b0['x'] + b0['width'] - 2, b0['y'] + 30); page.mouse.down(); page.mouse.move(b0['x'] + b0['width'] + 35, b0['y'] + 30, steps=4); page.mouse.up()
     assert P(page, SQ + ".scenes[0].dur") == 2.5, P(page, SQ + ".scenes[0].dur")
@@ -164,6 +165,125 @@ with sync_playwright() as pw:
             fc.value.set_files(f); page.wait_for_function(SQ + ".scenes.length === %d" % n)
         assert P(page, SQ + ".scenes.slice(-2).map(x => x.dur)") == [2, 2] and P(page, "__potato.state.project.folders.length") == nf
         assert P(page, "__potato.state.project.media.slice(-2).map(m => m.folder || null)") == [None, None]
+    # ---- 2부: 미리보기에서 바로 고치기, 고른 것만 보이는 오른쪽 칸, 글자 크기·꾸미기·자막, 소리 되풀이 ----
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=나중에 하기')
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(PICS); page.wait_for_function("__potato.state.project.media.length === 3")
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    page.click('.media >> nth=0'); page.click('.media >> nth=2', modifiers=['Shift']); page.click('.vid-bar >> text=고른 그림 넣기'); page.wait_for_timeout(300)
+    VW = lambda: P(page, "__potato.video.view()"); sc = lambda i: page.locator('.vid-scene').nth(i).bounding_box()
+    R2 = "((t) => { const s = __potato.state.project.sequences[0], c = document.createElement('canvas'); c.width = 150; c.height = 100; const g = c.getContext('2d'); __potato.video.renderSeq(g, s, t, 150, 100); return [...g.getImageData(0, 0, 150, 100).data]; })"
+    import math
+    # 14. 글자 얹기(T): 넣자마자 보여요 (재생 막대가 다 나타난 때로 가요). 미리보기에서 끌면 옮겨지고 가운데에 붙어요
+    b = sc(0); page.mouse.click(b['x'] + b['width'] * 0.25, b['y'] + 30); P(page, R2 + "(0.5)"); page.wait_for_timeout(200); bare = P(page, R2 + "(%f)" % (VW()['t'] + 0.62))
+    page.keyboard.press('t'); page.keyboard.type('안녕'); page.keyboard.press('Escape'); o = P(page, SQ + ".overs[0]"); v = VW()
+    assert o['fs'] == 8 and 'size' not in o and v['focus'] == {'k': 'over', 'id': o['id']} and near(v['t'], o['t0'] + 0.62, 0.01), (o, v)
+    diffpx = lambda a, b: sum(1 for i in range(0, len(a), 4) if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 60)
+    assert diffpx(P(page, R2 + "(%f)" % v['t']), bare) > 40   # 넣은 그 시각에 글자가 보여요 (예전에는 나타나는 움직임 처음이라 투명했어요)
+    B = v['box']; page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'] + 60, B['y'] + 40, steps=5); page.mouse.move(B['x'] + 3, B['y'] + 2, steps=3); page.mouse.up()
+    assert (P(page, SQ + ".overs[0].x"), P(page, SQ + ".overs[0].y")) == (50, 50)   # 가운데 가까이 놓으면 가운데에 붙어요
+    page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'] + 80, B['y'] + 60, steps=5); page.mouse.up(); o = P(page, SQ + ".overs[0]"); assert o['x'] > 55 and o['y'] > 55, o
+    page.keyboard.press('Control+z'); assert P(page, SQ + ".overs[0].x") == 50
+    # 위쪽 동그라미를 끌면 돌아가요 (0·90°에 붙고, Shift면 15°씩). 모서리를 끌거나 휠을 굴리면 커져요
+    B = VW()['box']; page.mouse.move(B['x'], B['y'] + B['knob']); assert P(page, "document.querySelector('.vid-view').style.cursor") == 'grab'
+    page.mouse.down(); page.mouse.move(B['x'] + 120, B['y'] + 2, steps=6); page.mouse.up(); assert P(page, SQ + ".overs[0].rot") == 90
+    B = VW()['box']; ky = B['knob']; page.mouse.move(B['x'] - ky, B['y']); page.keyboard.down('Shift'); page.mouse.down(); page.mouse.move(B['x'] - 80, B['y'] - 47, steps=6); page.mouse.up(); page.keyboard.up('Shift')
+    r = P(page, SQ + ".overs[0].rot"); assert r % 15 == 0 and r != 90, r
+    P(page, "(() => { __potato.state.project.sequences[0].overs[0].rot = 0; __potato.emit(); })()"); page.wait_for_timeout(50)
+    B = VW()['box']; cx, cy = B['x'] + B['hw'] + B['m'], B['y'] + B['hh'] + B['m']; page.mouse.move(cx, cy); page.mouse.down(); page.mouse.move(cx + (cx - B['x']) * 0.5, cy + (cy - B['y']) * 0.5, steps=5); page.mouse.up()
+    assert near(P(page, SQ + ".overs[0].fs"), 12, 0.3), P(page, SQ + ".overs[0].fs")
+    B = VW()['box']; page.mouse.move(B['x'], B['y']); page.mouse.wheel(0, -100); page.wait_for_timeout(500); assert near(P(page, SQ + ".overs[0].fs"), 13.2, 0.3)
+    # 움직임 점이 있으면 끈 모습이 그 시각의 점으로 들어가요
+    P(page, "(() => { const o = __potato.state.project.sequences[0].overs[0]; o.keys = [{ t: 2, x: 50, y: 50 }]; __potato.emit(); })()"); P(page, "__potato.video.seek(%f)" % (o['t0'] + 1)); page.wait_for_timeout(50)
+    B = VW()['box']; page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'] - 70, B['y'], steps=5); page.mouse.up()
+    k = P(page, SQ + ".overs[0].keys"); assert len(k) == 2 and any(near(q['t'], 1, 0.01) and q['x'] < 45 for q in k), k
+    # 글자 크기는 글자 수와 상관없이 같아요 (예전에는 길수록 작아졌어요). 예전 작업의 크기는 보이는 그대로 옮겨요
+    hs = P(page, """(() => { const s = __potato.state.project.sequences[0], hgt = o => { const q = { ...s, scenes: [{ id: 'z', dur: 2 }], overs: [o], caps: [], fx: [], bg: '#000' }, c = document.createElement('canvas'); c.width = 416; c.height = 608; const g = c.getContext('2d'); __potato.video.renderSeq(g, q, 1, 416, 608); const d = g.getImageData(0, 0, 416, 608).data; let y0 = 1e9, y1 = -1; for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 80) { const y = (i / 4 / 416) | 0; y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return y1 - y0; };
+      const T = t => ({ id: 'a', text: t, color: '#ff0000', sw: 0, t0: 0, dur: 2, x: 50, y: 50, fs: 10, opacity: 1 }), old = { ...T('안녕하세요 반가워요'), size: 60 }; delete old.fs;
+      const a = [hgt(T('안녕')), hgt(T('안녕하세요 반가워요')), hgt(T('안녕하세요 반가워요 오늘도'))], h0 = hgt(old); __potato.video.upText(old, { w: 416, h: 608 }); return [a, h0, hgt(old), old.fs > 0 && old.size == null]; })()""")
+    assert hs[0][0] == hs[0][1] == hs[0][2] > 20 and abs(hs[1] - hs[2]) <= 1 and hs[3], hs
+    # 15. 빈 곳을 누르면 장면 그림을 골라 끌어 옮겨요. 오른쪽 칸의 '그림 자리'와 '원래대로'
+    P(page, "(() => { const s = __potato.state.project.sequences[0]; s.overs = []; __potato.emit(); })()"); P(page, "__potato.video.seek(0.5)")
+    cvb = page.locator('canvas.vid-view').bounding_box(); page.mouse.move(cvb['x'] + 40, cvb['y'] + 40); page.mouse.down(); page.mouse.move(cvb['x'] + 40 + cvb['width'] * 0.1, cvb['y'] + 40, steps=5); page.mouse.up()
+    x0 = P(page, SQ + ".scenes[0]"); assert VW()['sel'] == [x0['id']] and VW()['focus'] is None and near(x0['px'], 10, 0.3) and x0.get('py', 0) == 0, x0   # 세로는 0에 붙어요
+    assert float(page.locator('.vid-side input[aria-label="가로"]').input_value()) == round(x0['px'], 1)   # 오른쪽 칸에도 바로
+    page.fill('.vid-side input[aria-label="회전"]', '30'); page.keyboard.press('Enter'); page.check('.vid-side input[aria-label="좌우 뒤집기"]'); x0 = P(page, SQ + ".scenes[0]"); assert x0['rot'] == 30 and x0['flip'] is True
+    B = VW()['box']; assert B['rot'] == 30 and B['knob'] is not None
+    page.click('.vid-side >> text=원래대로'); x0 = P(page, SQ + ".scenes[0]"); assert not any(k in x0 for k in ('px', 'rot', 'flip')), x0
+    # 그림 자리를 바꾼 장면도 나누면 끊기지 않아요 (화면 움직임 + 옮기기·돌리기)
+    P(page, "(() => { const x = __potato.state.project.sequences[0].scenes[0]; Object.assign(x, { px: 8, zoom: 120, rot: 10, move: 'left', moveAmt: 30 }); __potato.emit(); })()")
+    TS = (0.3, 0.99, 1.01, 1.7); before = [P(page, R + "(%f)" % t) for t in TS]; P(page, "__potato.video.seek(1)"); page.locator('.vid-scene').nth(0).focus(); page.keyboard.press('Control+b')
+    assert P(page, SQ + ".scenes.length") == 4 and all(same(a, b) for a, b in zip(before, [P(page, R + "(%f)" % t) for t in TS]))
+    page.keyboard.press('Control+z')
+    # 움직임 점: 이어지는 방식 (일정하게 / 뚝 끊어서)
+    v = P(page, "[[{ t: 1, x: 100, e: 'linear' }], [{ t: 1, x: 100 }], [{ t: 1, x: 100, e: 'hold' }]].map(K => +__potato.video.valAt(0, K, 0.25, 'x').toFixed(2))"); assert v == [25, 15.63, 0], v
+    page.click('.vid-scene >> nth=1'); page.click('.vid-side >> text=지금 시각에 움직임 점 넣기'); page.select_option('.vid-side select[aria-label="이어지는 방식"]', 'out')
+    assert P(page, SQ + ".scenes[1].keys[0].e") == 'out' and 'rot' in P(page, SQ + ".scenes[1].keys[0]")
+
+    # 16. 둘째 줄: 겹치는 글자는 줄을 나눠요. 누르면 그것만 오른쪽 칸에, 끌면 시각, 끝을 끌면 길이 (재생 막대에 붙어요)
+    P(page, "__potato.video.seek(0.5)"); page.keyboard.press('Escape'); page.keyboard.press('Escape'); page.keyboard.press('t'); page.keyboard.type('하나'); page.keyboard.press('Escape')
+    P(page, "__potato.video.seek(1)"); page.locator('.vid-scene').nth(0).focus(); page.keyboard.press('t'); page.keyboard.type('둘'); page.keyboard.press('Escape')
+    tops = P(page, "[...document.querySelectorAll('.vid-chip.over')].map(c => c.style.top)"); assert len(set(tops)) == 2, tops
+    page.keyboard.press('Escape'); assert VW()['focus'] is None and page.locator('.vid-side .vid-fhead').count() == 0 and page.locator('.vid-side select[aria-label="영상 크기"]').count() == 1
+    assert page.locator('.vid-side .vid-item').count() == 2   # 아무것도 고르지 않으면 넣은 것 목록이 보여요
+    one = P(page, SQ + ".overs[0]"); ch = page.locator('.vid-chip[data-id="%s"]' % one['id']).bounding_box(); page.mouse.click(ch['x'] + ch['width'] / 2, ch['y'] + 6)
+    assert VW()['focus']['id'] == one['id'] and '하나' in page.locator('.vid-fhead').inner_text() and page.locator('.vid-side textarea[aria-label="얹는 글자"]').count() == 1 and page.locator('.vid-chip.on').count() == 1
+    ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + ch['width'] / 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + ch['width'] / 2 + 80, ch['y'] + 6, steps=6)
+    assert '1.50 ~ 4.50' in page.locator('.vid-lane .vid-tip').inner_text(); page.mouse.up(); assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.5, 3)
+    P(page, "__potato.video.seek(4)"); ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + ch['width'] - 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + ch['width'] - 38, ch['y'] + 6, steps=4)
+    assert '붙음' in page.locator('.vid-lane .vid-tip').inner_text(); page.mouse.up(); assert P(page, SQ + ".overs[0].dur") == 2.5   # 4초(재생 막대)에 붙어요
+    ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + 42, ch['y'] + 6, steps=4); page.keyboard.down('Alt'); page.mouse.move(ch['x'] + 41, ch['y'] + 6); page.keyboard.up('Alt'); page.mouse.up()
+    assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.99, 2.01), P(page, SQ + ".overs[0]")
+    page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.5, 3)
+    # 두 번 누르면 글자 칸에 바로 적을 수 있어요. Ctrl+D 복제, Delete 지우기 (장면은 그대로)
+    ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.dblclick(ch['x'] + ch['width'] / 2, ch['y'] + 6); page.wait_for_function("document.activeElement.getAttribute('aria-label') === '얹는 글자'", timeout=3000)
+    page.keyboard.press('Escape'); n = P(page, SQ + ".scenes.length"); page.keyboard.press('Control+d'); assert P(page, SQ + ".overs.length") == 3 and P(page, SQ + ".overs[1].text") == '하나' and VW()['focus']['id'] == P(page, SQ + ".overs[1].id")
+    page.keyboard.press('Delete'); assert P(page, SQ + ".overs.length") == 2 and P(page, SQ + ".scenes.length") == n and VW()['focus'] is None
+    # 오른쪽 단추 메뉴: 막대 위에서는 그것의 일, 미리보기 빈 곳에서는 '여기에 글자 얹기'
+    ch = page.locator('.vid-chip.over').first.bounding_box(); page.mouse.click(ch['x'] + 6, ch['y'] + 6, button='right'); assert '이 부분 재생' in page.locator('.menu').inner_text(); page.keyboard.press('Escape')
+    cvb = page.locator('canvas.vid-view').bounding_box(); P(page, "__potato.video.seek(2.5)"); page.mouse.click(cvb['x'] + cvb['width'] * 0.2, cvb['y'] + cvb['height'] * 0.3, button='right'); page.click('.menu-item >> text=여기에 글자 얹기')
+    o = P(page, SQ + ".overs.at(-1)"); assert near(o['x'], 20, 1) and near(o['y'], 30, 1), o
+    page.keyboard.press('Escape'); shot(page, '83-lane')
+
+    # 17. 빠른 꾸미기: 누르면 모양과 움직임이 한 번에 바뀌고, 그 부분을 재생한 뒤 글자가 보이는 채로 멈춰요
+    page.click('.vid-side summary >> text=빠른 꾸미기'); page.click('.vid-side .vid-pre >> text=네온 사인'); o = P(page, SQ + ".overs.at(-1)")
+    assert o['tfx'] == 'neon' and o['glow'] > 0 and o['ain']['n'] == 'fadeIn' and near(o['x'], 20, 1) and o['fs'] == 8 and VW()['playing'], (o, VW())
+    page.wait_for_function("!__potato.video.view().playing", timeout=8000); t = VW()['t']; assert o['t0'] + 0.5 <= t < o['t0'] + o['dur'], (t, o)
+    assert page.locator('.vid-side details[open] .vid-pre').count() == 1   # 접은 칸은 열어 둔 그대로
+    page.select_option('.vid-side select[aria-label="글꼴"]', index=3); assert 'Batang' in P(page, SQ + ".overs.at(-1).font")
+    P(page, "__potato.run('video.addStyled')"); page.click('.dlg .vid-pre >> text=타자기 자막'); o = P(page, SQ + ".overs.at(-1)"); assert o['text'] == '타자기 자막' and o['per'] == 'type' and o['box'] is True
+    page.wait_for_function("!__potato.video.view().playing", timeout=8000)
+
+    # 18. 자막: 크기·색·상자, 미리보기에서 위로 끌면 '위'로. 장면마다 자막, SRT 저장·불러오기
+    P(page, "(() => { const s = __potato.state.project.sequences[0]; s.overs = []; __potato.emit(); })()"); P(page, "__potato.video.seek(0.5)")
+    page.click('.vid-side >> text=지금 시각에 자막 넣기'); page.keyboard.type('아래 자막'); page.keyboard.press('Escape'); c0 = P(page, R2 + "(0.6)")
+    page.fill('.vid-side input[aria-label="크기"]', '9'); page.keyboard.press('Tab'); page.check('.vid-side input[aria-label="뒤에 상자"]'); c = P(page, SQ + ".caps[0]"); assert c['size'] == 9 and c['box'] is True and diffpx(c0, P(page, R2 + "(0.6)")) > 40
+    B = VW()['box']; page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'], cvb['y'] + 30, steps=6); page.mouse.up(); assert P(page, SQ + ".caps[0].pos") == 'top'
+    page.click('.vid-side >> text=장면마다 자막'); cs = P(page, SQ + ".caps.map(c => [c.text, c.t0, c.dur, c.size, !!c.box])"); assert cs[1:] == [['자막 1', 0, 2, 9, True], ['자막 2', 2, 2, 9, True], ['자막 3', 4, 2, 9, True]], cs
+    with page.expect_download() as dl: page.click('.vid-side >> text=SRT로 저장')
+    txt = open(dl.value.path(), encoding='utf-8-sig').read(); assert dl.value.suggested_filename.endswith('.srt') and txt.startswith('1\n00:00:00,000 --> 00:00:02,000\n자막 1\n') and '00:00:00,500 --> 00:00:02,500\n아래 자막' in txt, txt
+    srt = os.path.join(D, '번역.srt'); open(srt, 'w', encoding='utf-8').write('﻿1\r\n00:00:00,500 --> 00:00:01,800\r\n<i>안녕</i> 친구\r\n\r\n2\r\n00:00:02.000 --> 00:00:03.250\r\n둘째 줄\r\n두 줄\r\n')
+    with page.expect_file_chooser() as fc: page.click('.vid-side >> text=SRT 불러오기')
+    fc.value.set_files(srt); page.wait_for_function(SQ + ".caps.length === 6"); assert P(page, SQ + ".caps.slice(-2).map(c => [c.text, c.t0, c.dur])") == [['안녕 친구', 0.5, 1.3], ['둘째 줄\n두 줄', 2, 1.25]]
+
+    # 19. 소리: 짧으면 되풀이 · 전체 길이에 깔기 · 막대 끌기 (왼쪽 끝을 끌면 소리 시작 자리도 같이)
+    import math as _m
+    wav = os.path.join(D, '1초.wav'); n = 24000; pcm = b''.join(struct.pack('<h', int(8000 * _m.sin(i * 0.05))) for i in range(n))
+    open(wav, 'wb').write(b'RIFF' + struct.pack('<I', 36 + len(pcm)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 24000, 48000, 2, 16) + b'data' + struct.pack('<I', len(pcm)) + pcm)
+    with page.expect_file_chooser() as fc: page.click('.vid-side >> text=소리 파일 넣기')
+    fc.value.set_files(wav); page.wait_for_function("(__potato.state.project.sequences[0].audios || []).length === 1"); page.wait_for_function("document.querySelector('.vid-chip.aud') && document.querySelector('.vid-chip.aud').offsetWidth > 70")
+    assert VW()['focus']['k'] == 'aud' and near(page.locator('.vid-chip.aud').bounding_box()['width'], 80, 2)
+    MIX = "(async () => { const s = __potato.state.project.sequences[0], b = await __potato.video.mixAudio(s, 6), d = b.getChannelData(0), at = t => { let m = 0; for (let i = Math.round(t * 48000); i < Math.round(t * 48000) + 4800; i++) m = Math.max(m, Math.abs(d[i])); return m > 0.05; }; return [0.2, 1.5, 3.5, 5.5].map(at); })()"
+    assert P(page, MIX) == [True, False, False, False]
+    page.check('.vid-side input[aria-label="소리가 짧으면 되풀이"]'); assert near(page.locator('.vid-chip.aud').bounding_box()['width'], 480, 2) and P(page, MIX) == [True, True, True, True]
+    ch = page.locator('.vid-chip.aud').bounding_box(); page.mouse.move(ch['x'] + ch['width'] - 2, ch['y'] + 5); page.mouse.down(); page.mouse.move(ch['x'] + ch['width'] - 162, ch['y'] + 5, steps=5); page.mouse.up()
+    assert P(page, SQ + ".audios[0].span") == 4 and P(page, MIX) == [True, True, True, False]
+    P(page, "(() => { const a = __potato.state.project.sequences[0].audios[0]; a.t0 = 2; delete a.loop; delete a.span; __potato.emit(); })()"); page.click('.vid-side >> text=전체 길이에 깔기')
+    a = P(page, SQ + ".audios[0]"); assert a['t0'] == 0 and a['loop'] is True and 'span' not in a, a
+    page.uncheck('.vid-side input[aria-label="소리가 짧으면 되풀이"]'); ch = page.locator('.vid-chip.aud').bounding_box(); page.mouse.move(ch['x'] + 1, ch['y'] + 5); page.mouse.down(); page.mouse.move(ch['x'] + 21, ch['y'] + 5, steps=4); page.mouse.up()
+    a = P(page, SQ + ".audios[0]"); assert (a['t0'], a['from']) == (0.25, 0.25) and 'loop' not in a, a
+    shot(page, '84-sound')
     assert not errs, errs
     br.close()
 print('통과')

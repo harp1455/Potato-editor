@@ -459,9 +459,22 @@ function vsLoop() { cancelAnimationFrame(vs.raf); const f = () => { if ($('#vsSt
 
 /* ---- 자막 파일 ---- */
 const vsDone = () => vs.lines.filter(l => String(l.ko || '').trim());
-function vsSrt(orig) {
-  const tm = t => { const ms = Math.round(t * 1000), p = (n, w = 2) => String(n).padStart(w, '0'); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
-  return (orig ? vs.lines.filter(l => l.src) : vsDone()).map((l, i) => `${i + 1}\n${tm(l.t0)} --> ${tm(l.t1)}\n${(orig ? l.src : l.ko).trim()}\n`).join('\n');
+function vsSrt(orig) { return srtOf((orig ? vs.lines.filter(l => l.src) : vsDone()).map(l => ({ t0: l.t0, t1: l.t1, text: orig ? l.src : l.ko }))); }
+// SRT 자막 글: [{ t0, t1, text }] → 글 (영상 작업실의 자막 저장에도 써요)
+export function srtOf(list) {
+  const tm = t => { const ms = Math.round(Math.max(0, t) * 1000), p = (n, w = 2) => String(n).padStart(w, '0'); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
+  return list.map((l, i) => `${i + 1}\n${tm(l.t0)} --> ${tm(l.t1)}\n${String(l.text || '').trim()}\n`).join('\n');
+}
+// SRT(·VTT) 글 → [{ t0, t1, text }]. 번호 줄이 없거나 시각에 점(.)을 써도 읽어요. <i> 같은 꾸밈 표시는 빼요
+export function srtParse(txt) {
+  const sec = (hh, mm, ss, ms) => (+hh || 0) * 3600 + +mm * 60 + +ss + +(String(ms || 0) + '000').slice(0, 3) / 1000, out = [];
+  for (const blk of String(txt || '').replace(/^﻿/, '').replace(/\r/g, '').split(/\n\s*\n/)) {
+    const L = blk.split('\n'), i = L.findIndex(l => l.includes('-->')); if (i < 0) continue;
+    const m = /(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})/.exec(L[i]); if (!m) continue;
+    const text = L.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').trim(), t0 = sec(m[1], m[2], m[3], m[4]), t1 = sec(m[5], m[6], m[7], m[8]);
+    if (text && t1 > t0) out.push({ t0, t1, text });
+  }
+  return out;
 }
 function vsAss() { // 원래 자막 자리를 검은 상자로 가리고 그 위에 번역을 얹는 자막 (팟플레이어·VLC·mpv 등)
   const tm = t => { const cs = Math.round(t * 100), p = n => String(n).padStart(2, '0'); return `${Math.floor(cs / 360000)}:${p(Math.floor(cs / 6000) % 60)}:${p(Math.floor(cs / 100) % 60)}.${p(cs % 100)}`; };
