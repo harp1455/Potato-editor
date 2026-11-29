@@ -136,7 +136,7 @@ function renderStatus() {
   els.status.replaceChildren(...[
     settings.get('hints') ? h('span.st-hint', null, r.hint ? r.hint() : '') : h('span.grow'),
     ...parts,
-    zoom && h('button.st-cell.st-btn', { title: '화면에 맞추기', onclick: () => run('view.fit') }, zoom),
+    zoom && h('button.st-cell.st-btn', { title: '화면에 맞추기', onclick: () => (r.fit ? r.fit() : run('view.fit')) }, zoom),
     h('span.st-cell' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
     h('button.st-cell.st-btn', { title: '2.0에서 달라지는 것', onclick: () => run('help.plan') }, VERSION),
   ].filter(Boolean));

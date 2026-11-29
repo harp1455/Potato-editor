@@ -35,8 +35,18 @@ async function loadLocalFonts() {
   catch (_) { toast('글꼴 목록을 받지 못했어요. 글꼴 접근을 허용해 주세요.', 'err'); }
 }
 const TOOLS = [['pick', '고르기', 'V', 'move', '요소를 눌러 고르고 끌어 옮겨요. Shift를 누르고 누르면 여러 개를 함께 골라요. 모서리 점으로 크기를 바꿔요. 컷 안의 그림은 Alt를 누르고 끌면 옮겨지고 휠로 커져요.'], ['panel', '컷 만들기', 'C', 'cut', '끌어서 컷을 만들어요. 보관함 그림을 컷 위로 끌면 그 컷에 담겨요.'], ['bubble', '말풍선', 'B', 'bubble', '끌어서 말풍선을 만들어요. 꼬리 끝의 점을 끌어 말하는 사람 쪽으로 돌려요.'], ['slice', '선으로 자르기', 'K', 'shape', '컷 위에 선을 그으면 그 선을 따라 컷이 둘로 나뉘어요. 비스듬히 그어도 돼요. 고른 컷이 있으면 그 컷만, 없으면 선이 지나간 컷을 모두 잘라요. 컷 사이 간격은 오른쪽에서 정해요.'], ['pen', '펜', 'P', 'brush', '페이지 위에 손으로 그려요. 이어서 그으면 한 그림으로 모이고, 다른 도구로 바꾸면 끝나요. 색과 굵기는 오른쪽에서 바꿔요.'], ['cover', '가리기', 'X', 'cover', '끌어서 그 자리를 가려요. 흰칠·모자이크·흐리게와 네모·타원은 오른쪽에서 골라요. 가린 것은 요소라서 옮기거나 지울 수 있어요.'], ['text', '글자', 'T', 'text', '누른 자리에 글자를 놓아요. 오른쪽에서 내용과 모양을 바꿔요.'], ['lines', '집중선', 'L', 'lines', '끌어서 집중선을 넣어요. 가운데가 비고 가장자리에서 선이 모여들어요. 컷 위에 겹쳐 쓰면 돼요.']];
-const V = { tool: 'pick', zoom: 1, ox: 0, oy: 0, fitted: null, sel: null, draft: null };
+const V = { tool: 'pick', zoom: 1, ox: 0, oy: 0, fitted: null, sel: null, draft: null, folds: {} };
 let cv = null, ctx = null, wrap = null;
+// 값을 바꾸는 동안은 그리기만 하고, 멈추거나(0.6초) 칸을 떠나면 한 번만 기록해요. 화살표 키를 여러 번 눌러도 되돌리기는 한 번이에요
+let pend = null, down = null;   // down: 지금 누르고 있는 곳 (손을 뗄 때까지 오른쪽 칸을 새로 그리지 않으려고)
+function flush() { if (!pend) return; const p = pend; pend = null; clearTimeout(p.t); if (state.project === p.P) commit(p.label); }   // 그사이 되돌렸으면 기록하지 않아요
+function later(label) { if (pend && pend.label !== label) flush(); if (pend) clearTimeout(pend.t); pend = { label, P: state.project, t: setTimeout(flush, 600) }; }
+// 견본 그림(말풍선 종류·글자 모양·내 모양)은 한 번 그린 것을 다시 써요 (누를 때마다 수십 개를 새로 그리지 않게)
+const swatches = new Map();
+function swatch(key, w, hh, paint) {
+  let src = swatches.get(key); if (!src) { src = document.createElement('canvas'); src.width = w; src.height = hh; try { paint(src.getContext('2d')); } catch (_) { /* 견본만 비어요 */ } if (swatches.size > 300) swatches.clear(); swatches.set(key, src); }
+  const c = h('canvas'); c.width = w; c.height = hh; c.getContext('2d').drawImage(src, 0, 0); return c;
+}
 
 const pages = () => state.project.pages || (state.project.pages = []);
 export const pageOf = () => pages().find(p => p.id === state.project.activePage) || pages()[0] || null;
@@ -44,11 +54,11 @@ export const pageOf = () => pages().find(p => p.id === state.project.activePage)
 const LOOK = ['line', 'bw', 'bc', 'fill', 'fill2', 'fop', 'soft', 'sh', 'dbl'];   // 이어 붙인 말풍선끼리 같이 쓰는 생김새
 const STYLE_KEYS = { bubble: ['shape', 'size', 'color', 'bold', 'vert', 'font', 'sw', 'sc', 'tailKind', 'tailW', 'tailBend', 'wob', ...LOOK], text: [...LOOK_KEYS, 'rot'] };
 const styles = () => settings.get('cutStyles') || [];
-// 페이지 한눈에 보기: 모든 페이지를 작게 늘어놓고, 눌러서 가거나 순서를 바꿔요
+// 페이지 한눈에 보기: 모든 페이지를 작게 늘어놓고, 눌러서 가거나 순서를 바꿔요 (긴 페이지는 윗부분만)
 function overview() {
   const grid = h('div.cut-over');
   const d = dialog({ title: '페이지 한눈에 보기', wide: true, body: grid, buttons: [{ label: '닫기', primary: true }] });
-  const paint = () => grid.replaceChildren(...pages().map((p, i) => { const t = h('canvas'); t.width = 220; t.height = Math.max(40, Math.round(220 * p.h / p.w)); const g = t.getContext('2d'); g.scale(220 / p.w, 220 / p.w); renderPage(g, p);
+  const paint = () => grid.replaceChildren(...pages().map((p, i) => { const t = h('canvas'); t.width = 220; t.height = Math.max(40, Math.min(352, Math.round(220 * p.h / p.w))); const g = t.getContext('2d'); g.scale(220 / p.w, 220 / p.w); renderPage(g, p);
     const mv = k => { pages().splice(i, 1); pages().splice(i + k, 0, p); commit('페이지 옮기기'); paint(); };
     return h('div.cut-over-item' + (p.id === (pageOf() || {}).id ? '.on' : ''), null, h('button.cut-over-pic', { title: `${p.name}로 가기`, onclick: () => { state.project.activePage = p.id; V.sel = null; emit(); d.close(); } }, t),
       h('div.btn-row', null, h('span.grow', null, `${i + 1}. ${p.name}`), h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': `${p.name} 앞으로 옮기기`, disabled: i === 0, onclick: () => mv(-1) }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': `${p.name} 뒤로 옮기기`, disabled: i === pages().length - 1, onclick: () => mv(1) }, icon('down')))); }));
@@ -59,6 +69,20 @@ const elOf = () => { const p = pageOf(); return p ? p.els.find(e => e.id === V.s
 // 함께 고른 요소들: Shift를 누르고 누르면 더해져요. 맨 마지막에 누른 것이 설정을 보여 주는 요소예요.
 const extra = () => (V.more && V.more.anchor === V.sel ? V.more.ids : null);
 const group = () => { const p = pageOf(), x = extra(); if (!p) return []; const base = p.els.filter(e => e.id === V.sel || (x && x.has(e.id))), gids = new Set(base.map(e => e.gid).filter(Boolean)); return gids.size ? p.els.filter(e => base.includes(e) || gids.has(e.gid)) : base; };
+// 옮기고 지울 것: 고른 것 중 잠그지 않은 것 + 그 컷에 붙은 자동 흰칠 (흰칠은 잠겨 있어도 컷을 따라가요)
+const movable = () => { const p = pageOf(); if (!p) return []; const base = group().filter(e => !e.lock), ids = new Set(base.map(e => e.id)); return [...base, ...p.els.filter(o => o.cz && ids.has(o.cz) && !ids.has(o.id))]; };
+const shift = (o, dx, dy) => { o.x += dx; o.y += dy; if (o.type === 'bubble') { o.tx = (o.tx ?? o.x) + dx; o.ty = (o.ty ?? o.y) + dy; } };   // 말풍선은 꼬리 끝도 같이
+// 복사본의 이름표 새로 매기기: id, 이어 붙이기(join), 묶음(gid), 자동 흰칠이 가리키는 컷(cz)을 복사본끼리만 이어요 (원본과 엉키지 않게)
+function renumber(list) {
+  const ids = {}, jm = {}, gm = {}; for (const n of list) { const o = n.id; n.id = uid('e'); ids[o] = n.id; }
+  for (const n of list) { if (n.join) n.join = jm[n.join] || (jm[n.join] = uid('j')); if (n.gid) n.gid = gm[n.gid] || (gm[n.gid] = uid('g')); if (n.cz) { if (ids[n.cz]) n.cz = ids[n.cz]; else { delete n.cz; delete n.lock; } } }   // 컷 없이 흰칠만 왔으면 보통 스티커가 돼요
+  for (const k of ['join', 'gid']) for (const n of list) if (n[k] && list.filter(o => o[k] === n[k]).length < 2) delete n[k];
+  return list;
+}
+// 끌어서 고르기: 상자에 걸친 요소를 돌린 모양 그대로 따져요. 숨긴 것·잠근 것은 빼요
+const cornersOf = e => { const pts = [[e.x, e.y], [e.x + e.w, e.y], [e.x + e.w, e.y + e.h], [e.x, e.y + e.h]]; return e.rot ? pts.map(([x, y]) => { const q = rotPt({ x, y }, e.x + e.w / 2, e.y + e.h / 2, e.rot); return [q.x, q.y]; }) : pts; };
+const overlaps = (a, b) => { for (const P of [a, b]) for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], nx = q[1] - p[1], ny = p[0] - q[0], pa = a.map(v => v[0] * nx + v[1] * ny), pb = b.map(v => v[0] * nx + v[1] * ny); if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false; } return true; };
+const inBox = (pg, d) => { const box = [[d.x, d.y], [d.x + d.w, d.y], [d.x + d.w, d.y + d.h], [d.x, d.y + d.h]]; return pg.els.filter(o => !o.hide && !o.lock && overlaps(cornersOf(o), box)); };
 // 자석: 옮길 때 다른 요소와 페이지의 가장자리·가운데에 가까우면 달라붙어요 (Alt를 누르면 안 붙어요)
 function snapEl(pg, t, x, y) {
   V.guides = null; if (settings.get('cutSnap') === false) return { x, y };
@@ -253,8 +277,40 @@ async function pageCanvas(pg, k = 1) {
   await Promise.all(pg.els.filter(e => e.mediaId).map(e => ensureBitmap(e.mediaId)));
   const c = document.createElement('canvas'); c.width = Math.round(pg.w * k); c.height = Math.round(pg.h * k); const g = c.getContext('2d'); g.scale(k, k); renderPage(g, pg); return c;
 }
-function fit() { const pg = pageOf(); if (!pg || !wrap) return; const W = wrap.clientWidth, H = wrap.clientHeight; V.zoom = clamp(Math.min((W - 48) / pg.w, (H - 48) / pg.h), 0.02, 16); V.ox = (W - pg.w * V.zoom) / 2; V.oy = (H - pg.h * V.zoom) / 2; V.fitted = pg.id; draw(); }
+// 화면 맞추기: 긴 페이지(웹툰, 높이가 폭의 1.8배보다 길면)는 8.x처럼 폭에 맞춰 맨 위부터 보여요. how = 'auto' | 'width' | 'page'
+function fit(how = 'auto') {
+  const pg = pageOf(); if (!pg || !wrap) return; const W = wrap.clientWidth, H = wrap.clientHeight, zw = (W - 48) / pg.w, zp = Math.min(zw, (H - 48) / pg.h), wide = how === 'width' || (how === 'auto' && pg.h > pg.w * 1.8 && zw > zp * 1.05);
+  V.zoom = clamp(wide ? zw : zp, 0.02, 16); V.ox = (W - pg.w * V.zoom) / 2; V.oy = wide && pg.h * V.zoom > H - 48 ? 24 : (H - pg.h * V.zoom) / 2;
+  V.fitted = pg.id; V.fitHow = wide ? 'width' : 'page'; V.fitAt = [V.zoom, V.ox, V.oy]; draw();
+}
+// Ctrl+0·배율 단추: 맞춘 그대로면 폭 맞춤과 전체 보기를 오가고, 옮기거나 키운 뒤면 다시 맞춰요
+function refit() { if (!pageOf() || !wrap) return; const same = V.fitAt && V.fitted === pageOf().id && [V.zoom, V.ox, V.oy].every((v, i) => Math.abs(v - V.fitAt[i]) < 0.5); fit(same ? (V.fitHow === 'width' ? 'page' : 'width') : 'auto'); tick(); emit(); }
+// 고른 것이 화면 밖에 있으면 그쪽으로 화면을 옮겨요 (긴 페이지에 새로 넣은 컷, 요소 목록에서 고른 것, 붙여넣은 것)
+function reveal(list) {
+  list = list.filter(Boolean); if (!wrap || !list.length) return; const W = wrap.clientWidth, H = wrap.clientHeight, z = V.zoom, pts = list.flatMap(cornersOf), x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  if (V.oy + y0 * z < 0 || V.oy + y1 * z > H) V.oy = (y1 - y0) * z < H - 80 ? H / 2 - (y0 + y1) / 2 * z : 40 - y0 * z;   // 화면에 다 들어가면 가운데로, 길면 윗부분부터
+  if (V.ox + x0 * z < 0 || V.ox + x1 * z > W) V.ox = (x1 - x0) * z < W - 80 ? W / 2 - (x0 + x1) / 2 * z : 40 - x0 * z;
+  draw();
+}
+const scrollBy = (dx, dy) => { V.ox -= dx; V.oy -= dy; draw(); };
+// 스크롤 막대: 페이지가 화면보다 길거나 넓으면 오른쪽·아래쪽에 나와요. 끌어서 옮기고, 빈 곳을 누르면 한 화면씩 건너뛰어요
+function makeBars() {
+  const mk = ax => { const th = h('div', { style: 'position:absolute;border-radius:4px;background:var(--edge);' + (ax === 'y' ? 'left:2px;right:2px' : 'top:2px;bottom:2px') }), tr = h('div.cut-scroll', { 'aria-hidden': 'true', title: '끌어서 페이지를 옮겨요', style: 'position:absolute;z-index:2;border-radius:5px;background:rgba(128,128,128,.14);' + (ax === 'y' ? 'right:2px;top:2px;width:10px' : 'left:2px;bottom:2px;height:10px') }, th);
+    tr.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); const b = V.bars[ax]; if (!b.span) return; const pos = ev => (ax === 'y' ? ev.clientY : ev.clientX);
+      if (e.target === th) { const p0 = pos(e), o0 = ax === 'y' ? V.oy : V.ox, k = b.span / b.len * V.zoom; return drag(e, ev => { const v = o0 - (pos(ev) - p0) * k; if (ax === 'y') V.oy = v; else V.ox = v; draw(); }); }
+      const r = tr.getBoundingClientRect(), at = pos(e) - (ax === 'y' ? r.top : r.left), page = (ax === 'y' ? wrap.clientHeight : wrap.clientWidth) * 0.9 * (at < b.at ? -1 : 1); if (ax === 'y') scrollBy(0, page); else scrollBy(page, 0); tick(); });
+    return { tr, th, at: 0, len: 1, span: 0 }; };
+  V.bars = { y: mk('y'), x: mk('x') }; return [V.bars.y.tr, V.bars.x.tr];
+}
+function placeBars(pg) {
+  if (!V.bars || !wrap) return; const W = wrap.clientWidth, H = wrap.clientHeight, z = V.zoom, I = {};
+  for (const ax of ['y', 'x']) { const full = ax === 'y' ? H : W, o = ax === 'y' ? V.oy : V.ox, size = pg ? (ax === 'y' ? pg.h : pg.w) : 0, pad = 24 / z, v0 = -o / z, v1 = (full - o) / z; I[ax] = { full, v0, v1, c0: Math.min(v0, -pad), c1: Math.max(v1, size + pad), on: !!pg && (v0 > -pad + 0.5 || v1 < size + pad - 0.5) }; }
+  for (const ax of ['y', 'x']) { const b = V.bars[ax], a = I[ax], other = I[ax === 'y' ? 'x' : 'y'].on; b.tr.hidden = !a.on; b.tr.style[ax === 'y' ? 'bottom' : 'right'] = other ? '14px' : '2px'; if (!a.on) { b.span = 0; continue; }
+    b.span = a.c1 - a.c0; b.len = Math.max(20, a.full - (other ? 16 : 4)); b.at = (a.v0 - a.c0) / b.span * b.len; const L = Math.max(24, (a.v1 - a.v0) / b.span * b.len);
+    b.th.style[ax === 'y' ? 'top' : 'left'] = Math.min(b.at, b.len - L) + 'px'; b.th.style[ax === 'y' ? 'height' : 'width'] = L + 'px'; }
+}
 function draw() {
+  placeBars(cv && !cv.hidden ? pageOf() : null);
   if (!cv) return; const pg = pageOf(), dpr = devicePixelRatio || 1, W = wrap.clientWidth, H = wrap.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); if (!pg) return;
@@ -388,29 +444,38 @@ export async function placeFiles(files, at) {
   if (made.length) { setSel(made); commit('그림으로 컷 만들기'); } else toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err');
   return made.length;
 }
+// 고른 것을 저마다 옮기는 일(정렬·간격): 잠근 것은 그대로 두고, 자동 흰칠은 제 컷이 옮겨진 만큼 따라가요
+function arrange(fn, label) {
+  const pg = pageOf(), g = group().filter(e => !e.lock); if (!pg || !g.length) return; const was = new Map(g.map(e => [e.id, [e.x, e.y]])); if (fn(g) === false) return;
+  for (const o of pg.els) { const w = o.cz && !was.has(o.id) && was.get(o.cz), P = w && g.find(e => e.id === o.cz); if (P) shift(o, P.x - w[0], P.y - w[1]); }
+  commit(label);
+}
 // 정렬: 여럿이면 서로에게, 하나면 페이지에 맞춰요
-function alignSel(how) {
-  const pg = pageOf(), g = group(); if (!g.length) return; const one = g.length === 1, x0 = one ? 0 : Math.min(...g.map(e => e.x)), x1 = one ? pg.w : Math.max(...g.map(e => e.x + e.w)), y0 = one ? 0 : Math.min(...g.map(e => e.y)), y1 = one ? pg.h : Math.max(...g.map(e => e.y + e.h));
-  for (const e of g) { const ox = e.x, oy = e.y; if (how === 'l') e.x = x0; else if (how === 'r') e.x = x1 - e.w; else if (how === 'cx') e.x = Math.round((x0 + x1 - e.w) / 2); else if (how === 't') e.y = y0; else if (how === 'b') e.y = y1 - e.h; else if (how === 'cy') e.y = Math.round((y0 + y1 - e.h) / 2); if (isB(e)) { e.tx += e.x - ox; e.ty += e.y - oy; } }
-  commit('정렬');
-}
-function distributeSel(ax) {
-  const g = [...group()]; if (g.length < 3) return; const k = ax === 'x' ? 'x' : 'y', s = ax === 'x' ? 'w' : 'h'; g.sort((a, b) => a[k] - b[k]);
+const alignSel = how => arrange(g => { const pg = pageOf(), one = g.length === 1, x0 = one ? 0 : Math.min(...g.map(e => e.x)), x1 = one ? pg.w : Math.max(...g.map(e => e.x + e.w)), y0 = one ? 0 : Math.min(...g.map(e => e.y)), y1 = one ? pg.h : Math.max(...g.map(e => e.y + e.h));
+  for (const e of g) { const ox = e.x, oy = e.y; if (how === 'l') e.x = x0; else if (how === 'r') e.x = x1 - e.w; else if (how === 'cx') e.x = Math.round((x0 + x1 - e.w) / 2); else if (how === 't') e.y = y0; else if (how === 'b') e.y = y1 - e.h; else if (how === 'cy') e.y = Math.round((y0 + y1 - e.h) / 2); if (isB(e)) { e.tx += e.x - ox; e.ty += e.y - oy; } } }, '정렬');
+const distributeSel = ax => arrange(g0 => {
+  const g = [...g0]; if (g.length < 3) return false; const k = ax === 'x' ? 'x' : 'y', s = ax === 'x' ? 'w' : 'h'; g.sort((a, b) => a[k] - b[k]);
   const total = g.reduce((v, e) => v + e[s], 0), gap = (g.at(-1)[k] + g.at(-1)[s] - g[0][k] - total) / (g.length - 1); let at = g[0][k];
-  for (const e of g) { const o = e[k]; e[k] = Math.round(at); at += e[s] + gap; if (isB(e)) { if (ax === 'x') e.tx += e[k] - o; else e.ty += e[k] - o; } }
-  commit('간격 똑같이');
-}
-// 세로로 자동 배치(웹툰): 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓고, 모자라면 페이지를 아래로 늘려요
+  for (const e of g) { const o = e[k]; e[k] = Math.round(at); at += e[s] + gap; if (isB(e)) { if (ax === 'x') e.tx += e[k] - o; else e.ty += e[k] - o; } } }, '간격 똑같이');
+// 세로로 자동 배치(웹툰): 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 기본은 8.x처럼 여백·테두리 없이 이어지는 웹툰이에요
 function stackDialog() {
-  const pg = pageOf(), ms = (picked.size ? [...picked].map(mediaOf).filter(Boolean) : state.project.media.filter(m => !m.hidden)); if (!pg) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }
-  const O = { m: Math.round(pg.w * 0.04), gap: Math.round(pg.w * 0.05), bw: 4, cont: pg.els.length > 0, ...(settings.get('cutStack') || {}) };
+  const pg0 = pageOf(), ms = (picked.size ? [...picked].map(mediaOf).filter(Boolean) : state.project.media.filter(m => !m.hidden)); if (!pg0) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }
+  const sv = settings.get('cutStack') || {}, O = { m: 0, gap: Math.round(pg0.w * 0.1), bw: 0, ...(sv.v === 2 ? sv : {}), where: 'end', clear: true }, blank = e => e.type === 'panel' && !e.mediaId, blanks = pg0.els.filter(blank).length, rest = pg0.els.length - blanks;   // 예전 기본값(여백·테두리 4)은 따르지 않아요
   const numF = (label, k, max) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min: 0, max, value: O[k], 'aria-label': label, onchange: ev => { O[k] = clamp(parseFloat(ev.target.value) || 0, 0, max); } }));
-  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, h('p.dlg-text', null, `${picked.size ? '보관함에서 고른' : '보관함의'} 그림 ${ms.length}장을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지가 모자라면 아래로 늘어나요.`),
-    h('div.field-row', null, numF('옆 여백', 'm', 400), numF('컷 사이 간격', 'gap', 2000)), h('div.field-row', null, numF('테두리', 'bw', 40), h('label.check', null, h('input', { type: 'checkbox', checked: O.cont, onchange: ev => { O.cont = ev.target.checked; } }), '지금 내용 아래에 이어서'))),
+  const radio = (v, t) => h('label.check', null, h('input', { type: 'radio', name: 'cutStackWhere', checked: O.where === v, onchange: () => { O.where = v; } }), t);
+  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, h('p.dlg-text', null, `${picked.size ? '보관함에서 고른' : '보관함의'} 그림 ${ms.length}장을 ${picked.size ? '고른 차례대로' : '보관함 차례대로'} 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지 높이는 알아서 맞춰져요.`),
+    h('div.field-row', null, numF('옆 여백', 'm', 400), numF('컷 사이 간격', 'gap', 2000)), h('div.field-row', null, numF('테두리', 'bw', 40), h('span')),
+    h('div.btn-row', { role: 'radiogroup', 'aria-label': '놓을 곳' }, radio('end', rest ? '지금 내용 아래에 이어서' : blanks ? '이 페이지에' : '이 페이지 맨 위부터'), radio('new', '새 페이지에')),
+    blanks ? h('label.check', null, h('input', { type: 'checkbox', checked: O.clear, onchange: ev => { O.clear = ev.target.checked; } }), `그림 없는 빈 컷 ${blanks}개는 지우고 쌓기`) : null,
+    h('p.set-note', null, '여백 0, 테두리 0이면 요즘 웹툰처럼 칸 없이 이어져요. 그림 비율은 그대로예요.')),
     buttons: [{ label: '취소' }, { label: '배치하기', primary: true, run: () => {
-      settings.set('cutStack', { m: O.m, gap: O.gap, bw: O.bw }); if (!O.cont) pg.els = []; let y = O.cont && pg.els.length ? contentBottom(pg) + O.gap : O.m; const w = pg.w - 2 * O.m, made = [];
-      for (const m of ms) { const hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'panel', x: O.m, y, w, h: hh, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: O.bw, bc: '#111111' }; pg.els.push(n); made.push(n.id); ensureBitmap(m.id); y += hh + O.gap; }
-      pg.h = Math.max(pg.h, y - O.gap + O.m); setSel([]); V.fitted = null; commit('세로로 자동 배치'); toast(`그림 ${ms.length}장을 쌓았어요. 페이지는 ${pg.w} × ${pg.h}이 됐어요.`);
+      settings.set('cutStack', { v: 2, m: O.m, gap: O.gap, bw: O.bw }); let pg = pg0;
+      if (O.where === 'new') { pg = { id: uid('g'), name: `${pages().length + 1}쪽`, w: pg0.w, h: 1000, bg: pg0.bg || '#ffffff', els: [] }; pages().splice(pages().indexOf(pg0) + 1, 0, pg); state.project.activePage = pg.id; }
+      else if (O.clear) pg.els = pg.els.filter(e => !blank(e));
+      const start = pg.els.length ? contentBottom(pg) : 0, w = pg.w - 2 * O.m, made = []; let y = start > 0 ? start + O.gap : O.m;
+      for (const m of ms) { const hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'panel', x: O.m, y, w, h: hh, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: O.bw, bc: '#111111' }; pg.els.push(n); made.push(n); ensureBitmap(m.id); y += hh + O.gap; }
+      const end = Math.ceil(y - O.gap + O.m); pg.h = start > 0 ? Math.max(pg.h, end) : end;   // 맨 위부터 쌓으면 페이지 높이를 내용에 꼭 맞춰요
+      setSel([]); if (start > 0) reveal([made[0]]); else V.fitted = null; commit('세로로 자동 배치'); toast(`그림 ${ms.length}장을 쌓았어요. ${O.where === 'new' ? '새 페이지' : '페이지'}는 ${pg.w} × ${pg.h}이 됐어요.`);
     } }] });
 }
 // 내보내기 창: 어느 페이지를, 어떤 파일로, 몇 배로, 얼마마다 잘라서
@@ -456,7 +521,7 @@ function templateDialog() {
     // 긴 페이지(웹툰)는 지금 내용 아래에 한 화면 높이로 이어 붙이고, 그 밖에는 페이지를 꽉 채워요
     const top = tall && pg.els.length ? contentBottom(pg) + gap : O.m, ah = tall ? Math.round((pg.w - 2 * O.m) * 1.4) : pg.h - 2 * O.m, made = [];
     for (const r of tplRects(t, O.m, top, pg.w - 2 * O.m, ah, gap)) { const n = { id: uid('e'), type: 'panel', x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h), mediaId: null, ix: 0, iy: 0, is: 1, bw: O.bw, bc: '#111111' }; pg.els.push(n); made.push(n.id); }
-    if (tall) pg.h = Math.max(pg.h, top + ah + O.m); setSel(made); commit('컷 모양: ' + t.n); d.close();
+    if (tall) pg.h = Math.max(pg.h, top + ah + O.m); setSel(made); if (tall) reveal(pg.els.filter(e => made.includes(e.id))); commit('컷 모양: ' + t.n); d.close();   // 긴 페이지는 새로 생긴 컷 쪽으로 화면을 옮겨요
   };
   const numF = (label, k, max) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min: 0, max, value: O[k], 'aria-label': label, onchange: ev => { O[k] = clamp(parseFloat(ev.target.value) || 0, 0, max); } }));
   const d = dialog({ title: '모양 골라서 컷 나누기', wide: true, body: h('div.vid-form', null,
@@ -470,7 +535,7 @@ function applyLayout(key) {
   const pg = pageOf(); if (!pg) return; const L = (LAYOUTS.find(l => l[0] === key) || LAYOUTS[0])[2], m = Math.round(Math.min(pg.w, 1600) * 0.04), gap = Math.round(m * 0.6);
   pg.els = pg.els.filter(e => !(e.type === 'panel' && !e.mediaId)); const top = pg.els.length ? contentBottom(pg) + gap : m, area = Math.min(pg.h - 2 * m, Math.round((pg.w - 2 * m) * 1.5)), made = [];
   for (const [fx, fy, fw, fh] of L) { const n = { id: uid('e'), type: 'panel', x: Math.round(m + fx * (pg.w - 2 * m) + (fx ? gap / 2 : 0)), y: Math.round(top + fy * area + (fy ? gap / 2 : 0)), w: Math.round(fw * (pg.w - 2 * m) - (fx ? gap / 2 : 0) - (fx + fw < 1 ? gap / 2 : 0)), h: Math.round(fh * area - (fy ? gap / 2 : 0) - (fy + fh < 1 ? gap / 2 : 0)), mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }; pg.els.push(n); made.push(n.id); }
-  pg.h = Math.max(pg.h, top + area + m); setSel([]); commit('컷 모양대로 나누기');
+  pg.h = Math.max(pg.h, top + area + m); setSel([]); reveal(pg.els.filter(e => made.includes(e.id))); commit('컷 모양대로 나누기');
 }
 // 선으로 컷 자르기: 선의 양쪽으로 컷 모양을 나누고, 사이를 간격만큼 띄워요. 그림은 제자리에 이어져 보이게 둬요
 const polyOf = e => (e.poly ? e.poly.map(([fx, fy]) => [e.x + fx * e.w, e.y + fy * e.h]) : [[e.x, e.y], [e.x + e.w, e.y], [e.x + e.w, e.y + e.h], [e.x, e.y + e.h]]);
@@ -593,9 +658,10 @@ function scriptDialog() {
     } }] });
   setTimeout(() => ta.focus(), 30);
 }
-// 화면 가운데에 곧바로 넣기 (위쪽 줄의 단추)
-function addAtCenter(kind) {
-  const pg = pageOf(); if (!pg) return; const c = viewCenter(); let n;
+// 곧바로 넣기: 위쪽 줄의 단추는 화면 가운데에, 글자 도구(T)와 우클릭 '여기에 넣기'는 누른 자리에. 어느 길로 넣어도 내 기본 모양과 바로 고치기가 같아요
+const addAtCenter = kind => addAt(kind, viewCenter());
+function addAt(kind, c) {
+  const pg = pageOf(); if (!pg) return; let n;
   if (kind === 'panel') { const w = Math.round(pg.w * 0.6), hh = Math.round(w * 0.7); n = { id: uid('e'), type: 'panel', x: Math.round(c.x - w / 2), y: Math.round(c.y - hh / 2), w, h: hh, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }; }
   else if (kind === 'bubble') { const w = Math.round(pg.w * 0.3), hh = Math.round(w * 0.58); n = newBubble(pg, { x: c.x - w / 2, y: c.y - hh / 2, w, h: hh }); }
   else n = { id: uid('e'), type: 'text', x: Math.round(c.x - 60), y: Math.round(c.y - 20), w: 120, h: 40, text: '글자', size: Math.round(pg.w / 22), color: '#111111', sw: 3, sc: '#ffffff', bold: true, ...(defLook('text') || {}) };
@@ -606,6 +672,8 @@ const zoomBy = f => { if (!wrap || !pageOf()) return; const W = wrap.clientWidth
 
 // 컷 안에서 지금 다루는 그림: 겹친 그림을 골랐으면 그것, 아니면 바탕 그림
 const imgOf = e => ((e.layers || []).find(l => l.id === V.lay) || e);
+// 자동 흰칠은 그때 보이던 그림 자리에 맞춰 만들어져서, 컷 안 그림을 옮기거나 키우면 어긋나요. 컷마다 한 번 알려 줘요
+const czWarn = t => { const pg = pageOf(), seen = V.czWarned || (V.czWarned = new Set()); if (!pg || seen.has(t.id) || !pg.els.some(o => o.cz === t.id)) return; seen.add(t.id); toast('이 컷의 자동 흰칠은 그림을 따라 움직이지 않아요. 그림 자리를 다 잡은 뒤 자동 흰칠을 다시 해 주세요.'); };
 function addLayer(e, id) { const m = mediaOf(id); if (!m || e.type !== 'panel') return null; if (!e.mediaId) { Object.assign(e, { mediaId: id, ix: 0, iy: 0, is: 1 }); ensureBitmap(id); return e; } if ((e.layers || []).length >= 9) { toast('한 컷에는 그림을 열 장까지 겹칠 수 있어요.'); return null; } const L = { id: uid('y'), mediaId: id, ix: 0, iy: 0, is: Math.min(e.w / m.w, e.h / m.h) / Math.max(e.w / m.w, e.h / m.h) }; (e.layers || (e.layers = [])).push(L); ensureBitmap(id); V.lay = L.id; return L; }
 
 // ---- 말풍선 다루기 ----
@@ -646,6 +714,21 @@ function editInPlace() {
   V.editor = ta; wrap.append(ta); ta.focus(); ta.select();
 }
 
+// 페이지 미리보기: 페이지마다 마지막으로 그린 내용을 기억해 두고, 바뀐 쪽만 0.4초 멈춘 뒤에 다시 그려요 (처음 보는 쪽은 바로)
+// 긴 페이지는 윗부분만 보여요 (찌그러지지 않게, 8.x처럼)
+const thumbs = new Map();   // 페이지 id → { c: 캔버스, sig: 그린 내용, want: 그려야 할 내용 }
+const thumbOf = p => { let t = thumbs.get(p.id); if (!t) { t = { c: h('canvas.cut-thumb'), sig: null }; t.c.width = 96; t.c.height = Math.max(24, Math.min(152, Math.round(96 * p.h / p.w))); thumbs.set(p.id, t); } return t; };
+const pageSig = p => JSON.stringify([p.w, p.h, p.bg, p.els]) + p.els.map(e => (e.mediaId && state.bitmaps.has(e.mediaId) ? 1 : 0) + (e.layers || []).filter(L => state.bitmaps.has(L.mediaId)).length).join('');
+let thumbT = 0;
+function paintThumbs() {
+  let first = false, any = false; for (const p of pages()) { const t = thumbs.get(p.id); if (!t) continue; const s = pageSig(p); if (s !== t.sig) { t.want = s; t.p = p; any = true; if (t.sig === null) first = true; } else t.want = null; }
+  if (!any || (thumbT && !first)) return; clearTimeout(thumbT);   // 이미 그릴 차례가 잡혀 있으면 그대로 (계속 고쳐도 0.4초마다는 새로 그려져요)
+  thumbT = setTimeout(function step() {
+    thumbT = 0; const todo = [...thumbs.values()].filter(t => t.want); for (const t of todo.slice(0, 6)) { const p = t.p, c = t.c, hh = Math.max(24, Math.min(152, Math.round(96 * p.h / p.w))); if (c.height !== hh) c.height = hh; const g = c.getContext('2d'); g.setTransform(96 / p.w, 0, 0, 96 / p.w, 0, 0); try { renderPage(g, p); } catch (_) { /* 미리보기만 비어요 */ } t.sig = t.want; t.want = null; }
+    if (todo.length > 6) thumbT = setTimeout(step, 16);   // 쪽이 많으면 나눠 그려서 화면이 멈추지 않게
+  }, first ? 0 : 400);
+}
+
 // ---- 화면 ----
 export const cutRoom = {
   id: 'cut', title: '컷', icon: 'cut',
@@ -654,13 +737,13 @@ export const cutRoom = {
     cv = h('canvas.viewport', { tabindex: '0', 'aria-label': '페이지' }); ctx = cv.getContext('2d');
     const empty = h('div.empty-room', null, h('h2', null, '페이지를 만들어 시작해요'), h('p', null, '컷을 나눈 페이지를 만들고, 보관함의 그림을 컷 위로 끌어다 놓아요. 그 위에 말풍선과 글자를 얹어요.'),
       h('div.btn-row', null, LAYOUTS.map(([k, t]) => h('button.btn', { onclick: () => { newPage(800, 1280, k); commit('새 페이지'); } }, t))));
-    wrap = h('div.viewport-wrap', null, cv, empty);
+    wrap = h('div.viewport-wrap', null, cv, empty, ...makeBars());
     const bar = h('div.optbar.cut-bar', { role: 'toolbar', 'aria-label': '넣기와 보기' });
     el.append(tools, h('div.vid-room', null, bar, h('div.vid-top', null, wrap, side), strip));
     const ro = new ResizeObserver(() => { if (V.fitted !== (pageOf() || {}).id) fit(); else draw(); }); ro.observe(wrap);
     cv.addEventListener('wheel', e => {
       e.preventDefault(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, pg = pageOf(), p = toPage(sx, sy), t = pg && (e.altKey || V.pan) ? (V.pan ? pg.els.find(x => x.id === V.pan) : hit(pg, p)) : null;
-      if (t && t.type === 'panel' && t.mediaId) { const T = imgOf(t); T.is = clamp((T.is || 1) * Math.exp(-e.deltaY * 0.0015), 0.05, 8); draw(); clearTimeout(V.wt); V.wt = setTimeout(() => commit('컷 안 그림 크기'), 400); return; }
+      if (t && t.type === 'panel' && t.mediaId) { const T = imgOf(t); T.is = clamp((T.is || 1) * Math.exp(-e.deltaY * 0.0015), 0.05, 8); draw(); clearTimeout(V.wt); V.wt = setTimeout(() => { commit('컷 안 그림 크기'); czWarn(t); }, 400); return; }
       if (!(e.ctrlKey || e.metaKey)) { if (e.shiftKey) V.ox -= e.deltaY || e.deltaX; else { V.oy -= e.deltaY; V.ox -= e.deltaX; } draw(); return; }   // 긴 페이지는 휠로 내려요. Ctrl+휠이 확대예요
       const z = clamp(V.zoom * Math.exp(-e.deltaY * 0.0015), 0.02, 16); V.zoom = z; V.ox = sx - p.x * z; V.oy = sy - p.y * z; draw(); tick();
     }, { passive: false });
@@ -669,7 +752,7 @@ export const cutRoom = {
       const r = cv.getBoundingClientRect(), at = ev => toPage(ev.clientX - r.left, ev.clientY - r.top), p = at(e);
       if (e.button === 1 || V.space) { const ox = V.ox, oy = V.oy; return drag(e, ev => { V.ox = ox + ev.clientX - e.clientX; V.oy = oy + ev.clientY - e.clientY; draw(); }); }
       if (e.button !== 0) return;
-      if (V.tool === 'text') { const t = { id: uid('e'), type: 'text', x: Math.round(p.x - 60), y: Math.round(p.y - 20), w: 120, h: 40, text: '글자', size: Math.round(pg.w / 22), color: '#111111', sw: 3, sc: '#ffffff', bold: true }; pg.els.push(t); V.sel = t.id; V.tool = 'pick'; commit('글자 넣기'); return; }
+      if (V.tool === 'text') { e.preventDefault(); addAt('text', p); return; }   // 위쪽 '글자' 단추와 같아요 (내 기본 모양, 바로 고치기)
       const cvr0 = settings.get('cutCover') || {}, brushCover = V.tool === 'cover' && cvr0.shape === 'brush';
       if (V.tool === 'pen' || brushCover) {
         const type = brushCover ? 'cover' : 'draw', pen = settings.get('cutPen') || {}, pts = [[p.x, p.y]], size = brushCover ? (cvr0.size || Math.round(pg.w / 14)) : (pen.size || Math.max(3, Math.round(pg.w / 160)));
@@ -724,20 +807,28 @@ export const cutRoom = {
         const ids = new Set(group().map(x => x.id)); if (ids.has(t.id) && ids.size > 1) { ids.delete(t.id); V.sel = [...ids].at(-1); } else { ids.add(t.id); V.sel = t.id; }
         ids.delete(V.sel); V.more = { anchor: V.sel, ids }; emit(); return;
       }
+      // 컷 안 그림 옮기기(두 번 눌러 켠 것, 또는 Alt+끌기)는 묶음보다 먼저예요: 흰칠·카메라 틀과 묶인 컷도 그림만 옮겨요
+      if (t && t.type === 'panel' && t.mediaId && (e.altKey || V.pan === t.id)) {
+        if (V.sel !== t.id && !group().includes(t)) { V.sel = t.id; V.more = null; emit(); }
+        const T = imgOf(t), ix = T.ix || 0, iy = T.iy || 0; let mv = false;
+        return drag(e, ev => { const q = rotPt({ x: (ev.clientX - e.clientX) / V.zoom, y: (ev.clientY - e.clientY) / V.zoom }, 0, 0, -(t.rot || 0)); T.ix = ix + q.x; T.iy = iy + q.y; mv = true; draw(); }, () => { if (mv) { commit('컷 안 그림 옮기기'); czWarn(t); } });   // 돌린 컷도 끄는 쪽으로 움직여요
+      }
       const inGroup = t && group().length > 1 && group().includes(t);
       if (!inGroup && V.sel !== (t ? t.id : null)) { V.sel = t ? t.id : null; emit(); }
-      if (!t) { V.draft = { x: p.x, y: p.y, w: 0, h: 0 }; return drag(e, ev => { const q = at(ev); Object.assign(V.draft, { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) }); draw(); }, () => { const d = V.draft; V.draft = null; if (d.w > 4 || d.h > 4) { setSel(pg.els.filter(o => o.x < d.x + d.w && o.x + o.w > d.x && o.y < d.y + d.h && o.y + o.h > d.y).map(o => o.id)); emit(); } else draw(); }); }   // 빈 곳을 끌면 걸친 요소를 모두 골라요
-      if (inGroup) { const g0 = group().map(x => ({ x, x0: x.x, y0: x.y, tx0: x.tx, ty0: x.ty })); let mv = false; return drag(e, ev => { const dx = Math.round((ev.clientX - e.clientX) / V.zoom), dy = Math.round((ev.clientY - e.clientY) / V.zoom); if (dx || dy) mv = true; for (const o of g0) { o.x.x = o.x0 + dx; o.x.y = o.y0 + dy; if (o.x.type === 'bubble') { o.x.tx = o.tx0 + dx; o.x.ty = o.ty0 + dy; } } draw(); }, () => mv && commit('함께 옮기기')); }
-      if ((e.altKey || V.pan === t.id) && t.type === 'panel' && t.mediaId) { const T = imgOf(t), ix = T.ix || 0, iy = T.iy || 0; let mv = false; return drag(e, ev => { T.ix = ix + (ev.clientX - e.clientX) / V.zoom; T.iy = iy + (ev.clientY - e.clientY) / V.zoom; mv = true; draw(); }, () => mv && commit('컷 안 그림 옮기기')); }
-      const x0 = t.x, y0 = t.y, tx0 = t.tx, ty0 = t.ty; let mv = false;
-      drag(e, ev => { let dx = Math.round((ev.clientX - e.clientX) / V.zoom), dy = Math.round((ev.clientY - e.clientY) / V.zoom); if (dx || dy) mv = true; if (!ev.altKey && !t.rot) { const q = snapEl(pg, t, x0 + dx, y0 + dy); dx = q.x - x0; dy = q.y - y0; } else V.guides = null; t.x = x0 + dx; t.y = y0 + dy; if (t.type === 'bubble') { t.tx = tx0 + dx; t.ty = ty0 + dy; } draw(); }, () => { V.guides = null; if (mv) commit('옮기기'); else draw(); });
+      if (!t) { V.draft = { x: p.x, y: p.y, w: 0, h: 0 }; return drag(e, ev => { const q = at(ev); Object.assign(V.draft, { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) }); draw(); }, () => { const d = V.draft; V.draft = null; if (d.w > 4 || d.h > 4) { setSel(inBox(pg, d).map(o => o.id)); emit(); } else draw(); }); }   // 빈 곳을 끌면 걸친 요소를 모두 골라요 (숨긴 것·잠근 것은 빼고)
+      if (inGroup) { const g0 = movable().map(x => ({ x, x0: x.x, y0: x.y, tx0: x.tx, ty0: x.ty })); let mv = false; return drag(e, ev => { const dx = Math.round((ev.clientX - e.clientX) / V.zoom), dy = Math.round((ev.clientY - e.clientY) / V.zoom); if (dx || dy) mv = true; for (const o of g0) { o.x.x = o.x0 + dx; o.x.y = o.y0 + dy; if (o.x.type === 'bubble') { o.x.tx = o.tx0 + dx; o.x.ty = o.ty0 + dy; } } draw(); }, () => { if (mv) commit('함께 옮기기'); else if (V.sel !== t.id) { V.sel = t.id; V.more = null; emit(); } }); }   // 끌지 않고 누르기만 하면 누른 그것을 골라요 (묶음은 그대로 따라와요)
+      const x0 = t.x, y0 = t.y, tx0 = t.tx, ty0 = t.ty, fol = pg.els.filter(o => o.cz === t.id).map(o => [o, o.x, o.y]); let mv = false;   // fol: 이 컷의 자동 흰칠 (묶음을 풀었어도 따라가요)
+      drag(e, ev => { let dx = Math.round((ev.clientX - e.clientX) / V.zoom), dy = Math.round((ev.clientY - e.clientY) / V.zoom); if (dx || dy) mv = true; if (!ev.altKey && !t.rot) { const q = snapEl(pg, t, x0 + dx, y0 + dy); dx = q.x - x0; dy = q.y - y0; } else V.guides = null; t.x = x0 + dx; t.y = y0 + dy; if (t.type === 'bubble') { t.tx = tx0 + dx; t.ty = ty0 + dy; } for (const [o, ox, oy] of fol) { o.x = ox + dx; o.y = oy + dy; } draw(); }, () => { V.guides = null; if (mv) commit('옮기기'); else draw(); });
     });
-    cv.addEventListener('dblclick', () => {
+    cv.addEventListener('dblclick', ev => {   // 두 번 누른 그 요소를 다뤄요 (카메라 틀·흰칠과 묶인 컷도 컷이 골라져요)
+      const pg = pageOf(), r = cv.getBoundingClientRect(), t = pg && hit(pg, toPage(ev.clientX - r.left, ev.clientY - r.top)); if (t && V.sel !== t.id) { V.sel = t.id; V.more = null; }
       const e = elOf(); if (!e) return; if (e.type !== 'panel') return editInPlace();
       if (e.mediaId) { V.pan = V.pan === e.id ? null : e.id; emit(); if (V.pan) toast('컷 안의 그림을 끌어 옮기고 휠로 키워요. 끝나면 Esc나 바깥을 눌러요.'); return; }
       const i = h('input', { type: 'file', accept: 'image/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; try { const { hasMeta } = await import('../core/files.js'), m = await addMedia(f, null, { meta: await hasMeta(f) }); Object.assign(e, { mediaId: m.id, ix: 0, iy: 0, is: 1 }); ensureBitmap(m.id); commit('컷에 그림 담기'); } catch (_) { toast('그림 파일을 열지 못했어요.', 'err'); } }; i.click();
     });
-    cv.addEventListener('contextmenu', e => { e.preventDefault(); if (!pageOf()) return; if (!elOf()) { showMenu([{ label: '붙여넣기', disabled: !clip.length, run: () => run('cut.paste') }, '-', { label: '여기에 말풍선 넣기', run: () => addAtCenter('bubble') }, { label: '여기에 글자 넣기', run: () => addAtCenter('text') }, { label: '여기에 컷 넣기', run: () => addAtCenter('panel') }, '-', { label: '모두 고르기', run: () => run('cut.selectAll') }, { label: '화면에 맞추기', run: () => { V.fitted = null; emit(); } }], e.clientX, e.clientY); return; } const e0 = elOf(), txt = e0.type === 'bubble' || e0.type === 'text'; showMenu([...(txt ? [{ label: '대사 고치기', run: () => editInPlace() }] : []), ...(isB(e0) ? [{ label: '글자에 맞추기', run: () => run('cut.fitText') }, { label: '이어 붙이기', disabled: group().filter(isB).length < 2, run: () => run('cut.join') }, { label: '떼어 내기', disabled: !e0.join, run: () => run('cut.unjoin') }, '-'] : []), { label: '맨 앞으로', run: () => run('cut.front') }, { label: '앞으로', run: () => run('cut.forward') }, { label: '뒤로', run: () => run('cut.backward') }, { label: '맨 뒤로', run: () => run('cut.back') }, '-', { label: '숨기기', run: () => { group().forEach(o => { o.hide = true; }); V.sel = null; commit('숨기기'); } }, { label: '잠그기', run: () => { group().forEach(o => { o.lock = true; }); V.sel = null; commit('잠그기'); } }, '-', { label: '잘라내기', run: () => run('cut.cutEl') }, { label: '복사', run: () => run('cut.copy') }, { label: '복제', run: () => run('cut.dup') }, '-', { label: '지우기', run: () => run('cut.delete') }], e.clientX, e.clientY); });
+    cv.addEventListener('contextmenu', e => { e.preventDefault(); const pg = pageOf(); if (!pg) return; const r = cv.getBoundingClientRect(), p = toPage(e.clientX - r.left, e.clientY - r.top), t = hit(pg, p);
+      if (t && !group().includes(t)) { V.sel = t.id; V.more = null; V.pan = null; emit(); } else if (!t && elOf()) { V.sel = null; V.more = null; emit(); }   // 누른 요소의 메뉴가 떠요. 빈 곳이면 페이지 메뉴
+      if (!t) { showMenu([{ label: '여기에 붙여넣기', keys: 'Ctrl+V', disabled: !clip.length, run: () => run('cut.paste', p) }, '-', { label: '여기에 말풍선 넣기', run: () => addAt('bubble', p) }, { label: '여기에 글자 넣기', run: () => addAt('text', p) }, { label: '여기에 컷 넣기', run: () => addAt('panel', p) }, { label: '그림 파일 열어 여기에 놓기…', run: () => run('cut.open', p) }, '-', { label: '모두 고르기', keys: 'Ctrl+A', run: () => run('cut.selectAll') }, { label: V.fitHow === 'width' ? '페이지 전체 보기' : '화면에 맞추기', keys: 'Ctrl+0', run: refit }], e.clientX, e.clientY); return; } const e0 = elOf(), txt = e0.type === 'bubble' || e0.type === 'text'; showMenu([...(txt ? [{ label: '대사 고치기', run: () => editInPlace() }] : []), ...(isB(e0) ? [{ label: '글자에 맞추기', run: () => run('cut.fitText') }, { label: '이어 붙이기', disabled: group().filter(isB).length < 2, run: () => run('cut.join') }, { label: '떼어 내기', disabled: !e0.join, run: () => run('cut.unjoin') }, '-'] : []), { label: '맨 앞으로', run: () => run('cut.front') }, { label: '앞으로', run: () => run('cut.forward') }, { label: '뒤로', run: () => run('cut.backward') }, { label: '맨 뒤로', run: () => run('cut.back') }, '-', { label: '숨기기', run: () => { group().forEach(o => { o.hide = true; }); V.sel = null; commit('숨기기'); } }, { label: '잠그기', run: () => { group().forEach(o => { o.lock = true; }); V.sel = null; commit('잠그기'); } }, '-', { label: '잘라내기', run: () => run('cut.cutEl') }, { label: '복사', run: () => run('cut.copy') }, { label: '복제', run: () => run('cut.dup') }, '-', { label: '지우기', run: () => run('cut.delete') }], e.clientX, e.clientY); });
     wrap.addEventListener('dragover', e => e.preventDefault());
     wrap.addEventListener('drop', e => {
       e.preventDefault(); const pg = pageOf(); if (!pg) return; const r = cv.getBoundingClientRect(), p = toPage(e.clientX - r.left, e.clientY - r.top);
@@ -766,11 +857,22 @@ export const cutRoom = {
         tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', run: () => censorPanels(false) }, { label: '고른 컷만', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
         h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
-        h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: '화면에 맞추기 (Ctrl+0)', onclick: () => { V.fitted = null; emit(); } }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
+        h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: V.fitHow === 'width' ? '눌러서 페이지 전체 보기 (Ctrl+0)' : '화면에 맞추기 (Ctrl+0). 긴 페이지는 폭에 맞춰요', onclick: refit }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
         tb('내보내기', 'PNG·JPG·WebP로, 2배로, 긴 페이지는 세로로 잘라서 저장해요.', exportDialog, 'export', '.primary'));
       tools.replaceChildren(...TOOLS.map(([id, title, key, ic]) => h('button.tool' + (V.tool === id ? '.on' : ''), { title: `${title} (${key})`, 'aria-label': title, 'aria-pressed': String(V.tool === id), onclick: () => { V.tool = id; emit(); } }, icon(ic, 18))));
       empty.hidden = !!pg; cv.hidden = !pg;
-      const num = (label, k, o = e, step = 1, lim = {}) => { const i = h('input.num', { type: 'number', value: Math.round((o[k] ?? lim.def ?? 0) * 100) / 100, step, min: lim.min, max: lim.max, 'aria-label': label, onchange: () => { const v = parseFloat(i.value); if (!isNaN(v)) { o[k] = clamp(v, lim.min ?? -1e6, lim.max ?? 1e6); syncLook(o); commit(label); } } }); return h('label.field', null, h('span.field-name.w', null, label), i); };
+      // 숫자 칸: 적거나 화살표 키로 바꾸는 동안 바로 그려 보여 주고, 멈추거나 칸을 떠나면 한 번 기록해요 (lim.set: 값을 넣는 방법이 따로 있을 때)
+      const r2 = v => Math.round(v * 100) / 100, put = (o, k, v, lim, label) => { v = clamp(v, lim.min ?? -1e6, lim.max ?? 1e6); if (lim.set) lim.set(v); else o[k] = v / (lim.view || 1); syncLook(o); draw(); later(label); };
+      const num = (label, k, o = e, step = 1, lim = {}) => { const i = h('input.num', { type: 'number', value: r2((o[k] ?? lim.def ?? 0) * (lim.view || 1)), step, min: lim.min, max: lim.max, 'aria-label': lim.aria || label, oninput: () => { const v = parseFloat(i.value); if (!isNaN(v)) put(o, k, v, lim, label); }, onblur: () => { flush(); i.value = r2((o[k] ?? lim.def ?? 0) * (lim.view || 1)); } }); return h('label.field', null, h('span.field-name.w', null, label), i); };
+      // 눈으로 맞추는 값(보정·톤·효과선·후광 등): 막대를 끄는 동안은 그리기만 하고 손을 떼면 한 번 기록해요. 옆 칸에 숫자로 적어도 돼요
+      const rng = (label, k, o, lim) => { const step = lim.step || 1, cur = (o[k] ?? lim.def ?? 0) * (lim.view || 1);
+        const r = h('input.range', { type: 'range', min: lim.min, max: lim.max, step, value: cur, style: 'width:0', 'aria-label': (lim.aria || label) + ' 막대', oninput: () => { put(o, k, +r.value, lim, label); n.value = r2(+r.value); }, onchange: flush });
+        const n = h('input.num', { type: 'number', min: lim.min, max: lim.max, step, value: r2(cur), 'aria-label': lim.aria || label, style: 'width:54px;flex:none', oninput: () => { const v = parseFloat(n.value); if (!isNaN(v)) { put(o, k, v, lim, label); r.value = v; } }, onblur: () => { flush(); n.value = r2((o[k] ?? lim.def ?? 0) * (lim.view || 1)); } });
+        return h('label.field', null, h('span.field-name.w', { style: 'min-width:62px' }, label), r, n); };   // 막대 시작이 줄마다 가지런하게
+      // 접는 칸: 직접 열고 닫은 것은 기억해요 (값을 바꿔 다시 그려도 닫히지 않게)
+      const fold = (name, cond, ...kids) => { const key = (e ? e.type : '') + ':' + name, d = h('details.sec-fold', { open: V.folds[key] ?? cond }, h('summary', { onclick: () => { V.folds[key] = !d.open; } }, name), ...kids); return d; };
+      // X·Y 칸: 끌어 옮길 때처럼 묶음과 말풍선 꼬리, 그 컷의 자동 흰칠이 함께 움직여요
+      const moveTo = ax => v => { const list = movable().includes(e) ? movable() : [e], d = Math.round(v) - e[ax]; for (const o of list) shift(o, ax === 'x' ? d : 0, ax === 'y' ? d : 0); };
       const sel = (label, k, opts, def) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: ev => { e[k] = ev.target.value; syncLook(e); commit(label); } }, opts.map(([v, t]) => h('option', { value: v, selected: (e[k] || def) === v }, t))));
       const chk = (label, k, title) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!e[k], onchange: ev => { e[k] = ev.target.checked; syncLook(e); commit(label); } }), label);
       const col = (label, k, def) => h('label.field', null, h('span.field-name.w', null, label), h('input', { type: 'color', value: e[k] || def, 'aria-label': label, onchange: ev => { e[k] = ev.target.value; syncLook(e); commit(label); } }));
@@ -778,10 +880,9 @@ export const cutRoom = {
         h('div.field-row', null, num('크기', 'size'), h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: ev => { if (ev.target.value === '\u0000load') { ev.target.value = e.font || ''; loadLocalFonts(); return; } if (ev.target.value === '\u0000file') { ev.target.value = e.font || ''; addFontFile(fam => { e.font = fam; commit('글꼴'); }); return; } e.font = ev.target.value; commit('글꼴'); } }, [...FONTS.map(([v, t]) => h('option', { value: v, selected: (e.font || '') === v }, t)), ...((state.project.fonts || []).length ? [h('optgroup', { label: '이 작업에 넣은 글꼴' }, state.project.fonts.map(f => h('option', { value: `"${f.name}"`, selected: e.font === `"${f.name}"` }, f.name)))] : []), ...(e.font && !FONTS.some(f => f[0] === e.font) && !localFonts().some(n => `"${n}"` === e.font) && !(state.project.fonts || []).some(f => `"${f.name}"` === e.font) ? [h('option', { value: e.font, selected: true }, e.font.replace(/"/g, '').split(',')[0])] : []), ...(localFonts().length ? [h('optgroup', { label: '내 컴퓨터 글꼴' }, localFonts().map(n => h('option', { value: `"${n}"`, selected: e.font === `"${n}"` }, n)))] : []), h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, localFonts().length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…')]))),
         h('div.field-row', null, col('글자색', 'color', '#111111'), h('label.check', null, h('input', { type: 'checkbox', checked: !!e.bold, onchange: ev => { e.bold = ev.target.checked; commit('굵게'); } }), '굵게')),
         h('label.check', null, h('input', { type: 'checkbox', checked: !!e.vert, onchange: ev => { e.vert = ev.target.checked; commit('세로쓰기'); } }), '세로쓰기')];
-      const gallery = () => h('div.bub-grid', { role: 'group', 'aria-label': '말풍선 종류' }, PRESETS.map(pr => {
-        const c = h('canvas'), g2 = c.getContext('2d'); c.width = 112; c.height = 80; g2.scale(0.5, 0.5);
-        const d = { x: 22, y: 12, w: 180, h: 104, seed: 12, tx: 58, ty: 152, ...pr.props, bw: pr.props.bw * 1.4 }; drawBubbles(g2, [d]);
-        g2.fillStyle = d.color; g2.font = '700 38px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('가', 112, 66);
+      const gallery = () => h('div.bub-grid', { role: 'group', 'aria-label': '말풍선 종류' }, PRESETS.map((pr, i) => {
+        const c = swatch('bub' + i, 112, 80, g2 => { g2.scale(0.5, 0.5); const d = { x: 22, y: 12, w: 180, h: 104, seed: 12, tx: 58, ty: 152, ...pr.props, bw: pr.props.bw * 1.4 }; drawBubbles(g2, [d]);
+          g2.fillStyle = d.color; g2.font = '700 38px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('가', 112, 66); });
         return h('button.bub-pre' + ((V.look || PRESETS[0].props) === pr.props ? '.on' : ''), { title: pr.name, 'aria-label': pr.name + ' 말풍선', onclick: () => applyLook(pr.props) }, c);
       }));
       const toolSec = () => {
@@ -794,6 +895,10 @@ export const cutRoom = {
         if (V.tool === 'slice') return [h('h3.sec', null, '선으로 자르기'), h('div.btn-row', { role: 'radiogroup' }, h('button.btn.small' + (V.curve ? '' : '.primary'), { onclick: () => { V.curve = false; emit(); } }, '직선으로'), h('button.btn.small' + (V.curve ? '.primary' : ''), { onclick: () => { V.curve = true; emit(); } }, '곡선으로')), h('p.panel-note', null, V.curve ? '컷을 가로질러 구불구불 그으면 그 선을 따라 나뉘어요.' : '컷을 가로질러 끌면 그 직선으로 나뉘어요. Shift는 15도씩.')];
         return [];
       };
+      // 오른쪽 칸은 바뀔 때마다 새로 그려요. 그때 쓰던 칸(숫자·글·고르는 칸)의 초점과 적던 글, 스크롤 자리를 그대로 이어 줘요
+      const ae = document.activeElement, kl = ae && side.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && !/^(checkbox|radio|color|button|file)$/.test(ae.type) && ae.getAttribute('aria-label'), twins = () => [...side.querySelectorAll(ae.tagName)].filter(x => x.getAttribute('aria-label') === kl);
+      if (down && side.contains(down) && side.childNodes.length) { V.sideStale = true; strip.hidden = !pages().length; paintThumbs(); if (pg && V.fitted !== pg.id) fit(); else draw(); return; }   // 누르는 중이면 오른쪽 칸은 손을 뗀 뒤에
+      const keep = kl ? { i: twins().indexOf(ae), v: ae.value, same: side.dataset.for === String(e ? e.id : ''), sel: (() => { try { return [ae.selectionStart, ae.selectionEnd]; } catch (_) { return null; } })() } : null, top0 = side.scrollTop;
       side.replaceChildren(...(!pg ? [h('p.empty', null, '페이지를 만들면 설정이 여기 보여요.')] : !e ? [
         ...toolSec(),
         h('h3.sec', null, '페이지'),
@@ -810,7 +915,7 @@ export const cutRoom = {
         h('h3.sec', null, '요소 목록'),
         pg.els.length ? h('div.el-list', { role: 'list' }, [...pg.els].reverse().map(o => h('div.el-row' + (o.hide ? '.off' : ''), { role: 'listitem' },
           h('button.icon-btn' + (o.hide ? '' : '.on'), { title: o.hide ? '보이기' : '숨기기', 'aria-label': `${nameOf(o)} ${o.hide ? '보이기' : '숨기기'}`, 'aria-pressed': String(!o.hide), onclick: () => { o.hide = !o.hide; if (!o.hide) delete o.hide; commit(o.hide ? '숨기기' : '보이기'); } }, icon('eye')),
-          h('button.el-name', { title: '눌러서 고르기', onclick: () => { V.sel = o.id; V.more = null; emit(); } }, h('small', null, TYPE_NAME[o.type] || ''), nameOf(o)),
+          h('button.el-name', { title: '눌러서 고르기', onclick: () => { V.sel = o.id; V.more = null; V.pan = null; reveal([o]); emit(); } }, h('small', null, TYPE_NAME[o.type] || ''), nameOf(o)),
           h('button.icon-btn' + (o.lock ? '.on' : ''), { title: o.lock ? '잠금 풀기' : '잠그기 (그림판에서 눌러도 안 골라져요)', 'aria-label': `${nameOf(o)} ${o.lock ? '잠금 풀기' : '잠그기'}`, 'aria-pressed': String(!!o.lock), onclick: () => { o.lock = !o.lock; if (!o.lock) delete o.lock; commit(o.lock ? '잠그기' : '잠금 풀기'); } }, icon('lock'))))) : h('p.panel-note', null, '아직 요소가 없어요.'),
         h('h3.sec', null, '새 말풍선 종류'), gallery(),
         h('p.panel-note', null, '종류를 고른 뒤 말풍선 도구(B)로 끌거나 눌러서 놓아요. 요소를 누르면 그 요소의 설정이 보여요. 보관함 그림은 페이지 아무 데나 끌어다 놓으면 컷이 되고, 컷 위에 놓으면 그 컷에 담겨요. 보관함에서 두 번 눌러도 돼요.'),
@@ -826,30 +931,45 @@ export const cutRoom = {
                 h('button.el-name' + (V.lay === L.id ? '.on' : ''), { title: '눌러서 이 그림을 다뤄요', onclick: () => { V.lay = L.id; emit(); } }, h('small', null, '겹침'), ((mediaOf(L.mediaId) || {}).name || '그림')),
                 h('button.icon-btn', { title: '이 그림 빼기', 'aria-label': '겹친 그림 빼기', onclick: () => { e.layers = e.layers.filter(x => x !== L); if (!e.layers.length) delete e.layers; if (V.lay === L.id) V.lay = null; commit('겹친 그림 빼기'); } }, icon('close')))).concat([h('div.el-row', { role: 'listitem' }, h('span'), h('button.el-name' + (lay ? '' : '.on'), { title: '눌러서 바탕 그림을 다뤄요', onclick: () => { V.lay = null; emit(); } }, h('small', null, '바탕'), ((mediaOf(e.mediaId) || {}).name || '그림')), h('span'))])) : null,
               h('div.btn-row', null, h('button.btn.small', { disabled: !T.mediaId, title: '컷을 빈틈없이 채워요', onclick: () => { Object.assign(T, { ix: 0, iy: 0, is: 1 }); commit('꽉 채우기'); } }, '꽉 채우기'), h('button.btn.small', { disabled: !T.mediaId, title: '그림 전체가 컷 안에 보이게 줄여요', onclick: () => { if (!Tm) return; Object.assign(T, { ix: 0, iy: 0, is: Math.min(e.w / Tm.w, e.h / Tm.h) / Math.max(e.w / Tm.w, e.h / Tm.h) }); commit('전체 보이기'); } }, '전체 보이기'), !lay && h('button.btn.small', { disabled: !e.mediaId, title: '컷을 그림 비율에 맞춰요 (폭은 그대로)', onclick: () => { if (!Tm) return; e.h = Math.round(e.w * Tm.h / Tm.w); Object.assign(e, { ix: 0, iy: 0, is: 1 }); commit('그림 비율로'); } }, '그림 비율로')),
-              T.mediaId && h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '확대 %'), h('input.num', { type: 'number', min: 5, max: 800, step: 5, value: Math.round((T.is || 1) * 100), 'aria-label': '확대', onchange: ev => setT('is', clamp((parseFloat(ev.target.value) || 100) / 100, 0.05, 8), '컷 안 그림 크기') })), num('그림 회전', 'ir', T, 1, { min: -180, max: 180 })),
-              T.mediaId && h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((T.io ?? 1) * 100), 'aria-label': '그림 진하기', onchange: ev => setT('io', clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1), '그림 진하기') })), h('label.check', null, h('input', { type: 'checkbox', checked: !!T.ifx, onchange: ev => setT('ifx', ev.target.checked, '좌우 뒤집기') }), '좌우 뒤집기')),
+              T.mediaId && rng('확대 %', 'is', T, { min: 5, max: 800, step: 5, def: 1, view: 100, aria: '확대' }),
+              T.mediaId && rng('그림 회전', 'ir', T, { min: -180, max: 180 }),
+              T.mediaId && rng('진하기 %', 'io', T, { min: 0, max: 100, step: 5, def: 1, view: 100, aria: '그림 진하기' }),
+              T.mediaId && h('label.check', null, h('input', { type: 'checkbox', checked: !!T.ifx, onchange: ev => setT('ifx', ev.target.checked, '좌우 뒤집기') }), '좌우 뒤집기'),
               h('div.btn-row', null, h('button.btn.small', { disabled: !e.mediaId || !picked.size, title: '보관함에서 고른 그림을 이 컷 위에 겹쳐요. 그림을 Shift를 누른 채 컷에 끌어다 놓아도 돼요.', onclick: () => { let n = 0; for (const id of [...picked].slice(0, 9)) if (addLayer(e, id)) n++; if (n) commit('그림 겹치기'); } }, '고른 그림 겹치기')),
             ].filter(Boolean); })(),
           h('div.btn-row', null, h('button.btn.small' + (V.pan === e.id ? '.primary' : ''), { disabled: !e.mediaId, title: '켜 두면 컷 안의 그림을 끌어 옮기고 휠로 키워요. 컷을 두 번 눌러도 돼요.', onclick: () => { V.pan = V.pan === e.id ? null : e.id; emit(); } }, V.pan === e.id ? '그림 옮기기 끝내기' : '그림 옮기기'), h('button.btn.small', { disabled: !e.mediaId, onclick: () => { e.mediaId = null; commit('그림 빼기'); } }, '그림 빼기')),
           e.poly && h('div.btn-row', null, h('button.btn.small', { title: '선으로 잘라 비스듬해진 컷을 다시 네모로 만들어요', onclick: () => { delete e.poly; commit('사각형으로 되돌리기'); } }, '사각형으로 되돌리기')),
           h('h3.sec', null, '분위기와 효과'),
           h('label.field', null, h('span.field-name.w', null, '분위기'), h('select.text', { 'aria-label': '분위기', onchange: ev => { const m = MOODS[+ev.target.value]; if (!m) return; FX_KEYS.forEach(k => { delete e[k]; }); Object.assign(e, m[1]); commit('분위기: ' + m[0]); } }, [h('option', { value: -1, selected: true }, hasFx(e) ? '고쳐 쓰는 중' : '없음'), ...MOODS.map(([n], i) => h('option', { value: i }, n))])),
-          h('details.sec-fold', { open: hasFx(e) }, h('summary', null, '보정·톤·효과선 직접 맞추기'),
-            h('div.field-row', null, num('밝기', 'bright', e, 5, { min: 20, max: 200, def: 100 }), num('대비', 'contrast', e, 5, { min: 20, max: 200, def: 100 })),
-            h('div.field-row', null, num('채도', 'saturate', e, 5, { min: 0, max: 200, def: 100 }), num('흐림', 'blur', e, 0.5, { min: 0, max: 20 })),
-            h('div.field-row', null, chk('흑백', 'gray'), num('빛바랜 색', 'sepia', e, 5, { min: 0, max: 100 })),
+          fold('보정·톤·효과선 직접 맞추기', hasFx(e),
+            rng('밝기', 'bright', e, { min: 20, max: 200, step: 5, def: 100 }), rng('대비', 'contrast', e, { min: 20, max: 200, step: 5, def: 100 }),
+            rng('채도', 'saturate', e, { min: 0, max: 200, step: 5, def: 100 }), rng('흐림', 'blur', e, { min: 0, max: 20, step: 0.5 }),
+            rng('빛바랜 색', 'sepia', e, { min: 0, max: 100, step: 5 }), chk('흑백', 'gray'),
             h('div.field-row', null, chk('색 입히기', 'tintOn'), e.tintOn ? col('입힐 색', 'tintColor', FX.tintColor) : h('span')),
-            e.tintOn ? h('div.field-row', null, num('색 세기', 'tintA', e, 5, { min: 0, max: 100, def: FX.tintA }), sel('섞는 법', 'tintMode', [['multiply', '어둡게'], ['screen', '밝게'], ['soft-light', '은은하게'], ['source-over', '덮기']], 'multiply')) : null,
+            e.tintOn ? rng('색 세기', 'tintA', e, { min: 0, max: 100, step: 5, def: FX.tintA }) : null,
+            e.tintOn ? sel('섞는 법', 'tintMode', [['multiply', '어둡게'], ['screen', '밝게'], ['soft-light', '은은하게'], ['source-over', '덮기']], 'multiply') : null,
             h('div.field-row', null, chk('한쪽에서 물들이기', 'gradOn'), e.gradOn ? col('물들일 색', 'gradColor', FX.gradColor) : h('span')),
-            e.gradOn ? h('div.field-row', null, sel('어느 쪽', 'gradDir', [['bottom', '아래'], ['top', '위'], ['left', '왼쪽'], ['right', '오른쪽']], 'bottom'), num('물드는 세기', 'gradA', e, 5, { min: 0, max: 100, def: FX.gradA })) : null,
+            e.gradOn ? sel('어느 쪽', 'gradDir', [['bottom', '아래'], ['top', '위'], ['left', '왼쪽'], ['right', '오른쪽']], 'bottom') : null,
+            e.gradOn ? rng('물드는 세기', 'gradA', e, { min: 0, max: 100, step: 5, def: FX.gradA }) : null,
+            e.gradOn ? rng('물드는 길이', 'gradLen', e, { min: 10, max: 100, step: 5, def: FX.gradLen }) : null,
             h('div.field-row', null, chk('가장자리 어둡게', 'vigOn'), e.vigOn ? col('가장자리 색', 'vigColor', FX.vigColor) : h('span')),
-            e.vigOn ? h('div.field-row', null, num('가장자리 세기', 'vigA', e, 5, { min: 0, max: 100, def: FX.vigA }), num('가운데 크기', 'vigSize', e, 5, { min: 10, max: 100, def: FX.vigSize })) : null,
+            e.vigOn ? rng('가장자리 세기', 'vigA', e, { min: 0, max: 100, step: 5, def: FX.vigA }) : null,
+            e.vigOn ? rng('가운데 크기', 'vigSize', e, { min: 10, max: 100, step: 5, def: FX.vigSize }) : null,
             h('div.field-row', null, chk('스크린톤', 'toneOn'), e.toneOn ? sel('톤 무늬', 'toneType', [['dot', '망점'], ['line', '줄'], ['cross', '그물'], ['sand', '모래']], 'dot') : h('span')),
-            e.toneOn ? h('div.field-row', null, num('톤 간격', 'toneGap', e, 1, { min: 3, max: 60, def: FX.toneGap }), num('톤 굵기', 'toneSize', e, 5, { min: 5, max: 100, def: FX.toneSize })) : null,
-            e.toneOn ? h('div.field-row', null, num('톤 세기', 'toneA', e, 5, { min: 0, max: 100, def: FX.toneA }), sel('옅어지는 쪽', 'toneFade', [['none', '고르게'], ['top', '위로 갈수록'], ['bottom', '아래로 갈수록'], ['left', '왼쪽으로'], ['right', '오른쪽으로'], ['center', '가운데로'], ['edge', '가장자리로']], 'none')) : null,
+            e.toneOn ? h('div.field-row', null, col('톤 색', 'toneColor', FX.toneColor), h('span')) : null,
+            e.toneOn ? rng('톤 간격', 'toneGap', e, { min: 3, max: 60, def: FX.toneGap }) : null,
+            e.toneOn ? rng('톤 굵기', 'toneSize', e, { min: 5, max: 100, step: 5, def: FX.toneSize }) : null,
+            e.toneOn ? rng('톤 세기', 'toneA', e, { min: 0, max: 100, step: 5, def: FX.toneA }) : null,
+            e.toneOn ? rng('톤 각도', 'toneAngle', e, { min: 0, max: 180, step: 5, def: FX.toneAngle }) : null,
+            e.toneOn ? sel('옅어지는 쪽', 'toneFade', [['none', '고르게'], ['top', '위로 갈수록'], ['bottom', '아래로 갈수록'], ['left', '왼쪽으로'], ['right', '오른쪽으로'], ['center', '가운데로'], ['edge', '가장자리로']], 'none') : null,
             h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '효과선'), h('select.text', { 'aria-label': '효과선', onchange: ev => { const v = ev.target.value; if (v) { e.lineOn = true; e.lineType = v; } else delete e.lineOn; commit('효과선'); } }, [['', '없음'], ['focus', '집중선'], ['speed', '속도선']].map(([v, t]) => h('option', { value: v, selected: (e.lineOn ? (e.lineType || 'focus') : '') === v }, t)))), e.lineOn ? col('선 색', 'lineColor', FX.lineColor) : h('span')),
-            e.lineOn ? h('div.field-row', null, num('선 수', 'lineN', e, 10, { min: 4, max: 600, def: FX.lineN }), num('선 굵기', 'lineW', e, 1, { min: 1, max: 30, def: FX.lineW })) : null,
-            e.lineOn ? h('div.field-row', null, num('가운데 비움', 'lineIn', e, 5, { min: 0, max: 95, def: FX.lineIn }), (e.lineType || 'focus') === 'speed' ? num('선 방향', 'lineAng', e, 15, { min: -180, max: 180 }) : num('선 세기', 'lineA', e, 5, { min: 0, max: 100, def: FX.lineA })) : null,
+            e.lineOn ? rng('선 수', 'lineN', e, { min: 4, max: 600, step: 10, def: FX.lineN }) : null,
+            e.lineOn ? rng('선 굵기', 'lineW', e, { min: 1, max: 30, def: FX.lineW }) : null,
+            e.lineOn ? rng('가운데 비움', 'lineIn', e, { min: 0, max: 95, step: 5, def: FX.lineIn }) : null,
+            e.lineOn ? rng('선 세기', 'lineA', e, { min: 0, max: 100, step: 5, def: FX.lineA }) : null,
+            e.lineOn && (e.lineType || 'focus') === 'speed' ? rng('선 방향', 'lineAng', e, { min: -180, max: 180, step: 5 }) : null,
+            e.lineOn && (e.lineType || 'focus') !== 'speed' ? rng('중심 가로 %', 'lineCx', e, { min: 0, max: 100, def: FX.lineCx }) : null,
+            e.lineOn && (e.lineType || 'focus') !== 'speed' ? rng('중심 세로 %', 'lineCy', e, { min: 0, max: 100, def: FX.lineCy }) : null,
             h('div.btn-row', null, h('button.btn.small', { title: '이 컷의 분위기와 효과를 기억해 둬요', onclick: () => { V.fxClip = Object.fromEntries(FX_KEYS.filter(k => e[k] !== undefined).map(k => [k, e[k]])); toast('이 컷의 효과를 복사했어요. 다른 컷을 고르고 붙여넣으세요.'); emit(); } }, '효과 복사'), h('button.btn.small', { disabled: !V.fxClip, onclick: () => { for (const o of group().filter(x => x.type === 'panel')) { FX_KEYS.forEach(k => { delete o[k]; }); Object.assign(o, V.fxClip); } commit('효과 붙여넣기'); } }, '효과 붙여넣기'), h('button.btn.small', { disabled: !hasFx(e), onclick: () => { FX_KEYS.forEach(k => { delete e[k]; }); commit('효과 없애기'); } }, '효과 없애기'))),
         h('p.panel-note', null, '컷을 두 번 누르면 그림 옮기기로 들어가요(빈 컷이면 그림을 골라요). Alt를 누른 채 끌거나 휠을 돌려도 돼요.')] : []),
         ...(e.type === 'pic' ? [h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((e.op ?? 1) * 100), 'aria-label': '진하기', onchange: ev => { e.op = clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1); commit('진하기'); } })), chk('좌우 뒤집기', 'fx')),
@@ -864,12 +984,12 @@ export const cutRoom = {
           h('div.field-row', null, sel('모양', 'shape', SHAPES, 'ellipse'), sel('선', 'line', LINES, 'pen')),
           h('div.field-row', null, num('굵기', 'bw', e, 0.5, { min: 0, max: 80, def: 3 }), col('선 색', 'bc', '#111111')),
           h('div.field-row', null, col('바탕색', 'fill', '#ffffff'), h('label.check', { title: '아래로 갈수록 다른 색으로 물들어요' }, h('input', { type: 'checkbox', checked: !!e.fill2, 'aria-label': '아래쪽 색 쓰기', onchange: ev => { e.fill2 = ev.target.checked ? '#ffd3e4' : ''; syncLook(e); commit('아래쪽 색'); } }), e.fill2 ? h('input', { type: 'color', value: e.fill2, 'aria-label': '아래쪽 색', onchange: ev => { e.fill2 = ev.target.value; syncLook(e); commit('아래쪽 색'); } }) : '아래쪽 색')),
-          h('div.field-row', null, num('진하기 %', 'fop', e, 5, { min: 0, max: 100, def: 100 }), num('번짐', 'soft', e, 1, { min: 0, max: 40 })),
-          h('div.field-row', null, num('손맛 %', 'wob', e, 5, { min: 0, max: 100, def: 40 }), num('그림자', 'sh', e, 1, { min: -60, max: 60 })),
+          rng('진하기 %', 'fop', e, { min: 0, max: 100, step: 5, def: 100 }), rng('번짐', 'soft', e, { min: 0, max: 40 }),
+          rng('손맛 %', 'wob', e, { min: 0, max: 100, step: 5, def: 40 }), rng('그림자', 'sh', e, { min: -60, max: 60 }),
           chk('겹줄 (안쪽에 가는 선 하나 더)', 'dbl'),
           h('h3.sec', null, '꼬리'),
           h('div.field-row', null, chk('꼬리', 'tail'), sel('종류', 'tailKind', TAILS, e.shape === 'cloud' ? 'dots' : 'point')),
-          h('div.field-row', null, num('굵기 %', 'tailW', e, 2, { min: 4, max: 70, def: 20 }), num('휘어짐', 'tailBend', e, 5, { min: -100, max: 100, def: 28 })),
+          rng('굵기 %', 'tailW', e, { min: 4, max: 70, step: 2, def: 20 }), rng('휘어짐', 'tailBend', e, { min: -100, max: 100, step: 5, def: 28 }),
           h('p.panel-note', null, '꼬리 끝의 노란 점을 끌어 말하는 사람 쪽으로 돌려요. 말풍선 여럿을 Shift로 함께 고르면 이어 붙일 수 있어요.'),
           (group().filter(isB).length > 1 || e.join) && h('div.btn-row', null, h('button.btn.small', { disabled: group().filter(isB).length < 2, onclick: () => run('cut.join') }, '이어 붙이기'), h('button.btn.small', { disabled: !e.join, onclick: () => run('cut.unjoin') }, '떼어 내기'))] : []),
         ...(e.type === 'shape' ? [h('label.field', null, h('span.field-name.w', null, '모양'), h('select.text', { 'aria-label': '도형 모양', onchange: ev => { e.kind = ev.target.value; commit('도형 모양'); } }, SHAPE_KINDS.map(([v, t]) => h('option', { value: v, selected: e.kind === v }, t)))),
@@ -894,52 +1014,56 @@ export const cutRoom = {
         ...(e.type === 'lines' ? [h('div.field-row', null, num('선 수', 'count'), num('굵기', 'thick', e, 0.1)), h('div.field-row', null, num('가운데 빈 곳 %', 'hole'), col('색', 'color', '#111111')), h('div.btn-row', null, h('button.btn.small', { onclick: () => { e.seed = 1 + Math.floor(Math.random() * 99999); commit('집중선 다시 뿌리기'); } }, '다르게 뿌리기'))] : []),
         ...(e.type === 'text' ? [
           h('div.bub-grid.txt-grid', { role: 'group', 'aria-label': '글자 모양' }, [...TEXT_STYLES, ...SFX_PRESETS].map((st, i) => {
-            const c = h('canvas'), g2 = c.getContext('2d'); c.width = 112; c.height = 64; const smp = { id: 'th' + i, text: st.text || '가나', size: 40, color: '#111111', sc: '#ffffff', sw: 3, bold: true, ...st.p, ...(st.p.size ? { size: 40, sw: Math.round((st.p.sw || 0) * 40 / st.p.size), sw2: Math.round((st.p.sw2 || 0) * 40 / st.p.size) } : {}), vert: false, arc: st.p.arc ? 30 : 0 };
-            g2.save(); g2.translate(56, 32); g2.scale(0.9, 0.9); try { drawLettering(g2, smp, 0, 0); } catch (_) { /* 견본만 비어요 */ } g2.restore();
+            const c = swatch('txt' + i, 112, 64, g2 => { const smp = { id: 'th' + i, text: st.text || '가나', size: 40, color: '#111111', sc: '#ffffff', sw: 3, bold: true, ...st.p, ...(st.p.size ? { size: 40, sw: Math.round((st.p.sw || 0) * 40 / st.p.size), sw2: Math.round((st.p.sw2 || 0) * 40 / st.p.size) } : {}), vert: false, arc: st.p.arc ? 30 : 0 };
+              g2.translate(56, 32); g2.scale(0.9, 0.9); drawLettering(g2, smp, 0, 0); });
             return h('button.bub-pre', { title: st.n + (st.text ? ' (효과음)' : ''), 'aria-label': st.n + ' 글자 모양', onclick: () => applyTextLook(st.text ? st.p : { ...st.p }) }, c); })),
           ...textBox(),
           h('div.field-row', null, chk('기울임', 'italic'), sel('정렬', 'align', [['center', '가운데'], ['left', '왼쪽'], ['right', '오른쪽']], 'center')),
           h('div.field-row', null, num('줄 간격', 'lh', e, 0.05, { min: 0.6, max: 3, def: 1.3 }), num('글자 간격', 'sp', e, 1, { min: -40, max: 200 })),
-          h('details.sec-fold', { open: true }, h('summary', null, '테두리와 색'),
+          fold('테두리와 색', true,
             h('div.field-row', null, num('테두리', 'sw', e, 1, { min: 0, max: 80 }), col('테두리색', 'sc', '#ffffff')),
             h('div.field-row', null, num('바깥 테두리', 'sw2', e, 1, { min: 0, max: 80 }), col('바깥색', 'sc2', '#111111')),
             h('div.field-row', null, chk('색 번짐', 'fillGrad'), e.fillGrad ? col('끝 색', 'fill2', '#ffb300') : h('span')),
             e.fillGrad ? sel('번지는 방향', 'gradDir', [['v', '위에서 아래로'], ['h', '왼쪽에서 오른쪽으로']], 'v') : null,
-            num('진하기 %', 'op', e, 5, { min: 0, max: 100, def: 100 })),
-          h('details.sec-fold', { open: !!(e.jit || e.grow || e.skew || e.rough || e.arc || e.ext) }, h('summary', null, '효과음 모양'),
-            h('div.field-row', null, num('흔들림', 'jit', e, 5, { min: 0, max: 100 }), num('점점 크게', 'grow', e, 5, { min: -80, max: 80 })),
-            h('div.field-row', null, num('기울기', 'skew', e, 2, { min: -45, max: 45 }), num('거칠게', 'rough', e, 5, { min: 0, max: 100 })),
-            h('div.field-row', null, num('휘기', 'arc', e, 5, { min: -100, max: 100 }), num('입체', 'ext', e, 2, { min: 0, max: 60 })),
-            e.ext ? h('div.field-row', null, num('입체 방향', 'extAng', e, 15, { min: 0, max: 360 }), col('입체 색', 'extColor', '#111111')) : null,
+            rng('진하기 %', 'op', e, { min: 0, max: 100, step: 5, def: 100 })),
+          fold('효과음 모양', !!(e.jit || e.grow || e.skew || e.rough || e.arc || e.ext),
+            rng('흔들림', 'jit', e, { min: 0, max: 100, step: 5 }), rng('점점 크게', 'grow', e, { min: -80, max: 80, step: 5 }),
+            rng('기울기', 'skew', e, { min: -45, max: 45 }), rng('거칠게', 'rough', e, { min: 0, max: 100, step: 5 }),
+            rng('휘기', 'arc', e, { min: -100, max: 100, step: 5 }), rng('입체', 'ext', e, { min: 0, max: 60 }),
+            e.ext ? rng('입체 방향', 'extAng', e, { min: 0, max: 360, step: 5 }) : null, e.ext ? col('입체 색', 'extColor', '#111111') : null,
             h('div.btn-row', null, h('button.btn.small', { title: '흔들림과 거친 모양을 다르게 뽑아요', onclick: () => { e.seed = 1 + Math.floor(Math.random() * 9999); commit('다르게 흔들기'); } }, '다르게 흔들기'))),
-          h('details.sec-fold', { open: !!(e.glow || e.shA || e.boxOn) }, h('summary', null, '후광·그림자·배경 띠'),
-            h('div.field-row', null, num('후광', 'glow', e, 5, { min: 0, max: 100 }), col('후광 색', 'glowColor', '#ffe25c')),
-            h('div.field-row', null, num('그림자 %', 'shA', e, 5, { min: 0, max: 100 }), col('그림자 색', 'shColor', '#000000')),
-            e.shA ? h('div.field-row', null, num('거리', 'shDist', e, 1, { min: 0, max: 60, def: 6 }), num('번짐', 'shBlur', e, 1, { min: 0, max: 60, def: 12 })) : null,
+          fold('후광·그림자·배경 띠', !!(e.glow || e.shA || e.boxOn),
+            rng('후광', 'glow', e, { min: 0, max: 100, step: 5 }), h('div.field-row', null, col('후광 색', 'glowColor', '#ffe25c'), h('span')),
+            e.glow ? rng('후광 세기', 'glowA', e, { min: 0, max: 100, step: 5, def: 80 }) : null,
+            rng('그림자 %', 'shA', e, { min: 0, max: 100, step: 5 }), h('div.field-row', null, col('그림자 색', 'shColor', '#000000'), h('span')),
+            e.shA ? rng('거리', 'shDist', e, { min: 0, max: 60, def: 6 }) : null, e.shA ? rng('번짐', 'shBlur', e, { min: 0, max: 60, def: 12 }) : null, e.shA ? rng('그림자 방향', 'shAng', e, { min: 0, max: 360, step: 5, def: 50 }) : null,
             h('div.field-row', null, chk('배경 띠', 'boxOn'), e.boxOn ? col('띠 색', 'boxColor', '#000000') : h('span')),
-            e.boxOn ? h('div.field-row', null, num('띠 진하기', 'boxA', e, 5, { min: 0, max: 100, def: 65 }), num('띠 여백', 'boxPad', e, 5, { min: 0, max: 120, def: 30 })) : null)] : []),
+            e.boxOn ? rng('띠 진하기', 'boxA', e, { min: 0, max: 100, step: 5, def: 65 }) : null, e.boxOn ? rng('띠 여백', 'boxPad', e, { min: 0, max: 120, step: 5, def: 30 }) : null, e.boxOn ? rng('띠 모서리', 'boxR', e, { min: 0, max: 100, step: 5, def: 25 }) : null)] : []),
         ...(e.type === 'bubble' || e.type === 'text' ? [h('div.btn-row', null, h('button.btn.small', { title: '고른 대사만 제미나이로 번역하거나 다듬어요', onclick: ev => showMenu(LANGS.map(([v, t]) => ({ label: t, run: () => translateOne(v) })), ev.clientX, ev.clientY + 14) }, 'AI로 번역·다듬기…'))] : []),
         ...(e.type === 'bubble' || e.type === 'text' ? [h('h3.sec', null, '내 모양 (저장해 두고 다시 쓰기)'),
           styles().some(x => x.type === e.type) ? h('div.my-styles', null, styles().filter(x => x.type === e.type).map(st => {
-            const c = h('canvas'), g2 = c.getContext('2d'), def = (settings.get('cutDef') || {})[e.type] === st.name; c.width = 112; c.height = 64;
-            try { if (e.type === 'text') { const smp = { id: 'my' + st.name, text: '가나', color: '#111111', sc: '#ffffff', ...st.props, size: 40, vert: false, arc: st.props.arc ? 30 : 0, sw: Math.round((st.props.sw || 0) * 40 / (st.props.size || 40)), sw2: Math.round((st.props.sw2 || 0) * 40 / (st.props.size || 40)) }; g2.translate(56, 32); g2.scale(0.9, 0.9); drawLettering(g2, smp, 0, 0); }
-              else { g2.scale(0.5, 0.5); const d = { x: 22, y: 12, w: 180, h: 104, seed: 12, tx: 58, ty: 152, tail: true, ...st.props }; drawBubbles(g2, [d]); g2.fillStyle = d.color || '#111'; g2.font = '700 38px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('가', 112, 66); } } catch (_) { /* 견본만 비어요 */ }
+            const def = (settings.get('cutDef') || {})[e.type] === st.name, c = swatch('my' + e.type + JSON.stringify(st.props), 112, 64, g2 => { if (e.type === 'text') { const smp = { id: 'my' + st.name, text: '가나', color: '#111111', sc: '#ffffff', ...st.props, size: 40, vert: false, arc: st.props.arc ? 30 : 0, sw: Math.round((st.props.sw || 0) * 40 / (st.props.size || 40)), sw2: Math.round((st.props.sw2 || 0) * 40 / (st.props.size || 40)) }; g2.translate(56, 32); g2.scale(0.9, 0.9); drawLettering(g2, smp, 0, 0); }
+              else { g2.scale(0.5, 0.5); const d = { x: 22, y: 12, w: 180, h: 104, seed: 12, tx: 58, ty: 152, tail: true, ...st.props }; drawBubbles(g2, [d]); g2.fillStyle = d.color || '#111'; g2.font = '700 38px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('가', 112, 66); } });
             return h('div.my-style', null, h('button.bub-pre', { title: `'${st.name}' 모양 입히기`, 'aria-label': st.name + ' 모양 입히기', onclick: () => { for (const o of group().filter(x => x.type === e.type)) { Object.assign(o, st.props); syncLook(o); } commit('내 모양 입히기'); } }, c), h('span.my-name', { title: st.name }, st.name),
               h('button.icon-btn' + (def ? '.on' : ''), { title: def ? '새로 넣을 때 기본에서 빼기' : '새로 넣는 ' + (e.type === 'bubble' ? '말풍선' : '글자') + '을 이 모양으로', 'aria-label': st.name + (def ? ' 기본에서 빼기' : ' 기본으로'), 'aria-pressed': String(def), onclick: () => { const d = { ...(settings.get('cutDef') || {}) }; if (def) delete d[e.type]; else d[e.type] = st.name; settings.set('cutDef', d); emit(); } }, def ? '★' : '☆'),
               h('button.icon-btn', { title: '이 모양 지우기', 'aria-label': st.name + ' 모양 지우기', onclick: () => { settings.set('cutStyles', styles().filter(x => x !== st)); emit(); } }, icon('close'))); })) : h('p.panel-note', null, '지금 모양이 마음에 들면 저장해 두세요. 다른 작업에서도 한 번에 입힐 수 있어요.'),
           h('div.btn-row', null, h('button.btn.small', { title: '지금 이 요소의 글자 크기·색·테두리·모양을 이름 붙여 저장해요', onclick: async () => { const name = await askText('내 모양 이름', e.type === 'bubble' ? '기본 말풍선' : '기본 글자', '저장'); if (!name) return; const props = {}; STYLE_KEYS[e.type].forEach(k => { if (e[k] !== undefined) props[k] = e[k]; }); settings.set('cutStyles', [...styles().filter(x => !(x.type === e.type && x.name === name)), { name, type: e.type, props }]); emit(); toast(`'${name}' 모양을 저장했어요.`); } }, '지금 모양 저장'))] : []),
         h('h3.sec', null, '자리'),
         h('div.btn-row', { role: 'group', 'aria-label': '정렬' }, [['l', '왼쪽'], ['cx', '가로 가운데'], ['r', '오른쪽'], ['t', '위'], ['cy', '세로 가운데'], ['b', '아래']].map(([k, t]) => h('button.btn.small', { title: group().length > 1 ? '고른 것들을 서로 ' + t + '에 맞춰요' : '페이지의 ' + t + '에 맞춰요', onclick: () => alignSel(k) }, t))),
-        group().length > 2 && h('div.btn-row', null, h('button.btn.small', { onclick: () => distributeSel('x') }, '가로 간격 똑같이'), h('button.btn.small', { onclick: () => distributeSel('y') }, '세로 간격 똑같이')),
+        group().filter(o => !o.lock).length > 2 && h('div.btn-row', null, h('button.btn.small', { onclick: () => distributeSel('x') }, '가로 간격 똑같이'), h('button.btn.small', { onclick: () => distributeSel('y') }, '세로 간격 똑같이')),
         e.type === 'panel' && h('div.btn-row', null, h('button.btn.small', { title: '옆 여백 없이 페이지 폭에 꽉 채워요', onclick: () => { const k = pg.w / e.w; e.x = 0; e.w = pg.w; e.h = Math.round(e.h * k); commit('페이지 폭 꽉 채우기'); } }, '페이지 폭 꽉 채우기')),
-        h('div.field-row', null, num('X', 'x'), num('Y', 'y')), h('div.field-row', null, num('회전', 'rot')), e.type !== 'text' && h('div.field-row', null, num('가로', 'w'), num('세로', 'h')),
+        h('div.field-row', null, num('X', 'x', e, 1, { set: moveTo('x') }), num('Y', 'y', e, 1, { set: moveTo('y') })), rng('회전', 'rot', e, { min: -180, max: 180 }), e.type !== 'text' && h('div.field-row', null, num('가로', 'w'), num('세로', 'h')),
         h('div.btn-row', null, h('button.btn.small', { onclick: () => run('cut.front') }, '맨 앞'), h('button.btn.small', { onclick: () => run('cut.forward') }, '앞으로'), h('button.btn.small', { onclick: () => run('cut.backward') }, '뒤로'), h('button.btn.small', { onclick: () => run('cut.back') }, '맨 뒤'), h('span.grow'), h('button.icon-btn', { title: '지우기', 'aria-label': '지우기', onclick: () => run('cut.delete') }, icon('trash'))),
       ].filter(Boolean)));
-      strip.replaceChildren(...pages().map((p, i) => { const t = h('canvas.cut-thumb'); t.width = 96; t.height = Math.max(24, Math.round(96 * p.h / p.w)); const g = t.getContext('2d'); g.scale(96 / p.w, 96 / p.w); renderPage(g, p);
+      side.scrollTop = side.dataset.for === String(e ? e.id : '') ? top0 : 0; side.dataset.for = e ? e.id : '';   // 다른 것을 고르면 맨 위부터
+      if (keep) { const n = twins()[keep.i]; if (n) { n.focus({ preventScroll: true }); if (keep.same && n.tagName !== 'SELECT' && n.value !== keep.v) n.value = keep.v; if (keep.sel && keep.sel[0] != null) try { n.setSelectionRange(...keep.sel); } catch (_) { /* 숫자 칸은 커서 자리가 없어요 */ } } }
+      // 아래쪽 페이지 줄: 미리보기는 내용이 바뀐 쪽만, 손을 멈춘 뒤에 다시 그려요 (쪽이 많아도 누를 때마다 멈칫하지 않게)
+      const live = new Set(pages().map(p => p.id)); for (const id of thumbs.keys()) if (!live.has(id)) thumbs.delete(id);
+      strip.replaceChildren(...pages().map((p, i) => { const t = thumbOf(p);
         return h('button.cut-page' + (p.id === (pg || {}).id ? '.on' : ''), { title: p.name, 'aria-pressed': String(p.id === (pg || {}).id), onclick: () => { state.project.activePage = p.id; V.sel = null; emit(); },
-          oncontextmenu: ev => { ev.preventDefault(); state.project.activePage = p.id; emit(); showMenu([{ label: '앞으로 옮기기', disabled: i === 0, run: () => { pages().splice(i, 1); pages().splice(i - 1, 0, p); commit('페이지 옮기기'); } }, { label: '뒤로 옮기기', disabled: i === pages().length - 1, run: () => { pages().splice(i, 1); pages().splice(i + 1, 0, p); commit('페이지 옮기기'); } }, { label: '복제', run: () => run('cut.dupPage') }, '-', { label: '페이지 지우기', run: () => run('cut.deletePage') }], ev.clientX, ev.clientY); } }, t, h('span', null, String(i + 1))); }),
+          oncontextmenu: ev => { ev.preventDefault(); state.project.activePage = p.id; emit(); showMenu([{ label: '앞으로 옮기기', disabled: i === 0, run: () => { pages().splice(i, 1); pages().splice(i - 1, 0, p); commit('페이지 옮기기'); } }, { label: '뒤로 옮기기', disabled: i === pages().length - 1, run: () => { pages().splice(i, 1); pages().splice(i + 1, 0, p); commit('페이지 옮기기'); } }, { label: '복제', run: () => run('cut.dupPage') }, '-', { label: '페이지 지우기', run: () => run('cut.deletePage') }], ev.clientX, ev.clientY); } }, t.c, h('span', null, String(i + 1))); }),
         pages().length ? h('button.cut-add', { title: '새 페이지', 'aria-label': '새 페이지', onclick: ev => showMenu(LAYOUTS.map(([k, t]) => ({ label: t, run: () => { const c = pageOf(); newPage(c.w, c.h, k); commit('새 페이지'); } })), ev.clientX, ev.clientY - 150) }, icon('plus', 18)) : '');
-      strip.hidden = !pages().length;
+      strip.hidden = !pages().length; paintThumbs();
       if (pg && V.fitted !== pg.id) fit(); else draw();
     };
     update();
@@ -948,11 +1072,13 @@ export const cutRoom = {
   status() { const pg = pageOf(), e = elOf(); return pg ? [`${pg.w} × ${pg.h}`, `${pages().indexOf(pg) + 1} / ${pages().length}쪽`, e ? TYPE_NAME[e.type] : ''].filter(Boolean) : []; },
   hint: () => pageOf() ? (TOOLS.find(t => t[0] === V.tool) || TOOLS[0])[4] : '컷 나누기를 골라 첫 페이지를 만들어요.',
   zoomText: () => pageOf() ? Math.round(V.zoom * 100) + '%' : '',
+  fit: () => refit(),   // 아래 상태 줄의 배율을 누르면 (이미지 작업실의 화면 맞추기가 아니라) 이 페이지를 맞춰요
 };
 
 export const pick = id => { V.sel = id; V.more = null; emit(); };   // 요소 하나를 골라요
 export const sel = () => V.sel;
-export const view = () => ({ zoom: V.zoom, ox: V.ox, oy: V.oy });
+export const view = () => ({ zoom: V.zoom, ox: V.ox, oy: V.oy, how: V.fitHow });
+export const fitView = how => { fit(how); tick(); emit(); };   // 'page' = 페이지 전체, 'width' = 폭 맞춤
 export const selected = () => group().map(e => e.id);
 export function registerCutCmds() {
   const on = () => !!cv && !!pageOf(), has = () => on() && !!elOf();
@@ -960,12 +1086,18 @@ export function registerCutCmds() {
   const step = d => { const pg = pageOf(), g = new Set(group()), a = pg.els; if (d > 0) { for (let i = a.length - 2; i >= 0; i--) if (g.has(a[i]) && !g.has(a[i + 1])) [a[i], a[i + 1]] = [a[i + 1], a[i]]; } else for (let i = 1; i < a.length; i++) if (g.has(a[i]) && !g.has(a[i - 1])) [a[i], a[i - 1]] = [a[i - 1], a[i]]; commit(d > 0 ? '앞으로' : '뒤로'); };
   addCmd({ id: 'cut.forward', title: '앞으로', menu: '컷', group: 'el', keys: 'Ctrl+]', enabled: has, run: () => step(1) });
   addCmd({ id: 'cut.backward', title: '뒤로', menu: '컷', group: 'el', keys: 'Ctrl+[', enabled: has, run: () => step(-1) });
-  addCmd({ id: 'cut.selectAll', title: '모두 고르기', menu: '컷', group: 'el', keys: 'Ctrl+A', enabled: on, run: () => { setSel(pageOf().els.map(e => e.id)); emit(); } });
-  addCmd({ id: 'cut.cutEl', title: '요소 잘라내기', menu: '컷', group: 'el', keys: 'Ctrl+X', enabled: has, run: () => { clip = group().map(e => JSON.parse(JSON.stringify(e))); run('cut.delete'); } });
-  addCmd({ id: 'cut.exportDlg', title: '내보내기… (파일 종류·크기·잘라 저장)', menu: '컷', group: 'out', words: 'jpg webp 2배 슬라이스 웹툰', enabled: on, run: exportDialog });
+  addCmd({ id: 'cut.selectAll', title: '모두 고르기 (숨긴 것·잠근 것은 빼고)', menu: '컷', group: 'el', keys: 'Ctrl+A', enabled: on, run: () => { setSel(pageOf().els.filter(e => !e.hide && !e.lock).map(e => e.id)); V.pan = null; emit(); } });
+  addCmd({ id: 'cut.cutEl', title: '요소 잘라내기', menu: '컷', group: 'el', keys: 'Ctrl+X', enabled: has, run: () => { const m = movable(); if (!m.length) return run('cut.delete'); clip = m.map(e => JSON.parse(JSON.stringify(e))); run('cut.delete'); } });
+  addCmd({ id: 'cut.exportDlg', title: '내보내기… (파일 종류·크기·잘라 저장)', menu: '컷', group: 'out', keys: 'Ctrl+E', words: 'jpg webp 2배 슬라이스 웹툰 저장', enabled: on, run: exportDialog });
+  // 그림 파일 열기(Ctrl+O): 고른 그림 파일을 보관함에 넣고 곧바로 이 페이지에 컷으로 놓아요. 페이지가 없으면 하나 만들어요
+  addCmd({ id: 'cut.open', title: '그림 파일 열어 페이지에 놓기…', menu: '컷', group: 'el', keys: 'Ctrl+O', words: '불러오기 가져오기 import 그림 열기', enabled: () => !!cv, run: at => { const i = h('input', { type: 'file', accept: 'image/*', multiple: true }); i.onchange = () => { if (!i.files.length) return; if (!pageOf()) { const pg = newPage(800, 1280, '1'); pg.els = []; fit(); commit('새 페이지'); } placeFiles(i.files, at && typeof at.x === 'number' ? at : null); }; i.click(); } });
+  // 자동 흰칠(Ctrl+Shift+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 가려요. 컷을 골라 뒀으면 그 컷만
+  addCmd({ id: 'cut.censor', title: '자동 흰칠 (이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Ctrl+Shift+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(false) });
+  addCmd({ id: 'cut.fit', title: '화면에 맞추기 (긴 페이지는 폭에 맞춤, 한 번 더 누르면 전체)', menu: '컷', group: 'view', keys: 'Ctrl+0', words: '전체 보기 폭 맞춤 zoom', enabled: on, run: refit });
+  addCmd({ id: 'cut.zoom100', title: '실제 크기 (100%)', menu: '컷', group: 'view', keys: 'Ctrl+1', words: '배율 zoom', enabled: on, run: () => zoomBy(1 / V.zoom) });
   addCmd({ id: 'cut.stack', title: '세로로 자동 배치… (웹툰)', menu: '컷', group: 'page', enabled: on, run: stackDialog });
   addCmd({ id: 'cut.newPage', title: '새 페이지', menu: '컷', enabled: () => !!cv, run: () => { const c = pageOf(); newPage(c ? c.w : 800, c ? c.h : 1280, '1'); commit('새 페이지'); } });
-  addCmd({ id: 'cut.dupPage', title: '페이지 복제', menu: '컷', enabled: on, run: () => { const pg = pageOf(), n = JSON.parse(JSON.stringify(pg)); n.id = uid('g'); n.name = pg.name + ' 복사'; n.els.forEach(e => { e.id = uid('e'); }); pages().splice(pages().indexOf(pg) + 1, 0, n); state.project.activePage = n.id; commit('페이지 복제'); } });
+  addCmd({ id: 'cut.dupPage', title: '페이지 복제', menu: '컷', enabled: on, run: () => { const pg = pageOf(), n = JSON.parse(JSON.stringify(pg)); n.id = uid('g'); n.name = pg.name + ' 복사'; renumber(n.els); pages().splice(pages().indexOf(pg) + 1, 0, n); state.project.activePage = n.id; commit('페이지 복제'); } });
   addCmd({ id: 'cut.deletePage', title: '페이지 지우기', menu: '컷', enabled: on, run: async () => { const pg = pageOf(), i = pages().indexOf(pg); if (pg.els.length && !await confirmBox('페이지 지우기', `'${pg.name}'에는 요소가 ${pg.els.length}개 있어요. 지울까요? 되돌리기로 돌아올 수 있어요.`, '지우기', true)) return; pages().splice(i, 1); state.project.activePage = (pages()[Math.min(i, pages().length - 1)] || {}).id || null; V.sel = null; V.fitted = null; commit('페이지 지우기'); } });
   addCmd({ id: 'cut.front', title: '맨 앞으로', menu: '컷', group: 'el', enabled: has, run: () => order(true) });
   addCmd({ id: 'cut.back', title: '맨 뒤로', menu: '컷', group: 'el', enabled: has, run: () => order(false) });
@@ -990,7 +1122,10 @@ export function registerCutCmds() {
     V.sel = null; commit('컷 자동 배치'); toast(`그림 ${ms.length}장으로 ${made}쪽을 만들었어요.`); } });
   // 요소 복사·붙여넣기: 다른 페이지에도 붙일 수 있어요
   addCmd({ id: 'cut.copy', title: '요소 복사', menu: '컷', group: 'el', keys: 'Ctrl+C', enabled: has, run: () => { clip = group().map(e => JSON.parse(JSON.stringify(e))); toast(`요소 ${clip.length}개를 복사했어요.`); } });
-  addCmd({ id: 'cut.paste', title: '요소 붙여넣기', menu: '컷', group: 'el', keys: 'Ctrl+V', enabled: () => !!pageOf() && clip.length > 0, run: () => { const pg = pageOf(), same = clip.some(c => pg.els.some(e => e.x === c.x && e.y === c.y)), d = same ? 24 : 0, ns = clip.map(c => ({ ...JSON.parse(JSON.stringify(c)), id: uid('e'), x: c.x + d, y: c.y + d, ...(c.type === 'bubble' ? { tx: c.tx + d, ty: c.ty + d } : {}) })); const jm = {}; ns.forEach(n => { if (n.join) n.join = jm[n.join] || (jm[n.join] = uid('j')); }); ns.forEach(n => { if (n.join && ns.filter(o => o.join === n.join).length < 2) delete n.join; }); pg.els.push(...ns); V.sel = ns.at(-1).id; V.more = { anchor: V.sel, ids: new Set(ns.slice(0, -1).map(n => n.id)) }; clip = ns.map(n => JSON.parse(JSON.stringify(n))); commit('요소 붙여넣기'); } });
+  // 붙여넣기: 복사본은 원본과 묶음·이어 붙이기·자동 흰칠이 엉키지 않게 이름표를 새로 받아요. 우클릭 '여기에 붙여넣기'는 누른 자리에
+  addCmd({ id: 'cut.paste', title: '요소 붙여넣기', menu: '컷', group: 'el', keys: 'Ctrl+V', enabled: () => !!pageOf() && clip.length > 0, run: at => { const pg = pageOf(), ns = renumber(clip.map(c => JSON.parse(JSON.stringify(c)))), same = clip.some(c => pg.els.some(e => e.x === c.x && e.y === c.y)), b = ns.flatMap(cornersOf);
+    const [dx, dy] = at && typeof at.x === 'number' ? [Math.round(at.x - (Math.min(...b.map(q => q[0])) + Math.max(...b.map(q => q[0]))) / 2), Math.round(at.y - (Math.min(...b.map(q => q[1])) + Math.max(...b.map(q => q[1]))) / 2)] : same ? [24, 24] : [0, 0];
+    ns.forEach(n => shift(n, dx, dy)); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });
   // 컷 나누기: 고른 컷을 가로나 세로로 똑같이 나눠요 (사이 틈은 컷 테두리 굵기의 3배)
   const splitCmd = (id, title, cols, rows) => addCmd({ id, title, menu: '컷', group: 'split', enabled: () => !!elOf() && elOf().type === 'panel', run: () => { const pg = pageOf(), e = elOf(), gap = settings.get('cutGap') ?? Math.max(8, Math.round((e.bw || 4) * 3)), w = (e.w - gap * (cols - 1)) / cols, hh = (e.h - gap * (rows - 1)) / rows, i = pg.els.indexOf(e), ns = []; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) ns.push({ ...JSON.parse(JSON.stringify(e)), id: r || c ? uid('e') : e.id, x: Math.round(e.x + c * (w + gap)), y: Math.round(e.y + r * (hh + gap)), w: Math.round(w), h: Math.round(hh), ...(r || c ? { mediaId: null } : {}) }); pg.els.splice(i, 1, ...ns); commit(title); } });
   splitCmd('cut.splitV', '컷을 좌우 둘로 나누기', 2, 1); splitCmd('cut.splitH', '컷을 위아래 둘로 나누기', 1, 2); splitCmd('cut.split3V', '컷을 좌우 셋으로 나누기', 3, 1); splitCmd('cut.split3H', '컷을 위아래 셋으로 나누기', 1, 3); splitCmd('cut.split4', '컷을 넷으로 나누기', 2, 2);
@@ -1001,8 +1136,9 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(fitText); commit('글자에 맞추기'); } });
   addCmd({ id: 'cut.reseed', title: '말풍선 다르게 그리기', menu: '컷', group: 'bubble', words: '다시 모양 seed', enabled: () => selB().length > 0, run: () => { selB().forEach(b => { b.seed = 1 + Math.floor(Math.random() * 99999); }); commit('다르게 그리기'); } });
   addCmd({ id: 'cut.editText', title: '대사 그 자리에서 고치기', menu: '컷', group: 'bubble', enabled: () => has() && (elOf().type === 'bubble' || elOf().type === 'text'), run: editInPlace });
-  addCmd({ id: 'cut.dup', title: '요소 복제', menu: '컷', group: 'el', keys: 'Ctrl+D', enabled: has, run: () => { const pg = pageOf(), jm = {}, ns = group().map(e => ({ ...JSON.parse(JSON.stringify(e)), id: uid('e'), x: e.x + 24, y: e.y + 24, ...(isB(e) ? { tx: e.tx + 24, ty: e.ty + 24 } : {}) })); ns.forEach(n => { if (n.join) n.join = jm[n.join] || (jm[n.join] = uid('j')); if (n.gid) n.gid = jm[n.gid] || (jm[n.gid] = uid('g')); }); ns.forEach(n => { if (n.join && ns.filter(o => o.join === n.join).length < 2) delete n.join; }); pg.els.push(...ns); setSel(ns.map(n => n.id)); commit(ns.length > 1 ? `요소 ${ns.length}개 복제` : '요소 복제'); } });
-  addCmd({ id: 'cut.delete', title: '요소 지우기', menu: '컷', group: 'el', enabled: has, run: () => { const pg = pageOf(), g = new Set(group().map(e => e.id)); pg.els = pg.els.filter(e => !g.has(e.id)); V.sel = null; commit(g.size > 1 ? `요소 ${g.size}개 지우기` : '요소 지우기'); } });
+  addCmd({ id: 'cut.dup', title: '요소 복제', menu: '컷', group: 'el', keys: 'Ctrl+D', enabled: has, run: () => { const pg = pageOf(), src = [...group(), ...movable().filter(o => !group().includes(o))], ns = renumber(src.map(e => JSON.parse(JSON.stringify(e)))); ns.forEach(n => shift(n, 24, 24)); pg.els.push(...ns); setSel(ns.filter(n => !n.lock).map(n => n.id)); commit(ns.length > 1 ? `요소 ${ns.length}개 복제` : '요소 복제'); } });
+  // 지우기: 잠근 것은 남겨요. 지운 컷에 붙어 있던 자동 흰칠은 함께 지워요
+  addCmd({ id: 'cut.delete', title: '요소 지우기', menu: '컷', group: 'el', keys: 'Delete', enabled: has, run: () => { const pg = pageOf(), g = new Set(movable().map(e => e.id)); if (!g.size) { toast('잠근 요소는 지우지 않아요. 지우려면 요소 목록에서 자물쇠를 풀어 주세요.'); return; } pg.els = pg.els.filter(e => !g.has(e.id)); V.sel = null; V.more = null; commit(g.size > 1 ? `요소 ${g.size}개 지우기` : '요소 지우기'); } });
   addCmd({ id: 'cut.overview', title: '페이지 한눈에 보기…', menu: '컷', words: '전체 목록 순서', enabled: () => pages().length > 0, run: overview });
   addCmd({ id: 'cut.sfx', title: '효과음 글자 넣기', menu: '컷', group: 'el', words: '의성어 쾅 sfx', enabled: on, run: () => addSfxText(0) });
   addCmd({ id: 'cut.script', title: '대사 한꺼번에 넣기… (줄마다 말풍선)', menu: '컷', group: 'bubble', words: '대본 붙여넣기 여러 개 script', enabled: on, run: scriptDialog });
@@ -1013,17 +1149,26 @@ export function registerCutCmds() {
   addEventListener('keydown', e => {
     if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.code === 'Space' && !typing) { V.space = true; e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['0', '=', '+', '-'].includes(e.key)) { if (e.key === '0') { V.fitted = null; emit(); } else zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-'].includes(e.key)) { zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
+    if (pend && !typing && !/^(Arrow|Shift|Control|Alt|Meta)/.test(e.key)) flush();   // 다른 일(되돌리기·지우기 등)을 하기 전에, 방금 화살표로 옮긴 것부터 기록해요
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    // 긴 페이지 넘기기: PageUp·PageDown은 한 화면씩, Home·End는 맨 위·맨 아래로
+    if (pageOf() && wrap && ['PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { const H = wrap.clientHeight, pg = pageOf(); if (e.key === 'Home') V.oy = 24; else if (e.key === 'End') V.oy = H - 24 - pg.h * V.zoom; else V.oy += (e.key === 'PageUp' ? 1 : -1) * H * 0.9; draw(); tick(); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.key === 'Escape' && V.pan) { V.pan = null; emit(); e.preventDefault(); return; }
     if (e.key === 'Escape' && (V.sel || V.tool !== 'pick')) { V.sel = null; V.more = null; V.tool = 'pick'; emit(); e.preventDefault(); return; }
     const t = TOOLS.find(x => x[2] === e.key.toUpperCase()); if (t) { V.tool = t[0]; emit(); e.preventDefault(); e.stopImmediatePropagation(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && elOf()) { run('cut.delete'); e.preventDefault(); e.stopImmediatePropagation(); }
     else if (e.key === 'Enter' && (e.target === cv || e.target === document.body) && elOf() && elOf().type !== 'panel') { editInPlace(); e.preventDefault(); e.stopImmediatePropagation(); }
-    else if (/^Arrow/.test(e.key) && elOf()) {   // 화살표: 1칸씩, Shift와 함께면 10칸씩 옮겨요
-      const k = e.shiftKey ? 10 : 1, dx = e.key === 'ArrowLeft' ? -k : e.key === 'ArrowRight' ? k : 0, dy = e.key === 'ArrowUp' ? -k : e.key === 'ArrowDown' ? k : 0;
-      for (const o of group()) { o.x += dx; o.y += dy; if (isB(o)) { o.tx += dx; o.ty += dy; } } draw(); clearTimeout(V.nt); V.nt = setTimeout(() => commit('옮기기'), 500); e.preventDefault(); e.stopImmediatePropagation();
+    else if (/^Arrow/.test(e.key) && elOf()) {   // 화살표: 1칸씩, Shift와 함께면 10칸씩 옮겨요. 그림 옮기기 중이면 컷 안의 그림을, 아니면 고른 것(잠근 것은 빼고)을
+      const k = e.shiftKey ? 10 : 1, dx = e.key === 'ArrowLeft' ? -k : e.key === 'ArrowRight' ? k : 0, dy = e.key === 'ArrowUp' ? -k : e.key === 'ArrowDown' ? k : 0, c = elOf();
+      if (V.pan === c.id && c.mediaId) { const T = imgOf(c), q = rotPt({ x: dx, y: dy }, 0, 0, -(c.rot || 0)); T.ix = (T.ix || 0) + q.x; T.iy = (T.iy || 0) + q.y; draw(); later('컷 안 그림 옮기기'); czWarn(c); }
+      else { const list = movable(); if (list.length) { for (const o of list) shift(o, dx, dy); draw(); later('옮기기'); } else if (Date.now() - (V.lockSaid || 0) > 3000) { V.lockSaid = Date.now(); toast('잠근 요소는 옮기지 않아요. 요소 목록에서 자물쇠를 풀어 주세요.'); } }
+      e.preventDefault(); e.stopImmediatePropagation();
     }
   }, true);
   addEventListener('keyup', e => { if (e.code === 'Space') V.space = false; });
+  // 무엇이든 새로 누르면 먼저 하던 값 바꾸기·화살표 옮기기를 기록해요 (그래야 되돌리기가 하나씩 돼요)
+  // 오른쪽 칸을 누르는 동안 기록 때문에 칸이 새로 그려지면 누르던 단추가 사라져 눌리지 않아요. 그래서 손을 뗀 뒤에 새로 그려요
+  addEventListener('pointerdown', e => { down = e.target; if (pend) flush(); }, true);
+  const up = () => { down = null; if (V.sideStale) { V.sideStale = false; setTimeout(emit, 0); } }; addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
 }

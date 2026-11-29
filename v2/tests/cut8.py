@@ -33,7 +33,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); page.dblclick('.media >> nth=0'); page.wait_for_function(ELS + ".length === 2")
     # 세로로 자동 배치: 페이지 폭에 맞춰 쌓고 페이지가 늘어나요
     P(page, "(() => { %s.els = []; __potato.picked.clear(); __potato.emit(); })()" % PG)
-    page.click('.vid-side >> text=세로로 자동 배치…'); page.wait_for_selector('.dlg >> text=세로로 자동 배치'); shot(page, '92-stack'); page.click('.dlg-foot >> text=배치하기')
+    page.click('.vid-side >> text=세로로 자동 배치…'); page.wait_for_selector('.dlg >> text=세로로 자동 배치'); shot(page, '92-stack'); page.fill('.dlg input[aria-label="테두리"]', '4'); page.click('.dlg-foot >> text=배치하기')   # 기본은 8.x처럼 테두리 없는 웹툰이라, 테두리를 직접 넣어요 (아래 가리기 시험이 컷 테두리를 써요)
     page.wait_for_function(ELS + ".length === 2"); pg = P(page, PG); a, b = pg['els']
     assert a['x'] == b['x'] and a['w'] == b['w'] and b['y'] > a['y'] + a['h'] and pg['h'] >= b['y'] + b['h'], pg
     # 아래로 늘리기, 내용 끝에 맞춰 줄이기, 폭·높이 직접 적기
@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     # 휠은 위아래로 넘기고, Ctrl+휠이 확대예요
     z0 = P(page, "__potato.cut.view().zoom"); oy = P(page, "__potato.cut.view().oy"); page.mouse.move(box['x'] + 300, box['y'] + 300); page.mouse.wheel(0, 200); page.wait_for_timeout(100)
     assert P(page, "__potato.cut.view().zoom") == z0 and P(page, "__potato.cut.view().oy") == oy - 200
-    page.keyboard.press('Control+0'); page.wait_for_timeout(200)
+    P(page, "__potato.cut.fitView('page')"); page.wait_for_timeout(200)   # 긴 페이지는 폭 맞춤이 기본이라, 이 시험은 페이지 전체를 보고 해요
     # 위쪽 줄: 말풍선을 누르면 가운데에 놓이고 바로 대사를 적어요
     n0 = P(page, ELS + ".length"); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('안녕'); page.keyboard.press('Escape')
     assert P(page, ELS + ".length") == n0 + 1 and P(page, ELS + ".at(-1).text") == '안녕'
@@ -91,7 +91,7 @@ with sync_playwright() as pw:
     np1 = P(page, ELS + ".filter(e => e.type === 'panel').length"); page.click('.tpl-item >> text=엇갈림'); assert P(page, ELS + ".filter(e => e.type === 'panel').length") == np1 + 6
     page.keyboard.press('Escape'); [page.keyboard.press('Control+z') for _ in range(7)]; assert P(page, ELS + ".length") == n5 and not errs, (P(page, ELS + ".length"), n5, errs)
     # 컷 분위기: 견본을 고르면 값이 들어가고 그림이 달라져요. 효과 복사·붙여넣기, 없애기
-    page.keyboard.press('Escape'); pp = P(page, ELS + ".filter(e => e.type === 'panel')"); P(page, "__potato.cut.pick('%s')" % pp[0]['id']); page.wait_for_timeout(100)
+    page.keyboard.press('Escape'); P(page, "__potato.cut.fitView('page')"); pp = P(page, ELS + ".filter(e => e.type === 'panel')"); P(page, "__potato.cut.pick('%s')" % pp[0]['id']); page.wait_for_timeout(100)   # 긴 페이지에 컷 모양을 넣으면 화면이 새 컷으로 옮겨가요. 다시 전체로
     hsh = "(() => { const c = document.querySelector('canvas.viewport'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 16) s = (s * 31 + d[i] + d[i + 1] * 3 + d[i + 2] * 7) >>> 0; return s; })()"
     h0 = P(page, hsh); page.select_option('.vid-side select[aria-label="분위기"]', label='흑백 톤'); page.wait_for_timeout(150); m1 = P(page, ELS + ".find(e => e.id === '%s')" % pp[0]['id'])
     assert m1['gray'] is True and m1['toneOn'] is True and P(page, hsh) != h0, m1
