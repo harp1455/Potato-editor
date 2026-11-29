@@ -15,7 +15,7 @@ import { registerGeminiCmds } from './ui/geminitools.js';
 import { registerVsubCmds } from './ui/vsub.js';
 import { characterRoom, registerCharCmds } from './rooms/character.js';
 import { naiAccount } from './api/nai.js';
-import { registerAiCmds, packsPane } from './ui/aitools.js';
+import { registerAiCmds, packsPane, jobChip } from './ui/aitools.js';
 import { registerNaiTools } from './ui/naitools.js';
 import { linkState, startWatch, stopWatch, sendOut } from './core/link.js';
 import { download } from './core/files.js';
@@ -137,6 +137,7 @@ function renderStatus() {
     settings.get('hints') ? h('span.st-hint', null, r.hint ? r.hint() : '') : h('span.grow'),
     ...parts,
     zoom && h('button.st-cell.st-btn', { title: '화면에 맞추기', onclick: () => run('view.fit') }, zoom),
+    jobChip(),   // 도는 AI 일 (어느 작업실에서든)
     h('span.st-cell' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
     h('button.st-cell.st-btn', { title: '2.0에서 달라지는 것', onclick: () => run('help.plan') }, VERSION),
   ].filter(Boolean));

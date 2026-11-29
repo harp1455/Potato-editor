@@ -2,7 +2,7 @@
 import { makeRig } from './rig.gen.js';
 import { makeAi2 } from './ai2.gen.js';
 import { idb as store } from '../core/store.js';
-import { aiLoad, aiCall, samState, aiDevice, charMask, samIds } from '../core/ai.js';
+import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText } from '../core/ai.js';
 import { missingFiles, idsOfPack } from '../core/packs.js';
 import { saveFiles } from '../core/files.js';
 import { ensureModels } from '../ui/aitools.js';
@@ -33,12 +33,8 @@ function czProgress(title) {
   tk.done = () => { if (m.isConnected) closeModal(); };
   return tk;
 }
-function czErrText(e) {
-  const m = String((e && e.message) || e || '');
-  if (m.startsWith('nopack')) return '필요한 AI 팩이 없어요. 설정 > AI 팩에서 받아 주세요.';
-  if (/memory|Memory|allocation/.test(m)) return '메모리가 모자라서 멈췄어요. 다른 프로그램을 닫고 다시 해 보세요.';
-  return '(' + m.slice(0, 80) + ')';
-}
+// 오류 문구는 AI 도구 전체가 같은 말을 써요 (core/ai.js aiErrText)
+const czErrText = e => { const t = aiErrText(e); return /^처리하지 못했어요\./.test(t) ? `(${String((e && e.message) || e).slice(0, 80)})` : t || '멈췄어요.'; };
 const PACKS = ['bg', 'erase', 'rig'];
 const NEED = () => ['czWasm', ...samIds(), ...PACKS.flatMap(idsOfPack)];
 

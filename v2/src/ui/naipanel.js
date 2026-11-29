@@ -1,6 +1,6 @@
 // NovelAI 패널: 글로 그림 만들기, 지금 그림 바탕으로 다시 그리기, 고른 곳만 다시 그리기
 import { h } from './dom.js';
-import { state, commit, emit, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap } from '../core/store.js';
+import { state, commit, emit, hold, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { sel, selBounds } from '../core/select.js';
 import { flatten, layerFromBlob } from '../rooms/image.js';
@@ -44,6 +44,7 @@ async function go(kind) {
   if (!F.prompt.trim()) { toast('무엇을 그릴지 프롬프트를 적어 주세요.', 'err'); return; }
   const c = canvasOf(), o = opts();
   job.on = true; job.ctl = new AbortController(); job.text = 'NovelAI가 그리는 중이에요.'; emit();
+  const free = hold();   // 그리는 동안 되돌리기를 쉬어요 (되돌리면 결과가 사라진 그림판에 들어가요)
   try {
     let src = null, fit = null, flat = null, R = null;
     if (kind !== 'new') {
@@ -61,9 +62,14 @@ async function go(kind) {
     }
     const { blob, seed } = await naiGenerate(o, src, job.ctl.signal);
     const folder = ensureFolder('NovelAI'), stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
+    // 그 사이 그림판을 지웠거나 다른 작업을 열었으면, 엉뚱한 그림판에 넣지 않고 보관함에만 넣어요 (Anlas를 쓴 그림이라 버리지 않아요)
+    const live = c && state.project.canvases.includes(c);
     if (kind === 'new') {
       const m = await addMedia(new File([blob], `nai ${stamp} ${seed}.png`, { type: 'image/png' }), folder, { meta: true });
       addLayer(canvasOf() || newCanvas('NovelAI 그림', m.w, m.h), m); commit('NovelAI로 그림 만들기');
+    } else if (!live) {
+      await addMedia(new File([blob], `nai ${stamp} ${seed} ${kind === 'redo' ? '다시 그림' : '다시 그린 곳'}.png`, { type: 'image/png' }), folder, { meta: true }); commit('NovelAI 그림 받기');
+      toast('그리는 사이 그림판이 바뀌어서, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.');
     } else if (kind === 'redo') {
       await layerFromBlob(c, blob, '다시 그림', { scale: c.w / fit.w, folder }); commit('NovelAI로 다시 그리기');
     } else {
@@ -81,6 +87,7 @@ async function go(kind) {
     job.last = `씨앗 ${seed}`;
     naiAccount().then(a => { job.anlas = a.anlas; emit(); }).catch(() => {});
   } catch (e) { if (e.code !== 'stop') toast(e.message || 'NovelAI 요청이 실패했어요.', 'err'); }
+  finally { free(); }
   job.on = false; job.ctl = null; job.text = ''; emit();
 }
 

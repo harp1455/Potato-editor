@@ -1,9 +1,9 @@
 // AI 도구: 인물만 고르기, 배경 지우기, 인물·배경 나누기, 화질 키우기. 팩이 없으면 받는 법을 안내해요.
 import { h } from './dom.js';
-import { state, commit, canvasOf, layerOf, addMedia, ensureBitmap, uid } from '../core/store.js';
+import { state, commit, emit, canvasOf, layerOf, addMedia, ensureBitmap, uid } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
-import { MAN, PACK_PAGE, canDownload, missingFiles, packGet, packAdd, packState, packDel, idsOfPack, mb, packDirOf, movePacks } from '../core/packs.js';
-import { runJob, charMask, upscale, samMask, jobs, aiReset, fileIdOf, peopleMasks, splitPieces } from '../core/ai.js';
+import { MAN, PACK_PAGE, PACK_URL, canDownload, missingFiles, packGet, packAdd, packState, packDel, packDrop, packErrText, packsInFlight, idsOfPack, mb, packDirOf, movePacks } from '../core/packs.js';
+import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, fileIdOf, peopleMasks, splitPieces } from '../core/ai.js';
 import { openSplit } from './peoplesplit.js';
 import PARTS_SERVER from '../../tools/potato_parts_server.py';
 import { download } from '../core/files.js';
@@ -22,46 +22,81 @@ const base = n => n.replace(/\.[a-z0-9]+$/i, '');
 function pickPackFiles() {
   return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
 }
+// 팩 받기: AI 작업 줄(상태 줄)에 진행이 보이고, 거기서 멈출 수 있어요. 받는 동안에도 되돌리기와 다른 일은 그대로 돼요
+async function fetchPacks(ids, label) {
+  try {
+    const r = await runJob('AI 팩 받기', async (j, say) => {
+      say(`${label}을 받는 중`, 0);
+      await packGet(ids, (n, t) => say(`${label}: ${mb(n)} / ${mb(t)}`, t ? n / t : 1), j.signal);
+      return true;
+    }, { hold: false, ai: false, errText: packErrText, retry: () => fetchPacks(ids, label) });
+    if (!r) { toast('AI 팩 받기를 멈췄어요.' + (window.__TAURI__ ? ' 받던 파일 하나는 뒤에서 마저 받아 둬요.' : '')); return false; }
+  } catch (e) { toast(e.message || packErrText(e), 'err'); return false; }
+  return !(await missingFiles(ids)).length;
+}
 // 필요한 팩이 다 있는지 보고, 없으면 받거나 넣게 해요. 준비되면 true
-export const ensurePacks = models => ensureModels(['czWasm', ...models.map(fileIdOf)]);
-// packs = 모델 파일 이름(id)들
-export async function ensureModels(packs) {
+export const ensurePacks = (models, why) => ensureModels(['czWasm', ...models.map(fileIdOf)], why);
+// packs = 모델 파일 이름(id)들, why = 받기 창 앞에 붙일 까닭 (깨진 팩을 지웠을 때 등), own = 설정의 팩 칸에서 바로 연 것
+export async function ensureModels(packs, why = '', own = false) {
   let miss = await missingFiles(packs);
   if (!miss.length) return true;
   const names = [...new Set(miss.map(f => MAN.packs[f.pack].label))].join(', '), size = mb(miss.reduce((a, f) => a + f.size, 0));
   if (canDownload()) {
-    if (!await confirmBox('AI 팩 받기', `이 기능에는 ${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요.`, '받기')) return false;
-    const b = busy('AI 팩을 받는 중이에요.');
-    try { await packGet(packs, (n, t) => b.set(`AI 팩을 받는 중이에요. ${mb(n)} / ${mb(t)}`)); b.done('AI 팩을 받았어요.'); return true; }
-    catch (e) { b.done(''); if (window.__TAURI__) { toast('AI 팩을 받지 못했어요. 인터넷 연결을 확인해 주세요.', 'err'); return false; } }
-    miss = await missingFiles(packs);
+    // 다른 기능이 벌써 받고 있으면 다시 묻지 않고 같이 기다려요
+    const busyNow = packsInFlight(miss.map(f => f.id)).length === miss.length;
+    if (!busyNow && !await confirmBox('AI 팩 받기', `${why}이 기능에는 ${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
+    if (busyNow) toast(`${names}을 벌써 받고 있어요. 다 받으면 이어서 해요.`);
+    if (await fetchPacks(packs, names)) return true;
+    if (window.__TAURI__) return false;
+    miss = await missingFiles(packs); if (!miss.length) return true;
   }
   // 직접 넣기: 브라우저는 깃허브의 큰 파일을 바로 받을 수 없어서, 내려받은 파일을 넣어 줘야 해요
   return new Promise(res => {
     const list = h('ul.pack-files'), note = h('p.set-note', { role: 'status' });
-    const draw = () => list.replaceChildren(...miss.map(f => h('li', null, h('code', null, f.file), h('span', null, mb(f.size)))));
+    // 파일 이름을 누르면 그 파일만 바로 받아져요 (릴리스 페이지에서 25개 중에 찾지 않아도 돼요)
+    const draw = () => list.replaceChildren(...miss.map(f => h('li', null, h('a', { href: PACK_URL + f.file, target: '_blank', rel: 'noopener', title: '눌러서 이 파일 받기' }, h('code', null, f.file)), h('span', null, mb(f.size)))));
     draw();
-    const d = dialog({ title: 'AI 팩 넣기', wide: true, onClose: async () => res(!(await missingFiles(packs)).length),
-      body: h('div', null,
-        h('p.dlg-text', null, `이 기능에는 ${names}이 필요해요. HTML판은 팩을 스스로 받을 수 없어서, 아래 파일을 내려받아 넣어 주세요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
-        list,
-        h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
-          h('button.btn.primary', { onclick: async () => {
-            const fs = await pickPackFiles(); if (!fs.length) return;
-            note.textContent = '파일을 확인하는 중이에요.';
-            const r = await packAdd(fs); miss = await missingFiles(packs); draw();
-            note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}은 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
-            if (!miss.length) setTimeout(() => d.close(), 700);
-          } }, '받은 파일 넣기')),
-        note),
-      buttons: [{ label: '닫기' }] });
+    const add = async fs => {
+      fs = fs.filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일을 넣어 주세요.'; return; }
+      note.textContent = '파일을 확인하는 중이에요.';
+      const r = await packAdd(fs); miss = await missingFiles(packs); draw();
+      note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}은 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
+      if (!miss.length) setTimeout(() => d.close(), 700);
+    };
+    const box = h('div.pack-drop', {
+      ondragover: e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.stopPropagation(); box.style.outline = '2px dashed var(--potato)'; } },
+      ondragleave: e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; },
+      ondrop: e => { e.preventDefault(); e.stopPropagation(); box.style.outline = ''; add([...e.dataTransfer.files]); } },
+      h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${why}이 기능에는 ${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서, 아래 파일 이름을 눌러 하나씩 받은 뒤 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어 주세요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      list,
+      h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
+        h('button.btn.primary', { onclick: async () => { const fs = await pickPackFiles(); if (fs.length) add(fs); } }, '받은 파일 넣기')),
+      note);
+    const d = dialog({ title: 'AI 팩 넣기', wide: true, onClose: async () => res(!(await missingFiles(packs)).length), body: box, buttons: [{ label: '닫기' }] });
   });
 }
 
-async function job(title, packs, fn) {
+// AI 작업 패널 보이기 (없으면 붙이고, 있으면 그 탭으로)
+export function showJobs() { const t = document.querySelector('.zone-tab[data-panel="jobs"]'); if (t) t.click(); else run('panel.jobs'); }
+// 결과를 넣기 직전: 멈췄으면 그만두고, 그 사이 그림판·레이어가 없어졌거나 다른 작업을 열었으면 넣지 않아요 (엉뚱한 곳에 들어가지 않게)
+const ready = (j, c, l) => { check(j); if (!c || !state.project.canvases.includes(c) || (l && !c.layers.includes(l))) throw new Error('그 사이 그림판이나 레이어가 바뀌어서 결과를 넣지 않았어요. 다시 해 주세요.'); };
+// AI 일 하나: 팩 확인 → 작업 줄에서 돌리기. 같은 대상에 같은 일이 도는 중이면 다시 시작하지 않고 그 작업을 보여 줘요
+// fn(j, say, c, l): c·l은 명령을 누른 때의 그림판과 레이어예요 (팩을 받는 사이 다른 레이어를 골라도 처음 것에 해요)
+// many: 겹쳐 돌아도 되는 일 ('AI로 고르기'는 점을 찍을 때마다 새로 따고, 마지막 것이 남아요)
+async function job(title, packs, fn, at, many) {
+  const alive = at && state.project.canvases.includes(at.c) && (!at.l || at.c.layers.includes(at.l));
+  const c = alive ? at.c : canvasOf(), l = alive ? at.l : layerOf(), key = title + ':' + (l ? l.id : c ? c.id : ''), again = () => job(title, packs, fn, { c, l }, many);
+  const now = !many && jobs.find(o => o.state === 'run' && o.key === key);
+  if (now) { toast(`'${title}'을 벌써 하고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.`); showJobs(); return; }
   if (!await ensurePacks(packs)) return;
-  try { await runJob(title, fn); }
-  catch (e) { if (/memory|allocation/i.test(e.message)) aiReset(); toast(`${title}: ${e.message || '실패했어요'}`, 'err'); }
+  try { await runJob(title, (j, say) => fn(j, say, c, l), { key, retry: again }); const n = takeAiNote(); if (n) toast(n); }
+  catch (e) {
+    const code = String(e.orig || e.message || '');
+    if (/memory|allocation/i.test(code)) aiReset();
+    // 깨진 팩: 그 파일을 지우고 다시 받게 해요. 다 받으면 하던 일을 이어서 해요
+    if (/^badpack:/.test(code)) { const id = code.slice(8); await packDrop(id); aiReset(); if (await ensureModels([id], `${e.message.replace(/ 지우고 다시 받아 주세요\.$/, '')} 깨진 파일은 지웠어요. `)) again(); return; }
+    toast(`${title}: ${e.message || aiErrText(e) || '실패했어요'}`, 'err');
+  }
 }
 // 레이어의 그림을 바꿔 끼워요 (원본은 보관함에 남아서 되돌릴 수 있어요)
 async function swapImage(l, canvas, tag, { hidden = true, rescale = 1 } = {}) {
@@ -72,19 +107,19 @@ const cut = (bmp, mask, invert) => { const c = mk(bmp.width, bmp.height), g = c.
 
 const hasCanvas = () => !!canvasOf(), hasLayer = () => !!layerOf() && !layerOf().locked;
 export function registerAiCmds(openPacks) {
-  addCmd({ id: 'ai.bgSelect', title: '인물만 고르기', menu: 'AI', words: '누끼 배경 선택 캐릭터', enabled: hasCanvas, run: () => job('인물만 고르기', ['isnet'], async (j, say) => {
-    const c = canvasOf(), l = layerOf(), mask = await charMask(await flatten(c, l ? l.id : null), j, say);
-    selFor(c); selMask('new', mask);
+  addCmd({ id: 'ai.bgSelect', title: '인물만 고르기', menu: 'AI', words: '누끼 배경 선택 캐릭터', enabled: hasCanvas, run: () => job('인물만 고르기', ['isnet'], async (j, say, c, l) => {
+    const mask = await charMask(await flatten(c, l ? l.id : null), j, say);
+    ready(j, c); selFor(c); selMask('new', mask);
   }) });
   // 'AI로 고르기' 도구가 부르는 명령: 찍어 둔 점·상자로 외곽선을 따서 고른 곳으로
-  addCmd({ id: 'sel.sam', title: '', run: () => job('AI로 고르기', ['samE', 'samD'], async (j, say) => {
-    const c = canvasOf(), pick = samPick; if (!c || !pick) return;
+  addCmd({ id: 'sel.sam', title: '', run: () => job('AI로 고르기', ['samE', 'samD'], async (j, say, c) => {
+    const pick = samPick; if (!c || !pick) return;
     const img = await flatten(c), key = 'v2:' + c.id + ':' + c.layers.map(l => l.id + l.mediaId + l.x + ',' + l.y + ',' + l.scale + ',' + l.rot + (l.visible ? 1 : 0)).join('|');
-    selFor(c); selMask('new', await samMask(img, key, pick.pts, pick.box, j, say));
-  }) });
+    const m = await samMask(img, key, pick.pts, pick.box, j, say); ready(j, c); selFor(c); selMask('new', m);
+  }, null, true) });
   // AI 지우개: 고른 곳을 둘레에 어울리게 메워요. 고른 곳 둘레만 잘라서 처리하니 큰 그림에서도 또렷해요
-  addCmd({ id: 'ai.erase', title: '고른 곳을 AI로 지우기', menu: 'AI', group: 'erase', words: '지우개 메우기 인페인트 lama', enabled: () => !!canvasOf() && sel.any, run: () => job('AI로 지우기', ['lama'], async (j, say) => {
-    const c = canvasOf(), b = selBounds(); if (!b) return;
+  addCmd({ id: 'ai.erase', title: '고른 곳을 AI로 지우기', menu: 'AI', group: 'erase', words: '지우개 메우기 인페인트 lama', enabled: () => !!canvasOf() && sel.any, run: () => job('AI로 지우기', ['lama'], async (j, say, c) => {
+    const b = selBounds(); if (!b) return;
     const pad = Math.max(48, Math.round(Math.max(b.w, b.h) * 0.6)), x0 = Math.max(0, b.x - pad), y0 = Math.max(0, b.y - pad), x1 = Math.min(c.w, b.x + b.w + pad), y1 = Math.min(c.h, b.y + b.h + pad), W = x1 - x0, H = y1 - y0;
     const img = mk(W, H), g = img.getContext('2d', { willReadFrequently: true }); g.drawImage(await flatten(c), -x0, -y0);
     const m = mk(W, H), mg = m.getContext('2d', { willReadFrequently: true }); mg.filter = `blur(${Math.max(1, Math.round(Math.max(W, H) / 300))}px)`; mg.drawImage(sel.cv, -x0, -y0);
@@ -94,65 +129,72 @@ export function registerAiCmds(openPacks) {
     const r = await fillHole(px, hole, W, H, j);
     const out = new ImageData(new Uint8ClampedArray(r.px), W, H); for (let i = 0; i < hole.length; i++) out.data[i * 4 + 3] = Math.round(hole[i] * 255);
     g.clearRect(0, 0, W, H); g.putImageData(out, 0, 0);
-    await layerFromBlob(c, await png(img), '지운 자리', { x: x0, y: y0, hidden: true }); commit('AI로 지우기');
+    ready(j, c); await layerFromBlob(c, await png(img), '지운 자리', { x: x0, y: y0, hidden: true }); commit('AI로 지우기');
   }) });
-  addCmd({ id: 'ai.bgCut', title: '배경 지우기', menu: 'AI', words: '누끼 투명', enabled: hasLayer, run: () => job('배경 지우기', ['isnet'], async (j, say) => {
-    const l = layerOf(), bmp = await layerPic(l);
-    await swapImage(l, cut(bmp, await charMask(bmp, j, say)), '배경 지움'); commit('배경 지우기');
+  addCmd({ id: 'ai.bgCut', title: '배경 지우기', menu: 'AI', words: '누끼 투명', enabled: hasLayer, run: () => job('배경 지우기', ['isnet'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), mask = await charMask(bmp, j, say);
+    ready(j, c, l); await swapImage(l, cut(bmp, mask), '배경 지움'); commit('배경 지우기');
   }) });
-  addCmd({ id: 'ai.people', title: '사람별로 나누기 (조각 골라서)…', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인물 겹친', enabled: hasLayer, run: () => job('사람별로 나누기', ['isnet', 'samE', 'samD', 'detP', 'detH', 'detN'], async (j, say) => {
-    const c = canvasOf(), l = layerOf(), bmp = await layerPic(l), name = l.name, S = await splitPieces(bmp, j, say);
+  addCmd({ id: 'ai.people', title: '사람별로 나누기 (조각 골라서)…', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인물 겹친', enabled: hasLayer, run: () => job('사람별로 나누기', ['isnet', 'samE', 'samD', 'detP', 'detH', 'detN'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), name = l.name, S = await splitPieces(bmp, j, say);
     if (!S.pieces.length) { toast('인물을 찾지 못했어요.'); return; }
+    ready(j, c, l);
     openSplit(S, '사람별로 나누기', async masks => {
+      if (!state.project.canvases.includes(c) || !c.layers.includes(l)) { toast('그 사이 그림판이나 레이어가 바뀌어서 나누지 않았어요. 다시 해 주세요.', 'err'); return; }
       const all = document.createElement('canvas'); all.width = S.W; all.height = S.H; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
       for (const [i, m] of masks.entries()) { ag.drawImage(m, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 사람 ${i + 1}` }; await swapImage(n, cut(bmp, m), '사람'); c.layers.splice(++at, 0, n); }
       await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; commit('사람별로 나누기'); toast(`사람 ${masks.length}명을 따로 레이어로 나눴어요.`);
     });
   }) });
-  addCmd({ id: 'ai.peopleAuto', title: '인물별로 레이어 나누기 (전신 그림, 자동)', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인스턴스', enabled: hasLayer, run: () => job('인물별로 나누기', ['isnet', 'people'], async (j, say) => {
-    const c = canvasOf(), l = layerOf(), bmp = await layerPic(l), name = l.name, ppl = await peopleMasks(bmp, j, say);
+  addCmd({ id: 'ai.peopleAuto', title: '인물별로 레이어 나누기 (전신 그림, 자동)', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인스턴스', enabled: hasLayer, run: () => job('인물별로 나누기', ['isnet', 'people'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), name = l.name, ppl = await peopleMasks(bmp, j, say);
+    ready(j, c, l);
     if (ppl.length < 2) { toast('인물을 두 명 이상 찾지 못했어요. 몸 전체가 보이는 그림에서 잘 되고, 얼굴이나 몸 일부만 크게 나온 그림은 못 찾는 일이 많아요.'); return; }
     const all = document.createElement('canvas'); all.width = bmp.width; all.height = bmp.height; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
     for (const [i, p] of ppl.entries()) { ag.drawImage(p.mask, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 인물 ${i + 1}` }; await swapImage(n, cut(bmp, p.mask), '인물'); c.layers.splice(++at, 0, n); }
     await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; commit('인물별로 나누기'); toast(`인물 ${ppl.length}명을 따로 레이어로 나눴어요. 왼쪽 사람부터 차례예요.`);
   }) });
-  addCmd({ id: 'ai.bgSplit', title: '인물과 배경을 레이어로 나누기', menu: 'AI', words: '누끼 분리 캐릭터', enabled: hasLayer, run: () => job('인물과 배경 나누기', ['isnet'], async (j, say) => {
-    const c = canvasOf(), l = layerOf(), bmp = await layerPic(l), mask = await charMask(bmp, j, say), name = l.name;
+  addCmd({ id: 'ai.bgSplit', title: '인물과 배경을 레이어로 나누기', menu: 'AI', words: '누끼 분리 캐릭터', enabled: hasLayer, run: () => job('인물과 배경 나누기', ['isnet'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), mask = await charMask(bmp, j, say), name = l.name;
+    ready(j, c, l);
     const front = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: name + ' 인물' };
     await swapImage(front, cut(bmp, mask), '인물'); await swapImage(l, cut(bmp, mask, true), '배경'); l.name = name + ' 배경';
     c.layers.splice(c.layers.indexOf(l) + 1, 0, front);
     state.project.sel = front.id; commit('인물과 배경 나누기');
   }) });
   for (const [k, model, label] of [[2, 'sr6', '화질 2배로 키우기'], [4, 'sr6', '화질 4배로 키우기'], [2, 'sr4', '화질 2배로 키우기 (빠르게)']]) {
-    addCmd({ id: `ai.up${k}${model === 'sr4' ? 'f' : ''}`, title: label, menu: 'AI', group: 'sr', words: '업스케일 해상도 선명', enabled: hasLayer, run: () => job(label, [model], async (j, say) => {
-      const l = layerOf(), bmp = await layerPic(l);
-      await swapImage(l, await upscale(bmp, k, model, j, say), `${k}배`, { hidden: false, rescale: k }); commit(label);
+    addCmd({ id: `ai.up${k}${model === 'sr4' ? 'f' : ''}`, title: label, menu: 'AI', group: 'sr', words: '업스케일 해상도 선명', enabled: hasLayer, run: () => job(label, [model], async (j, say, c, l) => {
+      const bmp = await layerPic(l), up = await upscale(bmp, k, model, j, say);
+      ready(j, c, l); await swapImage(l, up, `${k}배`, { hidden: false, rescale: k }); commit(label);
     }) });
   }
   // ---- 8.x에서 가져온 계산을 쓰는 도구들 ----
   // 결과를 '그 레이어와 같은 자리'에 새 레이어로 올려요 (원본을 안 바꾸니 끄고 켜며 견줄 수 있어요)
-  const overlay = async (l, canvas, name) => { const c = canvasOf(), n = await layerFromBlob(c, await png(canvas), name, { hidden: true }); Object.assign(n, { x: l.x, y: l.y, scale: l.scale * (mediaOf(l).w / canvas.width), rot: l.rot }); const i = c.layers.indexOf(n); c.layers.splice(i, 1); c.layers.splice(c.layers.indexOf(l) + 1, 0, n); return n; };
+  const overlay = async (c, l, canvas, name) => { const n = await layerFromBlob(c, await png(canvas), name, { hidden: true }); Object.assign(n, { x: l.x, y: l.y, scale: l.scale * (mediaOf(l).w / canvas.width), rot: l.rot }); const i = c.layers.indexOf(n); c.layers.splice(i, 1); c.layers.splice(c.layers.indexOf(l) + 1, 0, n); return n; };
   addCmd({ id: 'ai.iopaint', title: '고른 곳을 IOPaint로 그려 넣기…', menu: 'AI', group: 'erase', words: '채우기 가려진 곳 이어 그리기 인페인트 stable diffusion sd brushnet powerpaint iopaint', enabled: () => !!canvasOf() && sel.any, run: () => iopaintDialog() });
   addCmd({ id: 'ai.parts', title: '부위별로 레이어 나누기 (부위 서버)…', menu: 'AI', words: '머리카락 얼굴 팔 다리 옷 부위 나누기 see-through 리깅', enabled: hasLayer, run: () => partsDialog() });
   addCmd({ id: 'help.parts', title: '부위 서버 켜는 법', menu: '도움말', words: 'see-through 부위 설치', run: () => partsHelp() });
   addCmd({ id: 'help.iopaint', title: 'IOPaint 켜는 법', menu: '도움말', words: '채우기 그려 넣기 설치', run: () => iopHelp() });
-  addCmd({ id: 'ai.censor', title: '자동 흰칠', menu: 'AI', group: 'cz', keys: 'Ctrl+Shift+W', words: '가리기 모자이크 검열 성기', enabled: hasLayer, run: () => { const k = censorCfg(); return job('자동 흰칠', ['deep', 'deepn', k.model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'], async (j, say) => {
-    const l = layerOf(), bmp = await layerPic(l), r = await censorMask(bmp, j, say);
+  addCmd({ id: 'ai.censor', title: '자동 흰칠', menu: 'AI', group: 'cz', keys: 'Ctrl+Shift+W', words: '가리기 모자이크 검열 성기', enabled: hasLayer, run: () => { const k = censorCfg(); return job('자동 흰칠', ['deep', 'deepn', k.model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), r = await censorMask(bmp, j, say);
+    ready(j, c, l);
     if (!r.found) { toast('가릴 곳을 찾지 못했어요. 수동 흰칠(가리기 붓)로 직접 가릴 수 있어요.'); return; }
     if (r.retried) toast('처음에는 못 찾아서 더 꼼꼼히 찾았어요. 가린 자리가 맞는지 확인해 주세요.');
-    const n = await overlay(l, r.canvas, l.name + ' 흰칠'); if (n) n.paint = true;   // 지우개와 가리기 붓으로 고칠 수 있게
+    const n = await overlay(c, l, r.canvas, l.name + ' 흰칠'); if (n) n.paint = true;   // 지우개와 가리기 붓으로 고칠 수 있게
     commit('자동 흰칠');
   }); } });
   addCmd({ id: 'ai.censorCfg', title: '자동 흰칠 설정…', menu: 'AI', group: 'cz', run: censorDialog });
-  addCmd({ id: 'ai.line', title: '선화 추출', menu: 'AI', group: 'fx', words: '라인 스케치 lineart', enabled: hasLayer, run: () => job('선화 추출', ['lineF'], async (j, say) => {
-    const l = layerOf(), bmp = await layerPic(l); say('선을 따는 중', 0.3); aiLine.model = 'F'; aiLine.gain = 1;
-    await overlay(l, await legacyAi().aiLineArt({ im: bmp, W: bmp.width, H: bmp.height }, j), l.name + ' 선화'); commit('선화 추출');
+  addCmd({ id: 'ai.line', title: '선화 추출', menu: 'AI', group: 'fx', words: '라인 스케치 lineart', enabled: hasLayer, run: () => job('선화 추출', ['lineF'], async (j, say, c, l) => {
+    const bmp = await layerPic(l); say('선을 따는 중', 0.3); aiLine.model = 'F'; aiLine.gain = 1;
+    const line = await legacyAi().aiLineArt({ im: bmp, W: bmp.width, H: bmp.height }, j);
+    ready(j, c, l); await overlay(c, l, line, l.name + ' 선화'); commit('선화 추출');
   }) });
   addCmd({ id: 'ai.censorManual', title: '수동 흰칠 (가리기 붓)', menu: 'AI', group: 'cz', words: '모자이크 블러 가리기 직접 칠하기 흰칠', enabled: () => !!canvasOf(), run: () => { if (settings.get('room') !== 'image') settings.set('room', 'image'); run('tool.cover'); toast('가리기 붓이에요. 위쪽 줄에서 흰칠·모자이크·흐리게와 붓·타원·네모를 고른 뒤, 그림 위를 칠하거나 끌어 주세요.'); } });
   // 입체 움짤(8.x에서 옮김): 깊이를 재서 인물과 배경을 따로 움직여요. 미리 본 뒤 영상 작업실로 보내요
-  addCmd({ id: 'ai.parallax', title: '입체 움짤 만들기…', menu: 'AI', group: 'fx', words: '패럴랙스 3d 깊이 depth 움직이는 사진', enabled: hasLayer, run: () => job('입체 움짤 준비', ['depth', 'isnet', 'lama'], async (j, say) => {
-    const l = layerOf(), bmp = await layerPic(l), k = Math.min(1, 720 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * k), Hh = Math.round(bmp.height * k), A = legacyAi(), src = mk(W, Hh); src.getContext('2d').drawImage(bmp, 0, 0, W, Hh);
+  addCmd({ id: 'ai.parallax', title: '입체 움짤 만들기…', menu: 'AI', group: 'fx', words: '패럴랙스 3d 깊이 depth 움직이는 사진', enabled: hasLayer, run: () => job('입체 움짤 준비', ['depth', 'isnet', 'lama'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), k = Math.min(1, 720 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * k), Hh = Math.round(bmp.height * k), A = legacyAi(), src = mk(W, Hh); src.getContext('2d').drawImage(bmp, 0, 0, W, Hh);
     const P = await A.dpPrepare(src, W, Hh, null, { set: (t, p) => say(String(t).replace('…', ''), p), get stop() { return j.stop; } });
+    check(j);
     const O = { move: 'orbit', amt: 50, base: 'subj', secs: 2, fps: 15, ...(settings.get('parallax') || {}) }, cv = h('canvas.liq-view', { width: W, height: Hh, 'aria-label': '입체 움짤 미리 보기' }), g = cv.getContext('2d'), buf = g.createImageData(W, Hh);
     let raf = 0, last = 0; const t0 = performance.now(), loop = now => { if (!cv.isConnected) return; raf = requestAnimationFrame(loop); if (now - last < 1000 / O.fps - 2) return; last = now; A.dpFrame(P, ((now - t0) / 1000 / O.secs) % 1, O, buf); g.putImageData(buf, 0, 0); };
     const sel = (label, key, list, num) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { O[key] = num ? +e.target.value : e.target.value; } }, list.map(([v, t]) => h('option', { value: v, selected: String(O[key]) === String(v) }, t))));
@@ -166,26 +208,39 @@ export function registerAiCmds(openPacks) {
       buttons: [{ label: '닫기' }, { label: '영상 작업실로 보내기', primary: true, run: () => { send(); } }] });
     raf = requestAnimationFrame(loop);
   }) });
-  for (const [amt, label] of [[30, '배경 흐리게 (약하게)'], [60, '배경 흐리게 (보통)'], [95, '배경 흐리게 (강하게)']]) addCmd({ id: 'ai.dof' + amt, title: label, menu: 'AI', group: 'fx', words: '아웃포커스 깊이 심도 depth', enabled: hasLayer, run: () => job(label, ['depth'], async (j, say) => {
-    const l = layerOf(), bmp = await layerPic(l), k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * k), Hh = Math.round(bmp.height * k), A = legacyAi();
+  for (const [amt, label] of [[30, '배경 흐리게 (약하게)'], [60, '배경 흐리게 (보통)'], [95, '배경 흐리게 (강하게)']]) addCmd({ id: 'ai.dof' + amt, title: label, menu: 'AI', group: 'fx', words: '아웃포커스 깊이 심도 depth', enabled: hasLayer, run: () => job(label, ['depth'], async (j, say, c, l) => {
+    const bmp = await layerPic(l), k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * k), Hh = Math.round(bmp.height * k), A = legacyAi();
     const src = mk(W, Hh); src.getContext('2d').drawImage(bmp, 0, 0, W, Hh); say('깊이를 재는 중', 0.3);
     const D = await A.dpDepth(src, W, Hh, null, j), cut0 = A.dpOtsu(D); let s2 = 0, n2 = 0; for (let i = 0; i < D.length; i++) if (D[i] > cut0) { s2 += D[i]; n2++; }
-    say('흐리는 중', 0.8); await swapImage(l, A.dpDof(src, W, Hh, D, { focus: n2 ? s2 / n2 : 0.7, band: 0.06, amt, subj: null }), '배경 흐림', { rescale: k }); commit(label);
+    check(j); say('흐리는 중', 0.8); const out = A.dpDof(src, W, Hh, D, { focus: n2 ? s2 / n2 : 0.7, band: 0.06, amt, subj: null });
+    ready(j, c, l); await swapImage(l, out, '배경 흐림', { rescale: k }); commit(label);
   }) });
   addCmd({ id: 'ai.packs', title: 'AI 팩 관리…', menu: 'AI', group: 'packs', run: openPacks });
 }
 
-// 작업 줄 패널
+// 작업 줄 패널: 진행을 보고 멈추고, 실패하거나 멈춘 것은 다시 해요
+const jobBar = (j, style) => h('div.job-bar', { role: 'progressbar', 'aria-label': j.title + ' 진행', 'aria-valuenow': Math.round(j.p * 100), 'aria-valuemin': '0', 'aria-valuemax': '100', style }, h('span', { style: `width:${Math.round(j.p * 100)}%` }));
 export const jobsPanel = {
   title: 'AI 작업',
   render(el) {
-    if (!jobs.length) return el.append(h('p.empty', null, '오래 걸리는 AI 작업이 여기 줄을 서요. 진행 상황을 보고 멈출 수 있어요.'));
+    if (!jobs.length) return el.append(h('p.empty', null, '오래 걸리는 AI 작업이 여기 줄을 서요. 진행 상황을 보고 멈출 수 있어요. 도는 동안에는 아래 상태 줄에도 보여요.'));
     el.append(...jobs.map(j => h('div.job.' + j.state, null,
-      h('div.job-head', null, h('b', null, j.title), j.state === 'run' && h('button.btn.small', { onclick: () => { j.stop = true; j.text = '멈추는 중'; } }, '멈추기')),
-      h('div.job-bar', { role: 'progressbar', 'aria-valuenow': Math.round(j.p * 100), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span', { style: `width:${Math.round(j.p * 100)}%` })),
-      h('p.job-text', null, j.text))));
+      h('div.job-head', null, h('b', null, j.title),
+        j.state === 'run' && !j.stop && j.canStop && h('button.btn.small', { onclick: () => stopJob(j) }, '멈추기'),
+        (j.state === 'err' || j.state === 'stop') && j.retry && h('button.btn.small', { title: '같은 일을 한 번 더 해요', onclick: () => { jobs.splice(jobs.indexOf(j), 1); emit(); j.retry(); } }, '다시 하기')),
+      jobBar(j),
+      h('p.job-text', null, j.text))),
+      ...jobs.some(j => j.state !== 'run') ? [h('button.link', { onclick: () => { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].state !== 'run') jobs.splice(i, 1); emit(); } }, '끝난 것 지우기')] : []);
   },
 };
+// 상태 줄의 '도는 AI 일': 어느 작업실에서든 보여요. 누르면 AI 작업 패널이 열리고, 옆 단추로 바로 멈춰요
+export function jobChip() {
+  const run0 = jobs.filter(j => j.state === 'run'); if (!run0.length) return null;
+  const j = run0[0], more = run0.length > 1 ? ` 외 ${run0.length - 1}개` : '';
+  return h('span.st-job', { style: 'display:flex' },
+    h('button.st-cell.st-btn', { title: `${j.title}: ${j.text}. 눌러서 AI 작업 패널 열기`, style: 'color:var(--text)', onclick: showJobs }, `${j.title}${more} ${j.stop ? '멈추는 중' : Math.round(j.p * 100) + '%'}`, jobBar(j, 'width:56px;margin-left:8px')),
+    !j.stop && j.canStop && h('button.st-cell.st-btn', { title: `${j.title} 멈추기`, onclick: () => stopJob(j) }, '멈추기'));
+}
 
 // 설정 창의 'AI 팩' 칸
 export async function packsPane(redraw) {
@@ -200,6 +255,9 @@ export async function packsPane(redraw) {
       h('div.btn-row', null,
         h('button.btn', { onclick: async () => { const T = window.__TAURI__, d = await T.dialog.open({ directory: true, title: 'AI 팩을 둘 폴더' }); if (!d) return; const to = await T.path.join(String(d), '감자편집기 AI 팩'); if (to === packDirOf()) return; await moveTo(to); redraw(); } }, '다른 폴더 고르기'),
         packDirOf() && h('button.btn', { onclick: async () => { await moveTo(''); redraw(); } }, '기본 자리로'))),
+    h('b', null, '처리 장치'),
+    h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드(WebGPU)가 되면 그쪽으로 빠르게 해요. 안 되면 CPU로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+    h('p.set-note', null, aiDevice() ? `지금은 ${aiDevice()}로 처리하고 있어요.` : 'AI 도구를 처음 쓸 때 처리 장치를 골라요.' + (self.crossOriginIsolated ? ' CPU로 할 때는 여러 스레드로 나눠서 빨리 해요.' : '')),
     h('b', null, '윤곽 모델'),
     h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
@@ -207,9 +265,9 @@ export async function packsPane(redraw) {
       h('div', null, h('b', null, p.label), h('small', null, p.desc)),
       h('span.pack-size', null, mb(p.size)),
       st[k] ? h('button.btn.small', { onclick: async () => { await packDel(k); aiReset(); redraw(); } }, '지우기')
-        : dl ? h('button.btn.small', { onclick: async () => { const b = busy('AI 팩을 받는 중이에요.'); try { await packGet(idsOfPack(k), (n, t) => b.set(`AI 팩을 받는 중이에요. ${mb(n)} / ${mb(t)}`)); b.done(`${p.label}을 받았어요.`); } catch (_) { b.done('받지 못했어요. 인터넷 연결을 확인하거나 파일을 직접 넣어 주세요.', 'err'); } redraw(); } }, '받기')
-          : h('span.pack-none', null, '없음')))),
-  ];
+        : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}을 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
+          : h('button.btn.small', { title: '파일 이름을 눌러 받고, 받은 파일을 끌어다 놓는 창을 열어요', onclick: async () => { await ensureModels(idsOfPack(k), '', true); redraw(); } }, '넣기')))),
+  ].filter(Boolean);   // 설치판에만 있는 칸은 HTML판에서 빼요
 }
 
 // ---- 자동 흰칠 ----
@@ -277,11 +335,12 @@ function censorDialog() {
 const iopCfg = () => ({ ...settings.defaults.iop, ...(settings.get('iop') || {}) });
 const b64 = c => new Promise(r => c.toBlob(b => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); }, 'image/png'));
 async function iopFetch(path, opt = {}, ms = 8000, base = iopCfg().url, who = 'IOPaint') {
-  const u = base.replace(/\/+$/, '') + path, ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  const u = base.replace(/\/+$/, '') + path, ac = new AbortController(), t = setTimeout(() => ac.abort(), ms), us = opt.signal;   // us: AI 작업 줄의 멈추기
+  if (us) { if (us.aborted) throw new Error('stop'); us.addEventListener('abort', () => ac.abort(), { once: true }); }
   // 설치판은 앱의 연결 기능으로 보내요 (웹 화면에서 이 PC 안 주소로 바로 보내는 것을 막는 경우가 있어서). 안 되면 보통 방식으로
   const T = window.__TAURI__, go = async () => { if (T && T.http && T.http.fetch) { try { return await T.http.fetch(u, { ...opt, signal: ac.signal }); } catch (e) { if (e.name === 'AbortError') throw e; } } return fetch(u, { ...opt, signal: ac.signal }); };
   try { const r = await go(); if (!r.ok) { let msg = 'HTTP ' + r.status; try { const j = await r.json(); msg += ' ' + (j.detail || j.errors || JSON.stringify(j)).toString().slice(0, 200); } catch { } throw new Error(msg); } return r; }
-  catch (e) { if (e.name === 'AbortError') throw new Error(`${who}가 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
+  catch (e) { if (us && us.aborted) throw new Error('stop'); if (e.name === 'AbortError') throw new Error(`${who}가 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
   finally { clearTimeout(t); }
 }
 export const iopModel = async () => (await (await iopFetch('/api/v1/model')).json());
@@ -325,15 +384,16 @@ async function runIop(c, l, cfg) {
     const img = mk(W, H), g = img.getContext('2d'); g.fillStyle = '#808080'; g.fillRect(0, 0, W, H); g.drawImage(src, -x0, -y0);   // 투명한 곳은 회색으로 (그 자리도 함께 그려요)
     const m = mk(W, H), mg = m.getContext('2d', { willReadFrequently: true }); mg.drawImage(M, 0, 0, M.width, M.height, -x0 * M.width / W0, -y0 * M.height / H0, M.width * W0 / M.width, M.height * H0 / M.height);
     const mdd = mg.getImageData(0, 0, W, H); for (let i = 0; i < W * H; i++) { const v = mdd.data[i * 4 + 3] > 20 ? 255 : 0; mdd.data[i * 4] = mdd.data[i * 4 + 1] = mdd.data[i * 4 + 2] = v; mdd.data[i * 4 + 3] = 255; } mg.putImageData(mdd, 0, 0);
-    let isSd = false; try { const mi = await iopModel(); isSd = mi.model_type && mi.model_type !== 'inpaint'; } catch (e) { throw e; }
+    const mi = await (await iopFetch('/api/v1/model', { signal: j.signal })).json(), isSd = mi.model_type && mi.model_type !== 'inpaint';
     say(isSd ? 'IOPaint가 그리는 중 (4GB 그래픽카드면 1~3분쯤 걸려요)' : 'IOPaint가 메우는 중', 0.2);
     const body = { image: await b64(img), mask: await b64(m), prompt: cfg.prompt, negative_prompt: cfg.neg, sd_steps: cfg.steps, sd_strength: cfg.strength, sd_seed: -1, sd_mask_blur: 8, sd_keep_unmasked_area: true, sd_match_histograms: false, hd_strategy: 'Crop', hd_strategy_crop_margin: 128, hd_strategy_crop_trigger_size: 800, hd_strategy_resize_limit: 1280 };
-    const r = await iopFetch('/api/v1/inpaint', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 30 * 60 * 1000);
-    if (j.stop) return;
+    const r = await iopFetch('/api/v1/inpaint', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: j.signal }, 30 * 60 * 1000);
+    check(j);
     const out = await createImageBitmap(await r.blob()); say('받은 그림을 넣는 중', 0.9);
     // 고른 곳만 가져와요 (가장자리는 살짝 부드럽게)
     const piece = mk(W, H), pg = piece.getContext('2d'); pg.drawImage(out, 0, 0, W, H); pg.globalCompositeOperation = 'destination-in'; pg.filter = 'blur(2px)'; pg.drawImage(m, 0, 0); pg.filter = 'none';
     { const t = mk(W, H), tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(m, 0, 0); const d = tg.getImageData(0, 0, W, H); for (let i = 0; i < W * H; i++) d.data[i * 4 + 3] = d.data[i * 4]; tg.putImageData(d, 0, 0); pg.globalCompositeOperation = 'destination-in'; pg.filter = 'blur(2px)'; pg.drawImage(t, 0, 0); pg.filter = 'none'; }
+    ready(j, c, cfg.mode === 'layer' ? l : null);
     if (cfg.mode === 'layer') {
       const full = mk(W0, H0), fg = full.getContext('2d'); fg.drawImage(src, 0, 0); fg.drawImage(piece, x0, y0);
       await swapImage(l, full, '채움', { hidden: true }); commit('IOPaint로 채우기');
@@ -404,8 +464,8 @@ async function runParts(c, l, mergeFace) {
     const bmp = await layerPic(l), name = l.name, W = bmp.width, H0 = bmp.height, k = Math.min(1, 1600 / Math.max(W, H0));
     const send = mk(Math.round(W * k), Math.round(H0 * k)), sg = send.getContext('2d'); sg.fillStyle = '#ffffff'; sg.fillRect(0, 0, send.width, send.height); sg.drawImage(bmp, 0, 0, send.width, send.height);   // 투명한 곳은 흰 바탕으로
     say('부위 서버가 나누는 중 (그래픽카드면 수십 초, CPU면 몇 분 걸려요)', 0.2);
-    const r = await (await partsFetch('/parts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: await b64(send) }) }, 30 * 60 * 1000)).json();
-    if (r.error) throw new Error(r.error); if (j.stop) return;
+    const r = await (await partsFetch('/parts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: await b64(send) }), signal: j.signal }, 30 * 60 * 1000)).json();
+    if (r.error) throw new Error(r.error); check(j);
     const labImg = await createImageBitmap(await (await fetch(r.labels)).blob()), lc = mk(W, H0), lg = lc.getContext('2d', { willReadFrequently: true });
     lg.imageSmoothingEnabled = false; lg.drawImage(labImg, 0, 0, W, H0); const ld = lg.getImageData(0, 0, W, H0).data;
     const ac = mk(W, H0), ag = ac.getContext('2d', { willReadFrequently: true }); ag.drawImage(bmp, 0, 0); const ad = ag.getImageData(0, 0, W, H0).data;
@@ -413,7 +473,7 @@ async function runParts(c, l, mergeFace) {
     for (let i = 0; i < N; i++) { if (ad[i * 4 + 3] < 8) continue; let p = ld[i * 4] - 1; if (p >= 0 && mergeFace && FACE_IN.has(p)) p = 2; groups.set(p, (groups.get(p) || 0) + 1); }
     const keep = [...groups].filter(([p, n]) => p >= 0 && n > N * 0.002).map(([p]) => p).sort((a, b) => a - b);
     if (!keep.length) { toast('나눌 부위를 찾지 못했어요.'); return; }
-    say('레이어를 만드는 중', 0.9); let at = c.layers.indexOf(l); const made = [];
+    ready(j, c, l); say('레이어를 만드는 중', 0.9); let at = c.layers.indexOf(l); const made = [];
     for (const p of [...keep, -1]) {
       const m = mk(W, H0), mg = m.getContext('2d'), md = mg.createImageData(W, H0); let any = 0;
       for (let i = 0; i < N; i++) { let q = ld[i * 4] - 1; if (q >= 0 && mergeFace && FACE_IN.has(q)) q = 2; if (p === -1 ? (q < 0 || !keep.includes(q)) : q === p) { md.data[i * 4 + 3] = 255; any++; } }
@@ -448,6 +508,6 @@ export function partsHelp() {
 
 // AI 팩 저장 폴더 옮기기 (진행은 AI 작업 줄에 보여요)
 async function moveTo(to) {
-  try { await runJob('AI 팩 옮기기', async (j, say) => { say('옮기는 중', 0.02); const n = await movePacks(to, (d, t) => say(`옮기는 중 (${mb(d)} / ${mb(t)})`, t ? d / t : 1)); toast(n ? `팩 파일 ${n}개를 옮겼어요. 이제 ${to || '기본 자리'}에 저장해요.` : `이제 AI 팩을 ${to || '기본 자리'}에 저장해요.`); }); }
+  try { await runJob('AI 팩 옮기기', async (j, say) => { say('옮기는 중', 0.02); const n = await movePacks(to, (d, t) => say(`옮기는 중 (${mb(d)} / ${mb(t)})`, t ? d / t : 1)); toast(n ? `팩 파일 ${n}개를 옮겼어요. 이제 ${to || '기본 자리'}에 저장해요.` : `이제 AI 팩을 ${to || '기본 자리'}에 저장해요.`); }, { hold: false, ai: false, stop: false, errText: e => String(e.message || e) }); }
   catch (e) { toast('AI 팩을 옮기지 못했어요. ' + (e.message || e), 'err'); }
 }

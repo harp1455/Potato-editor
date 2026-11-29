@@ -1,7 +1,7 @@
 // AI 실행기: 모델을 일꾼(worker)에서 돌려요. 그림은 이 컴퓨터 안에서만 처리해요.
-// 그래픽카드(WebGPU)가 되면 그쪽으로, 안 되면 CPU로 알아서 돌아요.
-import { packBytes } from './packs.js';
-import { emit } from './store.js';
+// 그래픽카드(WebGPU)가 되면 그쪽으로, 안 되면 CPU로 알아서 돌아요. 설정에서 'CPU만'을 고를 수도 있어요.
+import { packBytes, MAN } from './packs.js';
+import { emit, hold } from './store.js';
 import { settings } from './settings.js';
 
 function workerMain() {
@@ -13,11 +13,11 @@ function workerMain() {
     try {
       if (m.t === 'init') {
         ort = self.ort; if (!ort) throw new Error('ort');
-        ort.env.wasm.wasmBinary = m.wasm; ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false; ort.env.logLevel = 'error';
+        ort.env.wasm.wasmBinary = m.wasm; ort.env.wasm.numThreads = m.threads || 1; ort.env.wasm.proxy = false; ort.env.logLevel = 'error';
         if (m.device !== 'cpu' && self.navigator && navigator.gpu) {
           try { const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (ad && !ad.isFallbackAdapter && !(ad.info && ad.info.isFallbackAdapter)) ep = 'webgpu'; } catch (_) { /* CPU로 */ }
         }
-        reply({ ep });
+        reply({ ep, threads: ort.env.wasm.numThreads });
       } else if (m.t === 'load') {
         B[m.key] = m.bytes;
         if (ep === 'webgpu') { try { S[m.key] = await make(m.key, true); S[m.key].gpu = true; } catch (_) { S[m.key] = null; } }
@@ -69,34 +69,81 @@ function workerMain() {
   };
 }
 
-const A = { w: null, ready: null, seq: 0, wait: new Map(), loaded: {}, ep: '', q: Promise.resolve() };
-function call(msg, tr) {   // 한 번에 하나씩 차례로
-  const send = () => new Promise((res, rej) => { if (!A.w) return rej(new Error('worker')); const id = ++A.seq; A.wait.set(id, { res, rej }); A.w.postMessage(Object.assign({ id }, msg), tr || []); });
+// 시간 제한(ms): 준비(init)나 모델 올리기(load)가 이보다 오래 멈춰 있으면 일꾼을 새로 만들어요 (그래픽카드가 멈추는 PC가 있어요).
+//   모델 올리기는 그래픽카드로 할 때와, 여러 스레드가 처음 도는지 볼 때만 재요 (CPU로 큰 모델을 올리는 것은 느려도 멈춘 게 아니라서)
+// grace: 멈추기를 누른 뒤 모델이 이만큼 지나도 안 끝나면 일꾼을 끊어요. 시험에서는 줄여 써요
+export const AI_LIMIT = { init: 60000, load: 120000, grace: 1500 };
+const A = { w: null, ready: null, seq: 0, gen: 0, wait: new Map(), loaded: {}, ep: '', q: Promise.resolve(), threads: 1, mt: false, okMt: false, noThreads: false, cpu: false, fake: null, note: '' };
+function call(msg, tr, ms) {   // 한 번에 하나씩 차례로. ms 안에 답이 없으면 일꾼을 끊어요 (기다리는 시간은 빼고, 보낸 때부터 재요)
+  const gen = A.gen, send = () => new Promise((res, rej) => {
+    if (!A.w || gen !== A.gen) return rej(new Error(A.w ? 'reset' : 'worker'));   // 그 사이 일꾼을 새로 만들었으면 옛 일은 보내지 않아요
+    const id = ++A.seq, t = ms ? setTimeout(() => { if (A.wait.has(id)) reset(new Error('timeout')); }, ms) : 0;
+    A.wait.set(id, { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } }); A.w.postMessage(Object.assign({ id }, msg), tr || []);
+  });
   const p = A.q.then(send, send); A.q = p.catch(() => {}); return p;
 }
 function reset(err) {
   if (A.w) { try { A.w.terminate(); } catch (_) { /* 이미 끝남 */ } }
-  for (const p of A.wait.values()) p.rej(err || new Error('reset'));
-  A.w = null; A.ready = null; A.loaded = {}; A.wait.clear(); A.ep = ''; A.q = Promise.resolve(); samState.samEnc = ''; samState.samQ = Promise.resolve();
+  const waiting = [...A.wait.values()]; A.wait.clear();
+  A.w = null; A.ready = null; A.loaded = {}; A.ep = ''; A.q = Promise.resolve(); A.gen++; samState.samEnc = ''; samState.samQ = Promise.resolve();
+  for (const p of waiting) p.rej(err || new Error('reset'));
 }
+// 처리 장치: 설정이 'CPU만'이거나, 그래픽카드가 멈춘 적이 있으면 CPU로
+const device = () => A.cpu || settings.get('aiDevice') === 'cpu' ? 'cpu' : 'auto';
+// 여러 스레드: 교차 출처 격리(설치판)일 때만 돼요. 코어 절반, 많아도 4개
+const wantThreads = () => A.noThreads || A.fake || !self.crossOriginIsolated ? 1 : Math.max(1, Math.min(4, Math.ceil((navigator.hardwareConcurrency || 2) / 2)));
+const FAKE_URL = '"https://local.invalid/ort/ort.webgpu.bundle.min.mjs"';   // 빌드가 import.meta.url 자리에 넣어 둔 가짜 주소 (tools/ort_classic.py)
+function workerUrl(mt) {
+  const el = document.getElementById('ortJs'); if (!el || !el.textContent) throw new Error('이 판에는 AI 실행 도구가 들어 있지 않아요');
+  if (!mt) return A.url || (A.url = URL.createObjectURL(new Blob([el.textContent, `\n(${workerMain.toString()})();`], { type: 'text/javascript' })));
+  // 여러 스레드는 실행 도구를 모듈로 띄워야 해요. 도우미 일꾼들이 이 주소(import.meta.url)를 다시 읽어서 함께 돌아요
+  if (!A.urlM) {
+    const ort = URL.createObjectURL(new Blob([el.textContent.split(FAKE_URL).join('import.meta.url')], { type: 'text/javascript' }));
+    A.urlM = URL.createObjectURL(new Blob([`import ${JSON.stringify(ort)};\n(${workerMain.toString()})();`], { type: 'text/javascript' }));
+  }
+  return A.urlM;
+}
+// 시험용 가짜 일꾼: 진짜 모델 대신 f(보낸 것) → 답을 돌려줘요. 팩 없이 흐름(멈추기·시간 제한·오류 문구)을 시험할 때만 써요
+export function aiFake(f) { aiReset(new Error('reset'), true); A.fake = f || null; }
+const fakeWorker = () => { const w = { dead: false, terminate() { w.dead = true; }, postMessage(m) { Promise.resolve().then(() => A.fake(m)).then(r => !w.dead && w.onmessage({ data: { id: m.id, ok: true, ep: 'wasm', ...r } }), e => !w.dead && w.onmessage({ data: { id: m.id, ok: false, err: String((e && e.message) || e) } })); } }; return w; };
 function init() {
   if (A.ready) return A.ready;
   A.ready = (async () => {
-    const el = document.getElementById('ortJs'); if (!el || !el.textContent) throw new Error('이 판에는 AI 실행 도구가 들어 있지 않아요');
-    const url = URL.createObjectURL(new Blob([el.textContent, `\n(${workerMain.toString()})();`], { type: 'text/javascript' }));
-    const w = new Worker(url, { name: 'potato-ai' });
+    const threads = wantThreads(); A.mt = threads > 1;
+    const w = A.fake ? fakeWorker() : new Worker(workerUrl(A.mt), A.mt ? { type: 'module', name: 'potato-ai' } : { name: 'potato-ai' });
     w.onmessage = e => { const m = e.data, p = A.wait.get(m.id); if (!p) return; A.wait.delete(m.id); m.ok ? p.res(m) : p.rej(new Error(m.err)); };
     w.onerror = e => { e.preventDefault(); reset(new Error(e.message || 'worker')); };
     A.w = w;
-    const wasm = await packBytes('czWasm');
-    A.ep = (await call({ t: 'init', wasm, device: 'auto' }, [wasm])).ep;
+    const wasm = A.fake ? new ArrayBuffer(8) : await packBytes('czWasm');
+    const r = await call({ t: 'init', wasm, device: device(), threads }, [wasm], AI_LIMIT.init);
+    A.ep = r.ep; A.threads = r.threads || 1;
   })();
   A.ready.catch(err => { if (A.ready) reset(err); });
   return A.ready;
 }
+const stopLike = m => /^(nopack|badpack|stop|reset)/.test(m) || /memory|allocation/i.test(m);
 export function aiLoad(key) {
   if (!A.loaded[key]) {
-    const p = A.loaded[key] = (async () => { await init(); const b = await packBytes(fileIdOf(key)); A.ep = (await call({ t: 'load', key, bytes: b }, [b])).ep; })();
+    const p = A.loaded[key] = (async () => {
+      for (let tries = 0; ; tries++) {
+        try {
+          await init();
+          const b = A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));
+          const ms = A.ep === 'webgpu' || (A.mt && !A.okMt) ? AI_LIMIT.load + b.byteLength / 2000 : 0;   // 큰 모델은 넉넉하게 (1MB마다 0.5초 더)
+          A.ep = (await call({ t: 'load', key, bytes: b }, [b], ms)).ep; if (A.mt) A.okMt = true;
+          return;
+        } catch (e) {
+          const m = String((e && e.message) || '');
+          if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
+          // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU
+          if (tries >= 2 || stopLike(m)) throw e;
+          if (A.mt) { A.noThreads = true; A.note = '여러 스레드로 준비하지 못해서 한 스레드로 바꿨어요.'; }
+          else if (m === 'timeout' && device() !== 'cpu') { A.cpu = true; A.note = '그래픽카드 준비가 멈춰서 CPU로 바꿔 다시 했어요. 이번에 켜 둔 동안은 CPU로 해요.'; }
+          else throw e;
+          reset(e); A.loaded = { [key]: p };   // 일꾼을 새로 만드니 다른 모델은 다시 올려야 해요
+        }
+      }
+    })();
     p.catch(() => { if (A.loaded[key] === p) delete A.loaded[key]; });
   }
   return A.loaded[key];
@@ -109,19 +156,57 @@ export const aiRun = (key, data, dims) => call({ t: 'run', key, data, dims }, [d
 export const aiCall = (msg, tr) => call(msg, tr);
 // 윤곽 AI(SAM)가 지금 어떤 그림을 읽어 두었는지. 캐릭터 움직이기와 'AI로 고르기'가 같이 써요
 export const samState = { samEnc: '', samQ: Promise.resolve() };
-export const aiDevice = () => A.ep === 'webgpu' ? '그래픽카드' : A.ep === 'wasm' ? 'CPU' : '';
-export const aiReset = reset;
+export const aiDevice = () => A.ep === 'webgpu' ? '그래픽카드' : A.ep === 'wasm' ? (A.threads > 1 ? `CPU ${A.threads}스레드` : 'CPU') : '';
+// 일꾼을 새로 (팩을 바꾸거나 메모리가 모자랄 때). fresh면 물러났던 처리 장치도 처음부터 다시 골라요 (처리 장치 설정을 바꿨을 때)
+export const aiReset = (err, fresh) => { if (fresh) { A.cpu = false; A.noThreads = false; } reset(err); };
+// 물러난 까닭(그래픽카드 → CPU 등)을 한 번만 알려 줘요
+export const takeAiNote = () => { const n = A.note; A.note = ''; return n; };
+
+// ---- 오류를 알아듣기 쉬운 말로: 무엇이 문제이고 무엇을 하면 되는지 ----
+const packLabel = s => { const k = String(s).split(':')[1] || '', f = MAN.files.find(x => x.id === k), p = MAN.packs[f ? f.pack : k]; return p ? p.label : 'AI 팩'; };
+export function aiErrText(e) {
+  const m = String((e && (e.orig || e.message)) || e || '');
+  if (!m || m === 'stop') return '';
+  if (/^nopack/.test(m)) return `${packLabel(m)}이 없어요. 설정 > AI 팩에서 받거나 넣어 주세요.`;
+  if (/^badpack/.test(m)) return `${packLabel(m)} 파일이 깨져 있어요. 지우고 다시 받아 주세요.`;
+  if (m === 'timeout') return 'AI 준비가 너무 오래 걸려서 멈췄어요. 설정 > AI 팩에서 처리 장치를 CPU만으로 바꾸거나, 프로그램을 다시 켠 뒤 해 보세요.';
+  if (/memory|allocation|out of range|Aborted\(/i.test(m)) return '메모리가 모자라서 멈췄어요. 다른 프로그램이나 탭을 닫고 다시 해 보세요. 그림이 아주 크면 줄인 뒤에 해 보세요.';
+  if (/webgpu|GPUDevice|GPUBuffer|device (was )?lost|D3D12|Vulkan/i.test(m)) return '그래픽카드에서 처리하다 멈췄어요. 설정 > AI 팩에서 처리 장치를 CPU만으로 바꾸고 다시 해 보세요.';
+  if (m === 'reset' || m === 'worker' || m === 'ort') return 'AI 일꾼이 멈췄어요. 한 번 더 해 보고, 또 안 되면 프로그램을 다시 켜 주세요.';
+  if (/[가-힣]/.test(m)) return m;   // 이미 우리말로 된 것은 그대로
+  return `처리하지 못했어요. 다시 해 보고, 또 안 되면 오류 기록을 보내 주세요. (${m.slice(0, 80)})`;
+}
 
 // ---- 작업 줄: 오래 걸리는 AI 일을 한곳에서 보여 줘요 ----
+// opts: hold(기본 true, 도는 동안 되돌리기를 쉬어요: 끝난 결과가 사라진 레이어에 들어가지 않게), retry(실패·멈춤 뒤 '다시 하기'), key(같은 일인지), errText(오류 문구),
+//       ai(기본 true, false면 AI 일꾼을 안 쓰는 일: 팩 받기·옮기기), stop(기본 true, false면 멈추기 단추를 안 보여요: 팩 옮기기처럼 중간에 끊으면 안 되는 일)
 export const jobs = [];
-export async function runJob(title, fn) {
-  const job = { id: Date.now() + Math.random(), title, text: '준비하는 중', p: 0, stop: false, state: 'run' };
-  jobs.unshift(job); if (jobs.length > 12) jobs.length = 12; emit();
-  const say = (text, p) => { if (text != null) job.text = text; if (p != null) job.p = p; emit(); };
-  try { const r = await fn(job, say); job.state = 'done'; job.text = '끝났어요'; job.p = 1; emit(); return r; }
-  catch (e) { job.state = job.stop ? 'stop' : 'err'; job.text = job.stop ? '멈췄어요' : (e.message || '실패했어요'); emit(); if (!job.stop) throw e; return null; }
+export async function runJob(title, fn, opts = {}) {
+  const job = { id: Date.now() + Math.random(), title, text: '준비하는 중', p: 0, stop: false, state: 'run', t0: Date.now(), key: opts.key || '', retry: opts.retry || null, ai: opts.ai !== false, canStop: opts.stop !== false, ctl: new AbortController() };
+  job.signal = job.ctl.signal;
+  jobs.unshift(job); for (let i = jobs.length - 1; jobs.length > 12 && i >= 0; i--) if (jobs[i].state !== 'run') jobs.splice(i, 1);   // 도는 것은 남겨요
+  emit();
+  const free = opts.hold === false ? () => {} : hold();
+  const say = (text, p) => { if (job.state !== 'run') return; if (text != null && !job.stop) job.text = text; if (p != null) job.p = p; emit(); };
+  try {
+    const r = await fn(job, say);
+    if (job.stop) { job.state = 'done'; job.text = '멈추기 전에 끝났어요'; job.p = 1; emit(); return r; }
+    job.state = 'done'; job.text = '끝났어요'; job.p = 1; emit(); return r;
+  } catch (e) {
+    const t = job.stop ? '' : (opts.errText || aiErrText)(e);
+    job.state = job.stop ? 'stop' : 'err'; job.text = job.stop ? '멈췄어요' : (t || '실패했어요'); emit();
+    if (job.stop) return null;
+    if (t && e && typeof e === 'object' && t !== e.message) { try { if (!e.orig) e.orig = e.message; e.message = t; } catch (_) { /* 바꿀 수 없는 오류 */ } }   // 부르는 쪽이 그대로 보여 줘도 알아듣게 (원래 글은 orig에)
+    throw e;
+  } finally { free(); clearTimeout(job.kill); }
 }
 export const check = job => { if (job.stop) throw new Error('stop'); };
+// 멈추기: 바로 '멈추는 중'으로 보여 주고, 단계 사이에서 멈춰요. 모델 하나가 오래 돌고 있으면(멈춘 그래픽카드 포함) 조금 기다렸다가 일꾼을 끊어요
+export function stopJob(job) {
+  if (!job || job.state !== 'run' || job.stop || !job.canStop) return;
+  job.stop = true; job.text = '멈추는 중'; job.ctl.abort(); emit();
+  job.kill = setTimeout(() => { if (job.state === 'run' && job.ai && A.wait.size && !jobs.some(o => o !== job && o.state === 'run' && o.ai)) reset(new Error('stop')); }, AI_LIMIT.grace);   // 다른 AI 일이 같이 돌면 그 일까지 끊지 않게 기다려요
+}
 
 // ---- 모델들 ----
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -140,13 +225,14 @@ export async function charMask(src, job, say) {
   const M = mk(W, H), gM = M.getContext('2d'); gM.imageSmoothingQuality = 'high'; gM.drawImage(m, 0, 0, W, H);
   return M;
 }
-// 화질 키우기: Real-ESRGAN 애니(4배)를 조각조각 돌리고, 2배면 줄여요. model = 'sr4'(빠르게) | 'sr6'(고화질)
+// 화질 키우기: Real-ESRGAN 애니(4배)를 조각조각 돌려요. model = 'sr4'(빠르게) | 'sr6'(고화질)
+// 2배면 조각마다 바로 2배로 줄여 담아요. 4배 크기 그림을 통째로 만들지 않으니, 큰 그림(NAI 2배 그림 등)도 2배는 키울 수 있어요
 export async function upscale(src, scale, model, job, say) {
   say && say('모델을 불러오는 중'); await aiLoad(model); job && check(job);
-  const W = src.width, H = src.height, F = 4, OW = W * F, OH = H * F;
-  if (OW * OH > 42e6) throw new Error('그림이 너무 커요. 4배로 키운 크기가 4천만 화소를 넘으면 처리할 수 없어요.');
+  const W = src.width, H = src.height, F = 4, OW = Math.round(W * scale), OH = Math.round(H * scale);
+  if (OW * OH > 42e6) throw new Error(`그림이 너무 커요. ${scale}배로 키우면 ${OW} × ${OH}(${Math.round(OW * OH / 1e6)}백만 화소)인데, 4천만 화소까지만 처리할 수 있어요.${scale > 2 ? ' 2배로 해 보세요.' : ''}`);
   const sc = mk(W, H), sg = sc.getContext('2d', { willReadFrequently: true }); sg.drawImage(src, 0, 0);
-  const sd = sg.getImageData(0, 0, W, H).data, out = new ImageData(OW, OH), od = out.data;
+  const sd = sg.getImageData(0, 0, W, H).data, c = mk(OW, OH), g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
   const T = A.ep === 'webgpu' ? 256 : 128, O = 10, tiles = [];
   for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) tiles.push([x, y]);
   for (let k = 0; k < tiles.length; k++) {
@@ -155,13 +241,16 @@ export async function upscale(src, scale, model, job, say) {
     const inp = new Float32Array(3 * n);
     for (let yy = 0; yy < th; yy++) for (let xx = 0; xx < tw; xx++) { const s = ((ay + yy) * W + ax + xx) * 4, j = yy * tw + xx; inp[j] = sd[s] / 255; inp[n + j] = sd[s + 1] / 255; inp[2 * n + j] = sd[s + 2] / 255; }
     const r = await aiRun(model, inp, [1, 3, th, tw]);
-    const RW = tw * F, RN = RW * th * F, cx0 = (x0 - ax) * F, cy0 = (y0 - ay) * F, cx1 = (Math.min(W, x0 + T) - ax) * F, cy1 = (Math.min(H, y0 + T) - ay) * F;
-    for (let yy = cy0; yy < cy1; yy++) for (let xx = cx0; xx < cx1; xx++) { const j = yy * RW + xx, o2 = ((ay * F + yy) * OW + ax * F + xx) * 4; od[o2] = r.data[j] * 255; od[o2 + 1] = r.data[RN + j] * 255; od[o2 + 2] = r.data[2 * RN + j] * 255; od[o2 + 3] = 255; }
+    const RW = tw * F, RH = th * F, RN = RW * RH, im = new ImageData(RW, RH), od = im.data;
+    for (let j = 0; j < RN; j++) { od[j * 4] = r.data[j] * 255; od[j * 4 + 1] = r.data[RN + j] * 255; od[j * 4 + 2] = r.data[2 * RN + j] * 255; od[j * 4 + 3] = 255; }
+    let t = mk(RW, RH); t.getContext('2d').putImageData(im, 0, 0);
+    // 겹친 둘레까지 함께 줄인 뒤 가운데만 옮겨요 (조각 사이 이음매가 안 보이게)
+    if (scale !== F) { const t2 = mk(Math.round(tw * scale), Math.round(th * scale)), g2 = t2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(t, 0, 0, t2.width, t2.height); t = t2; }
+    const dx0 = Math.round(x0 * scale), dy0 = Math.round(y0 * scale), dx1 = Math.round(Math.min(W, x0 + T) * scale), dy1 = Math.round(Math.min(H, y0 + T) * scale);
+    g.drawImage(t, dx0 - Math.round(ax * scale), dy0 - Math.round(ay * scale), dx1 - dx0, dy1 - dy0, dx0, dy0, dx1 - dx0, dy1 - dy0);
     say && say(`화질을 키우는 중 ${k + 1} / ${tiles.length} (${aiDevice()})`, (k + 1) / tiles.length);
   }
-  let c = mk(OW, OH); const g = c.getContext('2d'); g.putImageData(out, 0, 0);
-  g.globalCompositeOperation = 'destination-in'; g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, OW, OH);   // 투명한 곳은 투명하게
-  if (scale !== 4) { const c2 = mk(Math.round(W * scale), Math.round(H * scale)), g2 = c2.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(c, 0, 0, c2.width, c2.height); c = c2; }
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(src, 0, 0, OW, OH);   // 투명한 곳은 투명하게
   return c;
 }
 
@@ -179,7 +268,8 @@ export async function peopleMasks(src, job, say) {
   const r = await aiCall({ t: 'run2', key: 'people', feeds: { image: { data: x, dims: [1, 3, S, S] } }, outs: ['scores', 'boxes', 'kernels', 'mask_feat'] }, [x.buffer]); job && check(job);
   const sc = r.out.scores.data, bx = r.out.boxes.data, kr = r.out.kernels.data, mf = r.out.mask_feat.data, P = [];
   for (const st of [8, 16, 32]) { const m = S / st; for (let y = 0; y < m; y++) for (let xx = 0; xx < m; xx++) P.push([xx * st, y * st, st]); }
-  const cand = []; for (let i = 0; i < P.length; i++) if (sc[i] > 0.2) cand.push(i);   // 이보다 자신 없는 것은 엉뚱하게 나누는 일이 많았어요 cand.sort((a, b) => sc[b] - sc[a]);
+  const cand = []; for (let i = 0; i < P.length; i++) if (sc[i] > 0.2) cand.push(i);   // 이보다 자신 없는 것은 엉뚱하게 나누는 일이 많았어요
+  cand.sort((a, b) => sc[b] - sc[a]);   // 자신 있는 것부터: 앞의 60개만 보고, 겹치면 먼저 든 것(더 자신 있는 것)이 남아요
   const boxOf = i => [P[i][0] - bx[i * 4], P[i][1] - bx[i * 4 + 1], P[i][0] + bx[i * 4 + 2], P[i][1] + bx[i * 4 + 3]];
   const iou = (a, b) => { const iw = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), ih = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])), it = iw * ih; return it / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - it + 1e-6); };
   let keep = []; for (const i of cand.slice(0, 60)) { const b = boxOf(i); if (keep.every(k => iou(b, k.box) < 0.6)) keep.push({ i, box: b, score: sc[i] }); if (keep.length >= 6) break; }
