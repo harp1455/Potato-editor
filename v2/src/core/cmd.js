@@ -5,7 +5,7 @@ import { settings } from './settings.js';
 const list = new Map();
 
 export function addCmd(c) {
-  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, checked?, hint? }
+  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, checked?, hint?, room?: 'image' | 'cut' | 'video' }
   list.set(c.id, c);
   return c;
 }
@@ -13,6 +13,9 @@ export const cmds = () => [...list.values()];
 export const cmd = id => list.get(id);
 export const keysOf = id => { const k = settings.get('keys')[id]; return k === undefined ? (list.get(id) || {}).keys || '' : k; };
 export const canRun = c => !c.enabled || !!c.enabled();
+// 명령이 어느 작업실 것인지: c.room이 있으면 그것, 없으면 id 앞부분(tool.·layer.·sel. → 이미지, video. → 영상, cut. → 컷)
+const OWN = { tool: 'image', layer: 'image', sel: 'image', video: 'video', cut: 'cut' };
+export const roomOf = c => c.room || OWN[c.id.split('.')[0]] || null;
 
 export function run(id, arg) {
   const c = list.get(id);
@@ -42,9 +45,11 @@ export function handleKey(e) {
   if (!name) return false;
   if (typing && !/^Ctrl\+|^F\d/.test(name)) return false;
   if (typing && /^Ctrl\+(Z|Y|A|C|V|X|Shift\+Z)$/.test(name)) return false;
-  const room = settings.get('room'), own = { tool: 'image', layer: 'image', sel: 'image', video: 'video', cut: 'cut' };
-  for (const c of list.values()) {
-    const r = own[c.id.split('.')[0]]; if (r && r !== room) continue;   // 작업실 전용 단축키는 그 작업실에서만
+  const room = settings.get('room');
+  // 같은 키가 여러 명령에 있으면 지금 작업실 전용 명령이 먼저예요 (컷 작업실의 Ctrl+E는 페이지 내보내기)
+  for (const pass of [1, 2]) for (const c of list.values()) {
+    const r = roomOf(c); if (r && r !== room) continue;   // 작업실 전용 단축키는 그 작업실에서만
+    if ((pass === 1) !== !!r) continue;
     if (keysOf(c.id) === name && canRun(c)) { e.preventDefault(); run(c.id); return true; }
   }
   return false;

@@ -63,13 +63,26 @@ export async function hasMeta(blob) {
   return false;
 }
 
-async function reencode(blob, type, q) {
-  const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
-  // 거의 불투명한 곳은 완전히 불투명하게: 투명도 끝 비트에 숨긴 정보가 사라져요
-  const id = g.getImageData(0, 0, c.width, c.height), d = id.data; let n = 0;
+// NAI가 투명도 끝 비트에 숨긴 정보(stealth pnginfo) 지우기: 거의 불투명한 곳(250~254)을 완전히 불투명하게.
+// canvas를 그 자리에서 고쳐요. 결과: 고친 화소 수
+export function clearStealth(c) {
+  if (!c || !c.width || !c.height) return 0;
+  const g = c.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, c.width, c.height), d = id.data; let n = 0;
   for (let i = 3; i < d.length; i += 4) if (d[i] >= 250 && d[i] < 255) { d[i] = 255; n++; }
   if (n) g.putImageData(id, 0, 0);
+  return n;
+}
+// canvas → PNG·WebP·JPEG 파일. keepNai가 아니면 숨은 정보를 지운 사본으로 구워요(원래 canvas는 그대로)
+export function canvasBlob(c, type = 'image/png', q, keepNai = false) {
+  let src = c;
+  if (!keepNai && type !== 'image/jpeg') { src = document.createElement('canvas'); src.width = c.width; src.height = c.height; src.getContext('2d').drawImage(c, 0, 0); clearStealth(src); }
+  return new Promise(r => src.toBlob(r, type, q));
+}
+
+async function reencode(blob, type, q) {
+  const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0); bmp.close();
+  clearStealth(c);   // 투명도 끝 비트에 숨긴 정보가 사라져요
   return new Promise(r => c.toBlob(r, type, q));
 }
 function stripJpeg(u) {
