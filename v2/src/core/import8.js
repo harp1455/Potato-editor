@@ -54,6 +54,18 @@ function shapeOf(e, base) {
   return { ...base, type: 'shape', kind, fill: on ? (grad ? hexA(e.fill || '#ffffff', e.fillA ?? 100) : e.fill || '#ffffff') : '', fill2: grad ? hexA(e.fill2 || '#000000', e.fill2A ?? 100) : '', bc: e.stroke || '#000000', bw: Math.max(0, +e.sw || 0), ...op };
 }
 
+// 컷: 바탕 그림과 겹친 그림(8.x의 레이어)을 함께 옮겨요. 자리·확대·돌리기·뒤집기·진하기는 같은 셈이에요(컷 가운데 기준, 컷을 빈틈없이 채우는 배율 × 확대).
+// 바탕 없이 겹친 그림만 있던 컷(투명한 그림을 빈 컷에 놓은 것)은 첫 그림을 바탕으로 올려요. 8.x는 그림 뒤를 칠하지 않아서, 바탕색이 없던 투명한 그림은 뒤를 비워요
+function panelOf(e, base, imap) {
+  const pic = L => ({ mediaId: imap.get(L.img), ix: L.ox || 0, iy: L.oy || 0, is: Math.max(0.05, L.iz || 1), ...(L.lrot ? { ir: r1(L.lrot) } : {}), ...(L.flip ? { ifx: true } : {}), ...((L.lop ?? 100) < 100 ? { io: Math.max(0, L.lop) / 100 } : {}) });
+  const ls = (e.layers || []).filter(L => L && imap.get(L.img)).map(L => ({ id: uid('y'), ...pic(L), ...(L.hidden ? { hide: true } : {}) }));
+  let b = { mediaId: null, ix: 0, iy: 0, is: 1 };
+  if (e.img && imap.get(e.img)) b = pic(e); else if (ls.length) { b = ls.shift(); delete b.id; delete b.hide; }
+  ls.length = Math.min(ls.length, 9);   // 2.0은 바탕 위에 아홉 장까지 겹쳐요
+  const clear = !e.fill && b.mediaId && (state.project.media.find(m => m.id === b.mediaId) || {}).alpha;
+  return { ...base, type: 'panel', ...b, bw: e.bw ?? 4, bc: e.bc || '#111111', ...(e.radius ? { br: e.radius } : {}), ...(e.fill ? { bgc: e.fill } : clear ? { bgc: 'none' } : {}), ...(ls.length ? { layers: ls } : {}) };
+}
+
 export async function import8(file, onStep) {
   let d; try { d = JSON.parse(await file.text()); } catch (_) { throw new Error('작업 파일을 읽지 못했어요. 8.x의 "작업 파일 저장"으로 만든 .json 파일인지 확인해 주세요.'); }
   if (!d || (d.app !== 'potato-editor' && d.app !== 'cut-editor') || !d.doc) throw new Error('감자 편집기 8.x의 작업 파일이 아니에요.');
@@ -73,9 +85,9 @@ export async function import8(file, onStep) {
     const n = { id: uid('g'), name: pg.name || `${(p.pages || []).length + made.length + 1}쪽`, w: Math.round(pg.w) || 800, h: Math.round(pg.h) || 1280, bg: pg.bg || '#ffffff', els: [] };
     for (const e of pg.els || []) {
       const base = { id: uid('e'), x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h), ...(e.rot ? { rot: Math.round(e.rot * 10) / 10 } : {}) };
-      if (e.type === 'panel') n.els.push({ ...base, type: 'panel', mediaId: imap.get(e.img) || null, ix: e.ox || 0, iy: e.oy || 0, is: Math.max(0.05, e.iz || 1), bw: e.bw ?? 4, bc: e.bc || '#111111', ...(e.radius ? { br: e.radius } : {}), ...(e.fill ? { bgc: e.fill } : {}), ...(e.flip ? { ifx: true } : {}) });
+      if (e.type === 'panel') n.els.push(panelOf(e, base, imap));
       else if (e.type === 'stamp' && imap.get(e.img)) n.els.push({ ...base, type: 'pic', mediaId: imap.get(e.img), op: (e.op ?? 100) / 100, ...(e.flip ? { fx: true } : {}), ...(e.tintOn && e.tint ? { tint: e.tint } : {}), ...(e.ow ? { ol: Math.min(10, Math.max(1, Math.round(e.ow / Math.max(1, Math.min(e.w, e.h)) * 100))), olc: e.oc || '#ffffff' } : {}) });   // 스티커·효과음 그림
-      else if (e.type === 'bubble') n.els.push({ ...base, type: 'bubble', shape: SHAPE[e.shape] || 'ellipse', text: e.text || '', size: Math.round(e.fs) || 28, font: FONT[e.font] || '', color: e.color || '#111111', bold: !!e.bold, fill: e.fill || '#ffffff', bc: e.stroke || '#111111', bw: e.sw ?? 3, tail: !!e.tail, tx: Math.round(e.tx ?? base.x + base.w * 0.3), ty: Math.round(e.ty ?? base.y + base.h * 1.3), vert: !!e.vert });
+      else if (e.type === 'bubble') n.els.push({ ...base, type: 'bubble', shape: SHAPE[e.shape] || 'ellipse', text: e.text || '', size: Math.round(e.fs) || 28, font: FONT[e.font] || '', color: e.color || '#111111', bold: !!e.bold, fill: e.fill || '#ffffff', bc: e.stroke || '#111111', bw: e.sw ?? 3, tail: !!e.tail, tx: Math.round(e.tx ?? base.x + base.w * 0.3), ty: Math.round(e.ty ?? base.y + base.h * 1.3), vert: !!e.vert, ...(e.auto ? { auto: true } : {}) });   // 글자에 맞춰 크기 자동 조절도 그대로
       else if (e.type === 'text') n.els.push({ ...base, type: 'text', text: e.text || '', size: Math.round(e.fs) || 48, font: FONT[e.font] || '', color: e.color || '#111111', bold: e.bold !== false, sw: e.sw ?? 0, sc: e.sc || '#ffffff', vert: !!e.vert });
       else { const n2 = e.type === 'draw' ? drawOf(e, base) : e.type === 'fx' ? coverOf(e, base) : e.type === 'shape' ? shapeOf(e, base) : null; if (n2) n.els.push(n2); else skipped++; }
     }

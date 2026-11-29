@@ -90,7 +90,7 @@ const place = id => (settings.get('room') === 'cut' ? import('../rooms/cut.js').
 function mediaEl(m, siblings) {
   const on = picked.has(m.id);
   return h('button.media' + (on ? '.on' : ''), {
-    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${m.w} × ${m.h}` + (m.meta ? '\nNAI 정보가 들어 있어요' : ''),
+    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${m.w} × ${m.h}` + (m.meta ? '\nNAI 정보가 들어 있어요' : '') + (m.alpha ? '\n배경이 투명한 그림이라 컷 위에 놓으면 그 컷에 겹쳐져요' : ''),
     onclick: e => {
       const twice = lastClick.id === m.id && Date.now() - lastClick.t < 450; lastClick = { id: m.id, t: Date.now() };
       if (twice) return place(m.id);
@@ -120,7 +120,7 @@ function mediaEl(m, siblings) {
         { label: '보관함에서 빼기', run: () => removeAsk(ids) },
       ], e.clientX, e.clientY);
     },
-  }, h('img', { src: state.thumbs.get(m.id) || '', alt: '', loading: 'lazy' }), m.meta && h('span.media-meta', { 'aria-label': 'NAI 정보 있음' }), h('span.media-name', null, m.name));
+  }, h('img', { src: state.thumbs.get(m.id) || '', alt: '', loading: 'lazy' }), m.meta && h('span.media-meta', { 'aria-label': 'NAI 정보 있음' }), m.alpha && h('span.media-alpha', { style: 'position:absolute;left:5px;top:5px;padding:0 4px;border-radius:4px;font-size:10px;line-height:15px;background:rgba(0,0,0,.6);color:#fff' }, '투명'), h('span.media-name', null, m.name));
 }
 const grid = list => list.length ? h('div.media-grid', null, list.map(m => mediaEl(m, list))) : null;
 

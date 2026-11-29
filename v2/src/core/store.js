@@ -191,16 +191,17 @@ export async function boot() {
 }
 
 // ---- 보관함 ----
-async function makeThumb(bmp) {
+async function makeThumb(bmp, m) {
   const k = Math.min(1, 192 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  if (m) try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; m.alpha = n * 200 > d.length / 4; } catch (_) { /* 모르면 보통 그림 */ }   // 배경이 투명한 그림(누끼): 컷 위에 놓으면 겹쳐져요
   return new Promise(r => c.toBlob(r, 'image/webp', 0.8));
 }
 export async function addMedia(file, folder = null, info = {}) {
   const bmp = await createImageBitmap(file);
   const m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder, ...info };
-  const thumb = await makeThumb(bmp); bmp.close();
+  const thumb = await makeThumb(bmp, m); bmp.close();
   await idb.put('blobs', m.id, file);
   if (thumb) await idb.put('blobs', 't:' + m.id, thumb);
   state.thumbs.set(m.id, URL.createObjectURL(thumb || file));
