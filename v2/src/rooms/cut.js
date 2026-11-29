@@ -1027,3 +1027,5 @@ export function registerCutCmds() {
   }, true);
   addEventListener('keyup', e => { if (e.code === 'Space') V.space = false; });
 }
+// 이미지 작업실의 글자 레이어도 같은 글꼴 목록·내 글꼴을 써요
+export { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts };
