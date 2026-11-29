@@ -1,7 +1,7 @@
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
 import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, setErrHandler } from './core/cmd.js';
-import { state, canvasOf, tidyMedia, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, setSaveErrHandler, setHeldHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject } from './core/store.js';
+import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, setSaveErrHandler, setHeldHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject } from './core/store.js';
 import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi } from './ui/overlay.js';
 import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js';
 import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, resetLayout } from './ui/dock.js';
@@ -66,7 +66,7 @@ function registerCmds() {
   addCmd({ id: 'view.full', title: '전체 화면', menu: '보기', keys: 'F11', checked: () => !!document.fullscreenElement, run: async () => { const T = window.__TAURI__; try { if (T && T.window) { const w = T.window.getCurrentWindow(); await w.setFullscreen(!(await w.isFullscreen())); } else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (_) { toast('전체 화면으로 바꾸지 못했어요.', 'err'); } } });
   addCmd({ id: 'help.guide', title: '사용법', menu: '도움말', keys: 'F1', run: helpDialog });
   addCmd({ id: 'help.changes', title: '업데이트 기록', menu: '도움말', run: () => { const u = 'https://github.com/harp1455/Potato-editor/releases', T = window.__TAURI__; if (T && T.opener && T.opener.openUrl) T.opener.openUrl(u); else window.open(u, '_blank', 'noopener'); } });
-  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시', run: async () => { const r = await tidyMedia(); toast(r.n ? `안 쓰는 그림 ${r.n}장을 지웠어요 (${(r.bytes / 1048576).toFixed(1)}MB). 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 붓으로 그린 흔적 같은 안 쓰는 그림은 작업을 열 때와 그리는 중에도 저절로 정리돼요.'); } });
+  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
   addCmd({ id: 'help.errors', title: '오류 기록…', menu: '도움말', words: '로그 log 에러 거절', run: errDialog });
   addCmd({ id: 'help.plan', title: '2.0에서 달라지는 것', menu: '도움말', run: planDialog });
   addCmd({ id: 'help.update', title: '새 판 확인', menu: '도움말', run: () => checkUpdate(false) });
@@ -156,10 +156,11 @@ function applyTheme() { const t = settings.get('theme'); document.documentElemen
 function helpDialog() {
   const sec = (t, rows) => [h('h3', null, t), h('table.plan', null, h('tbody', null, rows.map(([a, b]) => h('tr', null, h('th', { scope: 'row' }, a), h('td', null, b)))))];
   dialog({ title: '사용법', wide: true, buttons: [{ label: '단축키 보기', run: () => { settingsDialog('keys'); } }, { label: '닫기', primary: true }], body: h('div.help', null,
-    ...sec('시작하기', [['그림 넣기', '그림이나 폴더를 창에 끌어다 놓거나, 파일 메뉴의 그림 열기·폴더째 넣기를 써요. 넣은 그림은 왼쪽 보관함에 모여요.'], ['작업실', '위쪽 단추나 Alt+1~5로 이미지, 컷, 영상, 캐릭터, 일괄 처리를 오가요.'], ['명령 찾기', 'Ctrl+K를 누르고 하고 싶은 일을 적으면 어느 메뉴에 있든 바로 찾아요.'], ['저장', '작업은 저절로 저장돼요. 파일 메뉴의 작업 목록에서 다른 작업을 열거나 백업해요.']]),
+    ...sec('시작하기', [['그림 넣기', '그림이나 폴더를 창에 끌어다 놓거나, 파일 메뉴의 그림 열기·폴더째 넣기를 써요. 넣은 그림은 왼쪽 보관함에 이름의 숫자 차례(1, 2, 10)로 모여요.'], ['작업실', '위쪽 단추나 Alt+1~5로 이미지, 컷, 영상, 캐릭터, 일괄 처리를 오가요.'], ['명령 찾기', 'Ctrl+K를 누르고 하고 싶은 일을 적으면 어느 메뉴에 있든 바로 찾아요.'], ['저장', '작업은 저절로 저장돼요. 파일 메뉴의 작업 목록에서 다른 작업을 열거나 백업해요.']]),
+    ...sec('보관함', [['놓기', '두 번 누르거나 Enter를 누르면 지금 작업실에 놓여요. 이미지 작업실은 레이어로, 컷 작업실은 컷으로(고른 컷이 있으면 그 컷에), 영상 작업실은 맨 끝 장면으로 들어가요. 우클릭 메뉴도 작업실에 맞게 바뀌어요.'], ['여러 장 고르기', 'Ctrl이나 Shift를 누르고 누르면 여러 장이 골라지고, 고른 차례대로 번호가 붙어요. 세로로 자동 배치와 장면 넣기가 이 번호 차례를 따라요. Esc나 아래쪽 풀기로 풀어요.'], ['키', '보관함을 누른 뒤에는 화살표로 옮겨 다니고, Delete는 보관함 그림만 빼요(레이어나 컷은 그대로). F2 이름 바꾸기, Ctrl+A 모두 고르기.'], ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 쓰는 그림을 빼면 보관함에서만 뺄지, 쓰는 곳에서도 지울지 물어요.'], ['차례와 정리', '위쪽 차례 단추로 이름 차례·넣은 차례·큰 그림부터 바꿔요. 보관함에서 뺀 그림의 파일은 되돌리기가 끝난 뒤(다음에 켤 때) 저장 공간에서 지워져요.']]),
     ...sec('이미지 작업실', [['고르기', '네모·동그라미·올가미·마법봉·마법 붓·AI로 고르기. Shift는 더하기, Alt는 빼기예요.'], ['고른 곳에 하는 일', '고르기 메뉴에서 새 레이어로, 지우기, 흐리게, 모자이크, 색 채우기, 그림판 자르기, 가림막.'], ['보정', '레이어를 고르면 오른쪽 속성에 밝기·대비·곡선이 나와요. 아무것도 안 고르면 전체 보정이에요.'], ['AI', 'AI 메뉴에 배경 지우기, 화질 키우기, AI로 지우기, 자동 흰칠, NovelAI, 제미나이가 있어요.']]),
     ...sec('컷 작업실', [['그림 놓기', '보관함 그림을 페이지 아무 데나 끌어다 놓으면 그림 비율대로 컷이 생기고, 컷 위에 놓으면 그 컷에 담겨요. 보관함에서 두 번 눌러도, 컴퓨터의 그림 파일을 끌어 놓거나 붙여넣어도 돼요. 컷을 두 번 누르면 컷 안의 그림을 옮겨요.'], ['웹툰', '세로로 자동 배치로 그림을 아래로 쌓고, 아래로 늘리기·내용 끝에 맞춰 줄이기로 길이를 맞춰요. 휠은 위아래로 넘기고 Ctrl+휠이 확대예요. 내보내기에서 세로로 잘라 여러 장으로 저장해요.'], ['효과음', '왼쪽 효과음 탭에서 찾아 누르거나 끌어 놓아요. 놓은 뒤 색 입히기·테두리·뒤집기를 바꿔요.'], ['손잡이', '모서리·변을 끌어 크기를, 위쪽 동그라미를 끌어 돌려요(Shift는 15도씩). Ctrl+A 모두 고르기, Ctrl+D 복제, Ctrl+[ ] 순서, 빈 곳을 끌면 여러 개를 골라요.'], ['글자 꾸밈', '글자를 고르면 오른쪽에 글자 모양 견본 16가지가 보여요. 이중 테두리, 흔들림, 휘기, 입체, 후광, 그림자, 배경 띠를 따로 맞출 수 있어요. 위쪽 줄의 효과음에서 효과음 글자를 바로 넣어요.'], ['컷 분위기', '컷을 고르면 밤·회상·몽환·긴장·공포·흑백 톤·노을·속도감을 고를 수 있어요. 보정, 스크린톤, 컷 안 효과선도 직접 맞추고, 다른 컷에 복사해 붙여요.'], ['컷 더 다루기', '컷 나누기에서 직선·곡선으로 자르고, 12가지 모양으로 나눠요. 보관함 그림을 Shift를 누른 채 컷에 놓으면 그 컷에 겹쳐져요(열 장까지). 도형·틀에서 도형, 색 화면, 카메라 틀(뷰파인더·REC·영화 띠·비디오테이프·필름)을 넣어요.'], ['펜', '펜 도구(P)로 페이지 위에 그려요. 이어 그으면 한 그림에 모여요.'], ['내 모양', '말풍선이나 글자의 지금 모양을 저장하면 미리보기가 생겨요. 별표를 켜면 새로 넣을 때 그 모양으로 들어가요.'], ['가리기', '가리기 도구(X)를 고르면 오른쪽에서 네모·타원·붓으로 칠하기와 모자이크·흐리게·흰칠, 부드럽게를 정해요. 위쪽 줄의 자동 흰칠은 이 페이지의 컷들에서 가릴 곳을 찾아 가려요.'], ['요소 목록', '아무것도 고르지 않으면 오른쪽에 요소 목록이 보여요. 눌러서 고르고, 숨기고, 잠가요.'], ['도구', 'V 고르기, C 컷, K 선으로 자르기, X 가리기, B 말풍선, T 글자, L 집중선. Shift를 누르고 누르면 여러 개를 함께 골라요. 화살표로 1칸씩, Shift와 함께면 10칸씩 옮겨요.'], ['말풍선', '오른쪽의 종류 견본을 고르고 끌거나 눌러서 놓아요. 두 번 누르거나 Enter를 누르면 그 자리에서 대사를 고쳐요. 꼬리 끝의 노란 점을 끌어 방향을 바꾸고, 말풍선 여럿을 함께 골라 이어 붙일 수 있어요. 모양·선(펜, 붓, 스케치, 점선)·겹줄·번짐·손맛을 따로 바꿀 수 있어요.'], ['대사', '컷 메뉴에서 번역, 다듬기, 대사 초안, 그림 속 글자 번역을 해요.']]),
-    ...sec('영상 작업실', [['장면', '보관함에서 그림을 골라 장면으로 넣어요. 장면마다 길이, 겹쳐 바뀜, 화면 움직임을 정해요.'], ['자막·소리·얹는 그림', '오른쪽 칸에서 넣어요. 움직임 점으로 시간에 따라 바뀌게 할 수 있어요.'], ['내보내기', 'Ctrl+M. MP4, GIF, WebP로 저장해요.']]),
+    ...sec('영상 작업실', [['장면', '보관함 그림을 두 번 누르거나 아래 줄로 끌어 장면으로 넣어요. 탐색기의 그림·영상·소리 파일을 끌어 놓아도 돼요. 장면마다 길이, 겹쳐 바뀜, 화면 움직임을 정해요.'], ['자막·소리·얹는 그림', '오른쪽 칸에서 넣어요. 움직임 점으로 시간에 따라 바뀌게 할 수 있어요.'], ['내보내기', 'Ctrl+M. MP4, GIF, WebP로 저장해요.']]),
     ...sec('캐릭터 작업실', [['차례', '① 뼈대 맞추기 → ② 부위 나누기 → ③ 움직임 만들기. 다 되면 영상 작업실로 보내거나 파일로 내보내요.']])) });
 }
 // 오류 기록: 생긴 오류와 거절을 모아 보고, 파일로 저장하거나 복사해요
@@ -295,6 +296,8 @@ function settingsDialog(tab = 'screen') {
       radio('mode', settings.get('layoutMode'), [['rooms', '작업실 나누기', '이미지, 컷, 영상, 캐릭터 작업실을 오가요. 작업실마다 패널 배치를 따로 기억해요.'], ['single', '한 화면에 모두', '패널 배치 하나로 모든 일을 해요. 가운데 화면만 위쪽 단추로 바꿔요.']], v => settings.set('layoutMode', v)),
       h('h3', null, '그림을 끌어다 놓으면'),
       radio('drop', settings.get('dropNew') ? 'new' : 'layer', [['layer', '지금 그림판에 레이어로', '열려 있는 그림 위에 겹쳐 올려요. Shift를 누르고 놓으면 새 그림판으로 열려요.'], ['new', '새 그림판(탭)으로', '그림마다 탭을 새로 열어요. Shift를 누르고 놓으면 지금 그림판에 레이어로 올라가요.']], v => settings.set('dropNew', v === 'new')),
+      h('h3', null, '컷 작업실에서 보관함 그림을 한 번 누르면'),
+      radio('binClick', settings.get('binClick') === 'place' ? 'place' : 'pick', [['pick', '고르기', '한 번 누르면 골라지고, 두 번 누르거나 Enter를 누르면 컷으로 놓여요. Ctrl·Shift로 여러 장을 고르면 고른 차례대로 번호가 붙어요.'], ['place', '바로 놓기 (8.x처럼)', '한 번 누르면 바로 컷으로 놓여요(고른 컷이 있으면 그 컷에). 여러 장은 Ctrl·Shift로 골라요.']], v => settings.set('binClick', v)),
       h('h3', null, '밝기'),
       radio('theme', settings.get('theme'), [['dark', '어두운 화면', '그림의 색이 가장 정확하게 보여요.'], ['light', '밝은 화면', '밝은 곳에서 일하거나 흰 종이 위 그림을 볼 때 편해요.'], ['system', '컴퓨터 설정 따르기', '윈도우의 밝게·어둡게 설정을 따라가요.']], v => { settings.set('theme', v); applyTheme(); }),
       h('h3', null, '도움말'),
@@ -368,7 +371,7 @@ async function start() {
   setSaveErrHandler(why => toast('작업을 저장하지 못하고 있어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 백업으로 작업을 따로 남겨 두세요. (' + why + ')', 'err'));
   setHeldHandler(() => toast('지금 하는 작업이 끝난 뒤에 되돌릴 수 있어요.'));
   let warned = false; setOtherTabHandler(k => { if (k === 'reloaded') toast('다른 탭에서 고친 내용을 불러왔어요.'); else if (!warned) { warned = true; toast('이 작업이 다른 탭에도 열려 있어요. 한쪽에서 고치면 다른 쪽이 그 내용을 따라가요. 두 탭에서 동시에 고치지는 마세요.'); } });
-  const bootErr = await boot(); tidyMedia().catch(() => {});
+  const bootErr = await boot(); tidyMedia().catch(() => {}); setTimeout(() => gcBlobs().catch(() => {}), 8000);   // 켤 때 저장 공간 정리: 보관함에서 뺀 그림처럼 어디에도 안 쓰는 조각을 지워요
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
   renderChrome(); mountRoom(); refresh();
   onChange(refresh); onTick(renderStatus);

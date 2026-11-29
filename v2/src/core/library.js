@@ -1,10 +1,11 @@
 // 보관함에서 하는 일: 넣기, 폴더 옮기기, 지우기, 폴더째 꺼내기, NAI 정보 지우기
 import { state, commit, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob } from './store.js';
-import { hasMeta, stripMeta } from './files.js';
+import { hasMeta, stripMeta, sortItems, byName } from './files.js';
 
 // items = [{ file, dir }] → 폴더 모양 그대로 보관함에. onStep(끝난 수, 전체)
+// 고른 차례와 상관없이 이름의 숫자 차례로 넣어요 (1, 2, 10). 자동 배치·장면 차례가 이 차례를 따라가요
 export async function importItems(items, base = null, onStep) {
-  const made = [], failed = [];
+  const made = [], failed = []; items = sortItems(items);
   for (let i = 0; i < items.length; i++) {
     const { file, dir } = items[i];
     try { made.push(await addMedia(file, ensureFolder(dir, base), { meta: await hasMeta(file) })); }
@@ -37,13 +38,52 @@ export function deleteFolder(id) {
   folders().forEach(x => { if (x.parent === id) x.parent = up; });
   p.folders = folders().filter(x => x.id !== id); commit('폴더 지우기');
 }
-export const layersUsing = ids => state.project.canvases.reduce((n, c) => n + c.layers.filter(l => ids.includes(l.mediaId)).length, 0);
-export function removeMedia(ids) {
+// 그림이 쓰이는 곳: 그림판 레이어, 컷(바탕 그림·겹친 그림), 스티커, 영상 장면, 장면 위에 얹은 그림. f(그림 id, 어디, 그것)
+function eachUse(f) {
   const p = state.project;
-  p.media = p.media.filter(m => !ids.includes(m.id));
-  p.canvases.forEach(c => { c.layers = c.layers.filter(l => !ids.includes(l.mediaId)); });
+  for (const c of p.canvases || []) for (const l of c.layers || []) f(l.mediaId, 'layers', l);
+  for (const pg of p.pages || []) for (const e of pg.els || []) { if (e.mediaId) f(e.mediaId, e.type === 'pic' ? 'pics' : 'cuts', e); for (const l of e.layers || []) f(l.mediaId, 'cuts', e); }
+  for (const s of p.sequences || []) { for (const x of s.scenes || []) f(x.mediaId, 'scenes', x); for (const o of s.overs || []) f(o.mediaId, 'overs', o); }
+}
+// 어디에든 쓰이는 그림 id들 (보관함의 '사용 중' 표시)
+export function usedIds() { const s = new Set(); eachUse(id => id && s.add(id)); return s; }
+// 고른 그림들이 쓰이는 곳의 수 { layers, cuts, pics, scenes, overs, n }. 컷 하나에 여러 번 쓰여도 하나로 세요
+export function mediaUses(ids) {
+  const set = new Set(ids), seen = { layers: new Set(), cuts: new Set(), pics: new Set(), scenes: new Set(), overs: new Set() };
+  eachUse((id, k, o) => { if (set.has(id)) seen[k].add(o); });
+  const u = Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.size]));
+  u.n = u.layers + u.cuts + u.pics + u.scenes + u.overs; return u;
+}
+export const useText = u => [['layers', '그림판 레이어'], ['cuts', '컷'], ['pics', '스티커'], ['scenes', '영상 장면'], ['overs', '장면 위에 얹은 그림']].filter(([k]) => u[k]).map(([k, t]) => `${t} ${u[k]}개`).join(', ');
+export const layersUsing = ids => mediaUses(ids).layers;
+// 보관함에서 빼기. how = 'all': 쓰는 곳에서도 지워요(레이어·스티커·장면·얹은 그림은 빠지고, 컷은 빈 컷으로 남아요)
+// how = 'keep': 쓰는 곳은 그대로 두고 보관함 목록에서만 감춰요(안 쓰게 되면 '안 쓰는 그림 정리'가 지워요)
+export function removeMedia(ids, how = 'all') {
+  const p = state.project, set = new Set(ids), used = how === 'keep' ? usedIds() : null;
+  if (used) { p.media.forEach(m => { if (set.has(m.id) && used.has(m.id)) m.hidden = true; }); p.media = p.media.filter(m => !set.has(m.id) || used.has(m.id)); }
+  else {
+    p.media = p.media.filter(m => !set.has(m.id));
+    p.canvases.forEach(c => { c.layers = c.layers.filter(l => !set.has(l.mediaId)); });
+    for (const pg of p.pages || []) {
+      pg.els = pg.els.filter(e => !(e.type === 'pic' && set.has(e.mediaId)));
+      for (const e of pg.els) { if (e.layers) e.layers = e.layers.filter(l => !set.has(l.mediaId)); if (set.has(e.mediaId)) { const L = e.layers && e.layers.shift(); Object.assign(e, L ? { mediaId: L.mediaId, ix: L.ix || 0, iy: L.iy || 0, is: L.is || 1 } : { mediaId: null }); } }   // 바탕 그림이 빠지면 겹친 그림이 바탕이 돼요
+    }
+    for (const s of p.sequences || []) { s.scenes = (s.scenes || []).filter(x => x.clip || !set.has(x.mediaId)); if (s.overs) s.overs = s.overs.filter(o => !set.has(o.mediaId)); }
+  }
   if (p.sel && !p.canvases.some(c => c.layers.some(l => l.id === p.sel))) p.sel = null;
   commit(ids.length > 1 ? `그림 ${ids.length}장 빼기` : '그림 빼기');
+}
+// 그림 이름 바꾸기: 확장자를 안 적으면 원래 것을 붙여요
+export function renameMedia(id, name) {
+  const m = state.project.media.find(x => x.id === id), n = String(name || '').replace(/[\\/]/g, ' ').trim(); if (!m || !n || n === m.name) return false;
+  const ext = (m.name.match(/\.[a-z0-9]+$/i) || [''])[0]; m.name = /\.[a-z0-9]{2,4}$/i.test(n) ? n : n + ext; commit('그림 이름 바꾸기'); return true;
+}
+// 보관함 차례 바꾸기: name 이름(숫자 차례), time 넣은 차례, size 큰 그림부터
+const bornOf = id => parseInt(String(id).slice(1, 9), 36) || 0;   // 그림 id 앞부분이 넣은 때예요
+export function sortMedia(how) {
+  const p = state.project, key = { name: (a, b) => byName(a.name, b.name), time: (a, b) => bornOf(a.id) - bornOf(b.id), size: (a, b) => b.w * b.h - a.w * a.h }[how]; if (!key) return;
+  const next = [...p.media].sort(key); if (next.every((m, i) => m === p.media[i])) return false;
+  p.media = next; commit({ name: '보관함 이름 차례로', time: '보관함 넣은 차례로', size: '보관함 큰 그림부터' }[how]); return true;
 }
 
 // 꺼낼 파일 목록: 폴더 모양을 이름에 담아요 ('캐릭터A/표정/01.png'). fid가 있으면 그 폴더를 맨 위로.

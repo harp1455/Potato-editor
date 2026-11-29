@@ -4,6 +4,16 @@ const IMG = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 export const isImage = f => /^image\//.test(f.type) || IMG.test(f.name);
 
 // ---- 읽기 ----
+// 이름은 숫자 차례로 견줘요 (1, 2, 10 / ep1, ep2, ep10). 8.x와 같아요
+export const byName = (a, b) => String(a || '').localeCompare(String(b || ''), 'ko', { numeric: true });
+// [{ file, dir }]을 탐색기에서 보던 차례로: 폴더 단계마다 숫자 차례, 한 폴더 안에서는 그 폴더 그림 먼저(그다음 하위 폴더), 파일 이름 차례
+export function sortItems(items) {
+  return [...items].sort((a, b) => {
+    const A = a.dir ? a.dir.split('/') : [], B = b.dir ? b.dir.split('/') : [];
+    for (let i = 0; i < Math.min(A.length, B.length); i++) { const c = byName(A[i], B[i]); if (c) return c; }
+    return A.length - B.length || byName(a.file && a.file.name, b.file && b.file.name);
+  });
+}
 // 폴더 고르기 창(webkitdirectory)에서 온 파일들 → [{ file, dir }]
 export const fromPicker = files => [...files].filter(isImage).map(f => ({ file: f, dir: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') }));
 
@@ -34,8 +44,7 @@ export function fromDrop(dt) {
       if (g.en && g.en.isDirectory) { await walkEntry(g.en, '', out); continue; }
       if (g.file && isImage(g.file)) out.push({ file: g.file, dir: '' });
     }
-    out.sort((a, b) => a.dir.localeCompare(b.dir) || a.file.name.localeCompare(b.file.name, undefined, { numeric: true }));
-    return out;
+    return sortItems(out);
   })();
 }
 

@@ -104,7 +104,10 @@ function say(m) { try { if (chan) chan.postMessage({ ...m, tab: TAB }); } catch 
 try {
   chan = new BroadcastChannel('potato2');
   chan.onmessage = async e => {
-    const m = e.data || {}; if (m.tab === TAB || !state.project || m.id !== state.project.id) return;
+    const m = e.data || {}; if (m.tab === TAB || !state.project) return;
+    if (m.type === 'gc?') { say({ type: 'gc!', q: m.q, ids: [...liveIds()] }); return; }   // 저장 공간 정리 전에 다른 탭이 묻는 것: 이 탭에서 아직 쓰는(되돌리기 포함) 조각들
+    if (m.type === 'gc!') { if (gcAsk && gcAsk.q === m.q) gcAsk.got.push(...(m.ids || [])); return; }
+    if (m.id !== state.project.id) return;
     if (m.type === 'opened') { say({ type: 'here', id: m.id }); onOther('opened'); }
     else if (m.type === 'here') onOther('here');
     else if (m.type === 'saved' && !holds.size && state.saved) { clearTimeout(saveT); try { await openProject(m.id, true); onOther('reloaded'); } catch (_) { /* 다음 저장 때 다시 맞춰져요 */ } }
@@ -177,11 +180,38 @@ export async function tidyMedia() {
   state.saved = false; scheduleSave(); return { n: dead.length, bytes };
 }
 // 작업 하나에 딸린 저장 조각들: 그림과 미리보기, 영상 작업실의 소리·클립, 영상
-export const blobKeys = p => [...(p.media || []).flatMap(m => [m.id, 't:' + m.id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
+// 그림은 보관함 목록에 없어도 컷·장면·레이어가 아직 가리키는 것까지 넣어요 (예전에 보관함에서만 뺀 그림도 백업에 들어가게)
+const born = id => parseInt(String(id).slice(1, 9), 36);   // uid의 앞부분 = 만든 때
+const isMid = id => /^m[0-9a-z]{9,13}$/.test(id) && born(id) > 1.5e12 && born(id) < Date.now() + 864e5;
+const quoted = (text, out = new Set()) => { for (const x of text.matchAll(/"([a-z][0-9a-z]{9,13})"/g)) out.add(x[1]); return out; };
+const refMedia = p => [...quoted(JSON.stringify({ ...p, media: [] }))].filter(isMid);
+export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
 export async function deleteProject(id) {
   const p = await idb.get('projects', id);
-  if (p) for (const k of blobKeys(p)) await idb.del('blobs', k);
   await idb.del('projects', id);
+  if (p) await gcBlobs(blobKeys(p));
+}
+// ---- 저장 공간 정리 ----
+// 보관함에서 뺀 그림은 되돌리기로 살릴 수 있게 바로 지우지 않아요. 대신 어느 작업에도, 되돌리기 기록에도, 열린 다른 탭에도 없는
+// 조각(그림·미리보기·소리·클립·영상·글꼴)을 여기서 지워요. AI 팩·연결 폴더 같은 다른 조각은 건드리지 않아요.
+// 방금(2분 안) 만든 조각은 아직 작업에 붙기 전일 수 있어서 남겨요. now = 나이와 상관없이 살펴볼 키들(지운 작업의 조각). 돌려주는 값 = { n, bytes }
+const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|font):([a-z][0-9a-z]{9,13})$/;
+const liveIds = () => { const out = quoted(JSON.stringify(state.project)); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); return out; };
+let gcAsk = null, gcRun = null;
+const askTabs = () => new Promise(res => { if (!chan) return res([]); const q = Math.random(); gcAsk = { q, got: [] }; say({ type: 'gc?', q }); setTimeout(() => { const g = gcAsk ? gcAsk.got : []; gcAsk = null; res(g); }, 400); });
+export function gcBlobs(now = [], age = 120000) {
+  const go = async () => {
+    const keys = await idb.keys('blobs'), mine = keys.filter(k => OWNED.test(k)); if (!mine.length) return { n: 0, bytes: 0 };
+    const keep = liveIds(); for (const p of await idb.all('projects')) quoted(JSON.stringify(p), keep); for (const id of await askTabs()) keep.add(id);
+    const force = new Set(now), old = Date.now() - age; let n = 0, bytes = 0;
+    for (const k of mine) {
+      const [, mid, other] = k.match(OWNED), id = mid || other; if (keep.has(id) || (!force.has(k) && !(born(id) < old))) continue;
+      try { const b = await idb.get('blobs', k); bytes += (b && b.size) || 0; await idb.del('blobs', k); n++; } catch (_) { /* 다음 정리 때 다시 해요 */ }
+      if (mid && !keep.has(mid)) { const u = state.thumbs.get(mid); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(mid); } const b = state.bitmaps.get(mid); if (b) { if (b.close) b.close(); state.bitmaps.delete(mid); } }
+    }
+    return { n, bytes };
+  };
+  const r = (gcRun || Promise.resolve()).then(go, go); gcRun = r.catch(() => {}); return r;   // 한 번에 하나씩
 }
 export async function boot() {
   // 마지막 작업을 못 열어도 프로그램은 켜져야 해요: 빈 작업으로 시작하고 까닭을 돌려줘요

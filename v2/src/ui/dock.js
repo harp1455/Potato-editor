@@ -99,7 +99,12 @@ function updatePanels0(force) {
     if (!force && a && b.el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) continue;
     // 다시 그리면 누르고 있던 단추가 사라져요. 같은 것을 찾아 다시 붙잡아서 Delete·Enter가 엉뚱한 데로 가지 않게 해요
     const keep = a && b.el.contains(a) && a.dataset && a.dataset.id ? a.dataset.id : null;
+    // 패널이 key()를 주면 그 값이 그대로일 때 다시 그리지 않아요 (보관함에 그림이 수백 장이어도 레이어 끌기 같은 다른 일이 느려지지 않게)
+    const k = PANELS[b.id].key ? b.id + '|' + PANELS[b.id].key() : null;
+    if (!force && k && b.el.panelKey === k) continue;
+    if (!force && k && PANELS[b.id].patch && PANELS[b.id].patch(b.el)) { b.el.panelKey = k; continue; }   // 작은 변화는 패널이 제자리에서 고쳐요
     const top = b.el.scrollTop; b.el.replaceChildren(); b.el.className = 'zone-body'; PANELS[b.id].render(b.el); b.el.scrollTop = top;
+    b.el.panelKey = k;
     if (keep) { const again = [...b.el.querySelectorAll('[data-id]')].find(x => x.dataset.id === keep); if (again) again.focus({ preventScroll: true }); }
   }
 }

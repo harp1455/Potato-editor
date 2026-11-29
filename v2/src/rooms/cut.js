@@ -3,7 +3,7 @@
 import { logErr } from '../core/errlog.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, ensureFolder } from '../core/store.js';
-import { picked } from '../ui/bin.js';
+import { picked, sourcePick } from '../ui/bin.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { saveFiles, download } from '../core/files.js';
@@ -402,10 +402,10 @@ function distributeSel(ax) {
 }
 // 세로로 자동 배치(웹툰): 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓고, 모자라면 페이지를 아래로 늘려요
 function stackDialog() {
-  const pg = pageOf(), ms = (picked.size ? [...picked].map(mediaOf).filter(Boolean) : state.project.media.filter(m => !m.hidden)); if (!pg) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }
+  const pg = pageOf(), ms = [], src = sourcePick(ms); if (!pg) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }   // 어떤 그림을: 고른 N장 / 폴더 / 보관함 전체 (ms가 그 자리에서 바뀌어요)
   const O = { m: Math.round(pg.w * 0.04), gap: Math.round(pg.w * 0.05), bw: 4, cont: pg.els.length > 0, ...(settings.get('cutStack') || {}) };
   const numF = (label, k, max) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min: 0, max, value: O[k], 'aria-label': label, onchange: ev => { O[k] = clamp(parseFloat(ev.target.value) || 0, 0, max); } }));
-  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, h('p.dlg-text', null, `${picked.size ? '보관함에서 고른' : '보관함의'} 그림 ${ms.length}장을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지가 모자라면 아래로 늘어나요.`),
+  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, src, h('p.dlg-text', null, '고른 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지가 모자라면 아래로 늘어나요.'),
     h('div.field-row', null, numF('옆 여백', 'm', 400), numF('컷 사이 간격', 'gap', 2000)), h('div.field-row', null, numF('테두리', 'bw', 40), h('label.check', null, h('input', { type: 'checkbox', checked: O.cont, onchange: ev => { O.cont = ev.target.checked; } }), '지금 내용 아래에 이어서'))),
     buttons: [{ label: '취소' }, { label: '배치하기', primary: true, run: () => {
       settings.set('cutStack', { m: O.m, gap: O.gap, bw: O.bw }); if (!O.cont) pg.els = []; let y = O.cont && pg.els.length ? contentBottom(pg) + O.gap : O.m; const w = pg.w - 2 * O.m, made = [];
