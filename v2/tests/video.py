@@ -40,7 +40,7 @@ with sync_playwright() as pw:
     # 내보내기
     page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=움짤 (WebP)'); shot(page, '72-export')
     with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
-    d = open(dl.value.path(), 'rb').read(); assert d[:4] == b'RIFF' and d[8:12] == b'WEBP' and b'ANMF' in d and dl.value.suggested_filename == '영상 1.webp'
+    d = open(dl.value.path(), 'rb').read(); assert d[:4] == b'RIFF' and d[8:12] == b'WEBP' and b'ANMF' in d and dl.value.suggested_filename == P(page, "__potato.state.project.name") + '.webp'   # 파일 이름은 작업 이름 (8.x처럼)
     if P(page, "__potato.enc.canMp4()"):
         page.click('.vid-bar >> text=내보내기')
         with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')

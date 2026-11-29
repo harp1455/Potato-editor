@@ -310,6 +310,18 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .vid-scene:hover img { opacity: 1; }
 .vid-scene.on { box-shadow: inset 0 0 0 2px var(--potato); z-index: 1; } .vid-scene.on img { opacity: 1; }
 .vid-head { position: absolute; top: 2px; bottom: 2px; width: 1px; margin-left: 8px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; z-index: 2; }
+/* 시간 막대: 위 눈금(누르고 끌면 그 시각으로), 장면은 길이만큼의 폭으로 제자리에. 오른쪽 끝을 끌면 길이, 가운데를 끌면 순서 */
+.vid-rulerbox { position: relative; flex: none; } .vid-ruler { display: block; width: 100%; height: 20px; background: var(--strip); cursor: ew-resize; touch-action: none; }
+.vid-rulerbox .vid-zoom { position: absolute; top: 0; right: 0; height: 20px; padding: 0 4px; background: var(--strip); box-shadow: -6px 0 6px var(--strip); }
+.vid-track { position: relative; flex: none; height: 100%; } .vid-track .vid-scene { position: absolute; top: 0; }
+.vid-strip.edge .vid-scene, .vid-strip.trim, .vid-strip.trim .vid-scene { cursor: ew-resize; } .vid-strip.moving, .vid-strip.moving .vid-scene { cursor: grabbing; }
+.vid-sn, .vid-sd { position: absolute; top: 3px; padding: 0 4px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; line-height: 14px; border-radius: 2px; pointer-events: none; } .vid-sn { left: 3px; } .vid-sd { right: 3px; }
+.vid-ins { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: 7px; background: var(--potato); pointer-events: none; z-index: 3; }
+.vid-tip { position: absolute; top: 4px; padding: 1px 6px; background: var(--raise); border: 1px solid var(--edge); border-radius: var(--r); font-size: 11px; white-space: nowrap; pointer-events: none; z-index: 4; }
+.vid-tr, .vid-zoom { display: flex; align-items: center; gap: 2px; } .vid-play { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 68px; }
+.vid-frame { color: var(--faint); min-width: 70px; } .vid-rate { color: var(--potato); font-weight: 600; }
+.key.out { opacity: .65; border-left-style: dashed; } .vid-fname input { flex: 1; min-width: 0; }
+.vid-scene.on::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--potato); pointer-events: none; }   /* 고른 장면 테두리가 그림에 가리지 않게 */
 .batch-row { display: grid; grid-template-columns: 18px 1fr auto; gap: 12px; align-items: center; padding: 11px 14px; background: var(--panel); cursor: default; }
 label.batch-row { cursor: pointer; } .batch-row input[type=checkbox] { accent-color: var(--potato); margin: 0; }
 .batch-row b { display: block; font-size: 13px; } .batch-row small { display: block; color: var(--dim); font-size: 12px; line-height: 1.6; margin-top: 2px; }
