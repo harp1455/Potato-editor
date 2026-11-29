@@ -1,6 +1,7 @@
 # 이미지 작업실 시험 2: 그림판마다 따로 되돌리기, 고른 곳 되돌리기·Delete·경계 흐림, 비친 곳을 지나 고르기,
-# 그리기 레이어 넓히기, 붓질 뒤에도 그림이 골라진 채로, 가리기 옵션 줄, 화살표·복사·붙여넣기·Ctrl+Y·Esc  (python3 -I tests/image2.py)
-import os, struct, sys, tempfile, zlib
+# 그리기 레이어 넓히기, 붓질 뒤에도 그림이 골라진 채로, 가리기 옵션 줄, 화살표·복사·붙여넣기·Ctrl+Y·Esc,
+# 여러 장 열고 넘기기(탭 줄·PageUp/PageDown·탭 메뉴), 다른 그림판에도 넣기, 내보내기(범위·형식·크기·NAI 정보), 작업실 전용 키  (python3 -I tests/image2.py)
+import base64, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -12,6 +13,19 @@ def png_bytes(w, h, f):
     rows = b''.join(b'\x00' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h))
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+
+
+def png_text(w, h, f, text):   # 글자 칸(tEXt)이 든 PNG (NAI 정보 흉내)
+    raw = png_bytes(w, h, f); at = 8 + 25
+    d = b'Comment\x00' + text.encode(); c = struct.pack('>I', len(d)) + b'tEXt' + d + struct.pack('>I', zlib.crc32(b'tEXt' + d))
+    return raw[:at] + c + raw[at:]
+
+
+def chunks(data):
+    out, p = [], 8
+    while p < len(data):
+        n = struct.unpack('>I', data[p:p + 4])[0]; out.append(data[p + 4:p + 8].decode()); p += 12 + n
+    return out
 
 
 tmp = tempfile.mkdtemp(); A = os.path.join(tmp, '가.png'); B = os.path.join(tmp, '나.png'); C2 = os.path.join(tmp, '다.png')
@@ -174,6 +188,129 @@ with sync_playwright() as pw:
     # 메뉴(레이어)에도 있어요
     page.click('.mb-item >> text=레이어'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item >> text=붙여넣기').count() == 1; page.keyboard.press('Escape')
     shot(page, '61-done')
+    assert not errs, errs
+
+    # ======== 2부: 여러 장 열고 넘기기, 탭 메뉴, 다른 그림판에도 넣기, 내보내기(범위·형식·크기·NAI 정보), 작업실 전용 키 ========
+    root = os.path.join(tmp, '작업2')
+    for d in ('캐릭터A', '배경'): os.makedirs(os.path.join(root, d), exist_ok=True)
+    open(os.path.join(root, '캐릭터A', '1.png'), 'wb').write(png_text(400, 300, lambda x, y: (200, 120, 90, 254 if (x + y) % 5 == 0 else 255), '{"prompt": "1boy"}'))   # NAI 정보: 글자 칸 + 투명도 끝 비트
+    open(os.path.join(root, '캐릭터A', '2.png'), 'wb').write(png_bytes(300, 200, lambda x, y: (40, 90, 220, 255)))
+    open(os.path.join(root, '배경', '3.png'), 'wb').write(png_bytes(200, 200, lambda x, y: (20, 200, 60, 255)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
+    errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    CV = "__potato.state.project.canvases"
+    tabs = lambda: P(page, CV + ".map(c => c.name)")
+    act = lambda: P(page, AC + ".name")
+    count = lambda: page.locator('.doc-count').inner_text()
+    A254 = lambda data: P(page, "(async b => { const u = Uint8Array.from(atob(b), c => c.charCodeAt(0)), bmp = await createImageBitmap(new Blob([u])), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); const d = g.getImageData(0, 0, bmp.width, bmp.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] === 254) n++; return [bmp.width, bmp.height, n]; })('%s')" % base64.b64encode(data).decode())
+    got = lambda dl: open(dl.value.path(), 'rb').read()
+    tabTo = lambda n: (page.click('.doc-tab-name:text-is("%s")' % n), page.wait_for_timeout(100))
+
+    # 폴더째 열기: 그림마다 그림판(탭)이 하나씩 열리고 첫 그림판이 보여요. 폴더 모양은 보관함에 그대로
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=폴더째 열기')
+    fc.value.set_files(root); page.wait_for_function(CV + ".length === 3")
+    assert tabs() == ['3', '1', '2'] and act() == '3' and count() == '1 / 3', (tabs(), act(), count())
+    page.wait_for_selector('.toast >> text=그림판 3개를 열었어요')
+    # PageDown·PageUp으로 넘기고 끝에서는 멈춰요. Ctrl+Tab은 끝에서 처음으로 돌아요. 탭 줄의 ‹ › 단추로도
+    page.locator('.viewport').focus()
+    key('PageDown'); assert act() == '1' and count() == '2 / 3'
+    key('PageDown'); key('PageDown'); assert act() == '2' and count() == '3 / 3'
+    key('Control+Tab'); assert act() == '3'; key('Control+Shift+Tab'); assert act() == '2'
+    key('PageUp'); assert act() == '1'; page.click('[aria-label="앞 그림판"]'); assert act() == '3' and count() == '1 / 3'
+    page.click('.doc-count'); assert '1. 3' in page.locator('.menu-item').all_inner_texts()[0]; page.click('.menu-item >> text=3. 2'); assert act() == '2'   # 차례 표시를 누르면 목록에서 바로 가요
+    # Ctrl+O: 그림판이 있어도 그림마다 새 탭으로 (뒤에 붙고, 새로 연 첫 그림판이 보여요)
+    with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
+    fc.value.set_files([B, A]); page.wait_for_function(CV + ".length === 5")
+    assert tabs()[3:] == ['가', '나'] and act() == '가' and count() == '4 / 5', (tabs(), act())
+    # 탭 이름을 두 번 누르면 이름 바꾸기. 되돌리기도 돼요
+    page.dblclick('.doc-tab.on .doc-tab-name'); page.wait_for_selector('.dlg >> text=그림판 이름 바꾸기')
+    page.keyboard.type('표지'); page.keyboard.press('Enter'); assert act() == '표지' and label() == '그림판 이름 바꾸기'
+    key('Control+z'); assert act() == '가'
+    # 탭 오른쪽 단추: 복제 (레이어까지 그대로 새 탭으로)
+    page.click('.doc-tab.on .doc-tab-name', button='right'); page.click('.menu-item >> text=그림판 복제')
+    assert tabs()[4] == '가 복사' and act() == '가 복사' and names() == ['가']
+    key('Control+z'); assert len(tabs()) == 5 and act() == '가'
+    # 보관함에서 여러 장을 골라 '그림마다 새 그림판으로 열기'. 한 번에 연 것은 한 번에 되돌려요
+    page.click('.media >> text=2.png'); page.click('.media >> text=3.png', modifiers=['Control'])
+    page.click('.media >> text=3.png', button='right'); page.click('.menu-item >> text=그림마다 새 그림판으로 열기 (2장)')
+    assert len(tabs()) == 7 and act() == '2' and count() == '6 / 7'; key('Control+z'); assert len(tabs()) == 5
+    # 보관함의 '파일로 저장'은 원래 파일이라고 알려요 (고친 그림은 그림판 내보내기로)
+    page.click('.media >> text=1.png', button='right'); page.click('.menu-item >> text=파일로 저장'); page.wait_for_selector('.dlg >> text=보관함에 넣은 원래 그림 파일이에요'); page.keyboard.press('Escape')
+    shot(page, '62-tabs')
+
+    # ---- 다른 그림판에도 넣기: 서명 같은 레이어를 그림판 크기 비율에 맞춰 같은 자리로. 되돌리기는 그 그림판에서만 ----
+    tabTo('1'); P(page, "(async () => { const c = %s, t = document.createElement('canvas'); t.width = 40; t.height = 30; t.getContext('2d').fillRect(0, 0, 40, 30); const b = await new Promise(r => t.toBlob(r)); const l = await __potato.image.layerFromBlob(c, b, '서명', { x: 340, y: 250, hidden: true }); __potato.state.project.sel = l.id; __potato.store.commit('서명 넣기'); })()" % AC)
+    page.click('.layer >> text=서명', button='right'); assert page.locator('.menu-item >> text=이 레이어를 같은 폴더 그림판에 넣기').count() == 1
+    page.click('.menu-item >> text=이 레이어를 다른 그림판 모두에 넣기'); page.wait_for_selector('.toast >> text=그림판 4개에 똑같이 넣었어요')
+    sig = P(page, "(() => { const l = %s.find(c => c.name === '2').layers.at(-1); return [l.name, l.x, l.y, Math.round(l.scale * 1000)]; })()" % CV)
+    assert sig == ['서명', 257, 167, 667], sig   # 400×300의 (340, 250) → 300×200에서는 비율대로, 크기는 2/3
+    tabTo('2'); page.locator('.viewport').focus(); key('Control+z')
+    assert names() == ['2'] and P(page, "%s.find(c => c.name === '3').layers.at(-1).name" % CV) == '서명'
+
+    # ---- 내보내기: Ctrl+E는 원래 이름·형식으로 바로. NAI 정보(글자 칸과 투명도 끝 비트)는 기본으로 지워요 ----
+    tabTo('1'); page.locator('.viewport').focus()
+    with page.expect_download() as dl: key('Control+e')
+    data = got(dl); assert dl.value.suggested_filename == '1.png' and 'tEXt' not in chunks(data) and A254(data) == [400, 300, 0], (dl.value.suggested_filename, chunks(data), A254(data))
+    page.wait_for_selector('.toast >> text=NAI 정보는 지웠어요')
+    # 내보내기 창(Ctrl+Alt+E): PNG는 화질 칸이 꺼져 있어요. NAI 정보 남기기 → 글자 칸과 투명도 값이 원래대로, 다음 Ctrl+E도 그 설정으로
+    key('Control+Alt+e'); page.wait_for_selector('.dlg >> text=그림판 내보내기'); assert not page.locator('input[aria-label="화질"]').is_enabled()
+    page.select_option('select[aria-label="NAI 정보"]', 'keep')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    data = got(dl); assert 'tEXt' in chunks(data) and A254(data)[2] == 24000, (chunks(data), A254(data))
+    with page.expect_download() as dl: key('Control+e')
+    assert A254(got(dl))[2] == 24000; page.wait_for_selector('.toast >> text=NAI 정보는 남겼어요')
+    P(page, "__potato.settings.set('meta', 'strip')")
+    # 같은 폴더의 그림판만, JPG로, 절반 크기로 → 폴더 모양 그대로 ZIP
+    P(page, "window.showDirectoryPicker = undefined"); key('Control+Alt+e'); page.wait_for_selector('.dlg >> text=그림판 내보내기')
+    assert page.locator('select[aria-label="범위"] option').all_inner_texts() == ["지금 그림판 ('1')", "'캐릭터A' 폴더의 그림판 (2개)", '열린 그림판 모두 (5개)']
+    page.select_option('select[aria-label="범위"]', 'fold'); page.select_option('select[aria-label="형식"]', 'jpg'); page.select_option('select[aria-label="크기"]', '0.5'); assert page.locator('input[aria-label="화질"]').is_enabled()
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    z = zipfile.ZipFile(dl.value.path()); assert sorted(z.namelist()) == ['작업2/캐릭터A/1.jpg', '작업2/캐릭터A/2.jpg'], z.namelist()
+    assert z.read('작업2/캐릭터A/1.jpg')[:2] == b'\xff\xd8' and A254(z.read('작업2/캐릭터A/1.jpg'))[:2] == [200, 150]
+    page.wait_for_selector(".toast >> text=그림 2장을")
+    # 열린 그림판 모두, WebP → 이름 그대로 (폴더 없는 그림은 맨 위에)
+    key('Control+Alt+e'); page.wait_for_selector('.dlg >> text=그림판 내보내기'); page.select_option('select[aria-label="범위"]', 'all'); page.select_option('select[aria-label="형식"]', 'webp'); page.select_option('select[aria-label="크기"]', '1')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    assert sorted(zipfile.ZipFile(dl.value.path()).namelist()) == ['가.webp', '나.webp', '작업2/배경/3.webp', '작업2/캐릭터A/1.webp', '작업2/캐릭터A/2.webp']
+    P(page, "__potato.settings.set('imgExport', {})")
+    # 원래 JPG였던 그림판은 Ctrl+E로 JPG가 돼요
+    P(page, "(async () => { const t = document.createElement('canvas'); t.width = 120; t.height = 80; t.getContext('2d').fillRect(0, 0, 120, 80); const b = await new Promise(r => t.toBlob(r, 'image/jpeg', 0.9)); await __potato.image.importFiles([new File([b], '사진.jpg', { type: 'image/jpeg' })], { asNew: true }); })()")
+    page.wait_for_function(CV + ".length === 6"); assert act() == '사진'
+    with page.expect_download() as dl: key('Control+e')
+    assert dl.value.suggested_filename == '사진.jpg' and got(dl)[:2] == b'\xff\xd8'
+    # 설치판: 저장 창에서 그만두면 '내보냈어요'가 뜨지 않고, 고르면 그 자리에 써요
+    P(page, "window.__wrote = null; window.__TAURI__ = { dialog: { save: async o => { window.__asked = o.defaultPath; return null; } }, fs: { writeFile: async (p, d) => { window.__wrote = [p, d.length]; } } }")
+    P(page, "document.querySelectorAll('.toast').forEach(t => t.remove())"); key('Control+e'); page.wait_for_timeout(400)
+    assert P(page, "window.__asked") == '사진.jpg' and P(page, "window.__wrote") is None and page.locator('.toast >> text=내보냈어요').count() == 0
+    P(page, "window.__TAURI__.dialog.save = async () => '/그림/사진.jpg'"); key('Control+e'); page.wait_for_function("window.__wrote")
+    assert P(page, "window.__wrote[0]") == '/그림/사진.jpg'; page.wait_for_selector(".toast >> text='사진.jpg'로 내보냈어요"); P(page, "delete window.__TAURI__")
+    # 여러 크기·형식: 한 장이면 ZIP이 아니라 파일 하나로, NAI 정보도 지워요
+    tabTo('1'); P(page, "__potato.settings.set('exportSet', { png: true, jpg: false, webp: false, sizes: '100', q: 90 })"); P(page, "__potato.run('file.exportSet')"); page.wait_for_selector('.dlg >> text=여러 크기·형식으로 내보내기')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    assert dl.value.suggested_filename == '1.png' and A254(got(dl))[2] == 0
+    # 안 본 탭을 내보내도 가림막이 빠지지 않아요 (가림막 그림을 아직 풀어 두지 않았어도)
+    tabTo('2'); P(page, "(() => { const c = %s; __potato.state.project.sel = c.layers[0].id; __potato.sel.selFor(c); __potato.sel.selRect('new', 0, 0, 100, 200); __potato.emit(); })()" % AC)
+    P(page, "__potato.run('layer.maskKeep')"); page.wait_for_function(AC + ".layers[0].maskId"); P(page, "__potato.state.bitmaps.delete(%s.layers[0].maskId)" % AC)
+    assert P(page, FLAT + "(200, 100)")[3] == 0 and P(page, FLAT + "(50, 100)")[3] == 255
+
+    # ---- 작업실 전용 키: 컷 작업실의 Ctrl+E는 그림판을 내보내지 않고, 파일 메뉴에서도 꺼져 있어요. 다른 작업실에서 붙여 넣은 그림은 보관함으로 ----
+    downs = []; page.on('download', lambda d: downs.append(d.suggested_filename))
+    key('Alt+2'); key('Control+e'); page.wait_for_timeout(500); assert not [d for d in downs if d.rsplit('.', 1)[0] in tabs()], downs
+    page.click('.mb-item >> text=파일'); assert page.locator('.menu-item:has-text("지금 그림판 바로 내보내기")').is_disabled(); page.keyboard.press('Escape')
+    key('Alt+3'); nm, nc = P(page, "__potato.state.project.media.length"), len(tabs())
+    P(page, """(async () => { const r = await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), b = await r.blob(), dt = new DataTransfer(); dt.items.add(new File([b], '붙임.png', { type: 'image/png' })); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true })); })()""")
+    page.wait_for_function("__potato.state.project.media.length === %d" % (nm + 1)); assert len(tabs()) == nc; page.wait_for_selector('.toast >> text=보관함에 넣었어요')
+    key('Alt+1'); page.wait_for_timeout(200)
+
+    # ---- 그림판이 하나도 없을 때 여러 장을 끌어다 놓으면 그림마다 탭으로 (한 그림판에 쌓이지 않게) ----
+    page.click('.doc-tab.on .doc-tab-name', button='right'); page.click('.menu-item >> text=다른 그림판 모두 지우기'); page.click('.dlg-foot >> text=지우기')
+    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 0")
+    P(page, """(async () => { const mk = async (n, col) => { const c = document.createElement('canvas'); c.width = 50; c.height = 40; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 50, 40); return new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' }); };
+      const dt = new DataTransfer(); dt.items.add(await mk('ㄱ.png', '#f00')); dt.items.add(await mk('ㄴ.png', '#0f0'));
+      document.querySelector('.viewport-wrap').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); })()""")
+    page.wait_for_function(CV + ".length === 2"); assert tabs() == ['ㄱ', 'ㄴ'] and [len(c['layers']) for c in P(page, CV)] == [1, 1]
+    shot(page, '63-done')
     assert not errs, errs
     br.close()
 print('통과')

@@ -2,7 +2,7 @@
 import { h, icon } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
 import { run } from '../core/cmd.js';
-import { draw, ADJ, TONE, CURVE0, curveAt, BLENDS } from '../rooms/image.js';
+import { draw, ADJ, TONE, CURVE0, curveAt, BLENDS, shareIds } from '../rooms/image.js';
 import { drag } from './dom.js';
 import { showMenu, cmdItem } from './overlay.js';
 import { cmd } from '../core/cmd.js';
@@ -38,7 +38,7 @@ export const PANELS = {
             if (state.project.sel !== l.id) { state.project.sel = l.id; emit(); }
           },
           onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { state.project.sel = l.id; emit(); } },
-          oncontextmenu: e => { e.preventDefault(); state.project.sel = l.id; emit(); showMenu(['layer.dup', 'layer.copy', 'layer.paste', 'layer.up', 'layer.down', '-', 'layer.delete'].map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
+          oncontextmenu: e => { e.preventDefault(); state.project.sel = l.id; emit(); showMenu(['layer.dup', 'layer.copy', 'layer.paste', 'layer.up', 'layer.down', '-', ...shareIds(), 'layer.delete'].map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
         },
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
           h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '' }),
