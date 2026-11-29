@@ -161,6 +161,8 @@ export const aiDevice = () => A.ep === 'webgpu' ? '그래픽카드' : A.ep === '
 export const aiReset = (err, fresh) => { if (fresh) { A.cpu = false; A.noThreads = false; } reset(err); };
 // 물러난 까닭(그래픽카드 → CPU 등)을 한 번만 알려 줘요
 export const takeAiNote = () => { const n = A.note; A.note = ''; return n; };
+// 시험용 손잡이: 다른 파일의 AI 함수들을 __potato.ai.aiHooks로 불러 볼 수 있게 모아 둬요
+export const aiHooks = {};
 
 // ---- 오류를 알아듣기 쉬운 말로: 무엇이 문제이고 무엇을 하면 되는지 ----
 const packLabel = s => { const k = String(s).split(':')[1] || '', f = MAN.files.find(x => x.id === k), p = MAN.packs[f ? f.pack : k]; return p ? p.label : 'AI 팩'; };

@@ -1,4 +1,4 @@
-# 8.x에서 가져온 AI 도구 시험 (진짜 모델로): 자동 흰칠(찾을 것이 없는 그림) · 선화 추출 · 배경 흐리게 · AI 중간 장면
+# 8.x에서 가져온 AI 도구 시험 (진짜 모델로): 자동 흰칠(찾을 것이 없는 그림) · 선화 추출(창) · 배경 흐리게(새 레이어) · AI 중간 장면 · 입체 움짤
 #   python3 -I tests/ai2.py 팩폴더 [캡처 폴더]
 import functools, http.server, os, shutil, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
@@ -23,21 +23,26 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
     L = "__potato.state.project.canvases[0].layers"
-    # 자동 흰칠: 가릴 것이 없는 그림 → 끝까지 돌고 '찾지 못했어요'
-    go(page, 'ai.censor', "[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('가릴 곳을 찾지 못했어요'))")
+    # 자동 흰칠: 끝까지 돌고, 가릴 곳이 있으면 같은 자리에 흰칠 레이어 (없으면 '찾지 못했어요'). 시험 그림에 따라 달라서 둘 다 봐요
+    go(page, 'ai.censor', "__potato.ai.jobs[0].title === '자동 흰칠' && __potato.ai.jobs[0].state === 'done'")
+    if len(P(page, L)) == 2:
+        a, b = P(page, L); assert b['paint'] and b['link']['kind'] == 'censor' and (b['x'], b['y'], b['rot']) == (a['x'], a['y'], a['rot']); shot(page, '88-censor'); P(page, "__potato.store.undo()")
+    else: page.wait_for_selector('.toast >> text=가릴 곳을 찾지 못했어요')
     assert len(P(page, L)) == 1
-    # 선화 추출 → 같은 자리에 새 레이어
-    go(page, 'ai.line', L + ".length === 2")
+    # 선화 추출 → 창에서 미리 보고 넣으면 같은 자리에 새 레이어
+    go(page, 'ai.line', "!!document.querySelector('.dlg .liq canvas')"); page.wait_for_timeout(300); shot(page, '89-line-dialog')
+    page.click('.dlg-foot >> text=넣기'); page.wait_for_function(L + ".length === 2")
     page.wait_for_function("__potato.state.bitmaps.has(%s[1].mediaId)" % L)
     a, b = P(page, L); assert b['name'].endswith('선화') and (b['x'], b['y']) == (a['x'], a['y'])
     ink = P(page, "(async () => { const l = %s[1], bm = await __potato.ai.aiLoad && __potato.state.bitmaps.get(l.mediaId), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); const d = g.getImageData(0, 0, bm.width, bm.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n / (bm.width * bm.height); })()" % L)
     print('선이 차지한 넓이: %.1f%%' % (ink * 100)); assert 0.005 < ink < 0.6, ink
     P(page, "__potato.state.project.canvases[0].layers[0].visible = false; __potato.emit()"); page.wait_for_timeout(300); shot(page, '90-line')
-    # 배경 흐리게 → 그 레이어의 그림이 바뀜
+    # 배경 흐리게 → 원래 레이어 바로 위에 같은 크기의 '거리 흐림' 레이어
     P(page, "(() => { const p = __potato.state.project; p.canvases[0].layers[0].visible = true; p.canvases[0].layers[1].visible = false; p.sel = p.canvases[0].layers[0].id; __potato.emit(); })()")
-    m0 = P(page, L + "[0].mediaId"); go(page, 'ai.dof95', L + "[0].mediaId !== '%s'" % m0); page.wait_for_timeout(300); shot(page, '91-dof')
+    go(page, 'ai.dof95', L + ".length === 3"); page.wait_for_timeout(300); shot(page, '91-dof')
+    assert P(page, L + "[1].name").endswith('거리 흐림') and P(page, "__potato.state.project.media.find(m => m.id === %s[1].mediaId).w" % L) == P(page, "__potato.state.project.media[0].w")
     # AI 중간 장면: 원래 그림과 흐린 그림 사이에 한 장
-    ids = P(page, "(() => { const p = __potato.state.project; return [p.media[0].id, p.canvases[0].layers[0].mediaId]; })()")
+    ids = P(page, "(() => { const p = __potato.state.project; return [p.media[0].id, p.canvases[0].layers[1].mediaId]; })()")
     P(page, "__potato.run('room.video')"); page.wait_for_selector('.vid-room'); P(page, "__potato.video.addScenes(%s)" % ids)
     page.click('.vid-scene >> nth=0'); P(page, "__potato.run('video.interp')")
     page.wait_for_selector('.dlg >> text=AI 팩 받기'); page.click('.dlg-foot >> text=받기')

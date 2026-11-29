@@ -172,7 +172,7 @@ function editDialog() {
     settings.set('editByText', O); const c = canvasOf(), l = layerOf(), b = busy('제미나이가 그림을 고치는 중이에요.');
     try {
       const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), O.model.trim() || settings.get('imageModel')), bmp = await createImageBitmap(blob);
-      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); commit('말로 그림 고치기'); b.done('고친 그림을 새 레이어로 올렸어요.'); return nl;
+      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기');   // 원래 레이어처럼 돌리고 뒤집어요 b.done('고친 그림을 새 레이어로 올렸어요.'); return nl;
     } catch (e) { b.done(e.message || '고치지 못했어요.', 'err'); }
   };
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,

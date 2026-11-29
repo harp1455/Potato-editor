@@ -8,6 +8,7 @@ import { NAI_MODELS, NAI_SAMPLERS, NAI_SIZES, NAI_UC, NAI_SPOTS, fitSize, naiGen
 import { run } from '../core/cmd.js';
 import { toast } from './overlay.js';
 import { linkState, startWatch, stopWatch, sendOut } from '../core/link.js';
+import { aiHooks } from '../core/ai.js';
 
 const DEF = { model: 'nai-diffusion-4-5-full', prompt: '', negative: '', chars: '', charPos: [], vibe: null, size: 0, steps: 28, scale: 5, sampler: 'k_euler_ancestral', seed: 0, quality: true, uc: 'heavy', cfgRescale: 0, variety: false, strength: 0.5, noise: 0, inStrength: 1, more: false };
 const F = { ...DEF, ...(settings.get('nai') || {}) };
@@ -91,17 +92,26 @@ async function go(kind) {
   job.on = false; job.ctl = null; job.text = ''; emit();
 }
 
-// 그림과 가림막(흰 곳 = 다시 그릴 곳)을 받아 NovelAI 인페인트 결과(비트맵)를 돌려줘요. 캐릭터 작업실이 써요
+// 그림과 가림막(흰 곳 = 다시 그릴 곳)을 받아 NovelAI 인페인트 결과를 그림 크기 캔버스로 돌려줘요. 캐릭터 작업실이 써요
+// 패널의 '고른 곳만 다시 그리기'처럼 메울 자리 둘레만 잘라 보내고, 작은 자리는 2배까지 키워 보내서 큰 그림에서도 또렷해요. signal로 멈춰요
 export async function infillCanvas(pic, maskCanvas, prompt, signal) {
-  const fit = fitSize(pic.width, pic.height), o = { ...opts(), prompt, width: fit.w, height: fit.h };
-  const s = scaled(maskCanvas, fit.w / 8, fit.h / 8), g = s.getContext('2d'), id = g.getImageData(0, 0, s.width, s.height), d = id.data;
+  const W = pic.width, H = pic.height, mc = document.createElement('canvas'); mc.width = W; mc.height = H; const mg0 = mc.getContext('2d', { willReadFrequently: true }); mg0.drawImage(maskCanvas, 0, 0, W, H);
+  const md = mg0.getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (md[i] > 24 && md[i + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  let R = { x: 0, y: 0, w: W, h: H };
+  if (x1 >= 0) { const pad = Math.max(96, Math.round(Math.max(x1 - x0, y1 - y0) * 0.6)), a = Math.max(0, x0 - pad), b = Math.max(0, y0 - pad), r = Math.min(W, x1 + 1 + pad), t = Math.min(H, y1 + 1 + pad); if ((r - a) * (t - b) <= W * H * 0.7) R = { x: a, y: b, w: r - a, h: t - b }; }
+  const up = Math.min(2, Math.sqrt(1024 * 1024 / (R.w * R.h))), fit = up > 1 ? fitSize(R.w * up, R.h * up) : fitSize(R.w, R.h), o = { ...opts(), prompt, width: fit.w, height: fit.h };
+  const s = scaled(cropOf(mc, R), fit.w / 8, fit.h / 8), g = s.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, s.width, s.height), d = id.data;
   for (let i = 0; i < d.length; i += 4) { const on = d[i] > 24 && d[i + 3] > 24 ? 255 : 0; d[i] = d[i + 1] = d[i + 2] = on; d[i + 3] = 255; }
   g.putImageData(id, 0, 0);
   const m = document.createElement('canvas'); m.width = fit.w; m.height = fit.h; const mg = m.getContext('2d'); mg.imageSmoothingEnabled = false; mg.drawImage(s, 0, 0, fit.w, fit.h);
-  const { blob } = await naiGenerate(o, { image: await b64(await pngOf(scaled(pic, fit.w, fit.h))), mask: await b64(await pngOf(m)), strength: 1 }, signal);
-  return createImageBitmap(blob);
+  const { blob } = await naiGenerate(o, { image: await b64(await pngOf(scaled(cropOf(pic, R), fit.w, fit.h))), mask: await b64(await pngOf(m)), strength: 1 }, signal);
+  const bmp = await createImageBitmap(blob), out = document.createElement('canvas'); out.width = W; out.height = H; const og = out.getContext('2d'); og.imageSmoothingQuality = 'high';
+  og.drawImage(pic, 0, 0); og.drawImage(bmp, R.x, R.y, R.w, R.h); bmp.close();
+  return out;
 }
 export const naiPrompt = () => F.prompt;
+aiHooks.infillCanvas = infillCanvas;
 
 export const naiPanel = {
   title: 'NovelAI',

@@ -1,5 +1,7 @@
 # AI 도구 시험 3 (팩 없이, 흉내 낸 AI로): 상태 줄의 도는 AI 일·멈추기·다시 하기, 시간 제한과 CPU로 물러나기,
-#   알아듣기 쉬운 오류 문구·깨진 팩 다시 받기, 팩 받기 한 번만·그만 받기, 화질 2배(큰 그림), 인물 나누기 점수순, 도는 동안 되돌리기 쉬기(NovelAI 포함)
+#   알아듣기 쉬운 오류 문구·깨진 팩 다시 받기, 팩 받기 한 번만·그만 받기, 화질 2배(큰 그림), 인물 나누기 점수순, 도는 동안 되돌리기 쉬기(NovelAI 포함),
+#   AI 결과 레이어가 원래 레이어의 자리·뒤집기를 따르고 함께 움직이기, 선화 창(굵은 선·진하기·그림을 선화로), 화질 키우면 그림판도 커지기,
+#   입체 움짤은 보이는 그대로, 거리 흐림 창, 윤곽 따기·AI로 고르기가 그림을 다시 읽지 않기, NovelAI 메우기는 둘레만 잘라 보내기
 #   python3 -I tests/ai3.py [캡처 폴더]
 import base64, io, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
@@ -10,7 +12,8 @@ chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.
 def png_bytes(w, h, f):
     rows = b''.join(b'\x00' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h))
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
-D = tempfile.mkdtemp(); SRC = os.path.join(D, '블록.png')
+D = tempfile.mkdtemp(); SRC = os.path.join(D, '블록.png'); HALF = os.path.join(D, '반반.png')
+open(HALF, 'wb').write(png_bytes(300, 200, lambda x, y: (0, 0, 0, 255) if x < 150 else (255, 255, 255, 255)))   # 왼쪽 검정, 오른쪽 흰색
 open(SRC, 'wb').write(png_bytes(256, 320, lambda x, y: ((x // 8 * 37) % 256, (y // 8 * 53) % 256, 120, 255)))   # 8칸마다 색이 바뀌는 블록
 zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w', zipfile.ZIP_STORED); z.writestr('image_0.png', png_bytes(64, 80, lambda x, y: (250, 80, 80, 255))); z.close()
 NAI_ZIP = base64.b64encode(zb.getvalue()).decode()
@@ -18,6 +21,7 @@ P = lambda page, js: page.evaluate(js)
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
 L0 = "__potato.state.project.canvases[0].layers"
 # 흉내 낸 AI: 화질은 가까운 점으로 4배, 인물 윤곽은 모두 1, 인물 나누기는 F.people. F.hang = 한 번 멈추기, F.fail = 오류 내기
+# 선화는 빨강이 어두운 곳이 선(굵은 선은 옅게), 거리는 초록이 밝을수록 가까움(넣은 그림의 초록도 F.depthIn에 남겨요), 윤곽은 상자 안
 FAKE = """(() => { window.F = { calls: [], hang: {}, fail: {}, delay: 0 };
   __potato.ai.aiFake(async m => {
     const k = m.t + ':' + (m.key || ''); F.calls.push({ t: m.t, key: m.key, device: m.device });
@@ -27,6 +31,12 @@ FAKE = """(() => { window.F = { calls: [], hang: {}, fail: {}, delay: 0 };
     if (m.t === 'init') { F.ep = m.device === 'cpu' ? 'wasm' : 'webgpu'; return { ep: F.ep, threads: 1 }; }   // 그래픽카드가 있는 PC처럼
     if (m.t === 'load') return { ep: F.ep };
     if (m.t === 'run' && m.key === 'isnet') return { data: new Float32Array(m.dims[2] * m.dims[3]).fill(1), dims: [1, 1, m.dims[2], m.dims[3]] };
+    if (m.t === 'run' && /^line/.test(m.key)) { const n = m.dims[2] * m.dims[3], o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = m.key === 'lineF' ? m.data[i] : Math.min(1, m.data[i] + 0.5); return { data: o, dims: [1, 1, m.dims[2], m.dims[3]] }; }
+    if (m.t === 'run' && m.key === 'depth') { const h = m.dims[2], w = m.dims[3], n = h * w; F.depthIn = { w, h, g: Array.from(m.data.subarray(n, 2 * n)) }; return { data: m.data.slice(n, 2 * n), dims: [1, h, w] }; }
+    if (m.t === 'run2' && m.key === 'samE') return { out: {} };
+    if (m.t === 'run2' && m.key === 'samD') { const [th, tw] = m.feeds.orig_im_size.data, pc = m.feeds.point_coords.data, np = pc.length / 2, o = new Float32Array(th * tw).fill(-1), b = np >= 2 ? pc.slice(-4) : [pc[0] - 10, pc[1] - 10, pc[0] + 10, pc[1] + 10];
+      for (let y = Math.max(0, b[1] | 0); y < Math.min(th, b[3]); y++) for (let x = Math.max(0, b[0] | 0); x < Math.min(tw, b[2]); x++) o[y * tw + x] = 1;
+      return { out: { masks: { data: o, dims: [1, 1, th, tw] } } }; }
     if (m.t === 'run') { const th = m.dims[2], tw = m.dims[3], n = th * tw, RW = tw * 4, RH = th * 4, RN = RW * RH, o = new Float32Array(3 * RN);
       for (let c = 0; c < 3; c++) for (let y = 0; y < RH; y++) for (let x = 0; x < RW; x++) o[c * RN + y * RW + x] = m.data[c * n + (y >> 2) * tw + (x >> 2)];
       return { data: o, dims: [1, 3, RH, RW] }; }
@@ -36,12 +46,20 @@ FAKE = """(() => { window.F = { calls: [], hang: {}, fail: {}, delay: 0 };
 # 시험용 팩: 크기만 맞춘 빈 파일 (흉내 낸 AI는 팩을 읽지 않아요)
 PUT = "(async ids => { const P = __potato.packs; for (const f of P.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(%s)"
 toasts = lambda page: [t.inner_text() for t in page.locator('.toast').all()]
+def scr(page, x, y):   # 그림판 좌표 → 화면 좌표
+    return P(page, "(() => { const r = document.querySelector('canvas.viewport').getBoundingClientRect(), v = __potato.image.view; return [r.left + v.ox + %f * v.zoom, r.top + v.oy + %f * v.zoom]; })()" % (x, y))
+def drag(page, a, b):
+    sa, sb = scr(page, *a), scr(page, *b); page.mouse.move(*sa); page.mouse.down(); page.mouse.move(*sb, steps=8); page.mouse.up()
+def menu(page, top, item):
+    page.click('.mb-item >> text=' + top); page.click('.menu >> text=' + item)
+def nai_zip(w, h, rgba):
+    zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w'); z.writestr('image_0.png', png_bytes(w, h, lambda x, y: rgba)); z.close(); return base64.b64encode(zb.getvalue()).decode()
 def wait_toast(page, text, ms=8000):
     page.wait_for_function("t => [...document.querySelectorAll('.toast')].some(e => e.textContent.includes(t))", arg=text, timeout=ms)
 
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     page.wait_for_function("__potato.ai && __potato.packs && __potato.store")
@@ -181,6 +199,141 @@ with sync_playwright() as pw:
     P(page, "__potato.store.newProject('딴 작업')"); page.wait_for_function("!document.querySelector('.nai-busy')", timeout=10000)
     wait_toast(page, '보관함의 NovelAI 폴더에만')
     assert P(page, "__potato.state.project.canvases.length") == 0 and P(page, "__potato.state.project.media.length") == 1
+
+    assert not errs, errs
+
+    # 11) AI 결과 레이어는 원래 레이어와 같은 자리에 (뒤집기·돌리기까지) 올라가고, 함께 움직여요. 선화는 작은 창에서 골라요
+    #     (새 창에서: 팩이 있는지 기억해 둔 것이 없는 상태로)
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.packs && __potato.store && __potato.image")
+    P(page, PUT % "['czWasm', 'czM_sr4', 'czM_lineF', 'czM_lineC', 'czM_depth', 'czM_isnet', 'czM_samE', 'czM_samD', 'czM_lama']"); P(page, FAKE); P(page, "__potato.settings.set('naiToken', 'test')")
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files(HALF); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
+    C = "__potato.state.project.canvases[0]"
+    # 레이어가 놓인 자리: 왼쪽 위, 보이는 가로, 돌리기, 뒤집기
+    geo = lambda i: P(page, "(() => { const l = %s.layers.at(%d), m = __potato.state.project.media.find(m => m.id === l.mediaId); return [Math.round(l.x), Math.round(l.y), Math.round(m.w * l.scale), l.rot || 0, !!l.flipX, !!l.flipY]; })()" % (C, i))
+    alpha = lambda i, x, y: P(page, "(async () => { const c = %s, f = await __potato.image.flatten(c, c.layers.at(%d).id); return f.getContext('2d').getImageData(%d, %d, 1, 1).data[3]; })()" % (C, i, x, y))
+    menu(page, '레이어', '레이어 좌우로 뒤집기'); menu(page, 'AI', '선화 추출…')
+    page.wait_for_selector('.dlg >> text=넣는 방식'); page.wait_for_timeout(100)
+    pv = P(page, "(() => { const c = document.querySelector('.dlg canvas'), g = c.getContext('2d'); return [g.getImageData(c.width * 0.2 | 0, c.height / 2 | 0, 1, 1).data[0], g.getImageData(c.width * 0.8 | 0, c.height / 2 | 0, 1, 1).data[0]]; })()")
+    assert pv == [255, 0], pv   # 미리 보기도 뒤집혀 보여요 (선은 원래 그림의 검은 쪽, 뒤집어서 오른쪽)
+    shot(page, '06-line-dialog'); page.click('.dlg-foot >> text=넣기'); page.wait_for_function(C + ".layers.length === 2")
+    n = P(page, C + ".layers[1]"); o = P(page, C + ".layers[0]")
+    assert n['name'] == '반반 선화' and geo(1) == geo(0) == [0, 0, 300, 0, True, False] and n['link']['of'] == o['id'] and n['link']['kind'] == 'line', n
+    assert alpha(1, 250, 100) == 255 and alpha(1, 50, 100) == 0   # 원래 그림처럼 뒤집혀서 오른쪽에 선이 보여요
+    assert P(page, "__potato.state.project.sel") == n['id']
+    wait_toast(page, '반반 선화')
+    # 원래 레이어를 돌리면 선화도 돌아가요. 되돌리기·다시 하기도 둘이 함께
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.run('layer.rot90')" % C); page.wait_for_timeout(100)
+    assert geo(0)[3] == geo(1)[3] == 90 and geo(0) == geo(1)
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert geo(0) == geo(1) == [0, 0, 300, 0, True, False]
+    page.keyboard.press('Control+Shift+z'); page.wait_for_timeout(100); assert geo(0) == geo(1) and geo(1)[3] == 90
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100)
+    # 마우스로 끌면 맨 위 선화가 잡히고, 원래 그림도 같이 와요 (흰칠·선화만 따로 밀려 나가지 않게)
+    page.keyboard.press('v'); drag(page, (150, 100), (190, 130)); page.wait_for_timeout(100)
+    assert geo(0) == geo(1) == [40, 30, 300, 0, True, False] and P(page, "__potato.store.history.items.at(-1).label") == '레이어 옮기기', (geo(0), geo(1))
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert geo(0) == geo(1) == [0, 0, 300, 0, True, False]
+    # 따로 움직이기를 켜면 결과만 움직이고, 다시 켜면 원래 자리로 돌아와 함께 움직여요
+    P(page, "__potato.state.project.sel = %s.layers[1].id; __potato.emit()" % C); menu(page, '레이어', '원래 레이어와 함께 움직이기')
+    drag(page, (150, 100), (170, 100)); page.wait_for_timeout(100); assert geo(0)[0] == 0 and geo(1)[0] == 20
+    P(page, "__potato.run('layer.aiLink')"); page.wait_for_timeout(100); assert geo(0) == geo(1) == [0, 0, 300, 0, True, False]
+    # 결과 레이어를 복제하면 복제한 것은 따로 움직여요 (원래 그림이 끌려가지 않게)
+    page.keyboard.press('Control+j'); page.wait_for_timeout(100)
+    assert geo(0) == geo(1) == [0, 0, 300, 0, True, False] and geo(2)[:2] == [20, 20] and P(page, C + ".layers[2].link") is None
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100)
+    # 굵은 선·진하기 3으로 다시 하면 그 선화 레이어를 바꿔요 (겹겹이 쌓이지 않게). 고른 것은 다음에도 그대로
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); F.calls = []" % C); menu(page, 'AI', '선화 추출…'); page.wait_for_selector('.dlg >> text=넣는 방식')
+    page.click('.dlg button:has-text("굵은 선")'); page.wait_for_function("F.calls.filter(c => c.t === 'run' && c.key === 'lineC').length === 1")
+    page.locator('.dlg input[aria-label="진하기"]').fill('3'); page.click('.dlg-foot >> text=넣기'); page.wait_for_function("__potato.store.history.items.at(-1).label === '선화 추출'")
+    assert P(page, C + ".layers.length") == 2 and P(page, "__potato.settings.get('lineArt')") == {'model': 'C', 'gain': 3, 'mode': 'layer'}
+    # 그림을 선화로: 레이어 그림을 흰 바탕 선화로 바꿔요
+    m0 = P(page, C + ".layers[0].mediaId"); P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.run('ai.line')" % C); page.wait_for_selector('.dlg >> text=넣는 방식')
+    page.click('.dlg button:has-text("그림을 선화로")'); page.click('.dlg-foot >> text=넣기'); page.wait_for_function("__potato.store.history.items.at(-1).label === '그림을 선화로'")
+    assert P(page, C + ".layers[0].mediaId") != m0 and P(page, C + ".layers.length") == 2
+    page.keyboard.press('Control+z'); P(page, "__potato.settings.set('lineArt', { model: 'F', gain: 1.4, mode: 'layer' })")
+
+    # 12) 바탕 그림의 화질을 키우면 그림판도 함께 커져서 내보내는 그림이 커져요 (8.x처럼). 결과 레이어도 같이 커져요
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit()" % C); menu(page, 'AI', '화질 2배로 키우기 (빠르게)')
+    wait_toast(page, '그림판도 600 × 400', 20000)
+    assert P(page, "[%s.w, %s.h]" % (C, C)) == [600, 400] and geo(0) == geo(1) == [0, 0, 600, 0, True, False] and P(page, C + ".layers[0].scale") == 1
+    P(page, "document.activeElement && document.activeElement.blur()")
+    with page.expect_download() as dl: page.keyboard.press('Control+e')
+    assert struct.unpack('>II', open(dl.value.path(), 'rb').read()[16:24]) == (600, 400)
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert P(page, "[%s.w, %s.h]" % (C, C)) == [300, 200] and geo(0) == [0, 0, 300, 0, True, False]
+    # 그림판을 다 덮지 않는 레이어는 레이어 그림만 키워요 (보이는 크기 그대로)
+    P(page, "%s.layers[0].scale = 0.5; __potato.store.commit('작게')" % C); page.wait_for_timeout(100); assert geo(1)[2] == 150
+    P(page, "__potato.run('ai.up2f')"); wait_toast(page, '보이는 크기는 그대로예요', 20000)
+    assert P(page, "[%s.w, %s.h]" % (C, C)) == [300, 200] and geo(0)[2] == geo(1)[2] == 150 and P(page, C + ".layers[0].scale") == 0.25
+    page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert geo(0) == geo(1) == [0, 0, 300, 0, True, False]
+    # NovelAI 화질 2배도 같아요. 도는 동안 상태 줄에 보여요
+    P(page, """(() => { const zip = Uint8Array.from(atob('%s'), c => c.charCodeAt(0)), of = window.fetch;
+      window.fetch = (u, o = {}) => String(u).includes('/ai/upscale') ? new Promise(r => setTimeout(() => r(new Response(zip)), 400)) : of(u, o); })()""" % nai_zip(600, 400, (250, 80, 80, 255)))
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.run('nai.up2')" % C); page.wait_for_selector('.dlg >> text=Anlas가'); page.click('.dlg button:has-text("키우기")')
+    page.wait_for_selector('.status .st-job >> text=NovelAI 화질 키우기'); page.wait_for_function("%s.w === 600" % C, timeout=10000)
+    assert geo(0) == geo(1) == [0, 0, 600, 0, True, False] and P(page, "__potato.store.history.items.at(-1).label") == 'NovelAI 화질 2배'
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100)
+
+    # 13) NovelAI 디렉터 도구 결과도 같은 자리·뒤집기로, 결과들 맨 위에 올라가요
+    P(page, """(() => { const zip = Uint8Array.from(atob('%s'), c => c.charCodeAt(0)), of = window.fetch;
+      window.fetch = (u, o = {}) => String(u).includes('augment-image') ? new Promise(r => setTimeout(() => r(new Response(zip)), 300)) : of(u, o); })()""" % nai_zip(300, 200, (20, 20, 20, 255)))
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.run('nai.lineart')" % C); page.wait_for_selector('.status .st-job >> text=NovelAI 선화로 바꾸기')
+    page.wait_for_function(C + ".layers.length === 3", timeout=10000)
+    assert P(page, C + ".layers[2].name") == '반반 선화로 바꾸기' and geo(2) == geo(0) and P(page, C + ".layers[2].link.kind") == 'nai.lineart'
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100)
+
+    # 14) 입체 움짤은 보이는 그대로(위에 얹은 레이어까지) 움직여요. '고른 레이어만'으로 바꾸면 그 레이어(뒤집기 포함)만
+    P(page, "(async () => { const c = %s, t = document.createElement('canvas'); t.width = t.height = 80; const g = t.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 80, 80); await __potato.image.layerFromBlob(c, await new Promise(r => t.toBlob(r)), '빨간 네모', { x: 30, y: 60, hidden: true }); __potato.state.project.sel = c.layers[0].id; __potato.store.commit('네모'); })()" % C)
+    page.wait_for_function(C + ".layers.length === 3"); menu(page, 'AI', '입체 움짤 만들기…')
+    page.wait_for_selector('.dlg >> text=영상 작업실로 보내기', timeout=20000)
+    green = lambda: P(page, "(() => { const d = F.depthIn; return +d.g[Math.round(100 / 200 * d.h) * d.w + Math.round(70 / 300 * d.w)].toFixed(1); })()")
+    assert green() == -2.0, green()   # 빨간 네모 (초록 0)
+    page.select_option('.dlg select[aria-label="움직일 그림"]', 'layer'); page.wait_for_selector('.dlg >> text=영상 작업실로 보내기', timeout=20000); page.wait_for_timeout(200)
+    assert green() == 2.4 and P(page, "__potato.settings.get('parallax').src") == 'layer', green()   # 뒤집힌 바탕 그림: 왼쪽이 흰색
+    shot(page, '07-parallax'); page.keyboard.press('Escape'); P(page, "__potato.settings.set('parallax', { ...__potato.settings.get('parallax'), src: 'view' })")
+    page.keyboard.press('Control+z'); page.wait_for_function(C + ".layers.length === 2")
+
+    # 15) 거리에 따라 흐리게: 미리 보기에서 누른 곳에 초점을 맞추고, 넣으면 원래 레이어 바로 위에 원래 크기 새 레이어로. 다시 하면 그 레이어를 바꿔요
+    menu(page, 'AI', '거리에 따라 흐리게…'); page.wait_for_selector('.dlg >> text=초점 폭', timeout=20000)
+    assert page.locator('.dlg button:has-text("인물")').count() == 1   # 배경 지우기 팩이 있으면 인물 윤곽 초점
+    cb = page.locator('.dlg canvas').bounding_box(); page.mouse.click(cb['x'] + cb['width'] * 0.25, cb['y'] + cb['height'] * 0.5)
+    assert page.locator('.dlg button.on:has-text("누른 곳 거리")').count() == 1
+    page.click('.dlg button:has-text("거리 지도")'); page.wait_for_timeout(100)
+    assert P(page, "(() => { const c = document.querySelector('.dlg canvas'), g = c.getContext('2d'); return [g.getImageData(c.width * 0.2 | 0, c.height / 2 | 0, 1, 1).data[0] > 200, g.getImageData(c.width * 0.8 | 0, c.height / 2 | 0, 1, 1).data[0] < 50]; })()") == [True, True]   # 뒤집어 보여요
+    shot(page, '08-dof'); page.click('.dlg-foot >> text=넣기'); wait_toast(page, '반반 거리 흐림', 20000)
+    ls = P(page, C + ".layers"); assert [l['name'] for l in ls] == ['반반', '반반 거리 흐림', '반반 선화'] and ls[1]['link']['kind'] == 'dof' and geo(1) == geo(0), [l['name'] for l in ls]
+    assert P(page, "__potato.state.project.media.find(m => m.id === %s.layers[1].mediaId).w" % C) == 300 and P(page, "__potato.settings.get('dof')")['amt'] == 50
+    # 거리 흐림 레이어를 고른 채 다시 해도 원래 그림에 해서, 그 레이어를 바꿔요 (흐린 그림을 또 흐리거나 쌓지 않게)
+    m1 = P(page, C + ".layers[1].mediaId"); P(page, "__potato.state.project.sel = %s.layers[1].id; __potato.run('ai.dof95')" % C)
+    page.wait_for_function("__potato.ai.jobs[0].title === '배경 흐리게 (강하게)' && __potato.ai.jobs[0].state === 'done'", timeout=20000)
+    assert P(page, C + ".layers.length") == 3 and P(page, C + ".layers[1].mediaId") != m1 and P(page, C + ".layers[1].link.of") == P(page, C + ".layers[0].id")
+
+    # 16) 가리기 붓의 '끌어서 윤곽 따기'를 연달아 해도 그림은 한 번만 읽어요. AI로 고르기는 레이어를 뒤집으면 다시 읽어요
+    P(page, "__potato.settings.set('paint', { ...(__potato.settings.get('paint') || {}), cover: 'white', cshape: 'outline' }); __potato.state.project.sel = %s.layers[2].id; __potato.emit(); F.calls = []" % C)
+    page.keyboard.press('k'); drag(page, (20, 20), (120, 120)); page.wait_for_function("__potato.ai.jobs[0].title === '윤곽 따서 가리기' && __potato.ai.jobs[0].state === 'done'", timeout=20000)
+    drag(page, (160, 40), (260, 160)); page.wait_for_function("__potato.ai.jobs.filter(j => j.title === '윤곽 따서 가리기' && j.state === 'done').length === 2", timeout=20000)
+    assert P(page, "F.calls.filter(c => c.t === 'run2' && c.key === 'samE').length") == 1 and P(page, "F.calls.filter(c => c.t === 'run2' && c.key === 'samD').length") == 2
+    assert P(page, C + ".layers.at(-1).paint") and alpha(-1, 70, 70) == 255   # 흰칠은 결과 레이어들 위에 칠해져요
+    page.keyboard.press('a'); P(page, "F.calls = []"); page.mouse.click(*scr(page, 100, 100)); page.wait_for_function("__potato.ai.jobs[0].title === 'AI로 고르기' && __potato.ai.jobs[0].state === 'done'")
+    page.mouse.click(*scr(page, 120, 100)); page.wait_for_function("__potato.ai.jobs.filter(j => j.title === 'AI로 고르기' && j.state === 'done').length === 2")
+    assert P(page, "F.calls.filter(c => c.t === 'run2' && c.key === 'samE').length") == 1
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.run('layer.flipX')" % C); page.wait_for_timeout(100)
+    page.mouse.click(*scr(page, 100, 100)); page.wait_for_function("__potato.ai.jobs.filter(j => j.title === 'AI로 고르기' && j.state === 'done').length === 3")
+    assert P(page, "F.calls.filter(c => c.t === 'run2' && c.key === 'samE').length") == 2 and geo(1)[4] is False   # 결과 레이어도 같이 뒤집혀요
+    page.keyboard.press('v'); P(page, "__potato.sel.selNone()")
+
+    # 17) 캐릭터 작업실의 NovelAI 메우기: 메울 자리 둘레만 잘라 2배로 키워 보내고, 받은 것은 그 자리에만 넣어요. 움직일 그림은 보이는 그대로(뒤집기 포함)
+    P(page, """(() => { const zip = Uint8Array.from(atob('%s'), c => c.charCodeAt(0)), of = window.fetch; window.__sent = [];
+      window.fetch = (u, o = {}) => String(u).includes('generate-image') ? (__sent.push(JSON.parse(o.body)), Promise.resolve(new Response(zip))) : of(u, o); })()""" % nai_zip(576, 576, (20, 200, 40, 255)))
+    r = P(page, """(async () => { const pic = document.createElement('canvas'); pic.width = pic.height = 1600; const g = pic.getContext('2d'); g.fillStyle = '#3050a0'; g.fillRect(0, 0, 1600, 1600);
+      const m = document.createElement('canvas'); m.width = m.height = 1600; const mg = m.getContext('2d'); mg.fillStyle = '#000'; mg.fillRect(0, 0, 1600, 1600); mg.fillStyle = '#fff'; mg.fillRect(700, 700, 100, 100);
+      const out = await __potato.ai.aiHooks.infillCanvas(pic, m, 'test'), og = out.getContext('2d'), at = (x, y) => [...og.getImageData(x, y, 1, 1).data].slice(0, 3);
+      const p = __sent[0].parameters; return [out.width, p.width, p.height, at(750, 750), at(100, 100), at(560, 750)]; })()""")
+    assert r == [1600, 576, 576, [20, 200, 40], [48, 80, 160], [48, 80, 160]], r
+    lk = P(page, "(async () => { const l = %s.layers[0], c = await __potato.ai.aiHooks.layerLook(l), g = c.getContext('2d'); return [l.flipX, g.getImageData(50, 100, 1, 1).data[0], g.getImageData(250, 100, 1, 1).data[0]]; })()" % C)
+    assert lk == [False, 0, 255], lk
+    P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(100)
+    lk = P(page, "(async () => { const l = %s.layers[0], c = await __potato.ai.aiHooks.layerLook(l), g = c.getContext('2d'); return [l.flipX, g.getImageData(50, 100, 1, 1).data[0], g.getImageData(250, 100, 1, 1).data[0]]; })()" % C)
+    assert lk == [True, 255, 0], lk
     assert not errs, errs
     br.close()
 print('통과')
