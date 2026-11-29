@@ -391,14 +391,15 @@ async function exportCanvases(list, o) {
 }
 // Ctrl+E: 지금 그림판을 마지막에 고른 형식·크기·NAI 정보로 바로 내보내요 (처음에는 원래 형식, 원래 크기, NAI 정보 지우기)
 export const exportPng = () => exportCanvases(scopeList('cur'), exportOpt());
-const pickField = (O, label, k, opts, num, on) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { O[k] = num ? +e.target.value : e.target.value; if (on) on(); } }, opts.filter(Boolean).map(([v, t]) => h('option', { value: v, selected: String(O[k]) === String(v) }, t))));
+const FW = { style: 'min-width:58px' };   // 내보내기 창의 칸 이름 너비 (가장 긴 'NAI 정보'에 맞춰 고르는 칸이 한 줄로 서게)
+const pickField = (O, label, k, opts, num, on) => h('label.field', null, h('span.field-name.w', FW, label), h('select.text', { 'aria-label': label, onchange: e => { O[k] = num ? +e.target.value : e.target.value; if (on) on(); } }, opts.filter(Boolean).map(([v, t]) => h('option', { value: v, selected: String(O[k]) === String(v) }, t))));
 const scopeOpts = c => { const f = folderOfCv(c), nf = f ? scopeList('fold').length : 0, na = state.project.canvases.length; return [['cur', `지금 그림판 ('${c.name}')`], nf > 1 && ['fold', `'${folderById(f).name}' 폴더의 그림판 (${nf}개)`], na > 1 && ['all', `열린 그림판 모두 (${na}개)`]]; };
 const metaOpts = [['strip', '지우기 (프롬프트·설정이 안 남아요)'], ['keep', '남기기 (PNG·WebP만)']];
 // 내보내기 창: 범위·형식·화질·크기·NAI 정보. 고른 값은 다음 Ctrl+E에도 그대로 써요
 function exportDialog(scope) {
   const c = canvasOf(); if (!c) return; const O = exportOpt(), so = scopeOpts(c); if (scope) O.scope = scope;
   if (!so.some(x => x && x[0] === O.scope)) O.scope = 'cur';
-  const oe = extOf(originOf(c)), qv = h('span.field-unit', null, String(O.q)), qi = h('input.range', { type: 'range', min: 50, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; qv.textContent = e.target.value; } }), qrow = h('label.field', null, h('span.field-name.w', null, '화질'), qi, qv);
+  const oe = extOf(originOf(c)), qv = h('span.field-unit', null, String(O.q)), qi = h('input.range', { type: 'range', min: 50, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; qv.textContent = e.target.value; } }), qrow = h('label.field', null, h('span.field-name.w', FW, '화질'), qi, qv);
   const lossy = () => { const on = O.fmt === 'jpg' || O.fmt === 'webp' || (O.fmt === 'same' && O.scope === 'cur' && /^(jpe?g|webp)$/i.test(oe || '')) || (O.fmt === 'same' && O.scope !== 'cur'); qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? '' : 'PNG는 화질을 낮추지 않아요'; };
   const body = h('div.vid-form', null,
     pickField(O, '범위', 'scope', so, false, () => lossy()),
@@ -432,8 +433,8 @@ function exportSet() {
   dialog({ title: '여러 크기·형식으로 내보내기', body: h('div.vid-form', null,
     pickField(O, '범위', 'scope', so),
     h('div.btn-row', null, chk('png', 'PNG'), chk('jpg', 'JPG'), chk('webp', 'WebP')),
-    h('label.field', null, h('span.field-name.w', null, '크기 (%)'), h('input.text', { type: 'text', value: O.sizes, 'aria-label': '크기', oninput: e => { O.sizes = e.target.value; } })),
-    h('label.field', null, h('span.field-name.w', null, '화질'), h('input.range', { type: 'range', min: 40, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; } })),
+    h('label.field', null, h('span.field-name.w', FW, '크기 (%)'), h('input.text', { type: 'text', value: O.sizes, 'aria-label': '크기', oninput: e => { O.sizes = e.target.value; } })),
+    h('label.field', null, h('span.field-name.w', FW, '화질'), h('input.range', { type: 'range', min: 40, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; e.target.nextSibling.textContent = e.target.value; } }), h('span.field-unit', null, String(O.q))),
     pickField(O, 'NAI 정보', 'meta', metaOpts),
     h('p.dlg-text', null, `크기는 쉼표로 여러 개를 적어요. 100은 원래 크기(${c.w} × ${c.h})예요. 화질은 JPG와 WebP에만 쓰여요. JPG는 투명한 곳이 흰색이 돼요.`)),
     buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => { if (!fmtsOf().length || !sizesOf().length) { toast('형식과 크기를 하나 이상 골라 주세요.', 'err'); return false; } go(); } }] });
@@ -607,9 +608,14 @@ export const imageRoom = {
       e.preventDefault(); wrap.classList.remove('drop');
       const mid = e.dataTransfer.getData('application/x-potato-media');
       // 설정의 '끌어다 놓으면'에 따라 지금 그림판의 레이어로, 또는 새 그림판(탭)으로. Shift를 누르고 놓으면 그 반대로. 그림판이 없으면 그림마다 탭으로
-      const asNew = !!settings.get('dropNew') !== e.shiftKey || !canvasOf();
-      if (mid) { let ids = [mid]; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || ids; } catch (_) { /* 한 장만 */ } return asNew ? openMedias(ids) : placeMedias(ids); }
-      if (e.dataTransfer.files.length) fromDrop(e.dataTransfer).then(items => importList(items, asNew || items.some(i => i.dir) ? { asNew: true } : { toCanvas: true }));   // 폴더를 놓으면 그림마다 탭으로
+      // 레이어로 넣는 설정에서 여러 장을 놓으면 8.x처럼 어떻게 넣을지 물어요 (같은 크기 그림이 겹쳐 맨 위 한 장만 보이는 일이 없게)
+      const asNew = !!settings.get('dropNew') !== e.shiftKey || !canvasOf(), ask = !asNew && !e.shiftKey, x = e.clientX, y = e.clientY;
+      if (mid) { let ids = [mid]; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || ids; } catch (_) { /* 한 장만 */ } return asNew ? openMedias(ids) : ask && ids.length > 1 ? askDrop(ids.length, x, y, () => placeMedias(ids), () => openMedias(ids)) : placeMedias(ids); }
+      if (e.dataTransfer.files.length) fromDrop(e.dataTransfer).then(items => {
+        if (asNew || items.some(i => i.dir)) return importList(items, { asNew: true });   // 폴더를 놓으면 그림마다 탭으로
+        if (ask && items.length > 1) return askDrop(items.length, x, y, () => importList(items, { toCanvas: true }), () => importList(items, { asNew: true }));
+        importList(items, { toCanvas: true });
+      });
     });
 
     const range = (label, key, min, max, def, unit) => { const out = h('span.opt-val', null, opt(key, def) + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: opt(key, def), 'aria-label': label, oninput: e => { out.textContent = e.target.value + unit; }, onchange: e => setOpt(key, +e.target.value) }), out); };
@@ -689,6 +695,8 @@ export const openMedia = mid => openMedias([mid]);
 // 보관함 그림을 지금 그림판에 레이어로 (그림판이 없으면 그 그림 크기로 만들어요)
 export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean); if (ms.length) putLayers(ms, ms.length > 1 ? `그림 ${ms.length}장을 레이어로 올리기` : '레이어로 올리기'); }
 export const placeMedia = mid => placeMedias([mid]);
+// 여러 장을 지금 그림판에 놓았을 때 고르는 작은 메뉴 (Esc나 바깥을 누르면 아무것도 안 넣어요)
+const askDrop = (n, x, y, layer, tabs) => showMenu([{ head: `그림 ${n}장을 어떻게 넣을까요?` }, { label: `그림마다 새 그림판으로 열기 (${n}장)`, run: tabs }, { label: `이 그림판에 레이어로 겹쳐 넣기 (${Math.min(n, 12)}장)`, run: layer }], x, y);
 // 그림판(탭) 보기·넘기기: PageUp·PageDown, Ctrl+Tab (8.x처럼 앞뒤 그림으로). 끝에서는 멈춰요
 function showCanvas(id) { const p = state.project; if (p.activeCanvas === id) return; p.activeCanvas = id; p.sel = null; emit(); }
 function stepCanvas(d, wrap) {
@@ -871,7 +879,7 @@ function moveLayer(d) {
 }
 export function registerImageCmds() {
   // 그림 열기는 어느 작업실에서나 돼요 (이미지 작업실: 그림마다 새 탭, 그 밖: 보관함에만). 내보내기는 이미지 작업실 것이라 다른 작업실의 Ctrl+E와 겹치지 않아요
-  addCmd({ id: 'file.open', title: '그림 열기… (그림마다 새 그림판)', menu: '파일', keys: 'Ctrl+O', words: '불러오기 가져오기 import 탭 여러 장', run: () => pickFiles(false) });
+  addCmd({ id: 'file.open', get title() { return inImage() ? '그림 열기… (그림마다 새 그림판)' : '그림 열기… (보관함에 넣기)'; }, menu: '파일', keys: 'Ctrl+O', words: '불러오기 가져오기 import 탭 여러 장 보관함', run: () => pickFiles(false) });   // 이름도 작업실에 따라 하는 일대로
   addCmd({ id: 'file.openDir', title: '폴더째 열기… (그림마다 새 그림판)', menu: '파일', room: 'image', words: '폴더 불러오기 import 탭 여러 장', enabled: inImage, run: pickDir });
   addCmd({ id: 'file.place', title: '그림을 지금 그림판에 레이어로 넣기…', menu: '파일', room: 'image', words: '불러오기 가져오기 import 겹치기', enabled: inImage, run: () => pickFiles(true) });
   addCmd({ id: 'file.export', title: '지금 그림판 바로 내보내기', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+E', words: '저장 export png jpg', enabled: () => hasCanvas() && inImage(), run: exportPng });
@@ -882,6 +890,8 @@ export function registerImageCmds() {
   addCmd({ id: 'canvas.prev', title: '앞 그림판', menu: '보기', group: 'tab', room: 'image', keys: 'PageUp', words: '탭 넘기기 이전 그림', enabled: manyCv, run: () => stepCanvas(-1) });
   addCmd({ id: 'canvas.nextTab', title: '', room: 'image', keys: 'Ctrl+Tab', enabled: manyCv, run: () => stepCanvas(1, true) });   // 설치판에서는 Ctrl+Tab으로도 (브라우저는 이 키를 먼저 가져가요)
   addCmd({ id: 'canvas.prevTab', title: '', room: 'image', keys: 'Ctrl+Shift+Tab', enabled: manyCv, run: () => stepCanvas(-1, true) });
+  addCmd({ id: 'canvas.nextPg', title: '', room: 'image', keys: 'Ctrl+PageDown', enabled: manyCv, run: () => stepCanvas(1) });   // 설치판에서는 Ctrl+PageUp·PageDown도
+  addCmd({ id: 'canvas.prevPg', title: '', room: 'image', keys: 'Ctrl+PageUp', enabled: manyCv, run: () => stepCanvas(-1) });
   addCmd({ id: 'canvas.rename', title: '그림판 이름 바꾸기…', menu: '파일', group: 'canvas', room: 'image', words: '탭 이름', enabled: cvHere, run: renameCanvas });
   addCmd({ id: 'canvas.dup', title: '그림판 복제', menu: '파일', group: 'canvas', room: 'image', words: '탭 복사', enabled: cvHere, run: dupCanvas });
   addCmd({ id: 'canvas.close', title: '그림판 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기', enabled: cvHere, run: () => closeCanvas(canvasOf()) });

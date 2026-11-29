@@ -310,6 +310,36 @@ with sync_playwright() as pw:
       const dt = new DataTransfer(); dt.items.add(await mk('ㄱ.png', '#f00')); dt.items.add(await mk('ㄴ.png', '#0f0'));
       document.querySelector('.viewport-wrap').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); })()""")
     page.wait_for_function(CV + ".length === 2"); assert tabs() == ['ㄱ', 'ㄴ'] and [len(c['layers']) for c in P(page, CV)] == [1, 1]
+
+    # ---- 그림판이 있을 때 여러 장을 놓으면 8.x처럼 물어요: 그림마다 새 그림판 / 이 그림판에 레이어로. 한 장이나 Shift는 묻지 않아요 ----
+    DROP = """(async (names, shift) => { const mk = async n => { const c = document.createElement('canvas'); c.width = 50; c.height = 40; c.getContext('2d').fillRect(0, 0, 50, 40); return new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' }); };
+      const dt = new DataTransfer(); for (const n of names) dt.items.add(await mk(n)); const r = document.querySelector('.viewport').getBoundingClientRect();
+      document.querySelector('.viewport-wrap').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, shiftKey: shift, clientX: r.left + 200, clientY: r.top + 200 })); })"""
+    ly = lambda: P(page, AC + ".layers.map(l => l.name)")
+    nm = P(page, "__potato.state.project.media.length")
+    P(page, DROP + "(['ㄷ.png', 'ㄹ.png', 'ㅁ.png'], false)"); page.wait_for_selector('.menu-head >> text=그림 3장을 어떻게 넣을까요?')
+    page.keyboard.press('Escape'); page.wait_for_timeout(200); assert tabs() == ['ㄱ', 'ㄴ'] and P(page, "__potato.state.project.media.length") == nm   # 그만두면 아무것도 안 들어가요
+    P(page, DROP + "(['ㄷ.png', 'ㄹ.png', 'ㅁ.png'], false)"); page.click('.menu-item >> text=그림마다 새 그림판으로 열기 (3장)')
+    page.wait_for_function(CV + ".length === 5"); assert tabs()[2:] == ['ㄷ', 'ㄹ', 'ㅁ'] and act() == 'ㄷ' and label() == '그림 3장 열기'
+    P(page, DROP + "(['ㅂ.png', 'ㅅ.png'], false)"); page.click('.menu-item >> text=이 그림판에 레이어로 겹쳐 넣기 (2장)')
+    page.wait_for_function(AC + ".layers.length === 3"); assert ly() == ['ㄷ', 'ㅂ', 'ㅅ'] and label() == '그림 2장 넣기'
+    P(page, DROP + "(['ㅇ.png'], false)"); page.wait_for_function(AC + ".layers.length === 4"); assert page.locator('.menu-head').count() == 0   # 한 장은 설정대로 바로 레이어로
+    P(page, DROP + "(['ㅈ.png', 'ㅊ.png'], true)"); page.wait_for_function(CV + ".length === 7"); assert page.locator('.menu-head').count() == 0 and act() == 'ㅈ'   # Shift는 바로 새 그림판으로
+    # 보관함에서 여러 장을 골라 '레이어로 올리기'는 한 번에 (기록 하나)
+    tabTo('ㄷ'); h0 = P(page, "__potato.store.history.items.length")
+    mid = lambda n: P(page, "(() => { const e = [...document.querySelectorAll('.media')].find(e => e.textContent === '%s'); let s = e.parentElement; while (s && !/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s = s.parentElement; s.scrollTop += e.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 3; })()" % n)   # 보관함 아래 안내 줄에 가리지 않게
+    mid('ㄱ.png'); assert P(page, "(() => { const f = document.querySelector('.bin-foot'); return Math.abs(f.getBoundingClientRect().bottom - f.parentElement.getBoundingClientRect().bottom) < 2; })()"), '보관함 아래 안내 줄은 내려 봐도 늘 맨 아래에 (목록 가운데를 가리지 않게)'
+    page.click('.media >> text=ㄱ.png'); mid('ㄴ.png'); page.click('.media >> text=ㄴ.png', modifiers=['Control']); page.click('.media >> text=ㄴ.png', button='right'); page.click('.menu-item >> text=레이어로 올리기')
+    page.wait_for_function(AC + ".layers.length === 6"); assert P(page, "__potato.store.history.items.length") == h0 + 1 and label() == '그림 2장을 레이어로 올리기'
+    # Ctrl+PageDown·PageUp도 그림판을 넘겨요 (설치판). 그림 열기의 이름은 작업실에 따라 하는 일대로
+    page.locator('.viewport').focus(); key('Control+PageDown'); assert act() == 'ㄹ'; key('Control+PageUp'); assert act() == 'ㄷ'
+    key('Alt+2'); page.click('.mb-item >> text=파일'); assert page.locator('.menu-item >> text=그림 열기… (보관함에 넣기)').count() == 1; page.keyboard.press('Escape')
+    key('Alt+1'); page.click('.mb-item >> text=파일'); assert page.locator('.menu-item >> text=그림 열기… (그림마다 새 그림판)').count() == 1; page.keyboard.press('Escape')
+    # 한 번에 30개가 넘으면 30개만 열고 나머지는 보관함에 있다고 알려요
+    P(page, "(async () => { const fs = []; for (let i = 0; i < 32; i++) { const c = document.createElement('canvas'); c.width = 20; c.height = 20; c.getContext('2d').fillRect(0, 0, i + 1, 20); fs.push(new File([await new Promise(r => c.toBlob(r))], `많이${i + 1}.png`, { type: 'image/png' })); } await __potato.image.importFiles(fs, { asNew: true }); })()")
+    page.wait_for_function(CV + ".length === 37"); page.wait_for_selector('.toast >> text=나머지 2장은 보관함에 있어요')
+    assert act() == '많이1' and tabs()[-1] == '많이30' and count() == '8 / 37'   # 숫자 차례대로 (많이2가 많이10보다 앞)
+    assert tabs()[7:10] == ['많이1', '많이2', '많이3'], tabs()[7:10]
     shot(page, '63-done')
     assert not errs, errs
     br.close()

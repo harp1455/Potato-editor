@@ -5,7 +5,7 @@ import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles } from '../core/files.js';
 import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, layersUsing, collectFiles, stripMedia } from '../core/library.js';
-import { placeMedia, openMedias } from '../rooms/image.js';
+import { placeMedia, placeMedias, openMedias } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
 const closed = new Set();
@@ -110,7 +110,7 @@ function mediaEl(m, siblings) {
       const ids = [...picked], list = state.project.media.filter(x => ids.includes(x.id)), many = ids.length > 1;
       showMenu([
         { head: many ? `그림 ${ids.length}장` : m.name },
-        { label: '레이어로 올리기', run: () => ids.forEach(placeMedia) },
+        { label: '레이어로 올리기', run: () => placeMedias(ids) },
         { label: many ? `그림마다 새 그림판으로 열기 (${ids.length}장)` : '새 그림판으로 열기', run: () => openMedias(ids) },
         '-',
         { label: 'NAI 정보 지우기', disabled: !list.some(x => x.meta), run: () => stripAsk(list, '고른') },
