@@ -21,15 +21,32 @@ const P = () => ({ color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: 
 export const paintOpt = P, setPaint = (k, v) => settings.set('paint', { ...P(), [k]: v });
 let lastPt = null, strokes = 0;
 
-// 그릴 레이어: 고른 레이어가 그리기 레이어면 거기에, 아니면 그 위에 새로 만들어요
+const pngFile = async (t, name) => new File([await new Promise(r => t.toBlob(r, 'image/png'))], name, { type: 'image/png' });
+// 그릴 레이어: 고른 레이어가 그리기 레이어면 거기에, 아니면 바로 위의 그리기 레이어에, 그것도 없으면 그 위에 새로 만들어요.
+// 그림 레이어를 고른 채 칠하면 고른 레이어는 그대로예요 (자동 흰칠·AI 도구·지우기가 계속 그림을 다루게)
 async function target(c) {
-  const cur = layerOf();
-  if (cur && cur.paint && !cur.locked && cur.visible) return cur;
+  const cur = layerOf(), ok = x => x && x.paint && !x.locked && x.visible;
+  const above = cur ? c.layers[c.layers.indexOf(cur) + 1] : c.layers[c.layers.length - 1], got = ok(cur) ? cur : ok(above) ? above : null;
+  if (got && await cover(c, got)) return got;
   const t = document.createElement('canvas'); t.width = c.w; t.height = c.h;
-  const m = await addMedia(new File([await new Promise(r => t.toBlob(r, 'image/png'))], '그리기.png', { type: 'image/png' }), null, { hidden: true });
+  const m = await addMedia(await pngFile(t, '그리기.png'), null, { hidden: true });
   const l = addLayer(c, m); l.x = 0; l.y = 0; l.scale = 1; l.name = '그리기'; l.paint = true;
-  if (cur) { const i = c.layers.indexOf(cur); c.layers.splice(c.layers.indexOf(l), 1); c.layers.splice(i + 1, 0, l); }
+  if (cur) { const i = c.layers.indexOf(got || cur); c.layers.splice(c.layers.indexOf(l), 1); c.layers.splice(i + 1, 0, l); }
+  if (!cur || !cur.paint) state.project.sel = cur ? cur.id : null;
   await ensureBitmap(m.id); return l;
+}
+// 그리기 레이어가 그림판을 다 덮는지 보고, 모자라면 넓혀요 (그림판을 키웠거나 레이어가 밀렸을 때 그 바깥 붓질이 사라지지 않게).
+// 돌리거나 크기를 바꾼 그리기 레이어는 넓히지 않고 false (새 그리기 레이어를 만들어요)
+async function cover(c, l) {
+  const old = await ensureBitmap(l.mediaId); if (!old) return false;
+  const w = old.width * l.scale, h = old.height * l.scale, a = -(l.rot || 0) * Math.PI / 180, cx = l.x + w / 2, cy = l.y + h / 2;
+  const inside = (x, y) => { const dx = x - cx, dy = y - cy, u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a); return Math.abs(u) <= w / 2 + 0.5 && Math.abs(v) <= h / 2 + 0.5; };
+  if ([[0, 0], [c.w, 0], [0, c.h], [c.w, c.h]].every(([x, y]) => inside(x, y))) return true;   // 그림판 네 모서리가 다 안에 있으면 다 덮어요 (돌린 레이어도)
+  const x0 = Math.min(l.x, 0), y0 = Math.min(l.y, 0), x1 = Math.max(l.x + w, c.w), y1 = Math.max(l.y + h, c.h);
+  if ((l.rot || 0) % 360 || l.scale !== 1 || l.flipX || l.flipY || (x1 - x0) * (y1 - y0) > 4096 * 4096) return false;
+  const t = document.createElement('canvas'); t.width = Math.ceil(x1 - x0); t.height = Math.ceil(y1 - y0); t.getContext('2d').drawImage(old, Math.round(l.x - x0), Math.round(l.y - y0));
+  const m = await addMedia(await pngFile(t, '그리기.png'), null, { hidden: true }); await ensureBitmap(m.id);
+  l.mediaId = m.id; l.x = Math.floor(x0); l.y = Math.floor(y0); return true;   // 기록은 이어지는 붓질과 함께 남아요
 }
 // 작업용 그림(캔버스)을 잠시 레이어 그림 자리에 끼워 두고, 끝나면 새 그림으로 저장해요
 async function begin(c, to) {
@@ -95,7 +112,9 @@ async function applyCover(c, d, api) {
   const o = d.o, kind = o.cover, soft = o.csoft > 0 ? (o.cshape === 'brush' ? o.csize : 60) * o.csoft / 200 : 0;
   const maskOf = blur => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); return m; };
   if (kind === 'aierase') {   // 칠한 곳을 고른 곳으로 바꿔서 AI 지우개에 맡겨요
-    const S = await import('../core/select.js'), { run } = await import('../core/cmd.js'); S.selFor(c); S.selMask('new', maskOf(0)); await run('ai.erase'); S.selNone(); emit(); return;
+    // AI 작업이 끝날 때까지 칠한 곳을 고른 곳으로 빌려 두고, 끝나면 고르던 곳을 그대로 돌려놔요
+    const S = await import('../core/select.js'), { cmd } = await import('../core/cmd.js'); S.selFor(c); const back = S.selBorrow(maskOf(0));
+    try { await cmd('ai.erase').run(); } finally { back(); emit(); } return;
   }
   if (kind === 'erase') {   // 고른 레이어의 그림을 지워요 (그 레이어의 새 그림으로 바뀌고, 되돌릴 수 있어요)
     const l = layerOf(); if (!l || l.locked) { const { toast } = await import('../ui/overlay.js'); toast('지울 레이어를 먼저 골라 주세요.'); return; }
@@ -118,8 +137,10 @@ async function applyCover(c, d, api) {
   }
   g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0);
   if (kind === 'white' && o.csep && (o.cshape === 'ellipse' || o.cshape === 'rect')) {   // 도형 흰칠은 따로 레이어로: 나중에 옮기고 크기를 바꾸고 지울 수 있어요
-    const b = coverBox(c, d, soft * 3 + 2), t = mkc(b.w, b.h); t.getContext('2d').drawImage(out, -b.x, -b.y);
-    const l = await api.layerFromBlob(c, await new Promise(r => t.toBlob(r, 'image/png')), '흰칠', { x: b.x, y: b.y, hidden: true }); if (l) { l.cover = true; await ensureBitmap(l.mediaId); } commit('흰칠'); return;
+    const b = coverBox(c, d, soft * 3 + 2), t = mkc(b.w, b.h), was = state.project.sel; t.getContext('2d').drawImage(out, -b.x, -b.y);
+    const l = await api.layerFromBlob(c, await new Promise(r => t.toBlob(r, 'image/png')), '흰칠', { x: b.x, y: b.y, hidden: true }); if (l) { l.cover = true; await ensureBitmap(l.mediaId); }
+    if (was && c.layers.some(x => x.id === was)) state.project.sel = was;   // 고른 그림은 그대로 (흰칠은 옮기기 도구로 누르면 골라져요)
+    commit('흰칠'); return;
   }
   const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.drawImage(out, 0, 0); S.g.restore();
   await S.done(COVER_LABEL[kind]);
@@ -140,7 +161,7 @@ function textDialog(c, p, layerFromBlob) {
     const lines = text.split('\n'), fs = o.tsize, sw = fs * o.tsw / 100, font = `700 ${fs}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`, t = document.createElement('canvas'); let g = t.getContext('2d'); g.font = font;
     t.width = Math.ceil(Math.max(1, ...lines.map(l => g.measureText(l).width)) + sw * 2 + 8); t.height = Math.ceil(lines.length * fs * 1.25 + sw * 2 + 8); g = t.getContext('2d'); g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
     lines.forEach((l, i) => { const y = sw + 4 + fs * 0.62 + i * fs * 1.25; if (sw > 0) { g.strokeStyle = o.tstroke; g.lineWidth = sw; g.strokeText(l, sw + 4, y); } g.fillStyle = o.color; g.fillText(l, sw + 4, y); });
-    await layerFromBlob(c, await new Promise(r => t.toBlob(r, 'image/png')), lines[0].slice(0, 20) || '글자', { x: p.x, y: p.y - t.height / 2, hidden: true }); commit('글자 넣기');
+    const l = await layerFromBlob(c, await new Promise(r => t.toBlob(r, 'image/png')), lines[0].slice(0, 20) || '글자', { x: p.x, y: p.y - t.height / 2, hidden: true }); l.text = true; commit('글자 넣기');   // 글자 사이를 눌러도 이 레이어가 골라지게
   };
   const num = (label, k, min, max) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min, max, value: o[k], 'aria-label': label, onchange: e => { o[k] = Math.min(max, Math.max(min, +e.target.value || min)); setPaint(k, o[k]); } }));
   const col = (label, k) => h('label.field', null, h('span.field-name.w', null, label), h('input', { type: 'color', value: o[k], 'aria-label': label, onchange: e => { o[k] = e.target.value; setPaint(k, o[k]); } }));
@@ -170,7 +191,8 @@ export async function paintDown(e, c, p, tool, api) {
   }
   let eraseOn = null;
   if (tool === 'eraser' && !(layerOf() && layerOf().paint)) {
-    eraseOn = [...c.layers].reverse().find(l => l.paint && l.visible && !l.locked) || null;
+    const cur = layerOf(), above = cur && c.layers[c.layers.indexOf(cur) + 1], ok = l => l && l.paint && l.visible && !l.locked;
+    eraseOn = ok(above) ? above : [...c.layers].reverse().find(ok) || null;   // 고른 그림 바로 위의 그리기 레이어부터
     if (!eraseOn) { const { toast } = await import('../ui/overlay.js'); toast('지울 것이 없어요. 지우개는 가리기 붓과 자동 흰칠로 가린 곳, 붓으로 그린 곳을 지워요. 원래 그림을 지우려면 가리기 붓의 지우기를 써 주세요.'); return; }
   }
   // 누르는 순간부터 지나간 점을 모아 두고, 그릴 레이어가 준비되면 밀린 점까지 한꺼번에 그려요 (준비하는 사이에 그은 선이 빠지지 않게)

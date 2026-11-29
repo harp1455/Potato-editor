@@ -77,14 +77,15 @@ export async function startWatch(pick) {
   } catch (e) { if (e && e.name !== 'AbortError') toast('폴더를 열지 못했어요.', 'err'); return false; }
 }
 export function stopWatch() { L.on = false; clearInterval(L.timer); emit(); }
-// 보내기: 고른 레이어(없으면 그림판 전체)를 '보낼 폴더'에 PNG로 저장해요. 그 폴더를 탐색기에 띄워 두고 상대 프로그램으로 끌어다 놓으면 돼요
-export async function sendOut(pickDir) {
+// 보내기: 그림판 전체(only면 고른 레이어만)를 '보낼 폴더'에 PNG로 저장해요. 그 폴더를 탐색기에 띄워 두고 상대 프로그램으로 끌어다 놓으면 돼요
+// (붓질 뒤에 투명한 '그리기' 레이어가 골라져 있어도 보이는 그림 그대로 나가게 전체가 기본이에요)
+export async function sendOut(pickDir, only) {
   const T = app();
   if (T) {
     const c = canvasOf(); if (!c) return null;
     try {
       if (pickDir || !L.outPath) { const d = await T.dialog.open({ directory: true, recursive: true, defaultPath: settings.get('linkOutPath') || undefined, title: '보낼 폴더 고르기 (여기에 PNG로 저장해요)' }); if (!d) return null; L.outPath = d; settings.set('linkOutPath', d); }
-      const { flatten } = await import('../rooms/image.js'), l = layerOf(), flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
+      const { flatten } = await import('../rooms/image.js'), l = only ? layerOf() : null, flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
       const d2 = new Date(), p2 = n => String(n).padStart(2, '0'), name = `${(l ? l.name : c.name).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)} ${p2(d2.getHours())}${p2(d2.getMinutes())}${p2(d2.getSeconds())}.png`;
       await T.fs.writeFile(await T.path.join(L.outPath, name), new Uint8Array(await blob.arrayBuffer()));
       if (L.on && L.path === L.outPath) L.seen.add(name);
@@ -97,7 +98,7 @@ export async function sendOut(pickDir) {
     if (pickDir || !L.out) L.out = pickDir ? await window.showDirectoryPicker({ id: 'potato-link-out', mode: 'readwrite' }) : (await idb.get('blobs', 'link:out')) || await window.showDirectoryPicker({ id: 'potato-link-out', mode: 'readwrite' });
     if (!await allow(L.out, 'readwrite')) { toast('폴더에 저장해도 된다고 허락해 주셔야 해요.', 'err'); return null; }
     await idb.put('blobs', 'link:out', L.out); settings.set('linkOutName', L.out.name);
-    const { flatten } = await import('../rooms/image.js'), l = layerOf(), flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
+    const { flatten } = await import('../rooms/image.js'), l = only ? layerOf() : null, flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
     const d = new Date(), p2 = n => String(n).padStart(2, '0'), name = `${(l ? l.name : c.name).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)} ${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
     const w = await (await L.out.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
     if (L.on && L.dir && await L.dir.isSameEntry(L.out)) L.seen.add(name);   // 같은 폴더를 쓰면 내가 보낸 그림을 다시 가져오지 않게

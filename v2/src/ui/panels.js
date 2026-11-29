@@ -38,7 +38,7 @@ export const PANELS = {
             if (state.project.sel !== l.id) { state.project.sel = l.id; emit(); }
           },
           onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { state.project.sel = l.id; emit(); } },
-          oncontextmenu: e => { e.preventDefault(); state.project.sel = l.id; emit(); showMenu(['layer.dup', 'layer.up', 'layer.down', '-', 'layer.delete'].map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
+          oncontextmenu: e => { e.preventDefault(); state.project.sel = l.id; emit(); showMenu(['layer.dup', 'layer.copy', 'layer.paste', 'layer.up', 'layer.down', '-', 'layer.delete'].map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
         },
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
           h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '' }),
@@ -97,7 +97,9 @@ export const PANELS = {
   history: {
     title: '기록',
     render(el) {
-      el.append(h('div.hist-list', { role: 'listbox', 'aria-label': '작업 기록' }, history.items.map((it, i) => h('button.hist' + (i === history.at ? '.on' : '') + (i > history.at ? '.future' : ''), { role: 'option', 'aria-selected': String(i === history.at), onclick: () => jump(i) }, it.label))));
+      // 그림판이 여럿이면 다른 그림판에서 한 일에 그 그림판 이름을 흐리게 붙여요 (이미지 작업실의 Ctrl+Z는 지금 그림판 것만 되돌려요)
+      const cs = state.project.canvases, where = it => { const id = cs.length > 1 && it.cv && it.cv.length === 1 && it.cv[0] !== state.project.activeCanvas ? it.cv[0] : null, c = id && cs.find(c => c.id === id); return c ? h('span', { style: 'color:var(--faint)' }, ' · ' + c.name) : null; };
+      el.append(h('div.hist-list', { role: 'listbox', 'aria-label': '작업 기록' }, history.items.map((it, i) => h('button.hist' + (i === history.at ? '.on' : '') + (i > history.at ? '.future' : ''), { role: 'option', 'aria-selected': String(i === history.at), onclick: () => jump(i) }, it.label, where(it)))));
       const on = el.querySelector('.hist.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     },
   },

@@ -1,6 +1,6 @@
 // AI 도구: 인물만 고르기, 배경 지우기, 인물·배경 나누기, 화질 키우기. 팩이 없으면 받는 법을 안내해요.
 import { h } from './dom.js';
-import { state, commit, canvasOf, layerOf, addMedia, ensureBitmap, uid } from '../core/store.js';
+import { state, commit, canvasOf, addMedia, ensureBitmap, uid } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
 import { MAN, PACK_PAGE, canDownload, missingFiles, packGet, packAdd, packState, packDel, idsOfPack, mb, packDirOf, movePacks } from '../core/packs.js';
 import { runJob, charMask, upscale, samMask, jobs, aiReset, fileIdOf, peopleMasks, splitPieces } from '../core/ai.js';
@@ -11,7 +11,7 @@ import { sel, selFor, selMask, selBounds } from '../core/select.js';
 import { fillHole, legacyAi, aiLine } from '../legacy/shim.js';
 import { settings } from '../core/settings.js';
 import { h as H } from './dom.js';
-import { flatten, samPick, layerFromBlob, layerPic, selInLayer } from '../rooms/image.js';
+import { flatten, samPick, layerFromBlob, layerPic, selInLayer, picLayer as layerOf } from '../rooms/image.js';   // 붓 자국·흰칠 레이어가 골라져 있으면 그 아래 그림을 다뤄요
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };

@@ -63,9 +63,17 @@ const hist = { items: [], at: -1 };
 const MAX = 200;
 export const history = hist;
 
-export function commit(label) {
+// 기록마다 바뀐 그림판 id(cv)를 남겨요. 이미지 작업실의 Ctrl+Z가 지금 그림판에 생긴 변경만 되돌리게 (8.x처럼)
+// mark = { cu: 그림판 id } 그 그림판만 되돌린 기록, { cr: id } 그 그림판만 다시 한 기록
+let seq = 0;
+export const stamp = () => ++seq;   // 고른 곳 바꾸기와 기록 가운데 무엇이 나중인지 견줄 때 써요
+const cvStr = it => it.cs || (it.cs = Object.fromEntries(it.snap.canvases.map(c => [c.id, JSON.stringify(c)])));
+export function commit(label, mark) {
+  const prev = hist.items[hist.at];
   hist.items.length = hist.at + 1;
-  hist.items.push({ label, snap: clone(state.project), t: Date.now() });
+  const it = { label, snap: clone(state.project), t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
+  it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
+  hist.items.push(it);
   if (hist.items.length > MAX) hist.items.shift();
   hist.at = hist.items.length - 1;
   state.saved = false; scheduleSave(); emit();
@@ -81,10 +89,14 @@ export function jump(i) {
   hist.at = i; state.project = clone(hist.items[i].snap);
   state.saved = false; scheduleSave(); emit();
 }
-export const undo = () => jump(hist.at - 1);
-export const redo = () => jump(hist.at + 1);
-export const canUndo = () => hist.at > 0;
-export const canRedo = () => hist.at < hist.items.length - 1;
+// 작업실이 되돌리기를 따로 다룰 수 있게: f(dir)가 true를 돌려주면 그 작업실이 처리한 거예요 (이미지 작업실: 지금 그림판 것만)
+let roomUndo = null;
+export const setRoomUndo = o => { roomUndo = o; };
+export const held = () => { if (!holds.size) return false; onHeld(); return true; };
+export const undo = () => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); };
+export const redo = () => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); };
+export const canUndo = () => { const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
+export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 : r; };
 
 // ---- 저장 ----
 let saveT = 0;

@@ -1,16 +1,58 @@
 // 고르는 도구가 만드는 '고른 곳'. 그림판마다 하나, 그림판과 같은 크기의 가림막(흰 곳 = 고른 곳)이에요.
 // 사각형·타원·올가미·비슷한 색·마법 붓이 모두 이 가림막 하나를 고쳐요. 다른 작업실(캐릭터 나누기 등)도 이걸 그대로 써요.
-import { emit } from './store.js';
+import { emit, stamp } from './store.js';
 
-export const sel = { id: null, w: 0, h: 0, cv: null, any: false, rev: 0 };
+// undo·redo = 고른 곳 되돌리기 기록 (그림판을 바꾸면 비워요)
+export const sel = { id: null, w: 0, h: 0, cv: null, any: false, rev: 0, undo: [], redo: [] };
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
 export function selFor(c) {
-  if (!c) { sel.id = null; sel.cv = null; sel.any = false; return sel; }
-  if (sel.id !== c.id || sel.w !== c.w || sel.h !== c.h) { sel.id = c.id; sel.w = c.w; sel.h = c.h; sel.cv = mk(c.w, c.h); sel.any = false; sel.rev++; }
+  if (!c) { sel.id = null; sel.cv = null; sel.any = false; sel.undo = []; sel.redo = []; return sel; }
+  if (sel.id !== c.id || sel.w !== c.w || sel.h !== c.h) { sel.id = c.id; sel.w = c.w; sel.h = c.h; sel.cv = mk(c.w, c.h); sel.any = false; sel.rev++; sel.undo = []; sel.redo = []; }
   return sel;
 }
 const ctx = () => sel.cv.getContext('2d', { willReadFrequently: true });
+// ---- 고른 곳 되돌리기 (8.x처럼 30단계) ----
+// 고른 곳 모양을 투명도만 줄지어 담아요 (같은 값이 이어지는 만큼 묶어서). 고른 곳은 대개 큰 덩어리라 아주 작아져요
+function pack() {
+  if (!sel.any) return { w: sel.w, h: sel.h, e: 1 };   // 비어 있으면 읽을 것도 없어요
+  const d = ctx().getImageData(0, 0, sel.w, sel.h).data, n = sel.w * sel.h, out = []; let v = d[3], k = 0;
+  for (let i = 3; i < d.length; i += 4) { if (d[i] === v && k < 65535) k++; else { out.push(v, k); v = d[i]; k = 1; if (out.length > n / 2) break; } }
+  if (out.length > n / 2) { const a = new Uint8Array(n); for (let i = 0; i < n; i++) a[i] = d[i * 4 + 3]; return { w: sel.w, h: sel.h, a }; }   // 자글자글하면 그냥 투명도만
+  out.push(v, k); return { w: sel.w, h: sel.h, r: Uint16Array.from(out) };
+}
+function unpack(p) {
+  if (p.w !== sel.w || p.h !== sel.h) return false;
+  if (p.e) { ctx().clearRect(0, 0, sel.w, sel.h); return true; }
+  const id = new ImageData(sel.w, sel.h), d = id.data;
+  if (p.a) for (let i = 0; i < p.a.length; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = p.a[i]; }
+  else { let q = 0; for (let k = 0; k < p.r.length; k += 2) for (let v = p.r[k], m = p.r[k + 1]; m > 0; m--, q += 4) { d[q] = d[q + 1] = d[q + 2] = 255; d[q + 3] = v; } }
+  ctx().putImageData(id, 0, 0); return true;
+}
+let quiet = 0;
+function push() { if (quiet || !sel.cv) return; sel.undo.push({ p: pack(), s: stamp() }); if (sel.undo.length > 30) sel.undo.shift(); sel.redo = []; }
+// s = 그 고르기를 한 때 (기록의 s와 견줘요)
+export const selUndoAt = () => (sel.undo.length ? sel.undo[sel.undo.length - 1].s : 0);
+export const selRedoAt = () => (sel.redo.length ? sel.redo[sel.redo.length - 1].s : 0);
+export function selUndo() { const e = sel.undo.pop(); if (!e || !sel.cv) return false; const now = pack(); if (!unpack(e.p)) return false; sel.redo.push({ p: now, s: stamp() }); touched(); return true; }
+export function selRedo() { const e = sel.redo.pop(); if (!e || !sel.cv) return false; const now = pack(); if (!unpack(e.p)) return false; sel.undo.push({ p: now, s: stamp() }); touched(); return true; }
+// 프로그램이 잠깐 고른 곳을 빌려 쓸 때(가리기 붓의 AI 지우개 등): 기록을 남기지 않고 mask로 바꿨다가, 돌려준 함수를 부르면 원래 고른 곳으로 돌려놔요
+// (그사이 사람이 고른 곳을 바꿨으면 그대로 둬요)
+export function selBorrow(mask) {
+  if (!sel.cv) return () => {};
+  const keep = pack(), id = sel.id; quiet++; selMask('new', mask); quiet--; const rev = sel.rev;
+  return () => { if (sel.id !== id || sel.rev !== rev) return; unpack(keep); touched(); };
+}
+// 경계 흐림: 가장자리를 px만큼 부드럽게 한 고른 곳 (0이면 그대로)
+export function selSoft(px) {
+  if (!px || !sel.cv) return sel.cv;
+  const t = mk(sel.w, sel.h), g = t.getContext('2d'); g.filter = `blur(${px}px)`; g.drawImage(sel.cv, 0, 0); return t;
+}
+// 고른 곳 모양을 dx, dy만큼 옮겨요 (화살표). 한 번 누를 때마다 기록하지 않고, 처음 누를 때 한 번만 (first)
+export function selShift(dx, dy, first) {
+  if (!sel.cv || !sel.any) return; if (first) push();
+  const t = mk(sel.w, sel.h); t.getContext('2d').drawImage(sel.cv, 0, 0); const g = ctx(); g.clearRect(0, 0, sel.w, sel.h); g.drawImage(t, dx, dy); touched();
+}
 function touched() {
   // 고른 곳이 하나라도 남았는지 (작게 줄여서 빠르게 봄)
   const t = mk(64, 64), g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(sel.cv, 0, 0, 64, 64);
@@ -20,7 +62,7 @@ function touched() {
 }
 // op: 'new' 새로 고르기, 'add' 더하기(Shift), 'sub' 빼기(Alt)
 function apply(op, drawShape) {
-  const g = ctx();
+  push(); const g = ctx();
   if (op === 'new') g.clearRect(0, 0, sel.w, sel.h);
   g.save(); g.globalCompositeOperation = op === 'sub' ? 'destination-out' : 'source-over'; g.fillStyle = '#fff';
   drawShape(g); g.restore(); touched();
@@ -29,16 +71,16 @@ export const selRect = (op, x, y, w, h) => apply(op, g => g.fillRect(x, y, w, h)
 export const selEllipse = (op, x, y, w, h) => apply(op, g => { g.beginPath(); g.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2); g.fill(); });
 export const selPoly = (op, pts) => apply(op, g => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath(); g.fill(); });
 export const selMask = (op, maskCanvas) => apply(op, g => g.drawImage(maskCanvas, 0, 0, sel.w, sel.h));
-export function selNone() { if (!sel.cv) return; ctx().clearRect(0, 0, sel.w, sel.h); touched(); }
-export function selAll() { if (!sel.cv) return; const g = ctx(); g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); touched(); }
+export function selNone() { if (!sel.cv) return; if (sel.any) push(); ctx().clearRect(0, 0, sel.w, sel.h); touched(); }
+export function selAll() { if (!sel.cv) return; push(); const g = ctx(); g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); touched(); }
 export function selInvert() {
   if (!sel.cv) return;
-  const g = ctx(); g.save(); g.globalCompositeOperation = 'source-out'; g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.restore(); touched();
+  push(); const g = ctx(); g.save(); g.globalCompositeOperation = 'source-out'; g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.restore(); touched();
 }
 // 가장자리를 px만큼 넓히거나(+) 좁혀요(-)
 export function selGrow(px) {
   if (!sel.cv || !sel.any || !px) return;
-  const t = mk(sel.w, sel.h), g = t.getContext('2d'), r = Math.abs(px);
+  push(); const t = mk(sel.w, sel.h), g = t.getContext('2d'), r = Math.abs(px);
   if (px > 0) { g.filter = `blur(${r / 2}px)`; g.drawImage(sel.cv, 0, 0); g.filter = 'none'; }
   else { g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.globalCompositeOperation = 'destination-out'; g.filter = `blur(${r / 2}px)`; g.drawImage(sel.cv, 0, 0); g.filter = 'none'; }
   // 번진 값을 다시 또렷하게: 넓힐 때는 조금이라도 닿은 곳, 좁힐 때는 바깥이 조금이라도 닿은 곳을 뺌
