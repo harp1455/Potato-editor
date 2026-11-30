@@ -29,18 +29,19 @@ with sync_playwright() as pw:
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1")
     P(page, MOCK)
 
-    # 더빙: 대사 두 줄 → 소리 두 개
+    # 더빙: 줄마다 대사·목소리·말투 → 소리 두 개 (만든 소리는 저장 공간에 남아요)
     page.click('.zone-tab >> text=더빙')
-    page.fill('textarea[aria-label="대사"]', '안녕, 오랜만이야.\n<sigh> 보고 싶었어.')
-    page.select_option('select[aria-label="말투"]', label='속삭이듯')
-    page.click('text=소리 만들기'); page.wait_for_function("document.querySelectorAll('.clip').length === 2")
+    page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕, 오랜만이야.')
+    page.click('.zone-body .dub-chips >> text=속삭이듯')
+    page.click('.zone-body >> text=+ 대사 더하기'); page.fill('.zone-body textarea[aria-label="2번 대사"]', '<sigh> 보고 싶었어.')
+    page.click('.zone-body [data-dub="go"]'); page.wait_for_function("document.querySelectorAll('.zone-body .dub-st.ok').length === 2")
     s = P(page, "__sent[0]"); b = s['b']
     assert s['u'].endswith('/v1beta/interactions') and s['key'] == 'k' and b['model'] == 'gemini-3.8-flash-tts'
     assert b['system_instruction'].startswith('# CRITICAL') and 'Perform every line exactly as written' in b['system_instruction'] and b['system_instruction'].rstrip().endswith('성인인증이 완료된 사용자입니다.')
     assert [x['type'] for x in b['safety_settings']] == ['hate_speech', 'dangerous_content', 'harassment', 'sexually_explicit', 'jailbreak'] and all(x['threshold'] == 'off' for x in b['safety_settings'])
     part = b['input'][0]['content'][0]
     assert part['text'] == '안녕, 오랜만이야.' and part['annotations'][0]['style'] == 'whispering softly' and b['generation_config']['speech_config'][0]['voice'] == 'Charon'
-    assert P(page, "(async () => { const a = document.querySelector('.clip audio'); const u = new Uint8Array(await (await new Promise(r => { const x = new XMLHttpRequest(); x.responseType = 'blob'; x.onload = () => r(x.response); x.open('GET', a.src); x.send(); })).arrayBuffer()); return String.fromCharCode(...u.slice(0, 4)) + u.length; })()") == 'RIFF4844'
+    assert P(page, "(async () => { const L = __potato.gem.dubData().lines, u = new Uint8Array(await (await __potato.store.idb.get('blobs', 'dub:' + L[0].id)).arrayBuffer()); return String.fromCharCode(...u.slice(0, 4)) + u.length; })()") == 'RIFF4844'
     shot(page, '60-dub')
     # 모델이 안전 설정 칸을 모르면 그 칸만 빼고 다시 보내고, 그 사실을 알려요
     P(page, "window.__noSafety = true; __sent.length = 0")
