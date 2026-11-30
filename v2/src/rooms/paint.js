@@ -8,7 +8,7 @@ export const PAINT_TOOLS = [
   { id: 'brush', title: '붓', key: 'P', icon: 'brush', hint: '끌어서 그려요. 그린 것은 그리기 레이어에 들어가요. Shift를 누르고 누르면 앞서 찍은 곳에서 곧은 선으로 이어져요. [ ]로 굵기를 바꾸고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
   { id: 'cover', title: '가리기 붓 (수동 흰칠)', key: 'K', icon: 'cover', hint: '칠하거나 끌어서 가리고 고쳐요. 흰칠, 모자이크, 흐리게, 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 고르고, 붓으로 칠하거나 타원이나 네모로 끌거나 끌어서 윤곽을 딸 수 있어요. 지우기만 빼고는 그리기 레이어에 들어가서 원래 그림은 그대로예요. [ ]로 붓 굵기를 바꾸고, 흰칠은 Alt를 누르고 누르면 그 자리 색으로 칠해요.' },
   { id: 'eraser', title: '지우개', key: 'X', icon: 'eraser', hint: '그리기 레이어에 그린 것을 지워요. 원래 그림은 지워지지 않아요. [ ]로 굵기를 바꿔요.' },
-  { id: 'shape', title: '도형', key: 'U', icon: 'shape', hint: '끌어서 네모·동그라미·별·하트·터짐·둥근 네모·선·화살표를 그려요. 선과 화살표 말고는 도형 레이어가 되어 나중에 모양·색·테두리를 고쳐요. Shift를 누르면 반듯한 모양이 돼요. Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
+  { id: 'shape', title: '도형', key: 'U', icon: 'shape', hint: '끌어서 네모·동그라미·별·하트·폭발·둥근 네모·선·화살표를 그려요. 선과 화살표 말고는 도형 레이어가 되어 나중에 모양·색·테두리를 고쳐요. Shift를 누르면 반듯한 모양이 돼요. Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
   { id: 'text', title: '글자', key: 'T', icon: 'text', hint: '누른 자리에 바로 글자를 적어요. 넣은 글자를 누르거나 두 번 누르면(Enter도) 그 자리에서 고치고, 끌면 옮겨요. 글꼴·테두리·후광 같은 모양은 위쪽 줄과 속성 탭에서 바꿔요.' },
 ];
 export const COVERS = [['white', '흰칠'], ['mosaic', '모자이크'], ['blur', '흐리게'], ['erase', '지우기'], ['clone', '도장'], ['heal', '잡티 지우기'], ['dodge', '밝게'], ['burn', '어둡게'], ['smudge', '문지르기'], ['aierase', 'AI 지우개']];
@@ -16,7 +16,7 @@ export const COVER_SHAPES = [['brush', '붓으로 칠하기'], ['ellipse', '타�
 export const COVER_HINT = { erase: '고른 레이어의 그림을 지워서 비워요.', clone: 'Alt를 누른 채 복사해 올 곳을 먼저 누르고, 칠하면 그곳의 그림이 옮겨져요.', heal: '칠한 곳을 둘레 색으로 매끈하게 메워요.', dodge: '칠한 곳만 밝게 해요.', burn: '칠한 곳만 어둡게 해요.', smudge: '붓이 지나간 방향으로 그림을 끌고 가요.', aierase: '칠한 곳의 물건을 AI가 둘레에 맞게 지워요. AI 지우개 팩이 필요해요.' };
 const COVER_LABEL = { white: '흰칠', mosaic: '모자이크로 가리기', blur: '흐리게 가리기', erase: '지우기 붓', clone: '도장', heal: '잡티 지우기', dodge: '밝게 칠하기', burn: '어둡게 칠하기', smudge: '문지르기' };
 let cloneSrc = null;
-export const SHAPES = [['rect', '네모'], ['ellipse', '동그라미'], ['round', '둥근 네모'], ['tri', '세모'], ['diamond', '마름모'], ['star', '별'], ['burst', '터짐'], ['heart', '하트'], ['barrow', '굵은 화살표'], ['line', '선'], ['arrow', '화살표 (선)']];
+export const SHAPES = [['rect', '네모'], ['ellipse', '동그라미'], ['round', '둥근 네모'], ['tri', '세모'], ['diamond', '마름모'], ['star', '별'], ['burst', '폭발'], ['heart', '하트'], ['barrow', '굵은 화살표'], ['line', '선'], ['arrow', '화살표 (선)']];
 // 도형 레이어(컷 작업실의 도형)가 되는 모양: 네모·동그라미는 '나중에 고칠 수 있게'를 끄면 예전처럼 그리기 레이어에 구워요
 const EL_KIND = { rect: 'rect', ellipse: 'ellipse', round: 'round', tri: 'tri', diamond: 'diamond', star: 'star', burst: 'burst', heart: 'heart', barrow: 'arrow' };
 export const shapeAsEl = o => !!EL_KIND[o.shape] && (o.shapeEl !== false || !['rect', 'ellipse'].includes(o.shape));

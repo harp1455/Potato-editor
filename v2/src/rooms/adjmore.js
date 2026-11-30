@@ -46,7 +46,8 @@ const smallK = c => Math.min(1, 320 / Math.max(c.w, c.h));
 function refsFor(ts) {
   const c0 = canvasOf(), out = [], tl = ts.filter(t => !isCv(t));
   if (c0 && tl.length) for (const l of [...c0.layers].reverse()) if (!tl.includes(l) && l.visible && !l.text && !isEl(l) && !l.paint && !l.cover) out.push({ kind: '이 그림판의 레이어', id: 'l:' + l.id, name: l.name, look: () => flatten(c0, l.id, smallK(c0)) });
-  for (const c of state.project.canvases) if (c !== c0 || tl.length) out.push({ kind: '그림판', id: 'c:' + c.id, name: c.name + (c === c0 ? ' (지금 그림판 전체)' : ''), look: () => flatten(c, null, smallK(c)) });
+  const others = out.length > 0;   // 지금 그림판 전체는 고른 레이어 말고 다른 그림이 있을 때만 (그림이 하나뿐이면 제 색에 다시 맞춰 보정이 겹쳐요)
+  for (const c of state.project.canvases) if (c !== c0 || others) out.push({ kind: '그림판', id: 'c:' + c.id, name: c.name + (c === c0 ? ' (지금 그림판 전체)' : ''), look: () => flatten(c, null, smallK(c)) });
   for (const m of state.project.media) if (m.type === 'image' && !m.hidden) out.push({ kind: '보관함 그림', id: 'm:' + m.id, name: m.name, thumb: state.thumbs.get(m.id), look: () => ensureBitmap(m.id) });
   return out;
 }

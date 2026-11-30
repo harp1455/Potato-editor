@@ -340,13 +340,17 @@ export async function toCutPage() {
   for (const l of vis) {
     if (!isEl(l) && !isText(l)) continue;
     const g = l.group && (c.groups || []).find(x => x.id === l.group), o = l.opacity * (g && g.op != null ? g.op : 1);   // 묶음 불투명도도 곱해서
-    const op = o < 1 ? { op: o } : {}, bl = l.blend ? { blend: l.blend } : {}, rot = ((l.rot || 0) + 540) % 360 - 180;
+    // 뒤집기: 컷 작업실은 효과음 그림만 좌우로 뒤집어요(fx). 위아래 뒤집기는 좌우 뒤집기 + 반 바퀴, 좌우가 같은 도형은 뒤집어도 같아서 반 바퀴만 (화살표는 위아래가 같아요)
+    const T0 = !isText(l) && l.el.type, fy = !!l.flipY, fxl = !!l.flipX;
+    const half = T0 === 'pic' ? fy : T0 === 'shape' ? (l.el.kind === 'arrow' ? fxl : fy) : false, fx = T0 === 'pic' && fxl !== fy;
+    const op = o < 1 ? { op: o } : {}, bl = l.blend ? { blend: l.blend } : {}, rot = ((l.rot || 0) + (half ? 180 : 0) + 540) % 360 - 180;
     if (isText(l)) { const L = textLayout(l.text), k = textScale(l), s = boxOf(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2; els.push({ ...clone(l.text), id: uid('e'), type: 'text', name: l.name, size: Math.round(l.text.size * k), ...(l.text.sw ? { sw: l.text.sw * k } : {}), ...(l.text.sw2 ? { sw2: l.text.sw2 * k } : {}), x: cx - L.w * k / 2, y: cy - L.h * k / 2, w: L.w * k, h: L.h * k, ...(rot ? { rot } : {}), ...op, ...bl }); continue; }
     const e = clone(l.el), P = elToCanvas(l, mid(e)), T = e.type === 'bubble' && Number.isFinite(e.tx) ? elToCanvas(l, { x: e.tx, y: e.ty }) : null; growEl(e, elScale(l)); const m2 = mid(e); shift(e, P.x - m2.x, P.y - m2.y);
     if (T) { e.tx = T.x; e.ty = T.y; }
-    els.push({ ...e, id: uid('e'), name: l.name, ...(rot ? { rot } : {}), ...op, ...bl });
+    els.push({ ...e, id: uid('e'), name: l.name, ...(rot ? { rot } : {}), ...(fx ? { fx: !e.fx } : {}), ...op, ...bl });
   }
   const p = state.project, pg = { id: uid('g'), name: c.name, w: c.w, h: c.h, bg: bgOn(c) ? c.bg : '#ffffff', els };
   (p.pages || (p.pages = [])).push(pg); p.activePage = pg.id; commit('그림판을 컷 페이지로 열기'); settings.set('room', 'cut');
-  toast('그림판을 컷 페이지로 열었어요. 그림은 꽉 찬 컷 하나로, 말풍선·글자는 컷 요소로 들어갔어요.');
+  const masked = vis.some(l => (isEl(l) || isText(l)) && l.maskId);   // 컷 요소에는 가림막이 없어서 알려요
+  toast('그림판을 컷 페이지로 열었어요. 그림은 꽉 찬 컷 하나로, 말풍선·글자·도형·틀은 컷 요소로 들어갔어요.' + (masked ? ' 가림막은 컷 요소에 없어서 가림막을 쓴 것은 다 보이게 들어갔어요.' : ''));
 }

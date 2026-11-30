@@ -556,5 +556,47 @@ with sync_playwright() as pw:
     mid = P(page, "__potato.image.view.quick"); rec(lambda: page.mouse.up())
     assert mid is True and P(page, "__potato.image.view.quick") is False and label() == '보정: 또렷하게' and P(page, AC + ".layers[0].adj.clarity") > 20
     assert not errs, errs
+
+    # ======== 넷째 묶음 (검수): 레이어 메뉴 맨 위의 넣기, 그림 하나뿐인 그림판의 색 맞추기, 끄는 동안 섞는 법·바탕색, 컷 페이지로 열 때 뒤집기 ========
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
+    box = page.locator('.viewport').bounding_box()
+    # 레이어 메뉴(항목이 60개쯤이라 길어요): 말풍선·효과음·도형·카메라 틀 넣기는 맨 위에 (스크롤하지 않아도 보이게)
+    page.click('.mb-item >> text=레이어'); page.wait_for_selector('.menu .menu-item')
+    head = P(page, "[...document.querySelectorAll('.menu .menu-item')].slice(0, 5).map(b => b.textContent)")
+    assert head[0].startswith('말풍선 넣기') and head[2].startswith('효과음 넣기') and head[4].startswith('카메라 틀 넣기'), head
+    page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    # 그림이 하나뿐인 그림판: 색 맞추기 고르기 창에 '지금 그림판 전체'가 없어요 (제 색에 다시 맞추면 보정이 겹쳐요)
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.locator('.viewport').focus(); key('Control+Alt+m'); page.wait_for_selector('.dlg button.bub-pre')
+    assert page.locator('.dlg button.bub-pre', has_text='지금 그림판 전체').count() == 0 and page.locator('.dlg button.bub-pre').count() >= 1
+    page.keyboard.press('Escape'); page.wait_for_timeout(150)
+    # 도형 도구의 모양 이름도 컷 작업실·도형 메뉴와 같이 '폭발'
+    key('u'); assert P(page, "document.querySelector('.optbar select[aria-label=\"도형 모양\"] option[value=\"burst\"]').textContent") == '폭발'; key('v')
+    # 아래 레이어에 섞는 법(스크린)과 바탕색이 있어도, 위 레이어를 끄는 동안 화면 = 그냥 그린 화면 (끄는 동안만 색이 바뀌어 보이지 않게)
+    P(page, """(() => { const c = %s, l0 = c.layers[0]; c.bg = '#203040'; l0.scale = 0.5; l0.x = 20; l0.y = 20; l0.blend = 'screen';
+      c.layers.push({ ...JSON.parse(JSON.stringify(l0)), id: 'ltop', name: '위', blend: '', x: 300, y: 200 }); __potato.store.commit('준비'); })()""" % AC); page.wait_for_timeout(300)
+    CMP2 = "(() => { const cv = document.querySelector('.viewport'), g = cv.getContext('2d'), v = __potato.image.view; v.moving = new Set(['ltop']); __potato.image.draw(); __potato.image.draw(); const a = g.getImageData(0, 0, cv.width, cv.height).data; v.moving = null; __potato.image.draw(); const b = g.getImageData(0, 0, cv.width, cv.height).data; let mx = 0; for (let i = 0; i < a.length; i++) mx = Math.max(mx, Math.abs(a[i] - b[i])); return mx; })()"
+    assert P(page, CMP2) <= 2
+    P(page, "(() => { const c = %s; c.bg = 'transparent'; __potato.store.commit('바탕 없애기'); })()" % AC); page.wait_for_timeout(200); assert P(page, CMP2) <= 2   # 바둑판 위의 스크린도
+    # 컷 페이지로 열기: 좌우로 뒤집은 효과음 그림은 컷에서도 뒤집혀 있고(fx), 위아래로 뒤집은 세모·좌우로 뒤집은 화살표는 반 바퀴 돌려서 같은 모양
+    page.click('.optbar >> text=효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
+    rec(lambda: page.locator('.sfx-item').nth(2).click()); rec(lambda: P(page, "__potato.run('layer.flipX')"))
+    rec(lambda: P(page, "%s.addShape('tri', { x: 600, y: 420 })" % E)); rec(lambda: P(page, "__potato.run('layer.flipY')"))
+    rec(lambda: P(page, "%s.addShape('arrow', { x: 200, y: 450 })" % E)); rec(lambda: P(page, "__potato.run('layer.flipX')"))
+    assert P(page, AC + ".layers.slice(-3).map(l => [!!l.flipX, !!l.flipY])") == [[True, False], [False, True], [True, False]]
+    P(page, "(() => { const c = %s; c.bg = '#203040'; __potato.store.commit('바탕색'); })()" % AC); page.wait_for_timeout(150)   # 컷 페이지 바탕도 같은 색으로
+    rec(lambda: P(page, "__potato.run('canvas.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
+    els = P(page, "__potato.state.project.pages.at(-1).els.map(e => [e.type, e.kind || '', Math.round(e.rot || 0), !!e.fx])")
+    assert els[1:] == [['pic', '', 0, True], ['shape', 'tri', -180, False], ['shape', 'arrow', -180, False]], els
+    SAME = """(async () => { const p = __potato.state.project, pg = p.pages.at(-1), c = p.canvases[0];
+      await Promise.all(pg.els.filter(e => e.mediaId).map(e => __potato.store.ensureBitmap(e.mediaId)));
+      const a = document.createElement('canvas'); a.width = pg.w; a.height = pg.h; __potato.cut.renderPage(a.getContext('2d'), pg);
+      const b = await __potato.image.flatten(c), da = a.getContext('2d').getImageData(0, 0, pg.w, pg.h).data, db = b.getContext('2d').getImageData(0, 0, pg.w, pg.h).data;
+      let n = 0; for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 90) n++; return n; })()"""
+    assert P(page, SAME) < 40, P(page, SAME)   # 컷 페이지 그림 = 그림판 그림 (테두리 몇 점만 달라요)
+    assert not errs, errs
     br.close()
 print('통과')

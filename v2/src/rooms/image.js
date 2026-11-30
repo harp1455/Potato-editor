@@ -237,12 +237,13 @@ function paintMoving(g, c, bare) {
   while (i0 > 0 && grpOp(c, L[i0]) < 1 && L[i0 - 1].group === L[i0].group) i0--;   // 불투명도가 있는 묶음은 가르지 않아요
   while (i1 < L.length && grpOp(c, L[i1 - 1]) < 1 && L[i1].group === L[i1 - 1].group) i1++;
   // 위 레이어를 한 장으로 두려면 모두 보통으로 섞여야 해요 (아래와 섞는 레이어는 옮기는 레이어와도 섞이니까요)
-  const upOk = L.slice(i1).every(l => !l.visible || !l.blend), T = g.getTransform(), W = g.canvas.width, H = g.canvas.height;
-  const key = [c.id, T.a, T.b, T.c, T.d, T.e, T.f, W, H, i0, i1, upOk, bare, L.length].join();
+  // 아래 레이어도 마찬가지: 섞는 법이 있는 레이어는 바탕색·바둑판과 섞여 보이니 따로 그려 두면 끄는 동안만 달라 보여요
+  const upOk = L.slice(i1).every(l => !l.visible || !l.blend), downOk = L.slice(0, i0).every(l => !l.visible || !l.blend), T = g.getTransform(), W = g.canvas.width, H = g.canvas.height;
+  const key = [c.id, T.a, T.b, T.c, T.d, T.e, T.f, W, H, i0, i1, upOk, downOk, bare, L.length].join();
   if (!mc || mc.key !== key) mc = { key, below: null, above: null };
   const keep = (from, to) => { const t = mkCv(W, H), tg = t.getContext('2d'); tg.setTransform(T); return drawRange(tg, c, from, to, bare, true) ? t : null; };   // 못 읽은 그림이 있으면 다음 틀에 다시
   const put = t => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(t, 0, 0); g.restore(); };
-  if (i0 > 0) { if (!mc.below) mc.below = keep(0, i0); if (mc.below) put(mc.below); else drawRange(g, c, 0, i0, bare, true); }
+  if (i0 > 0) { if (downOk && !mc.below) mc.below = keep(0, i0); if (downOk && mc.below) put(mc.below); else drawRange(g, c, 0, i0, bare, true); }
   drawRange(g, c, i0, i1, bare, true);
   if (i1 < L.length) { if (upOk && !mc.above) mc.above = keep(i1, L.length); if (upOk && mc.above) put(mc.above); else drawRange(g, c, i1, L.length, bare, true); }
 }
@@ -1349,7 +1350,7 @@ function insertBar() {
   const ib = (label, title, fn, ic) => h('button.btn.small', { title, 'aria-haspopup': 'menu', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); fn(r.left, r.bottom + 2); } }, ic ? icon(ic, 14) : null, label + ' ▾');
   return [ib('말풍선', `말풍선을 넣고 바로 대사를 적어요. 종류와 내 모양을 골라요 (기본 모양은 ${fmtKeys(keysOf('layer.addBubble')) || '레이어 메뉴'})`, (x, y) => bubbleMenu(x, y), 'bubble'),
     ib('효과음', '글자로 만드는 효과음을 넣거나, 효과음 탭에서 그림 효과음을 골라요', (x, y) => sfxMenu(x, y)),
-    ib('도형', '별·하트·터짐·둥근 네모 같은 도형, 색 화면, 집중선을 넣어요. 나중에 모양·색을 고쳐요', (x, y) => shapeMenu(x, y), 'shape'),
+    ib('도형', '별·하트·폭발·둥근 네모 같은 도형, 색 화면, 집중선을 넣어요. 나중에 모양·색을 고쳐요', (x, y) => shapeMenu(x, y), 'shape'),
     ib('카메라 틀', '뷰파인더·녹화 중(REC)·CCTV·영화 띠·비디오테이프·필름 틀을 그림판 전체에 얹어요', (x, y) => frameMenu(x, y))];
 }
 // 요소 레이어(imgels.js)가 쓰는 것: 보이는 곳 가운데, 그림판 칸, 그 자리에서 적는 글 상자 (글자와 말풍선이 하나만 열리게)
@@ -1752,6 +1753,15 @@ export function registerImageCmds() {
   addCmd({ id: 'canvas.dup', title: '그림판 복제', menu: '파일', group: 'canvas', room: 'image', words: '탭 복사', enabled: cvHere, run: dupCanvas });
   addCmd({ id: 'canvas.close', title: '그림판 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기', enabled: cvHere, run: () => closeCanvas(canvasOf()) });
   addCmd({ id: 'canvas.closeOthers', title: '다른 그림판 모두 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기 나머지', enabled: manyCv, run: closeOthers });
+  // 그림 한 장에 바로 얹기 (8.x 이미지 편집처럼): 말풍선·효과음·도형·카메라 틀. 컷 작업실의 그리기와 내 모양을 같이 써요. 레이어 메뉴 맨 위에 (긴 메뉴에서 찾기 쉽게)
+  const elOk = () => inImage() && hasCanvas();
+  const at0 = a => (a && typeof a.x === 'number' ? a : null);
+  addCmd({ id: 'layer.addBubble', title: '말풍선 넣기', menu: '레이어', group: 'el', keys: 'Ctrl+B', words: '대사 말풍선 bubble 만화 넣기 추가', enabled: elOk, run: a => addBubble(at0(a)) });
+  addCmd({ id: 'layer.bubbleMenu', title: '말풍선 종류 골라 넣기…', menu: '레이어', group: 'el', words: '대사 생각 외침 해설 속삭임 충격 내 모양 말풍선', enabled: elOk, run: () => bubbleMenu(...menuXY()) });
+  addCmd({ id: 'layer.sfxMenu', title: '효과음 넣기…', menu: '레이어', group: 'el', words: 'sfx 효과음 쾅 두근 의성어 의태어', enabled: elOk, run: () => sfxMenu(...menuXY()) });
+  addCmd({ id: 'layer.shapeMenu', title: '도형 넣기… (별·하트·폭발·둥근 네모)', menu: '레이어', group: 'el', words: '도형 별 하트 폭발 터짐 네모 동그라미 세모 마름모 화살표 색 화면 검은 화면 집중선', enabled: elOk, run: () => shapeMenu(...menuXY()) });
+  addCmd({ id: 'layer.frameMenu', title: '카메라 틀 넣기… (REC·VHS·CCTV)', menu: '레이어', group: 'el', words: '카메라 템플릿 뷰파인더 녹화 rec vhs cctv 감시 레터박스 영화 필름 틀', enabled: elOk, run: () => frameMenu(...menuXY()) });
+  addCmd({ id: 'canvas.toCut', title: '이 그림판을 컷 페이지로 열기', menu: '레이어', group: 'el', room: 'image', words: '컷 작업실 페이지 만화 보내기 넘기기', enabled: elOk, run: toCutPage });
   addCmd({ id: 'layer.toAll', title: '이 레이어를 다른 그림판 모두에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 모든 그림 탭', enabled: () => hasLayer() && state.project.canvases.length > 1, run: () => toCanvases('all') });
   addCmd({ id: 'layer.toFolder', title: '이 레이어를 같은 폴더 그림판에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 폴더', enabled: () => hasLayer() && sameFolder().length > 1, run: () => toCanvases('fold') });
   TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => view.tool === t.id, run: () => { if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool; view.tool = t.id; view.pick = null; emit(); } }));   // 도구를 바꾸면 기다리던 스포이트도 그만둬요
@@ -1840,14 +1850,6 @@ export function registerImageCmds() {
   const one = () => picked().length === 1, inCv = () => inImage() && hasCanvas();
   addCmd({ id: 'layer.editText', title: '글자 고치기', menu: '레이어', group: 'text', words: '텍스트 수정 오타 대사 글자', enabled: () => isText(layerOf()), run: () => editText(layerOf()) });
   addCmd({ id: 'layer.editEl', title: '말풍선 대사·틀 글 고치기', menu: '레이어', group: 'text', words: '대사 수정 오타 말풍선 카메라 틀', enabled: () => elHasText(layerOf()), run: () => editEl(layerOf()) });
-  // 그림 한 장에 바로 얹기 (8.x 이미지 편집처럼): 말풍선·효과음·도형·카메라 틀. 컷 작업실의 그리기와 내 모양을 같이 써요
-  const at0 = a => (a && typeof a.x === 'number' ? a : null);
-  addCmd({ id: 'layer.addBubble', title: '말풍선 넣기', menu: '레이어', group: 'el', keys: 'Ctrl+B', words: '대사 말풍선 bubble 만화 넣기 추가', enabled: inCv, run: a => addBubble(at0(a)) });
-  addCmd({ id: 'layer.bubbleMenu', title: '말풍선 종류 골라 넣기…', menu: '레이어', group: 'el', words: '대사 생각 외침 해설 속삭임 충격 내 모양 말풍선', enabled: inCv, run: () => bubbleMenu(...menuXY()) });
-  addCmd({ id: 'layer.sfxMenu', title: '효과음 넣기…', menu: '레이어', group: 'el', words: 'sfx 효과음 쾅 두근 의성어 의태어', enabled: inCv, run: () => sfxMenu(...menuXY()) });
-  addCmd({ id: 'layer.shapeMenu', title: '도형 넣기… (별·하트·터짐·둥근 네모)', menu: '레이어', group: 'el', words: '도형 별 하트 폭발 터짐 네모 동그라미 세모 마름모 화살표 색 화면 검은 화면 집중선', enabled: inCv, run: () => shapeMenu(...menuXY()) });
-  addCmd({ id: 'layer.frameMenu', title: '카메라 틀 넣기… (REC·VHS·CCTV)', menu: '레이어', group: 'el', words: '카메라 템플릿 뷰파인더 녹화 rec vhs cctv 감시 레터박스 영화 필름 틀', enabled: inCv, run: () => frameMenu(...menuXY()) });
-  addCmd({ id: 'canvas.toCut', title: '이 그림판을 컷 페이지로 열기', menu: '레이어', group: 'el', room: 'image', words: '컷 작업실 페이지 만화 보내기 넘기기', enabled: inCv, run: toCutPage });
   addCmd({ id: 'layer.rename', title: '레이어 이름 바꾸기…', menu: '레이어', group: 'text', words: '이름', enabled: hasLayer, run: async () => { const l = layerOf(), v = await askText('레이어 이름', l.name, '바꾸기'); if (v && v.trim() && v.trim() !== l.name && canvasOf() && canvasOf().layers.includes(l)) { l.name = v.trim().slice(0, 40); commit('레이어 이름 바꾸기'); } } });
   addCmd({ id: 'layer.hide', get title() { const l = layerOf(); return l && !l.visible ? '레이어 보이기' : '레이어 숨기기'; }, menu: '레이어', group: 'show', words: '숨기기 보이기 눈', enabled: hasLayer, run: () => { const ps = picked(), v = !layerOf().visible; ps.forEach(l => { l.visible = v; }); commit(v ? '레이어 보이기' : '레이어 숨기기'); } });
   addCmd({ id: 'layer.lock', get title() { const l = layerOf(); return l && l.locked ? '레이어 잠금 풀기' : '레이어 잠그기'; }, menu: '레이어', group: 'show', words: '잠금 고정', enabled: hasLayer, run: () => { const ps = picked(), v = !layerOf().locked; ps.forEach(l => { l.locked = v; }); commit(v ? '레이어 잠그기' : '잠금 풀기'); } });
