@@ -146,7 +146,7 @@ export function paint(g, c, only) {
   const bare = view.bare && g === ctx;
   if (bgOn(c) && !only) { g.save(); g.fillStyle = c.bg; g.fillRect(0, 0, c.w, c.h); g.restore(); }   // 바탕색 (그림판을 넓혀 생긴 곳 등)
   for (const l of c.layers) {
-    if (!l.visible || (only && l.id !== only)) continue;
+    if (!l.visible || (only && l.id !== only) || (view.hide && g === ctx && view.hide.has(l.id))) continue;   // hide = 화면에서만 잠깐 빼는 레이어 (자동 흰칠 검토의 '원래 그림 보기')
     if (view.live && view.live.id === l.id && g === ctx) { drawLive(g, l); continue; }   // 고치는 중인 글자는 화면에서만 바로 그려요
     const bmp = state.bitmaps.get(l.mediaId); if (!bmp) { ensureBitmap(l.mediaId); continue; }
     const s = layerSize(l);
@@ -421,8 +421,10 @@ async function saveOut(files, zipName, tail = '') {
 const naiTail = (list, files, keep, n) => keep ? (files.some(f => !/\.jpe?g$/i.test(f.name)) ? ' NAI 정보는 남겼어요.' : '') : n || list.some(c => (originOf(c) || {}).meta) ? ' NAI 정보는 지웠어요.' : '';
 const exportOpt = () => ({ scope: 'cur', fmt: 'same', q: 92, k: 1, ...(settings.get('imgExport') || {}), meta: settings.get('meta') === 'keep' ? 'keep' : 'strip' });
 // 그림판들을 원래 이름으로 내보내요. 여러 장이면 그림판을 연 그림의 폴더 모양 그대로
+export const exportGuard = { ask: null };   // 내보내기 전에 물어볼 것 (자동 흰칠 검토: 확인하지 않은 그림판이 있으면). false면 내보내지 않아요
 async function exportCanvases(list, o) {
   if (!list.length) return false;
+  if (exportGuard.ask && !await exportGuard.ask(list)) return false;
   const many = list.length > 1, b = many ? busy(`그림판을 내보내는 중이에요. 0 / ${list.length}`) : null, files = []; let n = 0;
   try {
     for (const [i, c] of list.entries()) {
@@ -465,7 +467,8 @@ function exportSet() {
   const fmtsOf = () => ['png', 'jpg', 'webp'].filter(f => O[f]), sizesOf = () => [...new Set(String(O.sizes).split(/[,\s]+/).map(Number).filter(v => v >= 1 && v <= 400))];
   const go = async () => {
     const fmts = fmtsOf(), sizes = sizesOf(), { meta, ...rest } = O; settings.set('exportSet', rest); settings.set('meta', meta);
-    const list = scopeList(O.scope), many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = []; let n = 0;
+    const list = scopeList(O.scope); if (exportGuard.ask && !await exportGuard.ask(list)) return;
+    const many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = []; let n = 0;
     try {
       for (const [i, cv] of list.entries()) {
         const flat = await flatten(cv), src = originOf(cv), dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
@@ -976,8 +979,8 @@ export const imageRoom = {
       const p = state.project, c = canvasOf(), t = toolOf();
       tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && !!t.sel !== !!TOOLS[i - 1].sel ? h('span.tool-sep') : null, h('button.tool' + (view.tool === t.id ? '.on' : ''), { title: `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-label': t.title, 'aria-pressed': String(view.tool === t.id), onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean));
       const at = p.canvases.findIndex(d => d.id === p.activeCanvas), nTab = p.canvases.length;
-      strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu(['canvas.rename', 'canvas.dup', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
-        h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.name),
+      strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
+        h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.czr ? h('span.tab-cz', { style: 'margin-right:4px;font-weight:700;color:' + (d.czr.ok ? 'var(--potato)' : '#e8862a'), title: d.czr.ok ? '자동 흰칠 확인 끝' : d.czr.hit ? '자동 흰칠 확인 전' : d.czr.none ? '자동 흰칠: 아직 찾지 않았어요. 꼭 직접 봐 주세요' : '자동 흰칠: 가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요' }, d.czr.ok ? '✓' : d.czr.hit ? '•' : '!') : null, d.name),   // 자동 흰칠 검토 표시
         h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12)))));
       tabNav.replaceChildren(...[nTab > 1 && h('button.doc-step', { style: STEP + (at <= 0 ? ';opacity:.35;cursor:default' : ''), title: `앞 그림판 (${fmtKeys(keysOf('canvas.prev'))})`, 'aria-label': '앞 그림판', disabled: at <= 0, onclick: () => run('canvas.prev') }, h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12))),
         nTab > 1 && h('button.doc-count', { style: STEP + ';width:auto;min-width:44px;padding:0 4px;font-size:12px;font-variant-numeric:tabular-nums', title: '그림판 목록 (눌러서 바로 가기)', 'aria-label': `그림판 ${nTab}개 가운데 ${at + 1}번째. 눌러서 목록 보기`,
@@ -1060,7 +1063,7 @@ export const placeMedia = mid => placeMedias([mid]);
 // 여러 장을 지금 그림판에 놓았을 때 고르는 작은 메뉴 (Esc나 바깥을 누르면 아무것도 안 넣어요)
 const askDrop = (n, x, y, layer, tabs) => showMenu([{ head: `그림 ${n}장을 어떻게 넣을까요?` }, { label: `그림마다 새 그림판으로 열기 (${n}장)`, run: tabs }, { label: `이 그림판에 레이어로 겹쳐 넣기 (${Math.min(n, 12)}장)`, run: layer }], x, y);
 // 그림판(탭) 보기·넘기기: PageUp·PageDown, Ctrl+Tab (8.x처럼 앞뒤 그림으로). 끝에서는 멈춰요
-function showCanvas(id) { if (state.project.activeCanvas === id) return; nudgeDone(); keepRedo(state.project.activeCanvas); const p = state.project; p.activeCanvas = id; p.sel = null; emit(); }   // keepRedo가 작업 모양을 새로 바꿔 끼울 수 있어서 그 뒤에 다시 읽어요
+export function showCanvas(id) { if (state.project.activeCanvas === id) return; nudgeDone(); keepRedo(state.project.activeCanvas); const p = state.project; p.activeCanvas = id; p.sel = null; emit(); }   // keepRedo가 작업 모양을 새로 바꿔 끼울 수 있어서 그 뒤에 다시 읽어요
 function stepCanvas(d, wrap) {
   const L = state.project.canvases, i = L.findIndex(c => c.id === state.project.activeCanvas); if (L.length < 2) return;
   const j = wrap ? (i + d + L.length) % L.length : Math.max(0, Math.min(L.length - 1, i + d)); showCanvas(L[j].id);
@@ -1422,7 +1425,7 @@ export function registerImageCmds() {
   addCmd({ id: 'file.openDir', title: '폴더째 열기… (그림마다 새 그림판)', menu: '파일', room: 'image', words: '폴더 불러오기 import 탭 여러 장', enabled: inImage, run: pickDir });
   addCmd({ id: 'file.place', title: '그림을 지금 그림판에 레이어로 넣기…', menu: '파일', room: 'image', words: '불러오기 가져오기 import 겹치기', enabled: inImage, run: () => pickFiles(true) });
   addCmd({ id: 'file.export', title: '지금 그림판 바로 내보내기', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+E', words: '저장 export png jpg', enabled: () => hasCanvas() && inImage(), run: exportPng });
-  addCmd({ id: 'file.exportDlg', title: '그림판 내보내기… (범위·형식·크기·NAI 정보)', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+Alt+E', words: '저장 export 모두 여러 장 폴더 zip jpg webp 2배 nai 정보 메타', enabled: () => hasCanvas() && inImage(), run: () => exportDialog() });
+  addCmd({ id: 'file.exportDlg', title: '그림판 내보내기… (범위·형식·크기·NAI 정보)', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+Alt+E', words: '저장 export 모두 여러 장 폴더 zip jpg webp 2배 nai 정보 메타', enabled: () => hasCanvas() && inImage(), run: s => exportDialog(typeof s === 'string' ? s : undefined) });
   addCmd({ id: 'file.exportSet', title: '여러 크기·형식으로 내보내기…', menu: '파일', group: 'out', room: 'image', words: '묶음 jpg webp 저장 export', enabled: () => hasCanvas() && inImage(), run: exportSet });
   const manyCv = () => inImage() && state.project.canvases.length > 1, cvHere = () => inImage() && hasCanvas();   // 그림판(탭) 다루기는 이미지 작업실에서만 (다른 작업실에서는 보이지 않는 탭이라서)
   addCmd({ id: 'canvas.next', title: '다음 그림판', menu: '보기', group: 'tab', room: 'image', keys: 'PageDown', words: '탭 넘기기 다음 그림', enabled: manyCv, run: () => stepCanvas(1) });

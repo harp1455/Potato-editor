@@ -8,6 +8,7 @@ import { settings } from '../core/settings.js';
 import { addCmd, run, keysOf, baseKey } from '../core/cmd.js';
 import { saveFiles, download, canvasBlob } from '../core/files.js';
 import { generate } from '../api/gemini.js';
+import { estTx, estTrImg, estDraft, estText, estMix, costRun, spentText } from '../core/cost.js';
 import { dialog, toast, busy, showMenu, askText, confirmBox } from '../ui/overlay.js';
 import { SHAPES, LINES, TAILS, PRESETS, drawBubbles, inBubble, insetOf } from '../core/bubble.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
@@ -519,18 +520,28 @@ function overBtns(pg) {
   return h('div.btn-row', null, h('button.btn.small', { title: hid ? '숨겨 둔 번역 덮개를 다시 보여요' : '번역 덮개를 숨겨서 그림 속 원래 글자를 봐요', onclick: () => { for (const o of ov) { if (hid) delete o.hide; else o.hide = true; } commit(hid ? '번역 보기' : '원문 보기'); } }, hid ? '번역 보기' : '원문 보기'),
     h('button.btn.small', { title: '그림 속 글자 번역으로 얹은 덮개를 이 페이지에서 모두 지워요', onclick: () => { pg.els = pg.els.filter(o => !isOver(o)); V.sel = null; V.more = null; commit('번역 덮개 지우기'); toast(`번역 덮개 ${ov.length}개를 지웠어요. 마음이 바뀌면 Ctrl+Z`); } }, `번역 덮개 지우기 (${ov.length})`));
 }
+// 번역 예상 금액 (8.x처럼 창에 미리): 대사는 쪽마다 한 번, 그림 속 글자는 조각마다 한 번 보내요. 지난 기록으로 따로 보정해요
+const trPieces = p => (isLong(p) ? Math.ceil(p.h / Math.round(p.w * 1.4)) : 1);
+function trEstParts(T, pg) {
+  const list = T.all ? pages() : [pg], md = settings.get('textModel'), memo = trRules() + (T.tone || ''), reqs = list.map(p => p.els.filter(e => isTx(e) && String(e.text || '').trim() && !(T.img && isOver(e))).map(e => String(e.text))).filter(L => L.length);   // 그림 속 글자를 다시 찾으면 예전 덮개는 새것으로 바뀌어서 빼요
+  return { md, n: reqs.reduce((a, L) => a + L.length, 0), pieces: T.img ? list.reduce((a, p) => a + trPieces(p), 0) : 0, tx: reqs.length ? estTx(md, reqs, memo) : 0, img: T.img ? estTrImg(md, list.reduce((a, p) => a + trPieces(p), 0), memo) : 0 };
+}
+function trEst(T, pg) {
+  const E = trEstParts(T, pg), parts = [...(E.n ? [['tr', E.tx]] : []), ...(E.pieces ? [['trImg', E.img]] : [])];
+  return parts.length ? estMix(E.md, parts, [E.n ? `대사 ${E.n}줄` : '', E.pieces ? `그림 ${E.pieces}조각` : '', '모델 ' + E.md].filter(Boolean).join(', ')) : '';
+}
 function translateDialog() {
   const T = { lang: 'Korean', all: false, tone: '', ...(settings.get('tr') || {}) }, pg = pageOf(); if (!pg) return;
   const count = all => (all ? pages() : [pg]).reduce((n, p) => n + p.els.filter(e => isTx(e) && String(e.text || '').trim()).length, 0);
   const box = h('div.vid-form'), drawBox = () => box.replaceChildren(
     h('p.dlg-text', null, '말풍선과 글자의 대사를 제미나이로 번역해 그 자리에 바꿔 넣어요. 되돌리기로 원래 대사로 돌아갈 수 있어요.'),
     h('label.field', null, h('span.field-name.w', null, '어느 말로'), h('select.text', { 'aria-label': '번역할 말', onchange: e => { T.lang = e.target.value; } }, LANGS.map(([v, t]) => h('option', { value: v, selected: T.lang === v }, t)))),
-    h('label.field', null, h('span.field-name.w', null, '말투'), h('input.text', { type: 'text', value: T.tone, placeholder: '비워 두면 원문 그대로. 예: 반말, 거친 말투', 'aria-label': '말투', onchange: e => { T.tone = e.target.value.trim(); } })),
+    h('label.field', null, h('span.field-name.w', null, '말투'), h('input.text', { type: 'text', value: T.tone, placeholder: '비워 두면 원문 그대로. 예: 반말, 거친 말투', 'aria-label': '말투', onchange: e => { T.tone = e.target.value.trim(); const p = box.querySelector('.api-est'); if (p) p.textContent = trEst(T, pg); } })),
     h('label.check', null, h('input', { type: 'checkbox', checked: T.all, onchange: e => { T.all = e.target.checked; drawBox(); } }), `모든 페이지 (${pages().length}쪽)`),
     h('label.check', null, h('input', { type: 'checkbox', checked: !!T.img, onchange: e => { T.img = e.target.checked; drawBox(); } }), '그림 속에 그려진 글자도 찾아서 번역 (그 자리를 덮고 번역을 올려요)'),
-    T.img ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : null,
+    T.img ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : '',   // replaceChildren은 null을 'null' 글자로 넣어요
     memoFold(),
-    h('p.set-note', null, `번역할 대사는 ${count(T.all)}줄이에요.`), overBtns(pg) || '');
+    h('p.set-note', null, `번역할 대사는 ${count(T.all)}줄이에요.`), h('p.panel-note.api-est', null, trEst(T, pg)), overBtns(pg) || '');
   drawBox();
   dialog({ title: '대사 번역', body: box, buttons: [{ label: '취소' }, { label: '번역하기', primary: true, run: () => { settings.set('tr', T); (async () => {
     const els = (T.all ? pages() : [pg]).flatMap(p => p.els.filter(e => isTx(e) && String(e.text || '').trim()));
@@ -539,12 +550,15 @@ function translateDialog() {
     try {
       // 쪽마다 따로 보내요: 한 쪽이 거절되거나 실패해도 멈추지 않고 오류 기록에 남긴 뒤 다음 쪽으로 가요
       let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + p.els.filter(isOver).length, 0), ov0 = overs(), miss = (p, e, what) => { fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
-      if (T.img) for (let i = 0; i < list.length; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')))).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
+      const md = settings.get('textModel'), E = trEstParts(T, pg), spent = [];   // 그림 속 글자·대사를 따로 재서 지난 기록 보정에 남겨요
+      if (T.img) { const cr = costRun('trImg', md, E.img, 'translate'), f0 = fails; for (let i = 0; i < list.length; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')))).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } } spent.push(cr.end(fails === f0)); }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
+      const cr = costRun('tr', md, E.tx, 'translate'), f1 = fails;
       for (let i = 0; i < list.length; i++) { const le = list[i].els.filter(e => isTx(e) && String(e.text || '').trim() && els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => e.text), T.lang, T.tone); le.forEach((e, k) => { e.text = out[k]; autoFit(e); }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }
+      spent.push(cr.end(fails === f1)); const used = spent.some(u => u != null) ? spentText(spent.reduce((a, u) => a + (u || 0), 0)) : '';
       const gone = ov0 - overs() + found;   // 다시 찾았는데 글자가 없으면 예전 덮개만 지워져요. 그것도 기록해야 되돌릴 수 있어요
-      if (state.project !== P0) { b.done('번역하는 동안 다른 작업을 열어서 결과를 넣지 않았어요.', 'err'); return; }
+      if (state.project !== P0) { b.done('번역하는 동안 다른 작업을 열어서 결과를 넣지 않았어요.' + (used ? ` ${used}.` : ''), 'err'); return; }
       if (done || found || gone) commit(`${langName}로 번역`);
-      b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : ''), fails && !done && !found ? 'err' : '');
+      b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : '') + (used ? ` ${used}.` : ''), fails && !done && !found ? 'err' : '');
     } catch (e) { b.done(e.message || '번역하지 못했어요.', 'err'); }
   })(); } }] });
 }
@@ -564,8 +578,9 @@ export async function draftLines(pg, note) {
 }
 function draftDialog() {
   const pg = pageOf(), ta = h('textarea.text.area', { rows: 4, 'aria-label': '장면 설명', placeholder: '예: 오랜만에 만난 두 사람. 한 명은 반가워하고 한 명은 어색해해요. 말투는 반말.', value: settings.get('draftNote') || '' });
-  dialog({ title: '대사 초안', body: h('div.vid-form', null, h('p.dlg-text', null, `이 페이지에 놓인 말풍선 ${pg.els.filter(e => e.type === 'bubble').length}개에 들어갈 대사를 제미나이가 써 줘요. 지금 적힌 대사는 새 대사로 바뀌어요(되돌릴 수 있어요).`), ta),
-    buttons: [{ label: '취소' }, { label: '대사 받기', primary: true, run: () => { settings.set('draftNote', ta.value); (async () => { const b = busy('제미나이가 대사를 쓰는 중이에요.'); try { const n = await draftLines(pg, ta.value.trim()); commit('대사 초안'); b.done(`말풍선 ${n}개에 대사를 채웠어요.`); } catch (e) { b.done(e.message || '대사를 받지 못했어요.', 'err'); } })(); } }] });
+  const nb = pg.els.filter(e => e.type === 'bubble').length, md = settings.get('textModel'), dEst = () => estText(estDraft(md, nb, ta.value), `모델 ${md}`, 'draft', md), est = h('p.panel-note.api-est', null, dEst()); ta.addEventListener('change', () => { est.textContent = dEst(); });
+  dialog({ title: '대사 초안', body: h('div.vid-form', null, h('p.dlg-text', null, `이 페이지에 놓인 말풍선 ${nb}개에 들어갈 대사를 제미나이가 써 줘요. 지금 적힌 대사는 새 대사로 바뀌어요(되돌릴 수 있어요).`), ta, nb ? est : ''),
+    buttons: [{ label: '취소' }, { label: '대사 받기', primary: true, run: () => { settings.set('draftNote', ta.value); (async () => { const b = busy('제미나이가 대사를 쓰는 중이에요.'), cr = costRun('draft', md, estDraft(md, nb, ta.value), 'write'); try { const n = await draftLines(pg, ta.value.trim()), used = spentText(cr.end(true)); commit('대사 초안'); b.done(`말풍선 ${n}개에 대사를 채웠어요.` + (used ? ` ${used}.` : '')); } catch (e) { const used = spentText(cr.end(false)); b.done((e.message || '대사를 받지 못했어요.') + (used ? ` ${used}.` : ''), 'err'); } })(); } }] });
 }
 // 그림 속 글자 번역: 컷·스티커·가리기만 그린 페이지 그림을 제미나이에 보여 주고(앱에서 놓은 말풍선·글자는 빼요), 글자가 있는 자리와 번역을 받아 그 위에 덮어요
 // 긴 웹툰 페이지는 폭의 1.4배 높이씩 (위아래를 조금 겹쳐) 나눠 보내요: 한 장으로 줄이면 글자가 너무 작아져서요. 다시 하면 예전 덮개는 새것으로 바뀌어요
@@ -895,14 +910,18 @@ export async function aiLines(texts, ctx, what) {
 function aiTextDialog() {
   const pg = pageOf(), es = group().filter(e => isTx(e) && String(e.text || '').trim()); if (!pg || !es.length) { toast('대사가 적힌 말풍선이나 글자를 골라 주세요.'); return; }
   const ctx = pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [];
+  // 예상 금액: 한 줄이면 후보 셋을 받으니 세 줄만큼, 여러 줄이면 고른 대사만큼. 같은 페이지 대사(문맥)와 용어집도 같이 보내요
+  const txEst0 = () => estTx(settings.get('textModel'), [one ? [es[0].text, es[0].text, es[0].text] : es.map(e => e.text)], ctx.slice(0, 40).join('\n') + trRules());
+  const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${settings.get('textModel')}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
   const put = (vals, label) => { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { e.text = vals[i]; autoFit(e); } }); commit(label); d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z'); };
   const go = async (act, req) => {
     const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기'; btns.forEach(b => { b.disabled = true; }); out.replaceChildren(h('p.panel-note', null, '제미나이가 생각하는 중이에요…'));
-    try { const r = await aiLines(es.map(e => e.text), ctx, txWhat(act, req)); if (!out.isConnected) return;
-      out.replaceChildren(h('p.panel-note', null, one ? '마음에 드는 것을 누르면 그 대사로 바뀌어요.' : '이렇게 바뀌어요. 마음에 들면 모두 넣기를 눌러요.'),
+    const cr = costRun('tx', settings.get('textModel'), txEst0(), 'translate');   // 쓴 금액을 재서 다음 어림을 보정해요
+    try { const r = await aiLines(es.map(e => e.text), ctx, txWhat(act, req)), used = spentText(cr.end(true)); est.textContent = txEstText(); if (!out.isConnected) return;
+      out.replaceChildren(h('p.panel-note', null, (one ? '마음에 드는 것을 누르면 그 대사로 바뀌어요.' : '이렇게 바뀌어요. 마음에 들면 모두 넣기를 눌러요.') + (used ? ` (${used})` : '')),
         ...(one ? r.map((t, i) => h('button.btn.tx-opt', { style: 'display:block;width:100%;text-align:left;white-space:pre-wrap;margin:4px 0;height:auto;padding:6px 10px', 'aria-label': `후보 ${i + 1}`, onclick: () => put([t], label) }, t))
           : [h('div.el-list', null, es.map((e, i) => h('div', { style: 'padding:4px 6px;white-space:pre-wrap' }, h('small', { style: 'opacity:.7' }, String(e.text).replace(/\n/g, ' ')), h('div', null, '→ ' + r[i])))), h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => put(r, label) }, `${es.length}개 모두 넣기`))]));
-    } catch (e) { if (out.isConnected) out.replaceChildren(h('p.panel-note', { style: 'color:#e8862a' }, (e && e.message) || '받지 못했어요. 다시 해 보세요.')); }
+    } catch (e) { const used = spentText(cr.end(false)); if (out.isConnected) out.replaceChildren(h('p.panel-note', { style: 'color:#e8862a' }, ((e && e.message) || '받지 못했어요. 다시 해 보세요.') + (used ? ` (${used})` : ''))); }
     btns.forEach(b => { b.disabled = false; });
   };
   const req = h('input.text', { type: 'text', 'aria-label': '직접 요청', placeholder: '직접 요청 (예: 더 능글맞게, 사투리로, 효과음처럼)', style: 'flex:1', onkeydown: ev => { if (ev.key === 'Enter') { ev.preventDefault(); if (req.value.trim()) go(null, req.value.trim()); } } });
@@ -910,7 +929,7 @@ function aiTextDialog() {
   const d = dialog({ title: 'AI로 번역·다듬기', wide: true, body: h('div.vid-form', null,
     h('p.dlg-text', null, one ? `${isB(es[0]) ? '이 말풍선 대사' : '이 글자'}를 제미나이로 고쳐요. 같은 페이지의 다른 대사를 보고 말투를 맞춰요.` : `고른 대사 ${es.length}개를 한 번에 고쳐요.`),
     one ? h('div', { style: 'white-space:pre-wrap;padding:8px 10px;border-radius:6px;background:rgba(128,128,128,.12)' }, es[0].text) : null,
-    h('div.btn-row', { style: 'flex-wrap:wrap' }, acts), h('div.btn-row', null, req, ask), out, memoFold()), buttons: [{ label: '닫기' }] });
+    h('div.btn-row', { style: 'flex-wrap:wrap' }, acts), h('div.btn-row', null, req, ask), est, out, memoFold()), buttons: [{ label: '닫기' }] });
   setTimeout(() => req.focus(), 30);
 }
 const TYPE_NAME = { panel: '컷', bubble: '말풍선', text: '글자', lines: '집중선', pic: '스티커', cover: '가리기', draw: '손그림', shape: '도형', frame: '카메라 틀' };
@@ -1325,6 +1344,7 @@ export const cutRoom = {
               h('div.btn-row', null, h('button.btn.small', { disabled: !e.mediaId || !picked.size, title: '보관함에서 고른 그림을 이 컷 위에 겹쳐요. 그림을 Shift를 누른 채 컷에 끌어다 놓아도 돼요.', onclick: () => { let n = 0; for (const id of [...picked].slice(0, 9)) if (addLayer(e, id)) n++; if (n) commit('그림 겹치기'); } }, '고른 그림 겹치기')),
             ].filter(Boolean); })(),
           h('div.btn-row', null, h('button.btn.small' + (V.pan === e.id ? '.primary' : ''), { disabled: !e.mediaId, title: '켜 두면 컷 안의 그림을 끌어 옮기고 휠로 키워요. 컷을 두 번 눌러도 돼요.', onclick: () => { V.pan = V.pan === e.id ? null : e.id; emit(); } }, V.pan === e.id ? '그림 옮기기 끝내기' : '그림 옮기기'), h('button.btn.small', { disabled: !e.mediaId, onclick: () => { dropCz(pg, e); e.mediaId = null; commit('그림 빼기'); } }, '그림 빼기')),
+          ...aiSec(e),   // AI (컷 속 그림에: 배경 지우기·화질·선화·자동 흰칠·이미지 작업실에서 고치기)
           ...(() => { const zs = pg.els.filter(o => o.cz === e.id); if (!zs.length) return []; const bad = zs.some(o => o.zb && czStale(e, o));   // 이 컷의 자동 흰칠
             return [h('p.panel-note', bad ? { style: 'color:#e8862a' } : null, bad ? '자동 흰칠 뒤에 컷 안에 새로 보이게 된 곳이 있어요 (주황 점선). 자동 흰칠을 다시 해 주세요.' : zs.some(o => !o.zb) ? '예전에 얹은 자동 흰칠이에요. 컷 밖으로는 안 나가지만 그림을 옮기면 따라가지 않아요. 다시 하면 따라가요.' : '자동 흰칠이 얹혀 있어요. 컷 안 그림을 옮기거나 키워도 따라가요.'),
               h('div.btn-row', null, h('button.btn.small' + (bad ? '.primary' : ''), { title: '이 컷만 가릴 곳을 다시 찾아요', onclick: () => censorPanels([e]) }, '자동 흰칠 다시 하기'), h('button.btn.small', { onclick: () => { pg.els = pg.els.filter(o => o.cz !== e.id); commit('자동 흰칠 빼기'); } }, '자동 흰칠 빼기')),
@@ -1485,6 +1505,38 @@ export const fitView = how => { fit(how); tick(); emit(); };   // 'page' = 페�
 export const selected = () => group().map(e => e.id);
 export const exportFiles = (O, all) => pageFiles(all ? pages() : [pageOf()], { fmt: 'png', k: 1, cut: 0, cover: 'cover', ...O });   // 시험용: 내보낼 파일들을 저장하지 않고 받아요
 export const czStaleIds = () => czBad(pageOf()).map(P => P.id);   // 자동 흰칠 뒤에 새로 보이게 된 곳이 있는 컷들 (주황 점선)
+// ---- AI 도구가 컷 속 그림을 다루는 곳 (8.x의 속성 칸 AI처럼). AI 메뉴의 명령은 컷 작업실에서 고른 컷의 그림에 해요 (ui/aicut.js) ----
+// 고른 컷과 그 안에서 다루는 그림 (위 '컷 안의 그림'에서 겹친 그림을 골랐으면 그것): { pg, e, T, m } 또는 null
+export function aiPanel() { const pg = pageOf(), e = elOf(); if (!pg || !e || e.type !== 'panel' || !e.mediaId) return null; const T = imgOf(e), m = mediaOf(T.mediaId); return m ? { pg, e, T, m } : null; }
+export const aiAlive = t => !!t && pages().includes(t.pg) && t.pg.els.includes(t.e) && (t.T === t.e || (t.e.layers || []).includes(t.T));
+// 자동 흰칠이 지금 그림 자리를 계속 가리고 있는지: 같은 자리의 그림만 바뀌면(화질·겹친 그림 더하기) 흰칠 기록을 새 그림에 맞춰 둬요 (다시 하라는 주황 점선이 괜히 뜨지 않게)
+function czKeep(pg, e, f) { const zs = pg.els.filter(o => o.cz === e.id && o.zb && !czStale(e, o)), m0 = mediaOf(e.mediaId), k0 = m0 && imgK(e, m0), L0 = laySig(e); f(); const m1 = mediaOf(e.mediaId); for (const o of zs) { if (k0 && m1 && o.zb.m !== e.mediaId) o.zb = { ...o.zb, m: e.mediaId, k: o.zb.k * imgK(e, m1) / k0 }; if (o.zb.L === L0) o.zb.L = laySig(e); } }
+// 결과 그림(mid)을 같은 컷의 겹친 그림으로 올려요: T와 같은 자리·크기·돌리기·뒤집기 (T 바로 위). 그 그림을 골라 둬요
+export function aiLayer(t, mid) {
+  const { pg, e, T } = t; if ((e.layers || []).length >= 9) { toast('한 컷에는 그림을 열 장까지 겹칠 수 있어요. 겹친 그림을 하나 빼고 다시 해 주세요.', 'err'); return null; }
+  const L = { id: uid('y'), mediaId: mid, ix: T.ix || 0, iy: T.iy || 0, is: T.is || 1, ...(T.ir ? { ir: T.ir } : {}), ...(T.ifx ? { ifx: true } : {}), ...(T.io != null && T.io !== 1 ? { io: T.io } : {}) };
+  czKeep(pg, e, () => { const a = e.layers || (e.layers = []); a.splice(T === e ? 0 : a.indexOf(T) + 1, 0, L); }); V.lay = L.id; ensureBitmap(mid); return L;
+}
+// T의 그림을 바꿔요 (화질 키우기·이미지 작업실에서 고친 그림). 비율이 같으면 보이는 자리 그대로, 다르면 가운데를 맞춰 컷을 채워요. 비율이 같았는지 돌려줘요
+export function aiSwap(t, mid) {
+  const { pg, e, T, m } = t, n = mediaOf(mid), same = !!n && Math.abs(n.w / n.h - m.w / m.h) < 0.01;
+  if (same) czKeep(pg, e, () => { T.mediaId = mid; }); else { if (T === e) dropCz(pg, e); Object.assign(T, { mediaId: mid, ix: 0, iy: 0, is: 1 }); }   // 모양이 달라졌으면 예전 자동 흰칠은 맞지 않아요
+  ensureBitmap(mid); return same;
+}
+export const aiCensor = only => censorPanels(only);   // only: [컷] / true = 고른 컷 / false = 이 페이지
+export const aiPics = sel => { const pg = pageOf(); return !!pg && (sel ? group() : pg.els).some(o => o.type === 'panel' && o.mediaId && !o.hide); };   // 그림이 든 컷이 있는지 (sel = 고른 것 가운데)
+export const aiCover = () => { V.tool = 'cover'; V.erase = false; emit(); };
+// 이미지 작업실에서 고친 그림을 돌려보낼 컷: 그림판의 c.from = { page, el, lay(겹친 그림 id), mid(열 때의 그림) }
+export function aiFrom(f) { const pg = f && pages().find(p => p.id === f.page), e = pg && pg.els.find(o => o.id === f.el && o.type === 'panel'), T = e && (f.lay ? (e.layers || []).find(l => l.id === f.lay) : e.mediaId && e), m = T && mediaOf(T.mediaId); return m ? { pg, e, T, m } : null; }
+export function aiShow(t) { state.project.activePage = t.pg.id; V.sel = t.e.id; V.more = null; V.lay = t.T === t.e ? null : t.T.id; if (settings.get('room') !== 'cut') settings.set('room', 'cut'); emit(); }
+// 속성 칸의 AI: 그림이 든 컷 하나를 골랐을 때
+function aiSec(e) {
+  if (!e.mediaId) return [];
+  const T = imgOf(e), lay = T !== e, b = (label, id, tip, f) => h('button.btn.small', { title: tip, onclick: f || (() => run(id)) }, label);
+  return [h('h3.sec', null, 'AI'), h('p.panel-note', null, (lay ? '위에서 고른 겹친 그림에 해요.' : (e.layers || []).length ? '바탕 그림에 해요. 겹친 그림에 하려면 위 목록에서 그 그림을 눌러요.' : '이 컷의 그림에 해요.') + ' 그림은 이 컴퓨터 안에서만 처리해요.'),
+    h('div.btn-row', null, b('배경 지우기', 'ai.bgCut', '인물만 남긴 그림을 같은 컷에 겹친 그림으로 올려요 (같은 자리·크기). 아래 바탕 그림의 진하기를 0으로 하거나 다른 그림으로 바꾸면 인물만 남아요'), b('화질 2배', 'ai.up2', '그림을 2배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('화질 4배', 'ai.up4', '그림을 4배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('선화…', 'ai.line', '선만 딴 그림을 미리 보고, 겹친 그림으로 올리거나 그림을 선화로 바꿔요')),
+    h('div.btn-row', null, b('자동 흰칠', '', '이 컷만 가릴 곳을 찾아요', () => censorPanels([e])), b('이미지 작업실에서 고치기', 'ai.cutEdit', '이 그림을 이미지 작업실의 그림판으로 열어요. 가리기 붓·NovelAI 고른 곳 다시 그리기 같은 것으로 고친 뒤 \'컷으로 돌려보내기\'를 누르면 이 컷에 들어가요'))];
+}
 export const addCz = (id, mid) => { const pg = pageOf(), e = pg && pg.els.find(o => o.id === id); if (!e) return null; if (!e.gid) e.gid = uid('g'); const z = czEl(e, mid); pg.els.splice(pg.els.indexOf(e) + 1, 0, z); ensureBitmap(mid); return z.id; };   // 시험용: AI 없이 그 컷에 자동 흰칠 그림을 얹어요
 export function registerCutCmds() {
   const on = () => !!cv && !!pageOf(), has = () => on() && !!elOf();

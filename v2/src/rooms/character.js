@@ -1,6 +1,7 @@
 // 캐릭터 작업실: 그림 속 캐릭터를 나누고, 뼈대를 넣어 움직여요.
 // 움직임 편집 창은 8.x의 '캐릭터 움직이기'를 그대로 가져와 써요(legacy/shim.js). 나누는 단계는 2.0의 AI 도구와 고르는 도구로 해요.
 import { h } from '../ui/dom.js';
+import { imgOnly } from '../ui/aicut.js';
 import { state, commit, canvasOf, ensureFolder, addMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { run } from '../core/cmd.js';
@@ -135,6 +136,6 @@ export const characterRoom = {
 };
 
 export function registerCharCmds() {
-  addCmd({ id: 'char.rigLayer', title: '이 레이어로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => rigLayer(canvasOf().layers.find(l => l.id === state.project.sel)) });
-  addCmd({ id: 'char.rigCanvas', title: '그림판 전체로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!canvasOf(), run: rigCanvas });
+  addCmd(imgOnly({ id: 'char.rigLayer', title: '이 레이어로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => rigLayer(canvasOf().layers.find(l => l.id === state.project.sel)) }, ['image', 'character']));   // 그림판의 레이어로 (컷·영상 작업실에서는 꺼요)
+  addCmd(imgOnly({ id: 'char.rigCanvas', title: '그림판 전체로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!canvasOf(), run: rigCanvas }, ['image', 'character']));
 }

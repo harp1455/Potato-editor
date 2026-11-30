@@ -1,13 +1,14 @@
 // NovelAI 디렉터 도구: 고른 레이어를 보내서 선화·스케치·색·표정·군더더기 지우기 결과를 새 레이어로 받아요
 // 그림 정보: 그림에 든 NAI 프롬프트·설정 보기·복사·패널 채우기, 프롬프트로 보관함 그림 찾기. 상태 줄의 NAIS3 잇기·이번 달 API 금액 칸
 import { h } from './dom.js';
+import { imgOnly } from './aicut.js';
 import { state, commit, emit, hold, withProject, addMediaClosed, canvasOf, layerOf, ensureBitmap, addMedia, ensureFolder, mediaBlob } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
 import { NAI_TOOLS, NAI_EMOTIONS, NAI_SAMPLERS, NAI_SPOTS, naiAugment, naiUpscale, upscaleCost, NAI_UP_MAX } from '../api/nai.js';
 import { layerPic } from '../rooms/image.js';
 import { dialog, toast, confirmBox, showMenu } from './overlay.js';
-import { overlay, grown, statusChips } from './aitools.js';
+import { overlay, grown, statusChips, layerOf as picOf } from './aitools.js';   // picOf: AI가 다룰 그림 레이어 (글자·붓 자국·흰칠 레이어를 골랐으면 그 아래 그림)
 import { aiHooks, runJob, jobs } from '../core/ai.js';
 import { fillFrom, pictureInfo, mediaInfo, copyText, NO_INFO } from './naipanel.js';
 import { linkState, startWatch, stopWatch, resumeWatch, resumeClick, sendFileOut } from '../core/link.js';
@@ -81,7 +82,7 @@ function ask(tool) {
 
 // 화질 2배: 레이어의 그림을 2배 큰 그림으로 바꿔 끼워요 (원본은 보관함에 남아요). 바탕 그림이면 그림판도 2배로 커져서 내보내는 그림이 커져요
 async function up2() {
-  const l0 = layerOf(); if (!l0) return;
+  const l0 = picOf(); if (!l0) return;   // 다른 AI 도구처럼 글자·흰칠 레이어를 골랐으면 그 아래 그림을 키워요 (글자를 쓴 뒤 바로 눌러도 글자에 Anlas를 쓰지 않게)
   const b0 = await layerPic(l0), cost = upscaleCost(b0.width, b0.height);
   if (!cost) { toast(`NovelAI 화질 키우기는 ${NAI_UP_MAX.toLocaleString()}픽셀까지만 받아요 (예: 2048 × 1536). 이 그림은 ${b0.width} × ${b0.height}이에요. AI 메뉴의 '화질 2배로 키우기'는 크기 제한이 없어요.`, 'err'); return; }
   if (!await confirmBox('NovelAI로 화질 2배 키우기', `${b0.width} × ${b0.height} 그림을 ${b0.width * 2} × ${b0.height * 2}로 키워요. Anlas가 ${cost}쯤 들어요. 실제로 드는 양은 NovelAI가 정해요.`, '키우기')) return;
@@ -216,10 +217,10 @@ export function registerNaiTools() {
   addCmd({ id: 'nai.fill', title: '그림의 NAI 정보로 NovelAI 패널 채우기', menu: 'AI', group: 'naiinfo', words: '메타데이터 metadata 프롬프트 불러오기 씨앗 시드 노벨 nai 인페인트', run: id => fillCmd(typeof id === 'string' ? id : null) });
   addCmd({ id: 'nai.find', title: '프롬프트로 보관함 그림 찾기…', menu: 'AI', group: 'naiinfo', words: '찾기 검색 태그 search 보관함 프롬프트 nai', enabled: () => state.project.media.length > 0, run: findDialog });
   addCmd({ id: 'app.apiBudget', title: 'API 금액과 한 달 예산…', menu: '도움말', words: '예산 비용 요금 금액 budget 제미나이 anlas', run: budgetDialog });
-  const ok = () => !!layerOf() && !!settings.get('naiToken');
-  addCmd({ id: 'nai.up2', title: 'NovelAI: 화질 2배로 키우기…', menu: 'AI', group: 'nai', words: '업스케일 해상도 선명 upscale 노벨 nai', enabled: () => ok() && !layerOf().locked, run: up2 });
+  const ok = () => !!picOf() && !!settings.get('naiToken');
+  addCmd(imgOnly({ id: 'nai.up2', title: 'NovelAI: 화질 2배로 키우기…', menu: 'AI', group: 'nai', words: '업스케일 해상도 선명 upscale 노벨 nai', enabled: () => ok() && !picOf().locked, run: up2 }));   // 그림판의 레이어에 해요 (다른 작업실에서는 꺼요)
   for (const [tool, label] of NAI_TOOLS) {
     const form = tool === 'colorize' || tool === 'emotion';
-    addCmd({ id: 'nai.' + tool, title: `NovelAI: ${label}${form ? '…' : ''}`, menu: 'AI', group: 'nai', words: '디렉터 director 노벨 nai', enabled: ok, run: () => (form ? ask(tool) : send(tool)) });
+    addCmd(imgOnly({ id: 'nai.' + tool, title: `NovelAI: ${label}${form ? '…' : ''}`, menu: 'AI', group: 'nai', words: '디렉터 director 노벨 nai', enabled: ok, run: () => (form ? ask(tool) : send(tool)) }));
   }
 }
