@@ -31,7 +31,14 @@ export const idb = {
 };
 
 export const uid = (p = 'x') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const clone = o => JSON.parse(JSON.stringify(o));
+// 작업을 통째로 복사해요 (되돌리기 기록·저장). 그림마다 적어 둔 찾기용 프롬프트(m.prompt)는 글을 새로 만들지 않고 같은 것을 같이 써요
+// (그림이 수천 장이고 기록이 200칸이어도 메모리를 덜 먹고 기록도 빨라요). 칸의 차례는 그대로예요
+const clone = o => {
+  if (!o || !Array.isArray(o.media) || !o.media.some(m => m && m.prompt)) return JSON.parse(JSON.stringify(o));
+  const c = JSON.parse(JSON.stringify({ ...o, media: o.media.map(m => (m && m.prompt ? { ...m, prompt: 1 } : m)) }));
+  o.media.forEach((m, i) => { if (m && m.prompt) c.media[i].prompt = m.prompt; });
+  return c;
+};
 
 function blank(name) {
   return { v: 2, id: uid('p'), name: name || '새 작업', at: Date.now(), media: [], canvases: [], sequences: [], characters: [], folders: [], activeCanvas: null, sel: null, metaV: 2 };   // metaV 2 = 그림마다 투명도에 숨은 NAI 정보까지 살펴봤어요
@@ -81,9 +88,22 @@ export function commit(label, mark) {
 }
 // 그림 파일에 대한 사실(NAI 정보가 들었는지, 파일 크기)을 고쳐요: 지금 작업과 되돌리기 기록 모두. 편집이 아니라서 기록을 새로 쌓지 않고,
 // 되돌려도 다시 틀려지지 않아요 (그림을 넣은 뒤에 알게 된 'NAI 정보 있음'이 되돌리기·다시 열기에 사라지지 않게). id가 없으면 작업 자체(p)를 고쳐요
+// id 대신 Map(그림 id → 고칠 것)을 주면 여러 장을 한 번에 고쳐요 (수천 장이어도 기록을 한 번만 훑어요). 값이 undefined인 칸은 지워요
+const put = (o, x) => { for (const k in x) { if (x[k] === undefined) delete o[k]; else o[k] = x[k]; } };
 export function patchMedia(id, patch) {
-  for (const p of [state.project, ...hist.items.map(x => x.snap)]) { if (!id) Object.assign(p, patch); else for (const m of p.media || []) if (m.id === id) Object.assign(m, patch); }
+  const many = id instanceof Map ? id : null; if (many && !many.size) return;
+  for (const p of [state.project, ...hist.items.map(x => x.snap)]) {
+    if (many) { for (const m of p.media || []) { const x = many.get(m.id); if (x) put(m, x); } }
+    else if (!id) put(p, patch); else for (const m of p.media || []) if (m.id === id) put(m, patch);
+  }
   state.saved = false; scheduleSave(); emit();
+}
+// 그림에서 NAI 정보를 지우면 찾기용 프롬프트도 지워요: 그 그림 파일을 함께 쓰는 다른 작업(복제한 작업)과 맡겨 둔 되돌리기 기록에서도 (지금 작업은 patchMedia로)
+export async function forgetPrompts(ids) {
+  const set = new Set(ids), drop = p => { let n = 0; for (const m of (p && p.media) || []) if (set.has(m.id) && m.prompt != null) { delete m.prompt; n++; } return n; };
+  if (!set.size) return;
+  for (const s of stash.values()) for (const x of s.hist.items) drop(x.snap);
+  for (const p of await idb.all('projects')) if (p.id !== state.project.id && drop(p)) { await idb.put('projects', p.id, p); const s = stash.get(p.id); if (s) s.sig = sig(p); announce(p.id); }
 }
 // 오래 걸리는 일(AI 작업, 내보내기)이 도는 동안에는 되돌리기를 쉬어요.
 // 되돌리면 작업 전체가 새것으로 바뀌어서, 끝난 결과가 사라진 레이어에 들어가 버리거든요.

@@ -232,6 +232,20 @@ export function naiMeta(blob, key) {
   if (key) metaCache.set(key, p);
   return p;
 }
+// 보관함 찾기용 짧은 프롬프트: 기본 프롬프트와 인물별 설명의 태그만 (세기 표시 '0.7::', '::', 괄호와 끝에 붙는 품질 태그, 겹친 태그는 빼요).
+// NAI 프롬프트는 앞쪽이 그림체 태그(artist:…)로 길어서, 앞 300글자만 두면 'smile' 같은 내용 태그를 못 찾아요. 그래서 태그를 다 두되 1500글자에서 끊어요
+const QUALITY_TAGS = new Set(QUALITY.split(',').map(t => t.trim()).filter(Boolean));
+export function shortPrompt(I) {
+  if (!I) return '';
+  const seen = new Set(), out = [];
+  for (const part of [I.prompt, ...(I.chars || []).map(c => c.prompt)]) for (let t of String(part || '').split(',')) {
+    t = t.replace(/-?\d+(\.\d+)?::/g, '').replace(/::/g, '').replace(/[{}[\]]/g, '').replace(/\s+/g, ' ').trim();
+    const k = t.toLowerCase(); if (!t || seen.has(k) || QUALITY_TAGS.has(k)) continue; seen.add(k); out.push(t);
+  }
+  const s = out.join(', '); return s.length > 1500 ? s.slice(0, 1500).replace(/,[^,]*$/, '') : s;
+}
+// 그림 파일 → 찾기용 짧은 프롬프트 ('' = NAI 정보가 아니에요). 읽어 둔 것을 남기지 않아요 (보관함 수천 장을 차례로 읽어도 메모리가 늘지 않게)
+export const naiPrompt = async blob => shortPrompt(await naiMeta(blob));
 const nearSpot = c => Object.entries(NAI_SPOTS).reduce((a, [k, v]) => { const d = (v[1] - c.x) ** 2 + (v[2] - c.y) ** 2; return !a || d < a[1] ? [k, d] : a; }, null)[0];
 // 정보 → NovelAI 패널 칸들 { set, notes }. 품질 태그와 기본 제외 목록은 앞뒤에 붙은 글을 알아봐서 체크로 바꿔요 (보내는 글은 원래와 같게)
 export function naiFields(I, cur = {}) {

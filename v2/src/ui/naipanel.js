@@ -1,11 +1,12 @@
 // NovelAI 패널: 글로 그림 만들기, 지금 그림 바탕으로 다시 그리기, 고른 곳만 다시 그리기, 그림에 든 NAI 정보로 칸 채우기
 import { h } from './dom.js';
-import { state, commit, emit, hold, onChange, patchMedia, withProject, addMediaClosed, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap, mediaBlob } from '../core/store.js';
+import { state, commit, emit, hold, onChange, patchMedia, pinRefs, withProject, addMediaClosed, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { sel, selBounds } from '../core/select.js';
 import { flatten, layerFromBlob } from '../rooms/image.js';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_SIZES, NAI_UC, NAI_SPOTS, fitSize, naiGenerate, naiAccount, naiVibe, naiNow, naiCost, naiMeta, naiFields } from '../api/nai.js';
 import { run } from '../core/cmd.js';
+import { useOutside } from '../core/library.js';
 import { toast, showMenu } from './overlay.js';
 import { linkState, startWatch, stopWatch, sendOut, resumeClick } from '../core/link.js';
 import { aiHooks, runJob, stopJob } from '../core/ai.js';
@@ -16,6 +17,8 @@ const F = { ...DEF, ...(settings.get('nai') || {}) };
 let saveT = 0;
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(() => settings.set('nai', { ...F }), 400); };
 const job = { on: false, text: '', j: null, pid: '', pname: '', told: false, last: '', asked: '' };   // j = AI 작업 줄의 일 (상태 줄에서도 멈춰요)
+// 분위기 참고 그림도 그 그림을 쓰는 곳이에요: 보관함에서 뺄 때 세어 알려 주고, '안 쓰는 그림 정리'에서도 남겨요
+useOutside(set => ({ vibe: F.vibe && set.has(F.vibe.id) ? 1 : 0 })); pinRefs(() => (F.vibe ? `"${F.vibe.id}"` : ''));
 const recent = [];   // 방금 만든 그림 { id(보관함 그림), seed } (이번에 켠 동안, 새것이 앞)
 naiNow.ping = () => emit();   // 쓴 Anlas를 확인하면 패널을 다시 그려요
 

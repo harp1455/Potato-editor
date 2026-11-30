@@ -109,7 +109,7 @@ function findDialog() {
   let q = settings.get('naiFind') || '', only = false, done = 0, stop = false;
   const status = h('p.dlg-text', { role: 'status' }), grid = h('div.nai-find', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;max-height:50vh;overflow:auto;margin-top:8px' });
   const hits = () => { const terms = q.toLowerCase().split(/[,\n]+/).map(t => t.trim()).filter(Boolean);
-    return all.filter(m => { const I = info.get(m.id); if (only && !I) return false; const txt = (m.name + '\n' + (I ? I.prompt + '\n' + I.chars.map(c => c.prompt).join('\n') : '')).toLowerCase(); return terms.every(t => txt.includes(t)); }); };
+    return all.filter(m => { const I = info.get(m.id); if (only && !I && !m.prompt) return false; const txt = (m.name + '\n' + (I ? I.prompt + '\n' + I.chars.map(c => c.prompt).join('\n') : m.prompt || '')).toLowerCase(); return terms.every(t => txt.includes(t)); }); };   // 아직 못 읽은 그림은 보관함에 적어 둔 짧은 프롬프트로
   const paint = () => {
     const list = hits(); status.textContent = (done < all.length ? `그림 ${all.length}장 중 ${done}장의 정보를 읽었어요. ` : '') + (q.trim() || only ? `찾은 그림 ${list.length}장` : `그림 ${all.length}장`) + (done >= all.length ? `, NAI 정보가 든 그림 ${info.size}장` : '');
     grid.replaceChildren(...list.slice(0, 300).map(m => { const I = info.get(m.id);
@@ -138,6 +138,7 @@ function linkMenu(e) {
   const K = linkState(), into = settings.get('linkInto') || 'one';
   showMenu([{ head: `'${K.name}' 지켜보는 중 (가져온 그림 ${K.got}장)` },
     { label: '방금 들어온 그림 고르기', disabled: !K.fresh.length, run: () => pickIn(K.fresh.filter(id => state.project.media.some(m => m.id === id))) },
+    { label: '새로 온 그림 모두 봤어요 (NEW 표시 지우기)', disabled: !state.project.media.some(m => m.fresh), run: () => run('bin.seenAll') },
     '-',
     { label: `'${settings.get('linkFolder') || 'NAIS3에서 온 그림'}' 한 곳에 넣기`, checked: into !== 'date', run: () => settings.set('linkInto', 'one') },
     { label: '그 안에 날짜별 폴더로 넣기', checked: into === 'date', run: () => settings.set('linkInto', 'date') },

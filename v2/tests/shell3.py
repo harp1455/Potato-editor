@@ -1,8 +1,10 @@
 # 보관함·개인정보 시험 3: 투명도 끝 비트에만 숨은 NAI 정보(stealth) 알아보기·지우기, 옛 작업 다시 살펴보기, 모든 내보내기에서 지우기,
 #   NovelAI 패널 일이 상태 줄 AI 칸·AI 작업 패널에 보이고 거기서 멈추기·다시 하기, 결과는 그림판을 id로 다시 찾아 넣기,
-#   NovelAI가 그리는 사이 작업을 바꾸면 결과는 시작한 작업으로(맡겨 둔 되돌리기도 이어짐), AI 작업이 도는 동안 작업을 바꾸면 '기다리기 / 멈추고 바꾸기'
+#   NovelAI가 그리는 사이 작업을 바꾸면 결과는 시작한 작업으로(맡겨 둔 되돌리기도 이어짐), AI 작업이 도는 동안 작업을 바꾸면 '기다리기 / 멈추고 바꾸기',
+#   보관함 찾기(이름·폴더·적어 둔 NAI 프롬프트)와 거르기·Ctrl+F, NAIS3에서 새로 온 그림의 NEW 표시·숫자 차례·굴려 보이기·메뉴로 이어서 지켜보기,
+#   보관함에서 뺄 때 쓰는 곳(영상 움직임 장면·얹은 그림·일괄 처리 방법·분위기 참고까지) 세어 묻기, 어디로 넣든 숫자 차례
 #   python3 -I tests/shell3.py [캡처 폴더]
-import base64, gzip, io, json, os, struct, sys, tempfile, zipfile, zlib
+import base64, functools, gzip, http.server, io, json, os, shutil, struct, sys, tempfile, threading, time, zipfile, zlib
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,9 +22,11 @@ def png_bytes(w, h, f):
 
 
 # NAI가 만든 것 같은 PNG: text면 글자 칸(tEXt)에 설정, stealth면 투명도 끝 비트에 같은 정보를 gzip으로 (왼쪽 세로줄부터 위에서 아래로)
-def nai_png(w, h, prompt, text=True, stealth=False, rgb=(90, 120, 200), base=254, inrgb=False):   # base = 숨은 비트를 얹을 투명도 (128이면 반투명한 곳), inrgb = 빨강·초록·파랑 끝 비트에
+def nai_png(w, h, prompt, text=True, stealth=False, rgb=(90, 120, 200), base=254, inrgb=False, chars=None):   # base = 숨은 비트를 얹을 투명도 (128이면 반투명한 곳), inrgb = 빨강·초록·파랑 끝 비트에, chars = 인물별 설명
     px = [[list(rgb) + [255] for x in range(w)] for y in range(h)]
-    info = {'Description': prompt, 'Software': 'NovelAI', 'Source': 'NovelAI Diffusion V4.5 4BDE2A90', 'Comment': json.dumps({'prompt': prompt, 'seed': 4321, 'steps': 28})}
+    com = {'prompt': prompt, 'seed': 4321, 'steps': 28}
+    if chars: com['v4_prompt'] = {'caption': {'base_caption': prompt, 'char_captions': [{'char_caption': c, 'centers': [{'x': 0.5, 'y': 0.5}]} for c in chars]}}
+    info = {'Description': prompt, 'Software': 'NovelAI', 'Source': 'NovelAI Diffusion V4.5 4BDE2A90', 'Comment': json.dumps(com)}
     if stealth:
         pay = gzip.compress(json.dumps(info).encode()); bits = ''.join('%08d' % int(bin(b)[2:]) for b in (b'stealth_rgbcomp' if inrgb else b'stealth_pngcomp')) + '%032d' % int(bin(len(pay) * 8)[2:]) + ''.join('%08d' % int(bin(b)[2:]) for b in pay)
         assert len(bits) <= w * h * (3 if inrgb else 1)
@@ -251,4 +255,252 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
     assert P(page, "__potato.state.project.videos.length") == nv + 1 and P(page, "__potato.store.history.items.at(-1).label") == 'AI 영상 만들기'
     assert not errs, errs
+
+    # ======== 6부: 보관함 찾기(이름·폴더·프롬프트)와 거르기, Ctrl+F ========
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.picked && __potato.video && __potato.cut")
+    F_CH = os.path.join(D, 'nai_인물.png'); open(F_CH, 'wb').write(nai_png(64, 64, 'masterpiece, 0.7::artist:potato::, {smile}', chars=['long_hair girl, red eyes', 'blue eyes boy']))
+    EP = [os.path.join(D, n) for n in ('ep10.png', 'ep2.png', 'ep1.png')]
+    for i, f in enumerate(EP): open(f, 'wb').write(png_bytes(40, 30 + i, lambda x, y: (10, 200, 90, 255)))
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([F_TXT, F_HID, F_PLAIN, F_CH] + EP); page.wait_for_function("__potato.state.project.media.length === 7")
+    # 1) 넣을 때 NAI 프롬프트를 찾기용으로 짧게 적어 둬요 (세기 표시·괄호·품질 태그는 빼고, 인물별 설명까지). 보통 그림은 없어요. 이름은 숫자 차례
+    pr = {m['name']: m.get('prompt') for m in P(page, "__potato.state.project.media")}
+    assert pr == {'ep1.png': None, 'ep2.png': None, 'ep10.png': None, 'nai_글자.png': '1girl, secret one', 'nai_숨은.png': '1boy, secret two', 'nai_인물.png': 'artist:potato, smile, long_hair girl, red eyes, blue eyes boy', 'plain.png': None}, pr
+    assert [m['name'] for m in P(page, "__potato.state.project.media")][:3] == ['ep1.png', 'ep2.png', 'ep10.png']
+    # 되돌리기 기록에는 같은 글을 같이 써요 (기록이 많아도 메모리가 늘지 않게). 저장한 작업에도 들어가요
+    assert P(page, "(() => { const s = __potato.store.history.items.at(-1).snap; return s.media.every((m, i) => m.prompt === __potato.state.project.media[i].prompt) && s !== __potato.state.project; })()")
+    P(page, "__potato.store.saveNow()"); assert P(page, "(async () => (await __potato.store.idb.get('projects', __potato.state.project.id)).media.find(m => m.name === 'nai_숨은.png').prompt)()") == '1boy, secret two'
+    names = lambda: P(page, "[...document.querySelectorAll('.bin-tree .media .media-name')].map(e => e.textContent)")
+    hits = lambda: P(page, "(e => e ? e.textContent : null)(document.querySelector('.bin-hits'))")
+    def find(q): page.fill('[aria-label="보관함에서 찾기"]', q); page.wait_for_timeout(260)
+    # 2) 찾기 칸에 적으면 (잠깐 뒤에) 맞는 그림만: 프롬프트, 밑줄=띄어쓰기, 쉼표로 나눈 태그, 띄어 쓴 낱말
+    page.click('[aria-label="보관함에서 찾기"]'); page.keyboard.type('secret'); page.wait_for_timeout(260)
+    assert names() == ['nai_글자.png', 'nai_숨은.png'], names()
+    assert hits().startswith('7장 가운데 2장'), hits(); shot(page, '60-find')
+    find('secret_two'); assert names() == ['nai_숨은.png'], names()
+    find('red eyes, smile'); assert names() == ['nai_인물.png'], names()
+    find('eyes blue'); assert names() == ['nai_인물.png'], names()
+    find('girl, secret'); assert names() == ['nai_글자.png'], names()
+    find('EP1'); assert names() == ['ep1.png', 'ep10.png'], names()
+    # 폴더 이름으로도: '1화' 폴더에 넣고 찾으면 그 폴더 그림. 접어 둔 폴더도 찾는 동안에는 펴서 보이고, 찾기를 풀면 다시 접혀 있어요
+    P(page, "(() => { const S = __potato.store, f = S.ensureFolder('1화'); __potato.state.project.media.filter(m => /^ep/.test(m.name)).forEach(m => { m.folder = f; }); S.commit('폴더로'); })()")
+    find(''); page.click('.fold >> text=1화'); page.wait_for_timeout(100); assert names() == ['nai_글자.png', 'nai_숨은.png', 'nai_인물.png', 'plain.png'], names()
+    find('1화'); assert names() == ['ep1.png', 'ep2.png', 'ep10.png'], names()
+    assert P(page, "document.querySelector('.fold-count').textContent") == '3'
+    # 3) Esc: 적은 것을 지우고, 한 번 더 누르면 보관함으로. 없는 말이면 '맞는 그림이 없어요'와 풀기 단추
+    page.keyboard.press('Escape'); page.wait_for_timeout(60); assert names() == ['nai_글자.png', 'nai_숨은.png', 'nai_인물.png', 'plain.png'] and hits() is None
+    assert P(page, "document.activeElement.getAttribute('aria-label')") == '보관함에서 찾기'
+    page.keyboard.press('Escape'); assert P(page, "document.activeElement.classList.contains('bin-tree')")
+    find('zzz없는말'); assert names() == [] and "에 맞는 그림이 없어요" in page.locator('.bin-tree').inner_text()
+    page.click('.bin-tree >> text=찾기·거르기 풀기'); page.wait_for_timeout(60); assert len(names()) == 4 and P(page, "document.querySelector('.bin-find input').value") == ''
+    # 4) Ctrl+F: 그림판 쪽을 누른 뒤에도, 컷 작업실에서도 보관함 찾기 칸으로 (다른 Ctrl+F 단축키가 없어요)
+    page.mouse.click(800, 400); page.keyboard.press('Control+f'); assert P(page, "document.activeElement.getAttribute('aria-label')") == '보관함에서 찾기'
+    page.keyboard.type('two'); page.wait_for_timeout(260); assert names() == ['nai_숨은.png']
+    # ↓·Enter: 찾은 첫 그림으로 가서 골라요. 한 번 더 Enter면 지금 작업실에 놓아요
+    page.keyboard.press('Enter'); assert P(page, "document.activeElement.dataset.id") == P(page, "__potato.state.project.media.find(m => m.name === 'nai_숨은.png').id") and len(P(page, "[...__potato.picked]")) == 1
+    page.keyboard.press('Enter'); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(200)
+    page.mouse.click(800, 400); page.keyboard.press('Control+f'); assert P(page, "document.activeElement.getAttribute('aria-label')") == '보관함에서 찾기'
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(100)
+    # 보관함 자리를 접어 두었어도 Ctrl+F면 펴서 찾기 칸으로
+    P(page, "__potato.run('view.foldLeft')"); page.wait_for_timeout(100); assert not P(page, "!!(document.querySelector('.bin-find input') || {}).offsetParent")
+    page.mouse.click(800, 400); page.keyboard.press('Control+f'); page.wait_for_function("document.activeElement && document.activeElement.getAttribute('aria-label') === '보관함에서 찾기'")
+    # 5) 거르기: NAI 정보 있음, 사용 중(그림판에 올린 것), 안 쓰는 그림. 찾을 말과 함께도 돼요. Ctrl+A는 보이는 것만 골라요
+    find('')
+    page.click('[aria-label="보관함 거르기"]'); page.click('.menu >> text=NAI 정보 있는 그림만'); page.wait_for_timeout(60)
+    assert names() == ['nai_글자.png', 'nai_숨은.png', 'nai_인물.png'] and 'NAI 정보 있음' in hits(), (names(), hits())
+    assert P(page, "document.querySelector('[aria-label=\"보관함 거르기\"]').getAttribute('aria-pressed')") == 'true'
+    page.click('[aria-label="보관함 거르기"]'); page.click('.menu >> text=사용 중인 그림만'); page.wait_for_timeout(60); assert names() == ['nai_숨은.png'], names()
+    page.click('[aria-label="보관함 거르기"]'); page.click('.menu >> text=안 쓰는 그림만'); page.wait_for_timeout(60); assert names() == ['nai_글자.png', 'nai_인물.png'], names()
+    find('girl'); assert names() == ['nai_글자.png', 'nai_인물.png']
+    page.click('.bin-tree .media >> nth=0'); page.keyboard.press('Control+a'); assert len(P(page, "[...__potato.picked]")) == 2
+    page.click('.bin-hits [aria-label="찾기·거르기 풀기"]'); page.wait_for_timeout(60); assert hits() is None and len(names()) == 4
+    # 명령 찾기에서도 거르기를 켜고 풀어요
+    P(page, "__potato.run('bin.filterUnused')"); page.wait_for_timeout(60); assert names() == ['ep1.png', 'ep2.png', 'ep10.png', 'nai_글자.png', 'nai_인물.png', 'plain.png'], names()   # 접어 둔 폴더도 거르는 동안에는 펴서
+    P(page, "__potato.run('bin.findClear')"); page.wait_for_timeout(60); assert hits() is None
+    # 6) 예전에 넣은 그림(프롬프트를 안 적어 둔 그림)은 쉬는 틈에 읽어 적어요. 다시 켜도, 되돌려도 남아요
+    P(page, "__potato.store.patchMedia(new Map(__potato.state.project.media.map(m => [m.id, { prompt: undefined }])))")
+    page.reload()
+    page.wait_for_function("window.__potato && __potato.store && __potato.state.project && __potato.state.project.media.length === 7")
+    page.wait_for_function("__potato.state.project.media.filter(m => m.prompt).length === 3", timeout=15000)
+    P(page, "__potato.store.undo()"); page.wait_for_timeout(100); assert P(page, "__potato.state.project.media.filter(m => m.prompt).length") == 3
+    P(page, "__potato.store.redo()")
+    page.click('[aria-label="보관함에서 찾기"]'); page.keyboard.type('boy'); page.wait_for_timeout(260); assert names() == ['nai_숨은.png', 'nai_인물.png'], names()
+    find('')
+    # 7) NAI 정보를 지우면 적어 둔 프롬프트도 지워요: 지금 작업, 되돌리기 기록, 그 그림을 함께 쓰는 복제한 작업까지
+    cp = P(page, "__potato.store.copyProject(__potato.state.project.id, '사본').then(q => q.id)")
+    mid = P(page, "__potato.state.project.media.find(m => m.name === 'nai_글자.png').id")
+    page.click('.bin-tree .media[data-id="%s"]' % mid, button='right'); page.click('.menu >> text=NAI 정보 지우기'); page.click('.dlg-foot >> text=지우기')
+    wait_toast(page, 'NAI 정보를 지웠어요')
+    assert P(page, "__potato.state.project.media.find(m => m.id === '%s').prompt" % mid) is None
+    assert P(page, "__potato.store.history.items.every(x => !(x.snap.media.find(m => m.id === '%s') || {}).prompt)" % mid)
+    assert P(page, "(async () => (await __potato.store.idb.get('projects', '%s')).media.find(m => m.id === '%s').prompt)()" % (cp, mid)) is None
+    assert P(page, "(async () => (await __potato.store.idb.get('projects', '%s')).media.filter(m => m.prompt).length)()" % cp) == 2
+    find('secret'); assert names() == ['nai_숨은.png'], names()
+    find('')
+    # 8) 그림이 2000장이어도: 적는 동안 한 번만 다시 그리고, 찾은 것만 그려요
+    P(page, """(() => { const S = __potato.state, p = S.project, base = p.media.slice(); for (let f = 0; f < 20; f++) p.folders.push({ id: 'fold' + f, name: 'ep' + (f + 1), parent: null });
+      for (let i = 0; i < 2000; i++) { const b = base[i % base.length], id = 'm' + (Date.now() - 1e6 + i).toString(36) + 'zz' + i; p.media.push({ ...b, id, name: 'pic ' + i + '.png', folder: 'fold' + (i % 20) }); S.thumbs.set(id, S.thumbs.get(b.id)); }
+      __potato.store.commit('많이'); })()""")
+    page.wait_for_function("document.querySelectorAll('.bin-tree .media').length === 2007")   # 찾기 칸에 초점이 있어도 새 그림이 보여요
+    P(page, "window.__n = 0; new MutationObserver(l => { for (const r of l) for (const n of r.addedNodes) if (n.classList && n.classList.contains('bin-tree')) __n++; }).observe(document.querySelector('.bin-panel'), { childList: true, subtree: true })")
+    t0 = time.time(); page.click('[aria-label="보관함에서 찾기"]'); page.keyboard.type('pic 1999', delay=20); page.wait_for_function("document.querySelectorAll('.bin-tree .media').length === 1")
+    assert P(page, "__n") == 1, P(page, "__n")
+    t = P(page, "(() => { const i = document.querySelector('.bin-find input'), t = performance.now(); i.value = 'boy'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return performance.now() - t; })()")
+    assert P(page, "document.querySelectorAll('.bin-tree .media').length") > 500 and t < 2500, t
+    assert not errs, errs
+    ctx.close()
+    # ======== 7부: NAIS3에서 새로 온 그림 — 숫자 차례로 넣고, NEW 표시가 놓거나 '모두 봤어요'까지 남고, 보관함이 그 자리로 굴러가요 ========
+    root = tempfile.mkdtemp(); shutil.copy(os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html'), root)
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=root)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    URL = 'http://127.0.0.1:%d/index.html' % srv.server_address[1]
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(URL); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.link && __potato.ai && __potato.picked")
+    MANY = [os.path.join(D, 'many', 'a%02d.png' % i) for i in range(40)]; os.makedirs(os.path.join(D, 'many'), exist_ok=True)
+    for i, f in enumerate(MANY): open(f, 'wb').write(png_bytes(30, 30, lambda x, y: (i * 6, 90, 160, 255)))
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(MANY); page.wait_for_function("__potato.state.project.media.length === 40")
+    P(page, "(() => { const S = __potato.store, f = S.ensureFolder('먼저 넣은 그림'); __potato.state.project.media.forEach(m => { m.folder = f; }); S.commit('폴더로'); })()")
+    OPFS = """(async () => { const root = await navigator.storage.getDirectory(), dir = await root.getDirectoryHandle('nais3', { create: true });
+        const png = async w => { const c = document.createElement('canvas'); c.width = w; c.height = 20; c.getContext('2d').fillRect(0, 0, w, 20); return new Promise(r => c.toBlob(r, 'image/png')); };
+        window.__put = async (name, w) => { const f = await dir.getFileHandle(name, { create: true }), wr = await f.createWritable(); await wr.write(await png(w)); await wr.close(); };
+        window.showDirectoryPicker = async () => dir; window.__dir = dir; })()"""
+    P(page, OPFS)
+    menu(page, 'AI', 'NAIS3 저장 폴더 지켜보기'); page.wait_for_function("__potato.link.linkState().on")
+    new_ids = lambda: P(page, "__potato.state.project.media.filter(m => m.fresh).map(m => m.name)")
+    tags = lambda: P(page, "[...document.querySelectorAll('.bin-tree .media')].filter(e => e.querySelector('.media-tag.new')).map(e => e.querySelector('.media-name').textContent)")
+    # 1) 한꺼번에 여러 장이 생겨도 이름의 숫자 차례로 (1, 2, 10). 보관함은 그 자리로 굴러가고, 초점은 그대로예요
+    page.mouse.click(800, 420); P(page, "document.querySelector('.bin-panel').scrollTop = 0"); fo = P(page, "document.activeElement.tagName")
+    P(page, "Promise.all(['b 10.png', 'b 2.png', 'b 1.png'].map((n, i) => __put(n, 30 + i)))")
+    page.wait_for_function("__potato.state.project.media.length === 43", timeout=10000); page.wait_for_timeout(300)
+    assert [m['name'] for m in P(page, "__potato.state.project.media.slice(-3)")] == ['b 1.png', 'b 2.png', 'b 10.png']
+    assert new_ids() == ['b 1.png', 'b 2.png', 'b 10.png'] and tags() == ['b 1.png', 'b 2.png', 'b 10.png'], (new_ids(), tags())
+    assert '3장' in P(page, "document.querySelector('.bin-new').textContent")
+    vis = P(page, """(() => { const z = document.querySelector('.bin-panel'), zr = z.getBoundingClientRect(), r = document.querySelector('.bin-tree .media[data-id="' + __potato.state.project.media.at(-3).id + '"]').getBoundingClientRect(); return [z.scrollTop, r.top >= zr.top && r.bottom <= zr.bottom]; })()""")
+    assert vis[0] > 0 and vis[1], vis
+    assert P(page, "document.activeElement.tagName") == fo; shot(page, '70-new')
+    # 보관함 위에 마우스를 두고 있으면 굴리지 않아요
+    page.hover('.bin-tree .media >> nth=0'); P(page, "document.querySelector('.bin-panel').scrollTop = 0")
+    P(page, "__put('b 3.png', 40)"); page.wait_for_function("__potato.state.project.media.length === 44", timeout=10000); page.wait_for_timeout(300)
+    assert P(page, "document.querySelector('.bin-panel').scrollTop") == 0 and len(new_ids()) == 4
+    # 2) 놓으면 그 그림의 NEW는 사라지고, 되돌려도 다시 생기지 않아요. 다른 그림은 그대로
+    page.dblclick('.bin-tree .media[data-id="%s"]' % P(page, "__potato.state.project.media.find(m => m.name === 'b 2.png').id"))
+    page.wait_for_function("__potato.state.project.canvases.length === 1"); page.wait_for_timeout(100)
+    assert new_ids() == ['b 1.png', 'b 10.png', 'b 3.png'], new_ids()
+    P(page, "__potato.store.undo()"); page.wait_for_function("__potato.state.project.canvases.length === 0"); assert 'b 2.png' not in new_ids()
+    # 3) 지켜보던 채로 닫은 뒤 허락을 다시 받아야 할 때: AI 메뉴의 '지켜보기'로 켜도 이어서 지켜봐요 (닫혀 있던 동안 생긴 그림까지)
+    P(page, "__potato.link.stopWatch()"); m0 = P(page, "__potato.state.project.media.length")
+    P(page, "__put('late.png', 52)"); page.wait_for_timeout(900)
+    P(page, "__potato.settings.set('linkOn', true); __dir.queryPermission = async () => (window.__ok ? 'granted' : 'prompt'); __dir.requestPermission = async () => { window.__ok = true; return 'granted'; }; 0")
+    assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is False and P(page, "__potato.link.linkState().resume") is True
+    menu(page, 'AI', 'NAIS3 저장 폴더 지켜보기'); page.wait_for_function("__potato.link.linkState().on")
+    wait_toast(page, '닫혀 있던 동안 생긴 그림 1장도'); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 1), timeout=10000)
+    assert P(page, "__potato.state.project.media.at(-1).name") == 'late.png' and new_ids() == ['b 1.png', 'b 10.png', 'b 3.png', 'late.png']
+    # 4) 다시 켜도 NEW가 남아요. '고르기'는 새로 온 그림을 모두 골라요
+    P(page, "__potato.link.stopWatch(); __potato.store.saveNow()"); page.reload(); page.wait_for_function("window.__potato && __potato.store && __potato.state.project && __potato.state.project.media.length === 45")
+    page.wait_for_selector('.bin-new'); assert len(tags()) == 4
+    page.click('.bin-new >> text=고르기'); assert sorted(P(page, "[...__potato.picked].map(id => __potato.state.project.media.find(m => m.id === id).name)")) == ['b 1.png', 'b 10.png', 'b 3.png', 'late.png']
+    # 거르기의 '새로 온 그림만'
+    page.click('[aria-label="보관함 거르기"]'); page.click('.menu >> text=새로 온 그림만'); page.wait_for_timeout(60)
+    assert P(page, "[...document.querySelectorAll('.bin-tree .media .media-name')].map(e => e.textContent)") == ['b 1.png', 'b 10.png', 'b 3.png', 'late.png']
+    # 5) '모두 봤어요': 표시와 줄이 사라지고 거르기도 풀려요
+    page.click('.bin-new >> text=모두 봤어요'); page.wait_for_timeout(100)
+    assert new_ids() == [] and not P(page, "!!document.querySelector('.bin-new')") and P(page, "document.querySelectorAll('.bin-tree .media').length") == 45
+    assert P(page, "__potato.store.history.items.every(x => x.snap.media.every(m => !m.fresh))")
+    srv.shutdown()
+    assert not errs, errs
+    ctx.close()
+    # ======== 8부: 보관함에서 빼기 — 그림을 쓰는 곳을 모두 세어 물어요 (그림판·컷·스티커·영상 장면·움직임 장면·얹은 그림·움직임의 원본·일괄 처리 방법·NovelAI 분위기 참고) ========
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked && __potato.tidy")
+    os.makedirs(os.path.join(D, 'use'), exist_ok=True); U = [os.path.join(D, 'use', 'u%d.png' % i) for i in range(1, 11)]
+    for i, f in enumerate(U): open(f, 'wb').write(png_bytes(40, 30, lambda x, y: (20 * i, 120, 200 - 15 * i, 255)))
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(U); page.wait_for_function("__potato.state.project.media.length === 10")
+    I = P(page, "Object.fromEntries(__potato.state.project.media.map(m => [m.name.replace('.png', ''), m.id]))")
+    assert list(I) == ['u%d' % i for i in range(1, 11)]
+    # NovelAI 분위기 참고 그림(u10)은 NovelAI 패널 설정에 있어요 (다시 켜면 읽어요)
+    P(page, "__potato.settings.set('nai', { ...(__potato.settings.get('nai') || {}), vibe: { id: '%s', strength: 0.6, info: 1 } }); __potato.store.saveNow()" % I['u10'])
+    page.reload(); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked && __potato.tidy && __potato.state.project && __potato.state.project.media.length === 10")
+    # u1 그림판 레이어, u2 컷, u3 스티커, u4 영상 장면, u5·u6 묶은 움직임 장면의 장, u7 캐릭터 움직임 장면의 원본, u8 장면 위에 얹은 그림, u9 일괄 처리 '내 방법'의 위 레이어
+    page.dblclick('.bin-tree .media[data-id="%s"]' % I['u1']); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(150); P(page, "__potato.run('cut.newPage')")
+    P(page, "__potato.cut.placeInCut(['%s'])" % I['u2']); P(page, "__potato.cut.placeSticker('%s')" % I['u3'])
+    P(page, "__potato.settings.set('room', 'video')"); page.wait_for_timeout(150); P(page, "__potato.video.addScenes(['%s'])" % I['u4'])
+    P(page, """(async I => { const S = __potato.store, s = __potato.video.seqOf(), c = document.createElement('canvas'); c.width = c.height = 16; const b = await new Promise(r => c.toBlob(r, 'image/png'));
+      const hf = await S.addMedia(new File([b], '움직임 001.png', { type: 'image/png' }), null, { hidden: true });
+      s.scenes.push({ id: 'sq1', seq: [I.u5, I.u6], sd: [0.5, 0.5], from: 0, dur: 1, fit: 'contain', loop: true, name: '묶음' }, { id: 'rg1', seq: [hf.id], sd: 0.1, from: 0, dur: 1, fit: 'contain', loop: true, name: '캐릭터', rig: { key: 'k1', src: I.u7 } });
+      (s.overs || (s.overs = [])).push({ id: 'o1', mediaId: I.u8, t0: 0, dur: 1, x: 50, y: 50, size: 30, opacity: 1 }); S.commit('장면 넣기'); })""" + "(%s)" % json.dumps(I))
+    P(page, "__potato.settings.set('batchRecipes', [{ id: 'r1', name: '로고 얹기', opts: { snap: { c: { layers: [{ mediaId: '' }, { mediaId: '%s' }] } } } }])" % I['u9'])
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(150)
+    names = lambda: P(page, "[...document.querySelectorAll('.bin-tree .media .media-name')].map(e => e.textContent.replace('.png', ''))")
+    # 1) '사용 중' 표시와 거르기: 움직임 장면의 장·원본, 얹은 그림만으로 쓰는 그림도 '사용 중'이에요
+    used = P(page, "[...document.querySelectorAll('.bin-tree .media')].filter(e => e.querySelector('.media-tag.used')).map(e => e.querySelector('.media-name').textContent.replace('.png', ''))")
+    assert used == ['u%d' % i for i in range(1, 9)], used
+    P(page, "__potato.run('bin.filterUnused')"); page.wait_for_timeout(60); assert names() == ['u9', 'u10'], names()
+    P(page, "__potato.run('bin.filterUsed')"); page.wait_for_timeout(60); assert names() == ['u%d' % i for i in range(1, 9)], names()
+    P(page, "__potato.run('bin.findClear')"); page.wait_for_timeout(60)
+    # 2) 모두 골라 Delete: 쓰는 곳을 모두 세어 알려 줘요
+    page.click('.bin-tree .media >> nth=0'); page.keyboard.press('Control+a'); page.keyboard.press('Delete'); page.wait_for_selector('.dlg >> text=보관함에서 빼기')
+    t = page.locator('.dlg').inner_text(); shot(page, '80-remove')
+    assert "고른 그림 10장 가운데 9장을 그림판 레이어 1개, 컷 1개, 스티커 1개, 영상 장면 2개, 장면 위에 얹은 그림 1개, 움직임 장면의 원본 1개, 일괄 처리 '내 방법' 1개, NovelAI 분위기 참고 그림에서 쓰고 있어요." in t, t
+    assert '쓰는 곳에서도 지우면 레이어·스티커·장면·얹은 그림은 빠지고, 컷은 그림 없는 빈 컷이 되고, 움직임 장면에서는 그 장만 빠지고, NovelAI 분위기 참고는 꺼져요. 움직임 장면은 원본이 없어도 그대로 움직여요. 일괄 처리 방법은 어느 쪽이든 그 그림을 그대로 써요.' in t, t
+    # 쓰는 곳에서도 지우기: 레이어·스티커·장면·얹은 그림은 빠지고 컷은 비고, 묶은 움직임 장면은 장이 다 빠져 없어지고, 캐릭터 움직임 장면은 그대로
+    page.click('.dlg-foot >> text=쓰는 곳에서도 지우기'); page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === 0")
+    p = P(page, "__potato.state.project")
+    assert p['canvases'][0]['layers'] == [] and [(e['type'], e.get('mediaId')) for e in p['pages'][0]['els']] == [('panel', None), ('panel', None)], p['pages'][0]['els']   # 새 페이지의 빈 컷, u2를 담았던 컷
+    s = p['sequences'][0]; assert [x['id'] for x in s['scenes']] == ['rg1'] and s.get('overs') == [], s
+    assert P(page, "__potato.store.history.items.at(-1).label") == '그림 10장 빼기'
+    # 일괄 처리 방법이 쓰는 그림 파일은 정리해도 남아 있어요 (방법이 그대로 써요)
+    assert P(page, "__potato.store.gcBlobs(['%s'], 0).then(() => __potato.store.idb.get('blobs', '%s')).then(b => !!b)" % (I['u9'], I['u9']))
+    P(page, "__potato.store.undo()"); page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === 10")
+    assert len(P(page, "__potato.video.seqOf().scenes")) == 3 and P(page, "__potato.state.project.canvases[0].layers.length") == 1
+    # 3) 보관함에서만 빼기: 쓰는 곳은 그대로, 목록에서만 감춰요. NovelAI 분위기 참고 그림도 남겨 두고(감춤), 일괄 처리 방법에만 든 그림은 빼요.
+    #    '안 쓰는 그림 정리'를 해도 영상·컷에서만 쓰는 그림은 지우지 않아요
+    page.click('.bin-tree .media >> nth=0'); page.keyboard.press('Control+a'); page.keyboard.press('Delete'); page.click('.dlg-foot >> text=보관함에서만 빼기')
+    page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === 0")
+    hid = P(page, "__potato.state.project.media.filter(m => m.hidden).map(m => m.name.replace('.png', ''))")
+    assert sorted(hid) == sorted(['u%d' % i for i in range(1, 9)] + ['u10', '움직임 001']), hid
+    assert P(page, "__potato.tidy().then(r => r.n)") == 0 and len(P(page, "__potato.state.project.media")) == 10
+    P(page, "__potato.store.undo()"); page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === 10")
+    # 4) 묶은 움직임 장면의 장 하나만 빼면: 그 장만 빠지고 장면은 남아요
+    page.click('.bin-tree .media[data-id="%s"]' % I['u5']); page.keyboard.press('Delete'); page.wait_for_selector('.dlg >> text=보관함에서 빼기')
+    t = page.locator('.dlg').inner_text(); assert '이 그림을 영상 장면 1개에서 쓰고 있어요.' in t and '쓰는 곳에서도 지우면 움직임 장면에서는 그 장만 빠져요.' in t, t
+    page.click('.dlg-foot >> text=쓰는 곳에서도 지우기'); page.wait_for_function("__potato.video.seqOf().scenes.find(x => x.id === 'sq1').seq.length === 1")
+    sq = P(page, "__potato.video.seqOf().scenes.find(x => x.id === 'sq1')"); assert sq['seq'] == [I['u6']] and sq['sd'] == [0.5], sq
+    # 5) 일괄 처리 방법에만 든 그림은 묻지 않고 빼요 (방법은 그대로 써요)
+    page.click('.bin-tree .media[data-id="%s"]' % I['u9']); page.keyboard.press('Delete'); page.wait_for_function("!__potato.state.project.media.some(m => m.id === '%s')" % I['u9'])
+    assert not P(page, "!!document.querySelector('.dlg')")
+    assert not errs, errs
+    ctx.close()
+
+    # ======== 9부: 어디로 넣든 이름의 숫자 차례로 (보관함·그림판·컷 페이지·영상 줄에 끌어 놓기). 아무것도 안 고른 '세로로 자동 배치'는 보관함 차례로 ========
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked")
+    DROP = """(async ([sel, names]) => { const dt = new DataTransfer(); for (const [i, n] of names.entries()) { const c = document.createElement('canvas'); c.width = 30 + i; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20); dt.items.add(new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' })); }
+      const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })"""
+    drop = lambda sel, ns: page.evaluate(DROP, [sel, ns])
+    MN = "__potato.state.project.media.map(m => m.name)"
+    drop('.viewport-wrap', ['d10.png', 'd2.png', 'd1.png']); page.wait_for_function("__potato.state.project.canvases.length === 3")
+    assert [c['name'] for c in P(page, "__potato.state.project.canvases")] == ['d1', 'd2', 'd10']
+    drop('.bin-tree', ['e10.png', 'e2.png', 'e1.png']); page.wait_for_function("__potato.state.project.media.length === 6"); assert P(page, MN)[3:] == ['e1.png', 'e2.png', 'e10.png']
+    P(page, "__potato.settings.set('room', 'video')"); page.wait_for_timeout(200)
+    drop('.vid-strip', ['v10.png', 'v2.png', 'v1.png']); page.wait_for_function("(__potato.video.seqOf() || { scenes: [] }).scenes.length === 3")
+    assert P(page, "__potato.video.seqOf().scenes.map(x => __potato.state.project.media.find(m => m.id === x.mediaId).name)") == ['v1.png', 'v2.png', 'v10.png']
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(200); P(page, "__potato.run('cut.newPage')")
+    drop('.viewport-wrap', ['c10.png', 'c2.png', 'c1.png']); page.wait_for_function("__potato.state.project.media.length === 12"); page.wait_for_timeout(200)
+    assert P(page, "__potato.state.project.pages[0].els.filter(e => e.mediaId).map(e => __potato.state.project.media.find(m => m.id === e.mediaId).name)") == ['c1.png', 'c2.png', 'c10.png']
+    # 아무것도 고르지 않고 '세로로 자동 배치'(보관함 전체): 보관함에 보이는 차례 그대로
+    P(page, "__potato.picked.clear(); __potato.emit(); __potato.run('cut.newPage')"); P(page, "__potato.run('cut.stack')"); page.wait_for_selector('.dlg >> text=보관함 전체')
+    page.click('.dlg-foot >> text=배치하기'); page.wait_for_function("__potato.state.project.pages.at(-1).els.length === 12")
+    assert P(page, "__potato.state.project.pages.at(-1).els.map(e => __potato.state.project.media.find(m => m.id === e.mediaId).name)") == P(page, "[...document.querySelectorAll('.bin-tree .media .media-name')].map(e => e.textContent)")
+    assert not errs, errs
+    ctx.close()
     print('통과')
