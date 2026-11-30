@@ -42,7 +42,7 @@ with sync_playwright() as pw:
     with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
     d = open(dl.value.path(), 'rb').read(); assert d[:4] == b'RIFF' and d[8:12] == b'WEBP' and b'ANMF' in d and dl.value.suggested_filename == P(page, "__potato.state.project.name") + '.webp'   # 파일 이름은 작업 이름 (8.x처럼)
     if P(page, "__potato.enc.canMp4()"):
-        page.click('.vid-bar >> text=내보내기')
+        page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=영상 (MP4)')   # 지난번에 고른 형식(WebP)을 기억해서 MP4를 다시 골라요
         with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
         d = open(dl.value.path(), 'rb').read(); assert d[4:8] == b'ftyp' and len(d) > 2000, len(d)
     # 겹쳐 바뀜: 둘째 장면 0.5초 → 바뀌는 중간 시각의 색이 두 장면 사이
@@ -70,7 +70,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('.vid-side >> text=소리 파일 넣기')
     fc.value.set_files(wav); page.wait_for_function("__potato.state.project.sequences[0].audios.length === 2"); assert page.locator('.vid-chip.aud').count() == 2
     if P(page, "__potato.enc.canMp4() && typeof AudioEncoder !== 'undefined'"):
-        page.click('.vid-bar >> text=내보내기')
+        page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=영상 (MP4)')
         with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
         d = open(dl.value.path(), 'rb').read(); assert b'mp4a' in d or b'Opus' in d or b'opus' in d, '소리 줄이 없어요'
     # 움짤 파일을 장면으로 불러오기 (방금 만든 것과 같은 WebP 움짤)

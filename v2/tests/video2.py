@@ -1,6 +1,8 @@
 # 영상 작업실 시험 2: 시간 막대(장면 안을 눌러 그 자리로, 끌어서 순서·길이, 위 눈금, 확대·축소), 재생 키(← → ↑ ↓ Home End J K L),
 # 장면 복제·나누기의 움직임 점, 움짤의 장마다 길이, 오른쪽 칸의 초점(Tab·적는 중 저장), 내보낼 파일 이름
 # 2부: 미리보기에서 글자·장면 그림을 끌어 옮기기·키우기·돌리기, 둘째 줄 막대 고르기·끌기, 고른 것만 보이는 오른쪽 칸, 글자 크기·빠른 꾸미기·자막·SRT, 소리 되풀이
+# 3부: 움짤 저장(안 움직이는 곳은 한 장으로), 내보내기 창(초당 장 수·색 수·용량 맞추기·예상 용량·형식마다 기억), 영상 크기(4:5·첫 장면 비율·직접),
+#      영상을 한 장씩 풀기(구간·초당 장 수, 보관함에 안 쌓임, 클립 장면 풀기), 여러 장면 한꺼번에(빠르기·거꾸로·부메랑·솎기·효과 없이·같은 움짤 고르기), AI 중간 장면 창
 import base64, os, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +36,17 @@ SQ = "__potato.state.project.sequences[0]"
 R = "((t) => { const s = __potato.state.project.sequences[0], c = document.createElement('canvas'); c.width = 60; c.height = 40; const g = c.getContext('2d'); __potato.video.renderSeq(g, s, t, 60, 40); return [...g.getImageData(0, 0, 60, 40).data]; })"
 near = lambda a, b, e=0.02: abs(a - b) <= e
 same = lambda a, b: sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 0.5
+def gifinfo(p):   # GIF 장 수·전체 길이(초)·가로·세로
+    d = open(p, 'rb').read(); i = 13 + (3 * 2 ** ((d[10] & 7) + 1) if d[10] & 0x80 else 0); n = 0; t = 0
+    while i < len(d) and d[i] != 0x3B:
+        if d[i] == 0x21:
+            if d[i + 1] == 0xF9: t += struct.unpack('<H', d[i + 4:i + 6])[0]
+            i += 2
+        elif d[i] == 0x2C: f = d[i + 9]; i += 10 + (3 * 2 ** ((f & 7) + 1) if f & 0x80 else 0) + 1; n += 1
+        else: break
+        while d[i]: i += d[i] + 1
+        i += 1
+    return n, t / 100, struct.unpack('<HH', d[6:10])
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
@@ -284,6 +297,114 @@ with sync_playwright() as pw:
     page.uncheck('.vid-side input[aria-label="소리가 짧으면 되풀이"]'); ch = page.locator('.vid-chip.aud').bounding_box(); page.mouse.move(ch['x'] + 1, ch['y'] + 5); page.mouse.down(); page.mouse.move(ch['x'] + 21, ch['y'] + 5, steps=4); page.mouse.up()
     a = P(page, SQ + ".audios[0]"); assert (a['t0'], a['from']) == (0.25, 0.25) and 'loop' not in a, a
     shot(page, '84-sound')
+
+    # ---- 3부 ----
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=나중에 하기')
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(PICS[:2]); page.wait_for_function("__potato.state.project.media.length === 2")
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    page.click('.media >> nth=0'); page.click('.media >> nth=1', modifiers=['Shift']); page.click('.vid-bar >> text=고른 그림 넣기'); page.wait_for_function("__potato.state.bitmaps.size >= 2")
+    VW = lambda: P(page, "__potato.video.view()"); size = lambda: P(page, "[%s.w, %s.h]" % (SQ, SQ)); toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
+    SIZE = '.vid-side select[aria-label="영상 크기"]'
+    # 20. 영상 크기: 세로 4:5, 첫 장면 비율(긴 쪽 N, 한 번 바꿔도 돌아갈 수 있어요), 직접 넣기(짝수로)
+    page.locator(SIZE).select_option(label='세로 4:5 (1080 × 1350)'); assert size() == [1080, 1350]
+    page.locator(SIZE).select_option(label='첫 장면 비율 · 긴 쪽 1080'); assert size() == [1080, 720]
+    page.locator(SIZE).select_option(label='직접 넣기…'); page.wait_for_selector('.dlg >> text=영상 크기 직접 넣기')
+    page.fill('.dlg input[aria-label="가로"]', '1001'); page.fill('.dlg input[aria-label="세로"]', '777'); page.keyboard.press('Enter'); assert size() == [1002, 778]
+    page.keyboard.press('Control+z'); assert size() == [1080, 720]
+
+    # 21. 움짤은 안 움직이는 곳을 한 장으로 합쳐요 (8.x처럼): 그림 두 장 × 2초 → GIF·WebP 모두 2장, 길이는 4초 그대로 (예전에는 96장을 다 넣어 수십 배 컸어요)
+    DEC = "(async b => { const d = new ImageDecoder({ data: await b.arrayBuffer(), type: b.type }); await d.tracks.ready; await d.completed.catch(() => {}); const n = d.tracks.selectedTrack.frameCount; let t = 0; for (let i = 0; i < n; i++) { const r = await d.decode({ frameIndex: i }); t += r.image.duration; r.image.close(); } return [n, Math.round(t / 1e4) / 100]; })"
+    ENC = "(async ([fmt, merge]) => { const s = __potato.state.project.sequences[0], src = { W: s.w, H: s.h, fps: s.fps, total: 4, render: (g, t, w, h) => __potato.video.renderSeq(g, s, t, w, h) }, b = await __potato.enc.encodeRender(src, fmt, { size: 400, merge }, () => {}); return [b.size, b.frames, ...await " + DEC + "(b)]; })"
+    gm = P(page, ENC + "(['gif', true])"); gu = P(page, ENC + "(['gif', false])"); wm = P(page, ENC + "(['webp', true])")
+    assert gm[1:] == [2, 2, 4.0] and wm[1:] == [2, 2, 4.0] and gu[1:3] == [96, 96] and gm[0] * 20 < gu[0], (gm, gu, wm)
+    P(page, "(() => { %s.scenes[1].fade = 0.5; __potato.emit(); })()" % SQ); gf = P(page, ENC + "(['gif', true])"); assert 6 < gf[1] < 20 and gf[3] == 4.0, gf   # 겹쳐 바뀌는 동안만 여러 장
+    P(page, "(() => { delete %s.scenes[1].fade; __potato.emit(); })()" % SQ)
+    # 같은 장이 이어지는 캐릭터 움직임(장면 묶음)도 합쳐요
+    fr = P(page, "(async () => { const fr = [0, 0, 0, 1, 1, 2].map(k => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d'); g.fillStyle = ['#f00', '#0f0', '#00f'][k]; g.fillRect(0, 0, 40, 30); return c; }); const b = await __potato.enc.encodeFrames(fr, 'webp', { fps: 6 }); return [b.frames, ...await " + DEC + "(b)]; })()")
+    assert fr == [3, 3, 1.0], fr
+
+    # 22. 내보내기 창: GIF는 긴 쪽 800이 기본, 초당 장 수·색 수·색 경계 부드럽게·용량 맞추기·예상 용량. 고른 것은 형식마다 기억해요
+    page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=영상 내보내기'); page.click('.choice-item >> text=움짤 (GIF)')
+    assert page.input_value('.dlg select[aria-label="크기"]') == '800' and '800 × 533' in page.locator('.dlg .vid-exp').inner_text()
+    page.select_option('.dlg select[aria-label="초당 장 수"]', '12'); page.select_option('.dlg select[aria-label="색 수"]', '64'); page.uncheck('.dlg input[aria-label="색 경계 부드럽게"]')
+    assert '초당 12장' in page.locator('.dlg .vid-exp').inner_text() and '많아야 48장' in page.locator('.dlg .vid-exp').inner_text()
+    page.click('.dlg >> text=예상 용량 보기'); page.wait_for_function("/예상 약 .+ \\(2장\\)/.test(document.querySelector('.vid-est').textContent)", timeout=20000); shot(page, '85-export')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    g1 = dl.value.path(); n, t, wh = gifinfo(g1); assert (n, t, wh) == (2, 4.0, (800, 533)) and dl.value.suggested_filename.endswith('.gif'), (n, t, wh)
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => /2장\\)/.test(t.textContent))")
+    ex = P(page, "__potato.settings.get('videoExport')"); assert ex['fmt'] == 'gif' and (ex['gif']['fps'], ex['gif']['colors'], ex['gif']['dither']) == (12, 64, False), ex
+    # 다시 열면 GIF와 고른 값이 그대로. 용량 맞추기: 정한 크기보다 크면 줄여서 다시 만들어요
+    page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=영상 내보내기')
+    assert page.locator('.choice-item.on').inner_text().startswith('움짤 (GIF)') and page.input_value('.dlg select[aria-label="색 수"]') == '64' and not page.is_checked('.dlg input[aria-label="색 경계 부드럽게"]')
+    s1 = os.path.getsize(g1); page.fill('.dlg input[aria-label^="용량 맞추기"]', str(round(s1 * 0.5 / 1048576, 4))); page.keyboard.press('Tab')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    s2 = os.path.getsize(dl.value.path()); n2, t2, wh2 = gifinfo(dl.value.path()); assert s2 <= s1 * 0.5 and t2 == 4.0 and wh2[0] < 800, (s1, s2, wh2)
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('용량에 맞추려고 크기를'))")
+    P(page, "__potato.settings.set('videoExport', { ...__potato.settings.get('videoExport'), gif: { ...__potato.settings.get('videoExport').gif, mb: 0 } })")
+    # 소리가 있으면: 움짤 창에 '소리는 들어가지 않아요', MP4에 소리를 못 넣으면 알려 줘요
+    with page.expect_file_chooser() as fc: page.click('.vid-side >> text=소리 파일 넣기')
+    fc.value.set_files(os.path.join(D, '1초.wav')); page.wait_for_function("(%s.audios || []).length === 1" % SQ)
+    page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=영상 내보내기'); assert '소리는 움짤에 들어가지 않아요' in page.locator('.dlg').inner_text()
+    if P(page, "__potato.enc.canMp4() && typeof AudioEncoder !== 'undefined'"):
+        page.click('.choice-item >> text=영상 (MP4)'); assert '소리는 움짤에' not in page.locator('.dlg').inner_text() and 'Mbps' in page.locator('.vid-est').inner_text()
+        P(page, "(() => { window.__aeOk = AudioEncoder.isConfigSupported; AudioEncoder.isConfigSupported = async () => ({ supported: false }); })()")
+        with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+        page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('소리를 넣지 못해서'))"); P(page, "(() => { AudioEncoder.isConfigSupported = window.__aeOk; })()")
+    else: page.keyboard.press('Escape')
+    P(page, "(() => { delete %s.audios; __potato.emit(); })()" % SQ)
+
+    # 23. 영상을 한 장씩 풀기: 구간·초당 장 수·크기를 묻고, 풀어 낸 장은 보관함에 쌓이지 않아요. 넣은 장면은 한 묶음으로 골라져 있어요
+    if P(page, "__potato.enc.canMp4()"):
+        b64 = P(page, "(async () => { const fr = Array.from({ length: 48 }, (_, i) => { const c = document.createElement('canvas'); c.width = 160; c.height = 120; const g = c.getContext('2d'); g.fillStyle = '#246'; g.fillRect(0, 0, 160, 120); g.fillStyle = '#fc3'; g.fillRect(i * 2, 40, 30, 30); return c; }); const b = await __potato.enc.encodeFrames(fr, 'mp4', { fps: 24 }); let s = ''; for (const x of new Uint8Array(await b.arrayBuffer())) s += String.fromCharCode(x); return btoa(s); })()")
+        MP4 = os.path.join(D, '움직임.mp4'); open(MP4, 'wb').write(base64.b64decode(b64)); n0 = P(page, SQ + ".scenes.length"); m0 = page.locator('.media').count()
+        with page.expect_file_chooser() as fc: P(page, "__potato.run('video.importFrames')")
+        fc.value.set_files(MP4); page.wait_for_selector('.dlg >> text=영상을 한 장씩 장면으로')
+        page.fill('.dlg input[aria-label="끝 (초)"]', '1'); page.select_option('.dlg select[aria-label="초당 장 수"]', '12'); assert '12장이 장면으로 들어가요' in page.locator('.dlg').inner_text(); shot(page, '86-frames')
+        page.click('.dlg-foot >> text=불러오기'); page.wait_for_function(SQ + ".scenes.length === %d" % (n0 + 12), timeout=30000)
+        new = P(page, SQ + ".scenes.slice(-12)"); assert len({x['grp'] for x in new}) == 1 and all(near(x['dur'], 1 / 12, 1e-6) for x in new) and sorted(VW()['sel']) == sorted(x['id'] for x in new)
+        assert page.locator('.media').count() == m0 and P(page, "__potato.state.project.media.filter(m => m.hidden).length") == 12
+        # 클립 장면을 한 장씩 풀기: 그 장면이 쓰던 구간으로 시작하고, 그 자리에 바꿔 넣어요. 되돌리면 클립이 돌아와요
+        with page.expect_file_chooser() as fc: page.click('.vid-bar >> text=영상 불러오기')
+        fc.value.set_files(MP4); page.wait_for_function(SQ + ".scenes.length === %d" % (n0 + 13), timeout=30000)
+        P(page, "(() => { const x = %s.scenes.at(-1); x.from = 0.5; x.dur = 1; __potato.emit(); })()" % SQ)
+        page.locator('.vid-scene').nth(n0 + 12).click(button='right'); page.click('.menu >> text=이 영상 장면을 한 장씩 풀기'); page.wait_for_selector('.dlg >> text=영상을 한 장씩 장면으로')
+        assert (page.input_value('.dlg input[aria-label="시작 (초)"]'), page.input_value('.dlg input[aria-label="끝 (초)"]')) == ('0.5', '1.5')
+        page.select_option('.dlg select[aria-label="초당 장 수"]', '12'); page.click('.dlg-foot >> text=불러오기'); page.wait_for_function("!%s.scenes.some(x => x.clip)" % SQ, timeout=30000)
+        assert P(page, SQ + ".scenes.length") == n0 + 24 and P(page, SQ + ".scenes.at(-1).grp") == P(page, SQ + ".scenes.at(-12).grp") != new[0]['grp']
+        page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes.at(-1).clip") and P(page, SQ + ".scenes.length") == n0 + 13
+    else: print('이 브라우저는 MP4를 만들 수 없어 영상 한 장씩 풀기 시험을 건너뛰었어요')
+
+    # 24. 여러 장면 한꺼번에 (8.x처럼): 같은 움짤 장면 모두 고르기, 빠르기(길이 비율대로), 거꾸로, 부메랑, 반으로 솎기, 효과 없이
+    P(page, "(() => { %s.scenes.splice(2); __potato.emit(); })()" % SQ)
+    with page.expect_file_chooser() as fc: page.click('.vid-bar >> text=영상 불러오기')
+    fc.value.set_files(VAR); page.wait_for_function(SQ + ".scenes.length === 5"); G = P(page, SQ + ".scenes.slice(2).map(x => x.id)")
+    page.click('.vid-scene >> nth=3'); assert VW()['sel'] == [G[1]]; page.click('.vid-side >> text=같은 움짤 장면 모두 고르기 (3장)'); assert sorted(VW()['sel']) == sorted(G)
+    durs = lambda: P(page, SQ + ".scenes.slice(2).map(x => +x.dur.toFixed(4))"); order = lambda: P(page, SQ + ".scenes.slice(2).map(x => x.id)")
+    P(page, "(() => { %s.scenes[2].keys = [{ t: 0.1, zoom: 150 }]; %s.scenes[3].fade = 0.08; __potato.emit(); })()" % (SQ, SQ))
+    page.click('.vid-side .vid-brow:has-text("빠르기") >> text=2배'); assert durs() == [0.05, 0.05, 0.5] and P(page, SQ + ".scenes[2].keys[0].t") == 0.05 and P(page, SQ + ".scenes[3].fade") == 0.04
+    page.keyboard.press('Control+z'); page.click('.vid-side .vid-brow:has-text("빠르기") >> text=0.5배'); assert durs() == [0.2, 0.2, 2]; page.keyboard.press('Control+z'); assert durs() == [0.1, 0.1, 1]
+    page.click('.vid-side button:text-is("거꾸로")'); assert order() == G[::-1]; page.keyboard.press('Control+z'); assert order() == G
+    md = lambda: P(page, SQ + ".scenes.slice(2).map(x => x.mediaId)"); M = md()
+    page.click('.vid-side button:text-is("부메랑")'); assert md() == M + [M[1]] and order()[:3] == G and order()[3] not in G; page.keyboard.press('Control+z')
+    page.click('.vid-side button:text-is("반으로 솎기")'); assert order() == [G[0], G[2]] and durs() == [0.2, 1]; page.keyboard.press('Control+z')
+    assert len(VW()['sel']) == 2; page.click('.vid-side >> text=같은 움짤 장면 모두 고르기 (3장)'); assert sorted(VW()['sel']) == sorted(G)   # 솎아서 빠진 장은 되돌려도 고른 것에서 빠져 있어요
+    P(page, "(() => { for (const x of %s.scenes.slice(2)) { x.move = 'in'; x.trans = 'gl:*'; x.fade = 0.3; } __potato.emit(); })()" % SQ)
+    page.click('.vid-side button:text-is("효과 없이")'); assert P(page, SQ + ".scenes.slice(2).every(x => !x.move && !x.trans && !x.fade)")
+    page.locator('.vid-scene').nth(2).click(button='right'); mt = page.locator('.menu').inner_text()
+    assert '고른 장면 3개 한꺼번에' in mt and '빠르기 바꾸기' in mt and '부메랑' in mt and '반으로 솎기' in mt and 'AI 중간 장면' in mt; page.keyboard.press('Escape')
+    P(page, "__potato.run('video.speed')"); page.wait_for_selector('.dlg >> text=고른 장면 빠르기'); page.fill('.dlg input[aria-label="몇 배 빠르게"]', '4'); page.keyboard.press('Enter'); assert durs() == [0.025, 0.025, 0.25]; page.keyboard.press('Control+z')
+    shot(page, '87-batch')
+
+    # 25. AI 중간 장면 창: 어디를(이 장면 사이·같은 움짤·고른 장면·모두) · 몇 배로(2·4·8) · 길이(그대로·느리게). 그림이 확 바뀌는 곳은 미리 세어 알려 줘요
+    page.click('.vid-side .vid-brow:has-text("AI 중간") >> text=4배'); page.wait_for_selector('.dlg >> text=AI 중간 장면')
+    ks = page.locator('.dlg select[aria-label="어디를"] option').all_inner_texts(); assert any('이 움짤·영상 장면들 (3장)' in k for k in ks) and any('고른 장면들 (3장)' in k for k in ks) and any('모든 장면 사이 (5장)' in k for k in ks), ks
+    assert page.input_value('.dlg select[aria-label="어디를"]') == 'pick' and page.input_value('.dlg select[aria-label="몇 배로"]') == '4'
+    page.wait_for_function("/이을 곳 2곳 → 새 장면 약 6장 .*그림이 확 바뀌는 2곳은 건너뛰어요/.test(document.querySelector('.dlg .panel-note').textContent)")   # 빨강·초록·파랑 장은 서로 다른 그림
+    page.select_option('.dlg select[aria-label="몇 배로"]', '8'); page.select_option('.dlg select[aria-label="어디를"]', 'all'); page.wait_for_function("/이을 곳 4곳 → 새 장면 약 28장/.test(document.querySelector('.dlg .panel-note').textContent)")
+    shot(page, '88-interp'); page.click('.dlg-foot >> text=취소')
+    assert P(page, "(() => { const c = n => { const x = document.createElement('canvas'); x.width = 64; x.height = 48; const g = x.getContext('2d'); g.fillStyle = '#58a'; g.fillRect(0, 0, 64, 48); g.fillStyle = '#fff'; g.fillRect(10 + n, 10, 20, 20); g.fillRect(0, 40, 64, 8); return x; }, d = document.createElement('canvas'); d.width = 64; d.height = 48; d.getContext('2d').fillStyle = '#f00'; d.getContext('2d').fillRect(0, 0, 64, 48); return [__potato.video.cutBetween(c(0), c(2)), __potato.video.cutBetween(c(0), d)]; })()") == [False, True]
     assert not errs, errs
     br.close()
 print('통과')
