@@ -19,7 +19,7 @@ const LATE = { dub: ['room:video', 'room:cut'] };   // 패널 → 나중에 기�
 const keyOf = () => settings.get('layoutMode') === 'single' ? 'single' : 'room:' + settings.get('room');
 function fresh() {
   const b = settings.get('layoutMode') === 'single' ? BASE.single : (BASE[settings.get('room')] || BASE.other);
-  const L = { known: Object.keys(PANELS) }; ZONES.forEach(z => { L[z] = { tabs: [...b[z]], active: b[z][0] || null, size: SIZE[z] }; });
+  const L = { known: Object.keys(PANELS), late: Object.keys(LATE) }; ZONES.forEach(z => { L[z] = { tabs: [...b[z]], active: b[z][0] || null, size: SIZE[z] }; });   // 새 배치는 이미 다 들어 있어요 (빼면 다시 넣지 않게)
   return L;
 }
 export function layout() {

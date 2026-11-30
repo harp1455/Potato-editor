@@ -2,6 +2,10 @@
 # 컷·이미지 작업실 오른쪽 메뉴에서 영상 장면으로 보내기, 영상 메뉴를 옆으로 펼치는 작은 메뉴로 줄이기(마우스·키보드),
 # 예전 패널 배치에도 더빙 탭 한 번 넣기, 고른 글자·얹는 그림을 화살표로 옮기기(되돌리기), 내 꾸밈(저장·입히기·지우기·다시 열어도 그대로),
 # 다른 작업을 열면 영상·소리 파일 놓아주기, 소리째 푼 클립의 소리 길이
+# (검수) 맨 앞에 넣으면 '맨 앞에', 한 장짜리 WebP는 PNG와 한 번에(되돌리기 한 번), 안 보이는 글자는 화살표로 옮기지 않기,
+# 내 꾸밈 덮어쓰기·지우기는 물어보기, 다른 작업을 열면 재생 막대·고르기를 처음부터
+# (검수 2) 새 배치에서 뺀 더빙 탭은 다시 나오지 않기, 메뉴 안의 Esc·Home·End·Space, 옮기자마자 지워도 되돌리면 옮긴 자리,
+# 내 꾸밈의 글꼴 파일이 다른 작업으로 따라가기(없으면 알려 주기), 꾸민 글자 얹기의 꾸밈이 다시 하기에서 빠지지 않기
 import base64, json, math, os, struct, sys, tempfile, wave, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,7 +69,7 @@ with sync_playwright() as pw:
     hush(page); page.dblclick(MED('빨강.png')); page.wait_for_function(SQ + " && %s.scenes.length === 1" % SQ)
     assert P(page, SEL) == [0] and not toasts(page), (P(page, SEL), toasts(page))
     page.click(MED('초록.png')); page.keyboard.press('Enter'); page.wait_for_function(SQ + ".scenes.length === 2")
-    assert P(page, NAMES) == ['빨강.png', '초록.png'] and P(page, SEL) == [1] and abs(P(page, "__potato.video.view().t") - 2) < 0.01
+    assert P(page, NAMES) == ['빨강.png', '초록.png'] and P(page, SEL) == [1] and abs(P(page, "__potato.video.view().t") - 2.4) < 0.01   # 넣은 장면이 다 나타난 때로 (넘김 0.4초 뒤)
     page.locator('.vid-scene').nth(0).click(); page.dblclick(MED('파랑.png')); page.wait_for_function(SQ + ".scenes.length === 3")
     assert P(page, NAMES) == ['빨강.png', '파랑.png', '초록.png'] and P(page, SEL) == [1], P(page, NAMES)
     assert '2번째 자리에 넣었어요' in toasts(page), toasts(page); hush(page)
@@ -73,7 +77,7 @@ with sync_playwright() as pw:
     rb = page.locator('.vid-ruler').bounding_box(); page.mouse.click(xAt(page, 4.1), rb['y'] + rb['height'] / 2); page.keyboard.press('Escape')
     assert P(page, "__potato.video.view().sel") == [] and abs(P(page, "__potato.video.view().t") - 4.1) < 0.05, P(page, "__potato.video.view()")
     page.click(MED('초록.png'), button='right'); page.click('.menu >> text=장면으로 넣기'); page.wait_for_function(SQ + ".scenes.length === 4")
-    assert P(page, NAMES) == ['빨강.png', '파랑.png', '초록.png', '초록.png'] and P(page, SEL) == [2] and abs(P(page, "__potato.video.view().t") - 4) < 0.01
+    assert P(page, NAMES) == ['빨강.png', '파랑.png', '초록.png', '초록.png'] and P(page, SEL) == [2] and abs(P(page, "__potato.video.view().t") - 4.4) < 0.01
     # 재생 막대가 맨 처음이면 맨 끝에 붙어요 (처음 열었을 때처럼)
     page.mouse.click(xAt(page, 0) + 0.5, rb['y'] + rb['height'] / 2); page.keyboard.press('Home'); page.keyboard.press('Escape'); assert P(page, "__potato.video.view().t") == 0
     page.dblclick(MED('빨강.png')); page.wait_for_function(SQ + ".scenes.length === 5"); assert P(page, NAMES)[-1] == '빨강.png' and P(page, SEL) == [4]
@@ -97,8 +101,9 @@ with sync_playwright() as pw:
     page.wait_for_function(SQ + ".scenes.length === 9"); assert P(page, NAMES)[1] == '노랑.png' and P(page, VIS) == vis0 + 1 and P(page, SEL) == [1], P(page, NAMES)   # 보관함에도 들어가요
     P(page, DROP + "(['.vid-view', [['보라.jpg', 'image/jpeg', '%s']], null, null])" % canvasPng(page, 60, 40, '#8040c0', 'image/jpeg'))
     page.wait_for_function(SQ + ".scenes.length === 10"); assert P(page, NAMES)[2] == '보라.jpg' and P(page, SEL) == [2], P(page, NAMES)
-    P(page, DROP + "(['.vid-strip', [['한 장.webp', 'image/webp', '%s']], %f, %f])" % (canvasPng(page, 60, 40, '#20a0a0', 'image/webp'), xAt(page, 0) + 2, stripY(page)))
+    hush(page); P(page, DROP + "(['.vid-strip', [['한 장.webp', 'image/webp', '%s']], %f, %f])" % (canvasPng(page, 60, 40, '#20a0a0', 'image/webp'), xAt(page, 0) + 2, stripY(page)))
     page.wait_for_function(SQ + ".scenes.length === 11"); assert P(page, NAMES)[0] == '한 장.webp' and P(page, SQ + ".scenes[0].dur") == 2 and not P(page, SQ + ".scenes[0].fade")   # 맨 앞은 넘김 없이
+    assert '맨 앞에 넣었어요' in toasts(page) and '1번째' not in toasts(page), toasts(page)   # 한 장짜리 WebP도 보통 그림처럼 (꺼내는 중 알림 없이)
     if P(page, "!!window.ImageDecoder"):
         T = P(page, "%s.scenes.reduce((a, x) => a + x.dur, 0)" % SQ)
         P(page, DROP + "(['.vid-strip', [['세 장.gif', 'image/gif', '%s']], %f, %f])" % (b64(GIF), xAt(page, T) + 20, stripY(page)))
@@ -121,6 +126,15 @@ with sync_playwright() as pw:
     assert P(page, SQ + ".scenes.length") == n and '넣을 수 없는 파일' in toasts(page), toasts(page)
     page.keyboard.press('Control+z'); page.wait_for_function("(%s.audios || []).length === 1" % SQ)   # 소리 넣기도 되돌려요
     names = P(page, NAMES); page.wait_for_timeout(800); page.reload(); page.wait_for_selector('.vid-room .vid-scene'); assert P(page, NAMES) == names   # 다시 열어도 그 차례
+    # NAI 그림처럼 한 장짜리 WebP와 PNG를 함께 고르면 한 번에 들어가요 (되돌리기 한 번, 알림 한 번, 모두 골라 둬요). 고른 장면 뒤에, 몇 번째인지 알려요
+    W1 = os.path.join(D, 'a1.webp'); open(W1, 'wb').write(base64.b64decode(canvasPng(page, 90, 60, '#c08020', 'image/webp')))
+    W2 = os.path.join(D, 'a2.png'); open(W2, 'wb').write(base64.b64decode(canvasPng(page, 90, 60, '#2080c0')))
+    page.locator('.vid-scene').nth(1).click(); n = P(page, SQ + ".scenes.length"); h0 = P(page, "__potato.store.history.items.length"); hush(page)
+    with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
+    fc.value.set_files([W2, W1]); page.wait_for_function(SQ + ".scenes.length === %d" % (n + 2)); page.wait_for_timeout(300)
+    assert P(page, NAMES)[2:4] == ['a1.webp', 'a2.png'] and P(page, SEL) == [2, 3] and P(page, "__potato.store.history.items.length") == h0 + 1, (P(page, NAMES), P(page, SEL))
+    assert '그림 2장을 장면으로 3번째 자리에 넣었어요' in toasts(page) and '꺼내는 중' not in toasts(page), toasts(page)
+    page.keyboard.press('Control+z'); page.wait_for_function(SQ + ".scenes.length === %d" % n)
     shot(page, '02-files')
 
     # 3. 컷 작업실·이미지 작업실 오른쪽 메뉴에서 영상 장면으로 보내기 (넣는 자리는 보관함에서 넣을 때와 같아요)
@@ -162,6 +176,18 @@ with sync_playwright() as pw:
     ids = P(page, "__potato.cmds().filter(c => c.id.startsWith('video.') && c.title).map(c => c.id)")
     assert all(i in ids for i in ['video.import', 'video.importFrames', 'video.audio', 'video.addEmoji', 'video.srtIn', 'video.home', 'video.selectAll', 'video.left', 'video.zoomFit'])
     page.keyboard.press('Escape'); page.keyboard.press('End'); assert abs(P(page, "__potato.video.view().t") - T) < 0.1   # 작은 메뉴로 옮긴 명령도 단축키는 그대로
+    # 메뉴 안에서 Home·End는 첫 줄·끝 줄로 가고 (재생 막대는 그대로), 작은 메뉴 안의 Esc는 그것만 닫아요. Space는 고른 줄을 눌러요 (재생으로 새지 않게)
+    AE = "(document.activeElement.closest('.menu') ? document.activeElement.textContent : '')"
+    P(page, "__potato.video.seek(1)"); page.click('.mb-item >> text=영상'); page.wait_for_selector('.menu'); page.keyboard.press('End')
+    assert page.locator('.menu').count() == 1 and P(page, "__potato.video.view().t") == 1 and P(page, AE).startswith('지금 화면을 PNG로 저장'), P(page, AE)
+    page.keyboard.press('Home'); assert P(page, AE).startswith('파일을 장면으로 넣기')
+    while not P(page, AE).startswith('장면 더'): page.keyboard.press('ArrowDown')
+    page.keyboard.press('ArrowRight'); assert page.locator('.menu-sub').count() == 1
+    page.keyboard.press('Escape'); assert page.locator('.menu').count() == 1 and page.locator('.menu-sub').count() == 0 and P(page, AE).startswith('장면 더')
+    page.keyboard.press('ArrowRight'); page.keyboard.press('ArrowLeft'); page.keyboard.press('ArrowUp'); assert page.locator('.menu-sub').count() == 0
+    while not P(page, AE).startswith('재생·멈춤'): page.keyboard.press('ArrowUp')
+    page.keyboard.press('Space'); page.wait_for_function("__potato.video.view().playing"); assert page.locator('.menu').count() == 0
+    page.keyboard.press('Space'); page.wait_for_function("!__potato.video.view().playing")
     page.set_viewport_size({'width': 1440, 'height': 860})
 
     # 5. 고른 글자·얹는 그림을 화살표로 옮겨요 (Shift면 크게). 누르기를 멈추면 한 번만 기록, 바로 되돌려도 옮긴 것만 되돌아가요. 고른 것이 없으면 한 장씩
@@ -186,6 +212,17 @@ with sync_playwright() as pw:
     P(page, "document.activeElement.blur()"); page.keyboard.press('ArrowLeft'); assert P(page, PO + ".x") == 49.5
     # 고른 것이 없으면 ←·→는 한 장씩
     page.keyboard.press('Escape'); t0 = P(page, "__potato.video.view().t"); page.keyboard.press('ArrowRight'); assert abs(P(page, "__potato.video.view().t") - t0 - 1 / P(page, SQ + ".fps")) < 0.01
+    # 골라 둔 글자가 재생 막대 자리에서 안 보이면 옮기지 않고 한 장씩 가요 (보이지 않는 글자가 몰래 움직이지 않게)
+    page.wait_for_timeout(600); P(page, "__potato.video.focusItem('over', '%s')" % o['id']); P(page, "__potato.video.seek(%s.t0 + %s.dur + 0.5)" % (OV, OV)); page.wait_for_timeout(100)
+    x0 = P(page, "JSON.stringify(%s)" % OV); h0 = P(page, H + ".items.length"); t0 = P(page, "__potato.video.view().t")
+    page.keyboard.press('ArrowRight'); page.wait_for_timeout(600)
+    assert P(page, "JSON.stringify(%s)" % OV) == x0 and P(page, H + ".items.length") == h0 and abs(P(page, "__potato.video.view().t") - t0 - 1 / P(page, SQ + ".fps")) < 0.01, (P(page, "JSON.stringify(%s)" % OV), x0, P(page, H + ".items.length"), h0, P(page, "__potato.video.view().t"), t0)
+    assert P(page, "__potato.video.view().focus.id") == o['id']   # 고른 것은 그대로
+    # 옮기자마자 지워도 옮긴 것이 먼저 기록돼서, 되돌리면 옮긴 자리로 돌아와요
+    J = "JSON.stringify(%s)" % OV; P(page, "__potato.video.seek(%s.t0 + 0.1)" % OV); j0 = P(page, J); page.keyboard.press('ArrowUp'); j1 = P(page, J); assert j1 != j0; page.keyboard.press('Delete')
+    page.wait_for_function("!%s" % OV); assert [x['label'] for x in P(page, H + ".items.slice(-2)")] == ['글자 옮기기', '글자 지우기'], P(page, H + ".items.slice(-2).map(x => x.label)")
+    page.keyboard.press('Control+z'); assert P(page, J) == j1; page.keyboard.press('Control+z'); assert P(page, J) == j0
+    page.keyboard.press('Control+Shift+z'); assert P(page, J) == j1; P(page, "__potato.video.focusItem('over', '%s')" % o['id'])
     shot(page, '05-nudge')
 
     # 6. 내 꾸밈 (8.x '내 스타일'처럼): 고른 글자 꾸밈을 이름 붙여 저장 → 다른 글자에 입히기 → 꾸민 글자 얹기 창에도 → 지우기. 다시 열어도 남아요
@@ -194,34 +231,82 @@ with sync_playwright() as pw:
     page.locator('.vid-chip.over').first.click(button='right'); page.click('.menu >> text=내 꾸밈으로 저장…'); page.wait_for_selector('.dlg input')
     page.fill('.dlg input', '빨간 네온'); page.keyboard.press('Enter'); page.wait_for_function("(__potato.settings.get('videoLooks') || []).length === 1")
     page.keyboard.press('Escape'); P(page, "__potato.video.seek(0.2)"); page.keyboard.press('t'); page.keyboard.press('Escape'); o2 = P(page, "__potato.video.view().focus"); O2 = SQ + ".overs.find(o => o.id === '%s')" % o2['id']
-    page.locator('.vid-side summary:has-text("내 꾸밈")').click(); page.click('.vid-side .btn-row button:text-is("빨간 네온")')
+    page.locator('.vid-side summary:has-text("내 꾸밈")').click(); page.click('.vid-side .btn-row button:has-text("빨간 네온")')
     got = P(page, "(() => { const o = %s; return [o.color, o.sc, o.sw, o.glow, o.glowColor, o.ain && o.ain.n, o.font, o.text]; })()" % O2)
     assert got == ['#ff0000', '#00ff00', 20, 30, '#0000ff', 'zoomIn', 'serif', '글자를 적어 주세요'], got   # 글은 그대로
     page.keyboard.press('Control+z'); assert P(page, O2 + ".color") == '#ffffff'
+    assert P(page, "getComputedStyle([...document.querySelectorAll('.vid-side button span[aria-hidden]')].find(x => x.textContent === '가')).color") == 'rgb(255, 0, 0)'   # 단추 앞 '가' 견본이 그 색
+    # 같은 이름으로 저장하면 물어봐요: 취소하면 그대로, 바꾸면 그 자리에서 새 모양으로
+    P(page, "(() => { const o = %s; o.color = '#00ffff'; __potato.store.commit('색'); })()" % O2); P(page, "__potato.run('video.saveLook')"); page.wait_for_selector('.dlg input')
+    page.fill('.dlg input', '둘째'); page.keyboard.press('Enter'); page.wait_for_function("(__potato.settings.get('videoLooks') || []).length === 2")
+    P(page, "(() => { const o = %s; o.color = '#ffff00'; __potato.store.commit('색'); })()" % O2)
+    P(page, "__potato.run('video.saveLook')"); page.wait_for_selector('.dlg input'); page.fill('.dlg input', '빨간 네온'); page.keyboard.press('Enter')
+    page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=취소'); page.wait_for_timeout(200)
+    assert [(L['name'], L['look']['color']) for L in P(page, "__potato.settings.get('videoLooks')")] == [('빨간 네온', '#ff0000'), ('둘째', '#00ffff')]
+    P(page, "__potato.run('video.saveLook')"); page.wait_for_selector('.dlg input'); page.fill('.dlg input', '빨간 네온'); page.keyboard.press('Enter')
+    page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=바꾸기'); page.wait_for_function("__potato.settings.get('videoLooks')[0].look.color === '#ffff00'")
+    assert [L['name'] for L in P(page, "__potato.settings.get('videoLooks')")] == ['빨간 네온', '둘째']   # 자리는 그대로
+    P(page, "(() => { const L = __potato.settings.get('videoLooks'); L[0].look.color = '#ff0000'; __potato.settings.set('videoLooks', [L[0]]); })()")
     page.click('.vid-side >> text=꾸민 글자 얹기…') if page.locator('.vid-side >> text=꾸민 글자 얹기…').count() else P(page, "__potato.run('video.addStyled')")
     page.wait_for_selector('.dlg >> text=내 꾸밈'); nov = P(page, SQ + ".overs.length"); page.click('.dlg .vid-pre >> text=빨간 네온')
     page.wait_for_function(SQ + ".overs.length === %d" % (nov + 1)); assert P(page, SQ + ".overs[%d].color" % nov) == '#ff0000'
     page.reload(); page.wait_for_selector('.vid-room'); assert [L['name'] for L in P(page, "__potato.settings.get('videoLooks')")] == ['빨간 네온']
     P(page, "__potato.video.focusItem('over', __potato.state.project.sequences[0].overs[0].id)"); page.locator('.vid-side summary:has-text("내 꾸밈")').click()
-    page.click('.vid-side button[aria-label="빨간 네온 꾸밈 지우기"]'); assert P(page, "__potato.settings.get('videoLooks')") == []
+    page.click('.vid-side button[aria-label="빨간 네온 꾸밈 지우기"]'); page.wait_for_selector('.dlg >> text=꾸밈을 지울까요'); page.click('.dlg-foot >> text=취소')   # 지우기 전에 물어봐요
+    assert len(P(page, "__potato.settings.get('videoLooks')")) == 1
+    page.click('.vid-side button[aria-label="빨간 네온 꾸밈 지우기"]'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.settings.get('videoLooks').length === 0")
+    # 다른 작업에 넣은 글꼴 파일을 쓰는 꾸밈이면 이 작업에는 그 글꼴이 없다고 알려 줘요 (기본 글꼴로 보여요)
+    P(page, "__potato.settings.set('videoLooks', [{ id: 'lx', name: '먼 글꼴', look: { color: '#00ff00', font: '\"다른 작업 글꼴\"' } }])"); hush(page)
+    page.click('.vid-side .btn-row button:has-text("먼 글꼴")'); page.wait_for_selector('.toast >> text=이 작업에 없어서 기본 글꼴로 보일 수 있어요')
+    assert P(page, "__potato.state.project.sequences[0].overs[0].color") == '#00ff00'; hush(page)
+    P(page, "__potato.settings.set('videoLooks', [{ id: 'ly', name: '세리프', look: { color: '#0000ff', font: 'serif' } }])"); page.wait_for_timeout(100)
+    page.click('.vid-side .btn-row button:has-text("세리프")'); page.wait_for_timeout(200); assert '기본 글꼴로' not in toasts(page)   # 늘 있는 글꼴이면 알리지 않아요
+    # 다른 작업에 넣은 글꼴 파일로 저장한 꾸밈은 그 글꼴 파일도 이 작업에 넣어 줘요 (되돌리면 함께 빠져요). 그 작업을 지워도 정리에서 남아요
+    fb = b64(open('/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf', 'rb').read()); FID = 'fmx1testfont1'
+    P(page, "(async b => { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); await __potato.store.idb.put('blobs', 'font:%s', new Blob([u], { type: 'font/ttf' })); })('%s')" % (FID, fb))
+    P(page, "__potato.settings.set('videoLooks', [{ id: 'lz', name: '옮긴 글꼴', look: { color: '#ff00ff', font: '\"옮긴글꼴\"', ff: { id: '%s', name: '옮긴글꼴' } } }])" % FID); hush(page)
+    P(page, "__potato.store.gcBlobs(['font:%s'], 0)" % FID); page.wait_for_timeout(300); assert P(page, "__potato.store.idb.get('blobs', 'font:%s').then(b => !!b)" % FID)   # 내 꾸밈이 쓰는 글꼴 파일은 정리하지 않아요
+    page.click('.vid-side .btn-row button:has-text("옮긴 글꼴")'); page.wait_for_selector('.toast >> text=글꼴 파일도 이 작업에 넣었어요')
+    assert P(page, "__potato.state.project.fonts") == [{'id': FID, 'name': '옮긴글꼴'}] and P(page, "__potato.state.project.sequences[0].overs[0].font") == '"옮긴글꼴"' and 'ff' not in P(page, "__potato.state.project.sequences[0].overs[0]")
+    page.wait_for_function("[...document.fonts].some(f => f.family.replace(/\"/g, '') === '옮긴글꼴' && f.status === 'loaded')")
+    page.keyboard.press('Control+z'); assert not P(page, "__potato.state.project.fonts") and P(page, "__potato.state.project.sequences[0].overs[0].color") == '#0000ff'
+    page.keyboard.press('Control+Shift+z'); assert len(P(page, "__potato.state.project.fonts")) == 1
+    # 그 글꼴을 쓰는 글자의 꾸밈을 저장하면 글꼴 파일 이름표도 같이 담겨요
+    P(page, "__potato.run('video.saveLook')"); page.wait_for_selector('.dlg input'); page.fill('.dlg input', '다시 담기'); page.keyboard.press('Enter')
+    page.wait_for_function("__potato.settings.get('videoLooks').length === 2"); assert P(page, "__potato.settings.get('videoLooks')[1].look.ff") == {'id': FID, 'name': '옮긴글꼴'}
+    P(page, "__potato.settings.set('videoLooks', [])")
+    # 꾸민 글자 얹기: 기록한 꾸밈이 되돌리기·다시 하기에서 빠지지 않아요 (예전에는 기록한 뒤에 꾸며서 다시 하기에서 흰 글자로 돌아왔어요)
+    P(page, "__potato.video.seek(0.3)"); P(page, "__potato.run('video.addStyled')"); page.wait_for_selector('.dlg >> text=쾅! 충격'); nov = P(page, SQ + ".overs.length"); page.click('.dlg .vid-pre >> text=쾅! 충격')
+    page.wait_for_function(SQ + ".overs.length === %d" % (nov + 1)); page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    LAST = SQ + ".overs[%d]" % nov; assert P(page, "[%s.color, %s.tfx]" % (LAST, LAST)) == ['#ff3b3b', 'shiver']
+    page.keyboard.press('Control+z'); page.wait_for_function(SQ + ".overs.length === %d" % nov); page.keyboard.press('Control+Shift+z'); page.wait_for_function(SQ + ".overs.length === %d" % (nov + 1))
+    assert P(page, "[%s.color, %s.tfx, %s.ain.n]" % (LAST, LAST, LAST)) == ['#ff3b3b', 'shiver', 'zoomIn'], P(page, "JSON.stringify(%s)" % LAST)
     shot(page, '06-looks')
     assert not errs, errs
 
     # 7. 예전에 저장한 패널 배치에도 더빙 탭을 한 번만 넣어 줘요 (영상·컷 작업실). 그 뒤로 빼면 다시 넣지 않아요
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     old = lambda: {'left': {'tabs': ['media'], 'active': 'media', 'size': 232}, 'right': {'tabs': ['history', 'jobs'], 'active': 'history', 'size': 272}, 'bottom': {'tabs': [], 'active': None, 'size': 180}, 'known': ['media', 'sfx', 'layers', 'props', 'history', 'nai', 'dub', 'jobs']}
-    page.add_init_script("if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('potato2.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('potato2.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
+    page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('potato2.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('potato2.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
     page.goto(PAGE); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu >> text=더빙 패널')
     page.wait_for_function("!document.querySelector('.zone-tab[data-panel=\"dub\"]') && JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].late.includes('dub')")
-    page.reload(); page.wait_for_selector('.vid-room'); page.wait_for_timeout(300); assert page.locator('.zone-tab[data-panel="dub"]').count() == 0   # 뺀 것은 다시 넣지 않아요
+    assert 'dub' not in P(page, "JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].right.tabs")   # 뺀 배치가 저장돼요
+    # 저장된 배치로 다시 그려도 뺀 것은 다시 넣지 않아요 (새로 고침 대신 작업실을 오가요: 테스트 브라우저의 file:// 저장소는 새로 고침에서 가끔 비어요)
+    page.keyboard.press('Alt+2'); page.wait_for_selector('[data-room="cut"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(300)
+    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     ctx.close()
 
     # 8. 다른 작업을 열면 앞 작업의 영상·소리 파일을 놓아줘요. 소리째 푼 클립의 소리 길이는 푼 장면들 길이와 같아요
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    # 처음 쓰는 사람(저장된 배치 없음)이 더빙 탭을 빼면 한 번에 빠지고, 작업실을 오가도 다시 나오지 않아요
+    page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu >> text=더빙 패널'); page.wait_for_timeout(200)
+    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
+    page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(200)
+    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
     P(page, DROP + "(['.vid-view', [['움직임.mp4', 'video/mp4', '%s']], null, null])" % mp4); page.wait_for_function("(%s || { scenes: [] }).scenes.length === 1" % SQ, timeout=20000)
     P(page, "(() => { const x = %s.scenes[0]; x.from = 0.3; x.dur = 0.53; __potato.emit(); })()" % SQ)
     page.keyboard.press('Space'); page.wait_for_timeout(500); page.keyboard.press('Space'); page.wait_for_function("__potato.video.mediaCache().clips === 1 && __potato.video.mediaCache().sounds === 1")
@@ -229,7 +314,9 @@ with sync_playwright() as pw:
     page.select_option('.dlg select[aria-label="초당 장 수"]', '24'); page.click('.dlg-foot >> text=불러오기'); page.wait_for_function("!%s.scenes.some(x => x.clip)" % SQ, timeout=30000)
     tot = P(page, "%s.scenes.reduce((a, x) => a + x.dur, 0)" % SQ); a = P(page, SQ + ".audios[0]")
     assert abs(tot - 0.53) < 1e-5 and a['dur'] == 0.53 and a['from'] == 0.3, (tot, a)   # 뒤가 밀리지 않고, 소리는 푼 장면들과 딱 같은 길이
+    page.locator('.vid-scene').nth(3).click(); P(page, "__potato.video.seek(0.3)"); assert P(page, "__potato.video.view().sel") and P(page, "__potato.video.view().t") > 0
     P(page, "__potato.run('file.new')"); page.wait_for_selector('.dlg'); page.click('.dlg-foot >> text=만들기'); page.wait_for_function("__potato.video.mediaCache().clips === 0 && __potato.video.mediaCache().sounds === 0")
+    v = P(page, "__potato.video.view()"); assert v['t'] == 0 and v['sel'] == [] and v['focus'] is None and not v['playing'], v   # 앞 작업의 재생 막대·고르기는 새 작업에 남지 않아요
     assert not errs, errs
     br.close()
 print('통과')

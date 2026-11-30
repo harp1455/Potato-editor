@@ -47,9 +47,11 @@ export function showMenu(items, x, y, owner) {
   m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
   m.addEventListener('keydown', e => {
     const box = e.target.closest('.menu') || m, a = document.activeElement, bs = [...box.querySelectorAll(':scope > .menu-item:not(:disabled)')], i = bs.indexOf(a);   // 펼친 작은 메뉴 안에서는 그 안에서만 오르내려요
-    if (/^(Arrow|Enter$)/.test(e.key)) e.stopPropagation();   // 메뉴를 고르는 키가 작업실 단축키(영상의 ← → ↑ ↓ 등)로 가서 메뉴를 닫지 않게
+    if (/^(Arrow|Enter$|Home$|End$)/.test(e.key)) e.stopPropagation();   // 메뉴를 고르는 키가 작업실 단축키(영상의 ← → ↑ ↓·Home·End 등)로 가서 메뉴를 닫지 않게
+    if (/^Arrow(Down|Up)$/.test(e.key) && box === m) subClose(m);   // 키보드로 다른 줄로 가면 펼친 작은 메뉴는 닫아요
     if (e.key === 'ArrowDown') { e.preventDefault(); (bs[i + 1] || bs[0]).focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (bs[i - 1] || bs[bs.length - 1]).focus(); }
+    else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); const t = e.key === 'Home' ? bs[0] : bs[bs.length - 1]; if (t) t.focus(); }
     else if (e.key === 'ArrowRight' && a && a.classList.contains('menu-more')) { e.preventDefault(); a.click(); }
     else if (e.key === 'ArrowLeft' && box !== m) { e.preventDefault(); const o = box.owner; subClose(m); o.focus(); }
     else if (e.key === 'Escape') { closeMenu(); if (owner) owner.focus(); }
@@ -60,7 +62,7 @@ export function showMenu(items, x, y, owner) {
 export const cmdItem = c => ({ label: c.title, keys: keysOf(c.id), run: () => run(c.id), disabled: !canRun(c), checked: c.checked && c.checked() });
 // 메뉴는 어디에 초점이 있든 Esc로 닫혀요. 키보드로 열었으면 첫 줄을 붙잡아 화살표로 고를 수 있어요
 let lastKeyboard = false;
-addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); closeMenu(); } }, true);
+addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); const s = document.activeElement && document.activeElement.closest('.menu-sub'); if (s && openMenu.contains(s)) { subClose(openMenu); s.owner.focus(); } else closeMenu(); } }, true);   // 펼친 작은 메뉴 안이면 그것만 닫아요
 addEventListener('pointerdown', () => { lastKeyboard = false; }, true);
 document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.contains(e.target) && !e.target.closest('.mb-item')) closeMenu(); }, true);
 addEventListener('blur', closeMenu);

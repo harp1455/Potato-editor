@@ -3,7 +3,7 @@
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
 import { h, icon, drag, clamp } from '../ui/dom.js';
-import { state, commit, emit, uid, ensureBitmap, addMedia, idb, hold, canvasOf, onChange, pendRec, history } from '../core/store.js';
+import { state, commit, emit, uid, ensureBitmap, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
 import { runJob, aiLoad } from '../core/ai.js';
 import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
@@ -326,8 +326,8 @@ export function insAt() {
   const st = startsOf(s); return st.reduce((b, v, j) => (Math.abs(v - V.t) < Math.abs(st[b] - V.t) ? j : b), 0);
 }
 let follow = false;   // 다음에 그릴 때 시간 막대를 재생 막대 자리로 넘겨요 (가운데에 끼운 장면이 화면 밖이면 보이게)
-// 넣은(고른) 장면의 처음으로 재생 막대를 옮겨요
-function showMade() { const s = seqOf(), x = s && s.scenes.find(y => V.sel.has(y.id)); if (!x) return; if (V.playing) play(false); V.t = clamp(startOf(s, x.id), 0, Math.max(0, total(s) - 1e-4)); follow = true; emit(); }
+// 넣은(고른) 장면이 다 나타난 때로 재생 막대를 옮겨요 (서서히 바뀌는 넘김이 있으면 장면 첫머리에는 앞 장면이 보여서, 넘김이 끝난 뒤로)
+function showMade() { const s = seqOf(), x = s && s.scenes.find(y => V.sel.has(y.id)); if (!x) return; if (V.playing) play(false); const a = startOf(s, x.id); V.t = clamp(a > 0 ? a + Math.min(x.fade || 0, x.dur * 0.9) : 0, 0, Math.max(0, total(s) - 1e-4)); follow = true; emit(); }
 // 보관함 그림들을 지금 영상에 넣어요 (보관함에서 두 번 누르기·Enter·오른쪽 메뉴, '고른 그림 넣기'). 맨 끝이 아니면 몇 번째에 들어갔는지 알려 줘요
 export function placeScenes(ids, at = insAt()) {
   const n0 = seqOf() ? seqOf().scenes.length : 0, n = addScenes(ids, undefined, undefined, at); if (!n) return 0;
@@ -335,8 +335,8 @@ export function placeScenes(ids, at = insAt()) {
   if (n > 1 || (w && w !== '맨 끝에 ')) toast(`${n > 1 ? `장면 ${n}개를` : '장면을'} ${w}넣었어요.`);   // 한 장을 맨 끝에 붙이면 보이는 그대로라 알리지 않아요
   return n;
 }
-// 넣은(골라 둔) 장면이 들어간 자리: '맨 끝에 ', '3번째 자리에 ', 빈 영상에 처음 넣었으면 ''. n0 = 넣기 전 장면 수
-function placeWord(n0) { const s = seqOf(), i = s ? s.scenes.findIndex(y => V.sel.has(y.id)) : -1; return !n0 || i < 0 ? '' : i + V.sel.size >= s.scenes.length ? '맨 끝에 ' : `${i + 1}번째 자리에 `; }
+// 넣은(골라 둔) 장면이 들어간 자리: '맨 끝에 ', '맨 앞에 ', '3번째 자리에 ', 빈 영상에 처음 넣었으면 ''. n0 = 넣기 전 장면 수
+function placeWord(n0) { const s = seqOf(), i = s ? s.scenes.findIndex(y => V.sel.has(y.id)) : -1; return !n0 || i < 0 ? '' : i + V.sel.size >= s.scenes.length ? '맨 끝에 ' : !i ? '맨 앞에 ' : `${i + 1}번째 자리에 `; }
 // 캐릭터 움직임처럼 이미 그려진 장면들을 받아요. fps = 초당 장 수 하나, 또는 장마다의 길이(초) 목록
 export const addFrames = (frames, fps, name, onStep) => framesIn(frames.length, i => frames[i], fps, name, onStep, { label: '장면 넣기' });
 // 장들을 장면으로 넣어요. 장마다 그림은 보관함에 '보이지 않는 그림'으로 두어요 (움짤·영상 한 장 한 장이 보관함을 수백 장으로 채우지 않게.
@@ -411,6 +411,8 @@ let cachePid = null, cacheGen = 0;
 const letGo = el => { el.pause(); URL.revokeObjectURL(el.src); el.removeAttribute('src'); el.load(); };
 onChange(() => {
   const id = state.project && state.project.id; if (id === cachePid || grabbing()) return; cachePid = id; cacheGen++;
+  // 앞 작업의 재생 막대·고른 장면·고른 글자는 새 작업에 맞지 않아요 (넣는 자리가 엉뚱한 곳이 되지 않게 처음부터)
+  if (V.playing) { V.playing = false; cancelAnimationFrame(V.raf); } V.rate = 1; V.stopAt = null; V.t = 0; V.sel = new Set(); V.focus = null;
   for (const o of CLIP.values()) if (o.el) letGo(o.el); for (const o of AUD.values()) letGo(o.el);
   CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); warm.clear();
 });
@@ -579,7 +581,7 @@ export function focusItem(k, id, seek = true) {
   emit();
 }
 const curItem = () => { const s = seqOf(), f = V.focus, o = s && f ? itemOf(s, f.k, f.id) : null; return o ? { s, k: f.k, o } : null; };
-function delItem() { const c = curItem(); if (!c) return; const L = listOf(c.s, c.k); L.splice(L.indexOf(c.o), 1); V.focus = null; commit(`${kindName(c.k, c.o)} 지우기`); }
+function delItem() { nudgeNow(); const c = curItem(); if (!c) return; const L = listOf(c.s, c.k); L.splice(L.indexOf(c.o), 1); V.focus = null; commit(`${kindName(c.k, c.o)} 지우기`); }
 // 복제: 얹는 것은 조금 비켜서 바로 위에, 소리는 파일도 따로 한 벌
 async function dupItem() {
   const c = curItem(); if (!c) return; const { s, k, o } = c, y = { ...JSON.parse(JSON.stringify(o)), id: uid({ cap: 'k', over: 'o', fx: 'f', aud: 'a' }[k]) };
@@ -591,19 +593,23 @@ async function dupItem() {
 function zItem(up) { const c = curItem(); if (!c || c.k !== 'over') return; const L = c.s.overs; L.splice(L.indexOf(c.o), 1); if (up) L.push(c.o); else L.unshift(c.o); commit(up ? '맨 위로' : '맨 아래로'); }
 // 화살표로 고른 얹는 것(글자·그림)을 0.5%씩, Shift와 함께면 5%씩 옮겨요. 움직임 점이 있으면 지금 시각의 점을 옮겨요. 누르기를 멈추면 한 번만 기록해요
 // 기록하기 전에 누른 되돌리기는 옮긴 것을 기록한 뒤에 해요 (pendRec: 앞의 일까지 되돌려지지 않게). 그사이 다른 일이 같이 기록했으면 따로 남기지 않아요
+// 재생 막대 자리에서 안 보이는 것은 옮기지 않아요 (보이지 않는 글자가 몰래 움직이지 않게. 그때 화살표는 한 장씩·장면 경계로 가요)
 let nudgeT = 0, nudgeEnd = null;
 function nudgeOver(key, big) {
-  const c = curItem(); if (!c || c.k !== 'over') return false; if (V.playing) play(false);
+  const c = curItem(); if (!c || c.k !== 'over' || V.t < (c.o.t0 || 0) - 1e-6 || V.t >= (c.o.t0 || 0) + c.o.dur) return false; if (V.playing) play(false);
   const o = c.o, d = big ? 5 : 0.5, lt = clamp(V.t - o.t0, 0, o.dur), K = keysOf(o), at = (k, df) => valAt(o[k] ?? df, K, lt, k);
   const dx = key === 'ArrowLeft' ? -d : key === 'ArrowRight' ? d : 0, dy = key === 'ArrowUp' ? -d : key === 'ArrowDown' ? d : 0;
   putPose(o, lt, { x: +clamp(at('x', 50) + dx, -50, 150).toFixed(2), y: +clamp(at('y', 50) + dy, -50, 150).toFixed(2) }, {}, overDefs(o)); draw();
   clearTimeout(nudgeT); const P0 = state.project; if (!nudgeEnd) pendRec(new Promise(r => { nudgeEnd = r; }));
-  nudgeT = setTimeout(() => { const end = nudgeEnd; nudgeEnd = null;
+  nudgeDone = () => { clearTimeout(nudgeT); const end = nudgeEnd; nudgeEnd = null; nudgeDone = null;
     const last = history.items[history.at], was = last && (last.snap.sequences || []).flatMap(q => q.overs || []).find(z => z.id === o.id);
     if (state.project === P0 && (state.project.sequences || []).some(q => (q.overs || []).includes(o)) && JSON.stringify(was) !== JSON.stringify(o)) commit(`${kindName('over', o)} 옮기기`);   // 그사이 작업이 통째로 바뀌었거나 지웠거나 이미 기록됐으면 넘어가요
-    end(); }, 450);
+    if (end) end(); };
+  nudgeT = setTimeout(nudgeDone, 450);
   return true;
 }
+let nudgeDone = null;   // 아직 기록하지 않은 화살표 옮기기를 지금 기록해요 (옮기자마자 지우면 되돌렸을 때 옮긴 자리로 돌아오게)
+const nudgeNow = () => { if (nudgeDone) nudgeDone(); };
 // 고른 것이 나오는 부분만 한 번 재생해요
 function playItem() { const c = curItem(); if (!c) return; const [a, b] = spanItem(c.s, c.k, c.o); playSpan(a, b); }
 // 꾸민 뒤 보여 주기: 처음부터 다 나타나고 조금 더까지 재생하고, 글자가 보이는 채로 멈춰요
@@ -645,11 +651,12 @@ function fxDialog() {
 // 고른 글자·자막을 더빙 창으로 (나오는 때를 같이 보내서 '글자 나오는 때에 맞춰' 넣을 수 있어요)
 async function dubThis(o) { if (!String(o.text || '').trim()) { toast('대사가 적힌 글자를 골라 주세요.'); return; } (await import('../ui/geminitools.js')).dubOpen({ add: [{ text: o.text, t: +(o.t0 || 0).toFixed(2) }] }); }
 // 글자 얹기: 지금 시각에 넣고, 넣자마자 보이게 재생 막대를 다 나타난 때로 옮겨요 (나타나는 움직임 때문에 넣은 순간에는 투명했어요)
-export function addTextOver(extra = {}, label = '글자 얹기') {
+// prep(o) = 기록하기 전에 할 꾸미기 (꾸민 글자 얹기: 기록한 뒤에 꾸미면 다시 하기·다음 되돌리기에서 꾸밈이 빠져요)
+export function addTextOver(extra = {}, label = '글자 얹기', prep) {
   const s = seqOf(); if (!s || !s.scenes.length) return null; if (V.playing) play(false);
   const T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2);
   const o = { id: uid('o'), text: '글자를 적어 주세요', color: '#ffffff', sc: '#000000', sw: 12, t0, dur: +Math.min(3, Math.max(0.5, T - t0)).toFixed(2), x: 50, y: 50, fs: 8, opacity: 1, ain: { n: 'bounceIn', d: 0.6 }, ...extra };
-  (s.overs || (s.overs = [])).push(o); V.focus = { k: 'over', id: o.id }; if (cv) wantFocus = o.id;
+  if (prep) prep(o); (s.overs || (s.overs = [])).push(o); V.focus = { k: 'over', id: o.id }; if (cv) wantFocus = o.id;
   V.t = clamp(shownAt(o), 0, Math.max(0, T - 1e-4)); commit(label); return o;
 }
 // 빠른 꾸미기 (8.x에서 옮김): 모양과 움직임을 한 번에. [이름, 꾸밈] — 움직임은 [이름, 초]
@@ -675,19 +682,43 @@ const LOOKS = ['color', 'sc', 'sw', 'bold', 'glow', 'glowColor', 'box', 'boxColo
 function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] of Object.entries(P)) o[k] = Array.isArray(v) ? { n: v[0], d: v[1] } : v; }
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
-const MINE = [...LOOKS, 'font'], lookOf = o => JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]]))));
-function wearLook(o, L) { for (const k of MINE) delete o[k]; Object.assign(o, JSON.parse(JSON.stringify(L.look))); }
-async function saveLook(o) {
-  const name = String(await askText('내 꾸밈 이름', `내 꾸밈 ${myLooks().length + 1}`, '저장') || '').trim().slice(0, 30); if (!name) return;
-  settings.set('videoLooks', [...myLooks().filter(x => x.name !== name), { id: uid('l'), name, look: lookOf(o) }].slice(-40)); emit();   // 같은 이름이면 새 모양으로 바꿔요
-  toast(`'${name}' 꾸밈을 저장했어요. 다른 글자를 고르고 '내 꾸밈'에서 누르면 같은 모양이 돼요.`);
+// 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
+const MINE = [...LOOKS, 'font'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
+pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
+function wearLook(o, L) {
+  const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }
+  // 다른 작업에 넣은 글꼴 파일("이름" 하나): 꾸밈에 담아 둔 파일을 이 작업에도 넣어요. 담아 두지 않았으면(내 컴퓨터 글꼴 등) 없다고 알려 줘요
+  const f = o.font, here = !/^"[^"]+"$/.test(f || '') || FONTS.some(x => x[0] === f) || (settings.get('localFonts') || []).some(n => `"${n}"` === f) || (state.project.fonts || []).some(x => `"${x.name}"` === f);
+  if (here) return;
+  if (P.ff && `"${P.ff.name}"` === f) { (state.project.fonts || (state.project.fonts = [])).push({ id: P.ff.id, name: P.ff.name }); loadProjectFonts().then(() => { textCache.clear(); glyphCache.clear(); draw(); }); toast(`'${P.ff.name}' 글꼴 파일도 이 작업에 넣었어요.`); return; }
+  toast(`'${f.replace(/"/g, '')}' 글꼴은 이 작업에 없어서 기본 글꼴로 보일 수 있어요. 오른쪽 칸 글꼴에서 '글꼴 파일 넣기…'로 이 작업에도 넣어 주세요.`);
 }
-const dropLook = L => { settings.set('videoLooks', myLooks().filter(x => x.id !== L.id)); emit(); toast(`'${L.name}' 꾸밈을 지웠어요.`); };
+const LOOKS_MAX = 40;
+async function saveLook(o) {
+  const look = lookOf(o), L0 = myLooks(); let k = L0.length + 1; while (L0.some(x => x.name === `내 꾸밈 ${k}`)) k++;   // 묻는 사이 글자가 바뀌어도 누른 때의 모양으로
+  const name = String(await askText('내 꾸밈 이름', `내 꾸밈 ${k}`, '저장') || '').trim().slice(0, 30); if (!name) return;
+  const old = myLooks().find(x => x.name === name);
+  if (old) { if (!await confirmBox('내 꾸밈 바꾸기', `'${name}' 꾸밈이 이미 있어요. 지금 모양으로 바꿀까요?`, '바꾸기')) return; }   // 8.x처럼 물어보고, 자리는 그대로
+  else if (myLooks().length >= LOOKS_MAX) { toast(`내 꾸밈은 ${LOOKS_MAX}가지까지 저장해요. 안 쓰는 꾸밈을 지우고 다시 저장해 주세요.`, 'err'); return; }
+  settings.set('videoLooks', old ? myLooks().map(x => (x.id === old.id ? { ...x, look } : x)) : [...myLooks(), { id: uid('l'), name, look }]); emit();
+  toast(old ? `'${name}' 꾸밈을 지금 모양으로 바꿨어요.` : `'${name}' 꾸밈을 저장했어요. 다른 글자를 고르고 '내 꾸밈'에서 누르면 같은 모양이 돼요.`);
+}
+// 지우면 이 컴퓨터의 모든 작업에서 사라지고 되돌리기로 돌아오지 않아서 먼저 물어봐요 (8.x처럼)
+async function dropLook(L) {
+  if (!await confirmBox('내 꾸밈 지우기', `'${L.name}' 꾸밈을 지울까요? 이 컴퓨터의 모든 작업에서 사라져요. 이미 입힌 글자는 그대로예요.`, '지우기', true)) return;
+  settings.set('videoLooks', myLooks().filter(x => x.id !== L.id)); emit(); toast(`'${L.name}' 꾸밈을 지웠어요.`);
+}
+// 내 꾸밈 단추 앞의 작은 견본: 글자 색·테두리·후광을 '가' 한 글자로 보여 줘요
+function lookChip(L) {
+  const p = L.look || {}, col = (v, d) => (/^#[0-9a-f]{3,8}$/i.test(v || '') ? v : d), sc = col(p.sc, '#000000'), out = (p.sw ?? 12) > 0 ? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => `${x}px ${y}px 0 ${sc}`) : [];
+  if (p.glow > 0) out.push(`0 0 4px ${col(p.glowColor, '#ffffff')}`);
+  return h('span', { 'aria-hidden': 'true', style: `display:inline-block;margin-right:5px;padding:0 3px;font-weight:800;color:${col(p.color, '#ffffff')};${out.length ? `text-shadow:${out.join(',')};` : ''}${p.box ? `background:${col(p.boxColor, '#000000')};border-radius:2px;` : ''}` }, '가');
+}
 // 꾸민 글자 얹기: 고르면 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요
 function styledDialog() {
   const s = seqOf(); if (!s || !s.scenes.length) return;
-  const mine = myLooks(), d = dialog({ title: '꾸민 글자 얹기', body: h('div', null, h('p.dlg-text', null, '고르면 지금 시각에 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요. 글자는 오른쪽 칸에서 바로 고쳐 적어요.'), h('div.vid-pre', null, TPRE.map(([n, P]) => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: n }, '꾸민 글자 얹기'); if (o) { applyPre(o, P); showOver(o); } } }, n))),
-    mine.length ? [h('h3.sec', null, '내 꾸밈'), h('div.vid-pre', null, mine.map(L => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: L.name }, '꾸민 글자 얹기'); if (o) { wearLook(o, L); showOver(o); } } }, L.name)))] : null), buttons: [{ label: '닫기' }] });
+  const mine = myLooks(), d = dialog({ title: '꾸민 글자 얹기', body: h('div', null, h('p.dlg-text', null, '고르면 지금 시각에 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요. 글자는 오른쪽 칸에서 바로 고쳐 적어요.'), h('div.vid-pre', null, TPRE.map(([n, P]) => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: n }, '꾸민 글자 얹기', y => applyPre(y, P)); if (o) showOver(o); } }, n))),
+    mine.length ? [h('h3.sec', null, '내 꾸밈'), h('div.vid-pre', null, mine.map(L => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: L.name }, '꾸민 글자 얹기', y => wearLook(y, L)); if (o) showOver(o); } }, lookChip(L), L.name)))] : null), buttons: [{ label: '닫기' }] });
 }
 // 장면마다 자막 한 줄씩: 아주 짧은 장면(움짤 한 장 등)이 이어지면 한 자막으로 묶어요. 고른 자막이 있으면 그 모양을 따라요
 function capsPerScene() {
@@ -1274,7 +1305,7 @@ export const videoRoom = {
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
         T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요')))], false) : null,
-        T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', null, btn(L.name, () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요`),
+        T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', null, btn([lookChip(L), L.name], () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요`),
           h('button.icon-btn', { title: `'${L.name}' 꾸밈 지우기`, 'aria-label': `${L.name} 꾸밈 지우기`, onclick: () => dropLook(L) }, icon('trash'))))),
           h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요.')], false) : null,
         T ? fontSel(o, '글자') : null,
@@ -1289,7 +1320,7 @@ export const videoRoom = {
         h('div.field-row', null, num('가로', +(o.x ?? 50).toFixed(1), 1, -50, v => { o.x = clamp(v, -50, 150); commit(what + ' 자리'); }, '%'), num('세로', +(o.y ?? 50).toFixed(1), 1, -50, v => { o.y = clamp(v, -50, 150); commit(what + ' 자리'); }, '%')),
         h('div.field-row', null, num('회전', +(o.rot || 0).toFixed(1), 1, -360, v => { if (v) o.rot = clamp(v, -360, 360); else delete o.rot; commit(what + ' 돌리기'); }, '°'), !T ? tick('좌우 뒤집기', o.flip, v => { if (v) o.flip = true; else delete o.flip; commit('좌우 뒤집기'); }) : h('span')),
         h('div.btn-row', null, [['위', 15], ['가운데', 50], ['아래', 85]].map(([n, y]) => btn(n, () => { o.x = 50; o.y = y; commit(what + ' 자리'); }, `가로 가운데, 화면 ${n}에 놓아요`))),
-        h('p.panel-note', null, '미리보기에서 끌어 옮기고, 모서리를 끌거나 휠로 크기, 위쪽 동그라미로 돌려요. 화살표 키로 조금씩(Shift와 함께면 크게) 옮겨요.'),
+        h('p.panel-note', null, '미리보기에서 끌어 옮기고, 모서리를 끌거나 휠로 크기, 위쪽 동그라미로 돌려요. 보이는 동안은 화살표 키로 조금씩(Shift와 함께면 크게) 옮겨요.'),
         h('h3.sec', null, '움직임'),
         ...(T ? [pickOne('글자마다', o.per || '', PER, v => { if (v) o.per = v; else delete o.per; commit('글자 움직임'); }), o.per ? num('글자 사이', o.gap ?? 0.07, 0.01, 0, v => { o.gap = clamp(v, 0, 2); commit('글자 사이 시간'); }, '초') : null, pickOne('글자 효과', o.tfx || '', TFX, v => { if (v) o.tfx = v; else delete o.tfx; commit('글자 효과'); })] : []),
         anim(o, '나타날 때', 'ain', fxLib().AN_IN), anim(o, '있는 동안', 'aloop', fxLib().AN_LOOP), anim(o, '사라질 때', 'aout', fxLib().AN_OUT),
@@ -1555,9 +1586,16 @@ async function rigScene(x) {
 }
 // ---- 컴퓨터 파일을 장면·소리로 (Ctrl+O, 장면 줄·미리보기에 끌어 놓기) ----
 const fileKind = f => (/^audio\//.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus)$/i.test(f.name) ? 'aud' : /^image\/(gif|webp)$/.test(f.type) || /\.(gif|webp)$/i.test(f.name) ? 'anim' : /^video\//.test(f.type) || /\.(mp4|mkv|mov|m4v|webm|avi)$/i.test(f.name) ? 'vid' : /^image\//.test(f.type) || /\.(png|jpe?g|bmp|avif)$/i.test(f.name) ? 'pic' : null);
+// 한 장짜리 WebP인지 머리(32바이트)만 읽어 봐요: VP8X의 움직임 표시가 없으면 보통 그림이에요 (NAI 그림처럼 WebP로 받은 것들)
+async function stillWebp(f) {
+  if (!/^image\/webp$/.test(f.type) && !/\.webp$/i.test(f.name)) return false;
+  try { const u = new Uint8Array(await f.slice(0, 32).arrayBuffer()), tag = i => String.fromCharCode(...u.slice(i, i + 4)); return u.length >= 21 && tag(0) === 'RIFF' && tag(8) === 'WEBP' && (tag(12) !== 'VP8X' || !(u[20] & 2)); } catch (_) { return false; }
+}
 // 그림은 보관함에 넣고 장면으로, 영상은 클립 하나로, 움짤은 장면들로, 소리는 소리 줄에. at = 넣을 자리(장면 번호), t = 소리를 놓을 시각
+// 한 장짜리 WebP는 PNG·JPG와 함께 한 번에 넣어요 (되돌리기 한 번, 알림 한 번)
 export async function addFiles(files, at, t) {
-  const L = [...files].sort((x, y) => byName(x.name, y.name)).map(f => [f, fileKind(f)]), bad = L.filter(x => !x[1]).map(x => x[0].name); let pos = at, n = 0, a = 0;
+  const L = await Promise.all([...files].sort((x, y) => byName(x.name, y.name)).map(async f => { const k = fileKind(f); return [f, k === 'anim' && await stillWebp(f) ? 'pic' : k]; }));
+  const bad = L.filter(x => !x[1]).map(x => x[0].name), n0 = seqOf() ? seqOf().scenes.length : 0; let pos = at, n = 0, a = 0;
   const step = k => { n += k; if (pos != null) pos += k; };
   for (let i = 0; i < L.length; i++) {
     const [f, k] = L[i]; if (!k) continue;
@@ -1569,7 +1607,7 @@ export async function addFiles(files, at, t) {
     else step(await clipToScenes(f, false, pos) || 0);
   }
   if (bad.length) toast(`${bad.slice(0, 3).map(x => `'${x}'`).join(', ')}${bad.length > 3 ? ` 외 ${bad.length - 3}개` : ''}은 넣을 수 없는 파일이에요. 그림·영상·움짤·소리 파일을 넣어 주세요.`, 'err');
-  else if (n && !a && L.every(x => x[1] === 'pic')) toast(`그림 ${n}장을 장면으로 넣었어요. 보관함에도 들어갔어요.`);
+  else if (n && !a && L.every(x => x[1] === 'pic')) toast(`그림 ${n}장을 장면으로 ${placeWord(n0)}넣었어요. 보관함에도 들어갔어요.`);   // 맨 끝이 아니면 몇 번째에 들어갔는지도
   if (n) showMade();   // 넣은 장면이 미리보기에 보이게
   return n + a;
 }
@@ -1957,7 +1995,7 @@ export function registerVideoCmds() {
     if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyM') { stop(); run('video.export'); return; }   // 8.x의 내보내기 키도 그대로 받아요
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || (e.target.closest && e.target.closest('.menu'))) return;   // 메뉴를 고르는 중이면 Space·Delete도 메뉴 몫이에요
     const here = e.target === document.body || !!(UI && UI.room.contains(e.target));   // 보관함·기록 같은 옆 패널을 만지는 중이면 Delete는 그 패널 몫이에요 (보관함 그림 지우기)
     if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && keyOf('video.play') === 'Space') { stop(); if (seqOf()) play(!V.playing); }
     else if (e.key === 'Delete' && here && V.focus && curItem()) { stop(); delItem(); }   // 자막·글자를 고르고 있으면 그것을 지워요
