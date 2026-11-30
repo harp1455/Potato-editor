@@ -11,7 +11,7 @@ import { sel, selFor, selMask, selBounds } from '../core/select.js';
 import { fillHole, legacyAi, aiLine } from '../legacy/shim.js';
 import { settings } from '../core/settings.js';
 import { h as H } from './dom.js';
-import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer as layerOf } from '../rooms/image.js';   // 붓 자국·흰칠 레이어가 골라져 있으면 그 아래 그림을 다뤄요
+import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } from '../rooms/image.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCutAi } from './aicut.js';
@@ -22,6 +22,17 @@ const flipped = (g, l, w, hh, f) => { g.save(); g.translate(l.flipX ? w : 0, l.f
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
 const mediaOf = l => state.project.media.find(m => m.id === l.mediaId);
 const base = n => n.replace(/\.[a-z0-9]+$/i, '');
+// AI 그림 도구가 다룰 레이어 (picLayer): 붓 자국·흰칠 레이어가 골라져 있으면 그 아래 그림을 다뤄요.
+// 글자 레이어도 그래요: 글자는 다시 고치면 글자 모양대로 새로 그려져서 AI 결과(화질·배경 지우기·선화)가 사라져요. 8.x도 AI는 그림에만 했어요.
+// 글자 위·아래에 그림 레이어가 없으면 없음 (AI 명령이 꺼져요)
+// 대신 고를 때는 AI 결과 레이어(선화·거리 흐림 등)보다 원래 그림을 먼저 골라요: 그림·선화·흰칠·글자 차례에서 글자를 고른 채 배경 지우기를 누르면 선화가 아니라 그림에 해요
+const textLike = l => !!(l && l.text), aiRes = x => !!(x.link && x.link.me === x.id);
+export function layerOf() {
+  const s = selLayer(), l = picLayer(), c = canvasOf(); if (!c || !l || !s || (l === s && !textLike(l))) return l;   // 그림 레이어를 직접 골랐으면 그것
+  const i = c.layers.indexOf(s), pic = x => !x.paint && !x.cover && !textLike(x) && x.visible;
+  const near = [...c.layers.slice(0, i)].reverse().concat(c.layers.slice(i + 1)).filter(pic);   // 가까운 아래부터, 그다음 위
+  return near.find(x => !aiRes(x)) || near[0] || null;
+}
 
 function pickPackFiles() {
   return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
@@ -116,9 +127,19 @@ export async function job(title, packs, fn, at, many, own) {
   }
 }
 // 레이어의 그림을 바꿔 끼워요 (원본은 보관함에 남아서 되돌릴 수 있어요)
+// 글자 레이어였으면 이제 그림 레이어가 돼요 (image.js의 textToPic처럼): 글자 정보를 남기면 나중에 글자를 고칠 때 AI 결과를 덮어써요
 async function swapImage(l, canvas, tag, { hidden = true, rescale = 1 } = {}) {
   const m = mediaOf(l), nm = await addMedia(new File([await png(canvas)], `${base(m.name)} ${tag}.png`, { type: 'image/png' }), m.folder || null, hidden ? { hidden: true } : {});
-  l.mediaId = nm.id; l.scale /= rescale; await ensureBitmap(nm.id);
+  l.mediaId = nm.id; l.scale /= rescale; delete l.text; await ensureBitmap(nm.id);
+}
+// 그림을 조각 레이어로 나눈 뒤: 원래 레이어에 이어진 자동 흰칠을 흰칠 자리를 가장 많이 그린 조각에 이어요 (인물을 옮기면 흰칠도 따라가게).
+// parts = [[조각 레이어, 조각 윤곽(그림 크기)] …]. 조각들은 원래 레이어와 같은 자리·크기라서 흰칠 자리는 그대로예요. 어느 조각에도 안 걸치면 그대로 둬요
+async function czTo(c, l, parts) {
+  for (const x of c.layers) if (x.link && x.link.of === l.id && x.link.kind === 'censor' && x.link.me === x.id) {
+    const b = await ensureBitmap(x.mediaId); if (!b) continue; let best = null, top = 0;
+    for (const [n, m] of parts) { const t = mk(128, 128), g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(m, 0, 0, 128, 128); g.globalCompositeOperation = 'destination-in'; g.drawImage(b, 0, 0, 128, 128); const d = g.getImageData(0, 0, 128, 128).data; let v = 0; for (let i = 3; i < d.length; i += 4) v += d[i]; if (v > top) { top = v; best = n; } }
+    if (best) x.link.of = best.id;
+  }
 }
 export const cut = (bmp, mask, invert) => { const c = mk(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); g.globalCompositeOperation = invert ? 'destination-out' : 'destination-in'; g.drawImage(mask, 0, 0, c.width, c.height); return c; };
 
@@ -138,8 +159,10 @@ export async function overlay(c, l, pic, name, kind, o = {}) {
   if (n) { const m = await addMedia(new File([blob], name + '.png', { type: 'image/png' }), o.folder || null, hidden ? { hidden: true } : {}); await ensureBitmap(m.id); n.mediaId = m.id; n.name = name; n.visible = true; }
   else {
     const s0 = state.project.sel; n = await layerFromBlob(c, blob, name, { hidden, folder: o.folder || null }); c.layers.splice(c.layers.indexOf(n), 1);
-    // 원래 그림을 대신하는 결과(look: 거리 흐림)는 원래 레이어 바로 위, 덧얹는 결과(흰칠·선화)는 그 레이어의 결과들 맨 위 (흰칠이 다른 결과에 가려지지 않게)
-    let at = c.layers.indexOf(l); if (!o.look) while (at + 1 < c.layers.length && c.layers[at + 1].link && c.layers[at + 1].link.of === l.id) at++;
+    // 원래 그림을 대신하는 결과(look: 거리 흐림)는 원래 레이어 바로 위, 덧얹는 결과(선화·NovelAI 등)는 그 레이어의 결과들 위에 놓되 흰칠보다는 아래,
+    // 흰칠은 맨 위예요: 흰칠한 뒤에 딴 선화가 흰칠 위로 올라가면 가린 곳의 선이 다시 보여요
+    const cz = x => x.link.kind === 'censor';
+    let at = c.layers.indexOf(l); if (!o.look) while (at + 1 < c.layers.length && c.layers[at + 1].link && c.layers[at + 1].link.of === l.id && (kind === 'censor' || !cz(c.layers[at + 1]))) at++;
     c.layers.splice(at + 1, 0, n); state.project.sel = state.project.activeCanvas === c.id ? n.id : s0;   // 새 레이어를 골라요 (흰칠은 바로 가리기 붓·지우개로 고쳐요)
   }
   if (was) { const { wd, ...pos } = was; Object.assign(n, pos, { scale: wd / w }); }   // 따로 움직이던 결과는 놓아 둔 자리 그대로
@@ -229,7 +252,7 @@ export function registerAiCmds(openPacks) {
       if (!state.project.canvases.includes(c) || !c.layers.includes(l) || l.mediaId !== j.m0) { toast('그 사이 그림판이나 레이어가 바뀌어서 나누지 않았어요. 다시 해 주세요.', 'err'); return; }
       const all = document.createElement('canvas'); all.width = S.W; all.height = S.H; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
       for (const [i, m] of masks.entries()) { ag.drawImage(m, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 사람 ${i + 1}` }; await swapImage(n, cut(bmp, m), '사람'); c.layers.splice(++at, 0, n); }
-      await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; commit('사람별로 나누기'); toast(`사람 ${masks.length}명을 따로 레이어로 나눴어요.`);
+      await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; await czTo(c, l, masks.map((m, i) => [c.layers[c.layers.indexOf(l) + 1 + i], m])); commit('사람별로 나누기'); toast(`사람 ${masks.length}명을 따로 레이어로 나눴어요.`);
     });
   }) });
   addCmd({ id: 'ai.peopleAuto', title: '인물별로 레이어 나누기 (전신 그림, 자동)', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인스턴스', enabled: hasLayer, run: () => job('인물별로 나누기', ['isnet', 'people'], async (j, say, c, l) => {
@@ -238,7 +261,7 @@ export function registerAiCmds(openPacks) {
     if (ppl.length < 2) { toast('인물을 두 명 이상 찾지 못했어요. 몸 전체가 보이는 그림에서 잘 되고, 얼굴이나 몸 일부만 크게 나온 그림은 못 찾는 일이 많아요.'); return; }
     const all = document.createElement('canvas'); all.width = bmp.width; all.height = bmp.height; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
     for (const [i, p] of ppl.entries()) { ag.drawImage(p.mask, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 인물 ${i + 1}` }; await swapImage(n, cut(bmp, p.mask), '인물'); c.layers.splice(++at, 0, n); }
-    await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; commit('인물별로 나누기'); toast(`인물 ${ppl.length}명을 따로 레이어로 나눴어요. 왼쪽 사람부터 차례예요.`);
+    await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; await czTo(c, l, ppl.map((p, i) => [c.layers[c.layers.indexOf(l) + 1 + i], p.mask])); commit('인물별로 나누기'); toast(`인물 ${ppl.length}명을 따로 레이어로 나눴어요. 왼쪽 사람부터 차례예요.`);
   }) });
   addCmd({ id: 'ai.bgSplit', title: '인물과 배경을 레이어로 나누기', menu: 'AI', words: '누끼 분리 캐릭터', enabled: hasLayer, run: () => job('인물과 배경 나누기', ['isnet'], async (j, say, c, l) => {
     const bmp = await layerPic(l), mask = await charMask(bmp, j, say), name = l.name;
@@ -246,6 +269,7 @@ export function registerAiCmds(openPacks) {
     const front = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: name + ' 인물' };
     await swapImage(front, cut(bmp, mask), '인물'); await swapImage(l, cut(bmp, mask, true), '배경'); l.name = name + ' 배경';
     c.layers.splice(c.layers.indexOf(l) + 1, 0, front);
+    await czTo(c, l, [[front, mask]]);   // 흰칠은 인물을 가린 것이라 인물 레이어에 이어요
     state.project.sel = front.id; commit('인물과 배경 나누기');
   }) });
   for (const [k, model, label] of [[2, 'sr6', '화질 2배로 키우기'], [4, 'sr6', '화질 4배로 키우기'], [2, 'sr4', '화질 2배로 키우기 (빠르게)']]) {
@@ -281,8 +305,9 @@ export function registerAiCmds(openPacks) {
 }
 
 // 화질 키우기 뒤: 바탕 그림이면 그림판도 함께 커져서, 내보내는 그림이 실제로 커져요 (8.x처럼)
+// 레이어 그림을 키운 그림으로 바꾼 뒤 (AI·NovelAI 화질 키우기). 글자 레이어였으면 이제 그림 레이어예요 (글자를 고쳐도 키운 그림을 덮어쓰지 않게)
 export function grown(c, l, k, label, up) {
-  const big = growWith(c, l, k), dof = c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === 'dof' && x.visible); commit(label); if (big && canvasOf() === c) fit();
+  delete l.text; const big = growWith(c, l, k), dof = c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === 'dof' && x.visible); commit(label); if (big && canvasOf() === c) fit();
   toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}로 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}가 됐어요. 보이는 크기는 그대로예요.`)
     + (dof ? ` 위에 덮인 '${dof.name}'은 예전 그림으로 만든 것이라, 거리 흐림을 다시 하면 키운 그림으로 바꿔요.` : ''));
 }
@@ -293,16 +318,20 @@ const slider = (label, min, max, step, val, set, show = v => v) => { const out =
 const lineCfg = () => ({ model: 'F', gain: 1.4, mode: 'layer', ...(settings.get('lineArt') || {}) });
 // 선 진하기(진하기 1)를 그림 크기 캔버스로: 검은 선, 투명 바탕
 async function lineRaw(bmp, model, j, say) { say && say(model === 'C' ? '굵은 선을 따는 중' : '가는 선을 따는 중', 0.3); aiLine.model = model; aiLine.gain = 1; return legacyAi().aiLineArt({ im: bmp, W: bmp.width, H: bmp.height }, j); }
-// 진하기를 입힌 선화. replace면 흰 바탕 (원래 그림에서 투명한 곳은 그대로 투명)
+// 진하기를 입힌 선화. replace면 흰 바탕 (원래 그림에서 투명한 곳은 그대로 투명), over면 원래 그림 위에 선을 얹은 것 (일괄 처리), layer면 투명 바탕 선만
 function lineOut(raw, gain, mode, bmp) {
   const w = raw.width, hh = raw.height, c = mk(w, hh), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(raw, 0, 0);
   const id = g.getImageData(0, 0, w, hh), d = id.data; for (let i = 3; i < d.length; i += 4) d[i] = d[i] * gain; g.putImageData(id, 0, 0);
   if (mode === 'replace') { g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.globalCompositeOperation = 'destination-in'; g.drawImage(bmp, 0, 0, w, hh); }
-  return c;
+  if (mode === 'over') { g.globalCompositeOperation = 'destination-over'; g.drawImage(bmp, 0, 0, w, hh); }
+  g.globalCompositeOperation = 'source-over'; return c;   // 돌려준 캔버스에 이어 그리는 곳(일괄 처리의 흰칠 얹기)이 보통으로 그리게
 }
-// ct = 컷 속 그림에 할 때 (aicut.js): { run(title, packs, body), pic(), flip, key, check(j), put(out, mode) }
+// 일괄 처리의 선화: 그림(캔버스) → 선화 그림 (같은 크기). 선화 창과 같은 선 종류·진하기·넣는 방식이에요
+export async function lineArt(src, model, gain, mode, j, say) { return lineOut(await lineRaw(src, model, j, say), gain, mode, src); }
+// ct = 컷 속 그림에 할 때 (aicut.js): { run(title, packs, body), pic(), flip, key, check(j), put(out, mode, L) }
+//   일괄 처리의 미리 보기는 ct.modes(넣는 방식 목록)·ct.cfg(처음 값)·ct.ok(단추 이름)도 줘요. 그때는 고른 값을 이미지 작업실 선화 설정에 남기지 않아요
 export function lineDialog(ct) {
-  const L = lineCfg();
+  const L = { ...lineCfg(), ...((ct && ct.cfg) || {}) }, modes = ct && ct.modes;
   const body = async (j, say, c, l) => {
     const bmp = ct ? await ct.pic() : await layerPic(l), raws = { [L.model]: await lineRaw(bmp, L.model, j, say) }, small = {};
     if (ct) ct.check(j); else ready(j, c, l);
@@ -311,7 +340,7 @@ export function lineDialog(ct) {
     const draw = () => {
       const r = raws[L.model]; if (!r) return;
       if (!small[L.model]) { small[L.model] = mk(pw, ph); const sg = small[L.model].getContext('2d'); sg.imageSmoothingQuality = 'high'; sg.drawImage(r, 0, 0, pw, ph); }
-      g.clearRect(0, 0, pw, ph); if (L.mode === 'layer') { g.fillStyle = '#fff'; g.fillRect(0, 0, pw, ph); } flipped(g, ct ? ct.flip : l, pw, ph, () => g.drawImage(lineOut(small[L.model], L.gain, L.mode, bmp), 0, 0));
+      g.clearRect(0, 0, pw, ph); if (L.mode === 'layer') { g.fillStyle = '#fff'; g.fillRect(0, 0, pw, ph); } flipped(g, ct ? ct.flip || {} : l, pw, ph, () => g.drawImage(lineOut(small[L.model], L.gain, L.mode, bmp), 0, 0));
     };
     const setModel = async v => {
       L.model = v; draw(); if (raws[v]) { note.textContent = ''; return; }
@@ -321,8 +350,8 @@ export function lineDialog(ct) {
       catch (e) { note.textContent = e.message || '선을 따지 못했어요.'; }
     };
     const put = async () => {
-      settings.set('lineArt', { model: L.model, gain: L.gain, mode: L.mode });
-      if (ct) return ct.put(lineOut(raws[L.model], L.gain, L.mode, bmp), L.mode);
+      if (!modes) settings.set('lineArt', { model: L.model, gain: L.gain, mode: L.mode });
+      if (ct) return ct.put(modes ? null : lineOut(raws[L.model], L.gain, L.mode, bmp), L.mode, L);
       if (!alive(c, l)) { toast('그 사이 그림판이나 레이어가 바뀌어서 넣지 않았어요. 다시 해 주세요.', 'err'); return; }
       if (L.mode === 'replace' && l.mediaId !== j.m0) { toast('그 사이 다른 일이 이 레이어 그림을 바꿔서, 예전 그림으로 딴 선화로 바꾸지 않았어요. 선화 레이어로 넣거나 다시 해 주세요.', 'err'); return; }
       const out = lineOut(raws[L.model], L.gain, L.mode, bmp);
@@ -333,9 +362,9 @@ export function lineDialog(ct) {
     dialog({ title: '선화 추출', wide: true, body: h('div.liq', null, h('div.liq-stage', null, pv), h('div.liq-side', null,
       h('b', null, '선'), seg([['F', '가는 선', '가늘고 깔끔한 선, 음영 선도 조금'], ['C', '굵은 선', '굵은 윤곽 위주, 연필 느낌']], () => L.model, setModel, '선 종류'),
       slider('진하기', 0.6, 3, 0.1, L.gain, v => { L.gain = v; draw(); }, v => v.toFixed(1)),
-      h('b', null, '넣는 방식'), seg([['layer', ct ? '겹친 그림으로' : '선화 레이어로', ct ? '원래 그림은 두고, 투명 바탕 선화를 같은 컷에 겹친 그림으로' : '원래 그림은 두고, 투명 바탕 선화를 위에 새 레이어로'], ['replace', '그림을 선화로', '그림을 흰 바탕 선화로 바꿔요']], () => L.mode, v => { L.mode = v; draw(); }, '넣는 방식'),
-      note, h('p.dlg-text', null, '진하기는 미리 보기에 바로 보여요. 굵은 선은 처음 고를 때 한 번 더 따요.'))),
-      buttons: [{ label: '취소' }, { label: '넣기', primary: true, run: () => { if (!raws[L.model]) { note.textContent = '선을 다 딸 때까지 기다려 주세요.'; return false; } put(); } }] });
+      h('b', null, modes ? '저장할 그림' : '넣는 방식'), seg(modes || [['layer', ct ? '겹친 그림으로' : '선화 레이어로', ct ? '원래 그림은 두고, 투명 바탕 선화를 같은 컷에 겹친 그림으로' : '원래 그림은 두고, 투명 바탕 선화를 위에 새 레이어로'], ['replace', '그림을 선화로', '그림을 흰 바탕 선화로 바꿔요']], () => L.mode, v => { L.mode = v; draw(); }, modes ? '저장할 그림' : '넣는 방식'),
+      note, h('p.dlg-text', null, (ct && ct.note) || '진하기는 미리 보기에 바로 보여요. 굵은 선은 처음 고를 때 한 번 더 따요.'))),
+      buttons: [{ label: '취소' }, { label: (ct && ct.ok) || '넣기', primary: true, run: () => { if (!raws[L.model]) { note.textContent = '선을 다 딸 때까지 기다려 주세요.'; return false; } put(); } }] });
   };
   return ct ? ct.run('선화 추출', ['line' + L.model], body) : job('선화 추출', ['line' + L.model], body, null, false, 'line');
 }

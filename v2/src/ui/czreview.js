@@ -8,9 +8,9 @@ import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { runJob, check, jobs } from '../core/ai.js';
 import { toast, dialog, showMenu } from './overlay.js';
-import { flatten, layerPic, picLayer, layerFromBlob, view, draw, showCanvas, exportGuard, originOf } from '../rooms/image.js';
+import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf } from '../rooms/image.js';
 import { setPaint } from '../rooms/paint.js';
-import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready } from './aitools.js';
+import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
 
 const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
@@ -23,9 +23,22 @@ export const isAuto = l => !!l && ((!!l.link && l.link.kind === 'censor' && l.li
 export const autoIn = c => (c ? c.layers.filter(isAuto) : []);
 const isPic = l => !l.paint && !l.cover && !l.text && !isAuto(l);
 // 그림판의 바탕 그림: 그 그림판을 연 그림, 없으면 가장 크게 보이는 그림 레이어
+const area = l => { const m = mediaOf(l); return m.w * m.h * l.scale * l.scale; }, picsOf = c => c.layers.filter(l => isPic(l) && l.visible && mediaOf(l));
 export function basePic(c) {
-  const area = l => { const m = mediaOf(l); return m.w * m.h * l.scale * l.scale; }, ps = c.layers.filter(l => isPic(l) && l.visible && mediaOf(l));
+  const ps = picsOf(c);
   return ps.find(l => l.mediaId === c.src) || ps.sort((a, b) => area(b) - area(a))[0] || null;
+}
+// 찾은 흰칠(M, 그림판 좌표)을 이을 그림: 그 그림판을 연 그림이 없고 비슷한 크기의 그림이 여럿이면 (인물과 배경 나누기·사람별로 나누기 뒤)
+// 흰칠 자리를 실제로 그린 그림에 이어요. 그래야 인물 레이어를 옮길 때 흰칠이 따라가요 (배경에 이어 두면 인물만 움직여 가린 곳이 드러나요)
+async function baseFor(c, M) {
+  const ps = picsOf(c), b = basePic(c); if (!b || b.mediaId === c.src) return b;
+  const big = ps.filter(l => !l.link && area(l) >= area(b) * 0.8); if (big.length < 2) return b;
+  const k = Math.min(1, 256 / Math.max(c.w, c.h)), W = Math.max(1, Math.ceil(c.w * k)), Hh = Math.max(1, Math.ceil(c.h * k)), ink = [];
+  for (const l of big) {
+    const t = mk(W, Hh), g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(await flatten({ ...c, layers: [l], bg: '' }), 0, 0, W, Hh);
+    g.globalCompositeOperation = 'destination-in'; g.drawImage(M, 0, 0, W, Hh); const d = g.getImageData(0, 0, W, Hh).data; let s = 0; for (let i = 3; i < d.length; i += 4) s += d[i]; ink.push([s, l]);
+  }
+  ink.sort((x, y) => y[0] - x[0]); return ink[0][0] > 0 ? ink[0][1] : b;
 }
 // 찾는 일 (시험에서는 가짜로 바꿔 끼워요: __potato.ai.aiHooks.czr.CZ.mask)
 export const CZ = { mask: (src, j, say) => censorMask(src, j, say) };
@@ -57,7 +70,7 @@ function toLayer(c, l, M) {
 export async function putCz(c, l, r) {
   const olds = c.layers.filter(x => isAuto(x) && (r.space === 'cv' || x.cz === x.id || (x.link && x.link.of === l.id)));
   let base = l, pic = r.canvas;
-  if (r.space === 'cv') { base = basePic(c); pic = base && toLayer(c, base, r.canvas); if (!pic) base = null; }
+  if (r.space === 'cv') { base = await baseFor(c, r.canvas); pic = base && toLayer(c, base, r.canvas); if (!pic) base = null; }
   const keep = base && olds.find(x => x.link && x.link.of === base.id);   // 같은 그림에 이어진 예전 것은 그 자리(레이어 차례·이름)를 그대로 써요
   c.layers = c.layers.filter(x => !olds.includes(x) || x === keep);
   let n;

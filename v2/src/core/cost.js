@@ -1,5 +1,6 @@
 // API 금액 어림: 제미나이 요금표(100만 토큰당 달러, 2026-11-11에 확인한 값)로 계산해요. 실제 청구는 구글이 정해요.
 import { settings } from './settings.js';
+import { usageLog } from '../api/gemini.js';
 // [모델 이름, [[이날까지(그날 포함), 입력, 출력] …]] 마지막 칸은 그 뒤로 계속
 const PRICES = [
   [/^gemini-4-carbon/, [['2026-11-30', 2, 10], [null, 4, 20]]],
@@ -47,7 +48,14 @@ export const estDub = (model, lines, style = '') => costOf({ model, in: lines.re
 // AI 영상: 영상 1초당 받는 토큰 (720p 1초 = 5,792토큰)
 const VID_TOK = { '360p': 5792 / 3, '720p': 5792, '1080p': 5792 * 1.5 };
 export const estVid = (model, res, sec = 8) => costOf({ model, in: 1500, out: sec * (VID_TOK[res] || 5792) });
-export const estText = (usd, extra) => (usd == null ? '예상 금액: 이 모델은 요금을 몰라요' : `예상 금액 약 ${money(usd)}`) + (extra ? ` · ${extra}` : '');
+// job·model을 주면 지난 기록으로 보정한 값을 보여요 (아래 calOf)
+export const estText = (usd, extra, job, model) => estMix(model, [[job, usd]], extra);
+// 여러 일을 한 번에 할 때 (예: 그림 속 글자 + 대사 번역): parts = [[일, 보정 전 달러] …]. 일마다 따로 보정해서 더해요
+export function estMix(model, parts, extra) {
+  let usd = 0, n = 0; const unk = !parts.length || parts.some(p => p[1] == null);
+  if (!unk) for (const [job, u] of parts) { const c = job ? calOf(job, model) : { k: 1, n: 0 }; usd += u * c.k; n = Math.max(n, c.n); }
+  return (unk ? '예상 금액: 이 모델은 요금을 몰라요' : `예상 금액 약 ${money(usd)}${n ? ` (지난 ${n}번 기록으로 보정)` : ''}`) + (extra ? ` · ${extra}` : '');
+}
 // t0 뒤로 그 종류(kind, 없으면 모두)에 쓴 금액 (달러, 요금을 아는 것만)
 export const spentSince = (log, t0, kind) => log.filter(r => r.t >= t0 && (!kind || r.kind === kind)).reduce((a, r) => a + (costOf(r) || 0), 0);
 // 이번 달: 제미나이 금액(달러)과 NovelAI에 쓴 Anlas (쓴 양을 확인한 요청만), NovelAI 요청 수
@@ -57,3 +65,35 @@ export function monthOf(log) {
 }
 // 예산(원, 0이면 없음)
 export const budget = () => Math.max(0, +settings.get('apiBudget') || 0);
+
+// ---- 글 일 어림 (8.x apiEstTx·apiEstTr처럼). 요청마다 앞에 붙는 안내문(약 180토큰)과 지시를 합쳐 약 350토큰이에요 ----
+const PRE = 350;
+// 대사 번역·다듬기: reqs = 요청마다 보낼 대사 목록. 보낸 대사의 약 1.9배를 받고, 생각하는 데 1,300토큰쯤 써요. memo = 용어집·말투 메모·문맥
+export const estTx = (model, reqs, memo = '') => costOf({ model, in: reqs.reduce((a, L) => a + PRE + tokOf(memo) + tokOf(L.join('\n')) * 1.15 + L.length * 3, 0), out: reqs.reduce((a, L) => a + tokOf(L.join('\n')) * 1.9 + 1300, 0) });
+// 그림 속 글자 번역: 조각마다 그림(약 1,120토큰)과 지시를 보내고, 찾은 글자와 번역(JSON)과 생각을 받아요 (조각당 약 2,600토큰)
+export const estTrImg = (model, pieces, memo = '') => costOf({ model, in: pieces * (1120 + PRE + tokOf(memo)), out: pieces * 2600 });
+// 대사 초안: 페이지 그림 한 장과 장면 설명을 보내고, 말풍선 수만큼 짧은 대사를 받아요
+export const estDraft = (model, bubbles, note = '') => costOf({ model, in: 1120 + PRE + tokOf(note) + bubbles * 20, out: bubbles * 30 + 1300 });
+
+// ---- 지난 기록으로 보정 (8.x처럼): 일을 마칠 때마다 처음 어림(보정 전)과 실제로 쓴 금액을 적어 두고,
+// 같은 일·같은 모델의 최근 8번에서 (실제 ÷ 어림)의 가운데값을 다음 어림에 곱해요 (2번 이상 쌓이면, 0.3~4배 사이로)
+// 보정 전 어림을 적어 둬서, 보정이 다시 보정되며 흔들리지 않아요
+const CAL = 'potato2.costCal';
+const calLog = () => { try { const a = JSON.parse(localStorage.getItem(CAL) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
+export function calOf(job, model) {
+  const R = calLog().filter(r => r.job === job && r.model === model && r.est > 0 && r.usd > 0).slice(0, 8).map(r => r.usd / r.est).sort((a, b) => a - b);
+  return R.length < 2 ? { k: 1, n: 0 } : { k: Math.min(4, Math.max(0.3, R[R.length >> 1])), n: R.length };
+}
+// 일 하나에 쓴 금액 재기: 시작할 때 부르고, 끝나면 end(잘 끝났는지)로 그동안 그 종류(kind)의 요청에 쓴 금액(달러)을 받아요.
+// 요청이 하나도 없었으면 null. 잘 끝났고 금액을 알면 보정 기록에 남겨요
+export function costRun(job, model, est, kind) {
+  const t0 = Date.now();
+  return { t0, end(ok) {
+    const L = usageLog().filter(r => r.t >= t0 && (!kind || r.kind === kind)); if (!L.length) return null;
+    const usd = L.reduce((a, r) => a + (costOf(r) || 0), 0);
+    if (ok && est > 0 && usd > 0) try { localStorage.setItem(CAL, JSON.stringify([{ t: Date.now(), job, model, est, usd }, ...calLog()].slice(0, 120))); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
+    return usd;
+  } };
+}
+// 끝난 알림에 붙일 말 (요청이 없었으면 빈칸)
+export const spentText = usd => (usd == null ? '' : `방금 쓴 금액 약 ${money(usd)}`);

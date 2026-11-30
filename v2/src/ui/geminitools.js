@@ -5,8 +5,8 @@ import { state, idb, uid, canvasOf, layerOf, emit, commit } from '../core/store.
 import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
-import { speak, animate, generate, usageLog } from '../api/gemini.js';
-import { estDub, estVid, estText, spentSince, money } from '../core/cost.js';
+import { speak, animate, generate } from '../api/gemini.js';
+import { estDub, estVid, estText, money, costRun, spentText } from '../core/cost.js';
 import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
 import { download, saveFiles } from '../core/files.js';
@@ -76,7 +76,7 @@ async function makeLine(l, force) {
 async function makeAll() {
   if (DUB.run) { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); if (DUB.job) stopJob(DUB.job); return; }   // 더빙 칸의 멈추기도 상태 줄의 멈추기와 같아요
   const todo = D.lines.filter(l => String(l.text || '').trim() && !isReady(l)); if (!todo.length) return;
-  DUB.run = true; DUB.stop = false; DUB.ctl = new AbortController(); paintDub(); let ok = 0, bad = 0; const t0 = Date.now();
+  DUB.run = true; DUB.stop = false; DUB.ctl = new AbortController(); paintDub(); let ok = 0, bad = 0; const cr = costRun('dub', D.model, dubEst(todo), 'dub');   // 쓴 금액을 재서 다음 어림을 보정해요
   try {
     await runJob('더빙', async (job, say) => {
       DUB.job = job; job.signal.addEventListener('abort', () => { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); }, { once: true });   // 상태 줄의 멈추기: 읽고 있던 대사도 바로 끊어요
@@ -88,8 +88,8 @@ async function makeAll() {
       if (DUB.stop) throw new Error('stop');   // 멈췄으면 상태 줄·AI 작업 목록에도 '멈췄어요'로 남아요 ('멈추기 전에 끝났어요'가 아니라)
     }, { hold: false, ai: false });   // 작업 내용을 건드리지 않아서 도는 동안에도 되돌리기가 돼요
   } catch (e) { if (!DUB.stop) toast(e.message || '소리를 만들지 못했어요.', 'err'); }
-  const stopped = DUB.stop; DUB.run = false; DUB.stop = false; DUB.ctl = null; DUB.job = null; paintDub(true);
-  if (stopped) toast(`멈췄어요. ${ok}개는 만들어 뒀어요.`); else if (!bad && ok) toast(`대사 ${ok}개를 만들었어요(쓴 금액 약 ${money(spentSince(usageLog(), t0, 'dub'))}). '이어서 듣기'로 들어 보거나 '영상에 넣기'로 소리 줄에 넣어요.`); else if (bad) toast(`${ok}개 만들었고 ${bad}개는 못 만들었어요. 빨간 줄을 고쳐서 다시 해 보세요.`, 'err');
+  const stopped = DUB.stop; DUB.run = false; DUB.stop = false; DUB.ctl = null; DUB.job = null; const used = spentText(cr.end(!stopped && !bad && ok === todo.length)), u = used ? ` ${used}.` : ''; paintDub(true);
+  if (stopped) toast(`멈췄어요. ${ok}개는 만들어 뒀어요.${u}`); else if (!bad && ok) toast(`대사 ${ok}개를 만들었어요.${u} '이어서 듣기'로 들어 보거나 '영상에 넣기'로 소리 줄에 넣어요.`); else if (bad) toast(`${ok}개 만들었고 ${bad}개는 못 만들었어요. 빨간 줄을 고쳐서 다시 해 보세요.${u}`, 'err');
 }
 const doneLines = () => D.lines.filter(isReady);
 const safeName = t => String(t || '').replace(/<[^>]*>/g, '').replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 24).replace(/[.\s]+$/, '') || '대사';
@@ -111,9 +111,9 @@ function addLines(items) {
 // 남은 대사 예상 금액: 대사마다 (지시 + 대사 + 말투) 보내고, 읽는 시간만큼 소리를 받아요 (AI 영상·번역과 같은 어림으로)
 function estimate() {
   const left = D.lines.filter(l => String(l.text || '').trim() && !isReady(l)); if (!left.length) return D.lines.some(isReady) ? '만들 대사가 모두 준비됐어요.' : '';
-  const each = left.map(l => estDub(D.model, [String(l.text)], styleOf(l))), usd = each.some(x => x == null) ? null : each.reduce((a, x) => a + x, 0);
-  return estText(usd, `남은 대사 ${left.length}개`);
+  return estText(dubEst(left), `남은 대사 ${left.length}개`, 'dub', D.model);
 }
+function dubEst(lines) { const each = lines.map(l => estDub(D.model, [String(l.text)], styleOf(l))); return each.some(x => x == null) ? null : each.reduce((a, x) => a + x, 0); }   // 보정 전 어림 (달러)
 // 영상 작업실 소리 줄에 넣기: 한 덩어리로 / 대사마다 따로(쉼을 두고 이어서) / 글자 나오는 때에 맞춰. 재생 막대 자리부터 넣어요
 export async function dubIntoVideo(how = D.into) {
   const L = doneLines(); if (!L.length) { toast('먼저 대사를 만들어 주세요.'); return 0; }
@@ -248,7 +248,7 @@ let vidPaint = null;
 const vids = () => state.project.videos || (state.project.videos = []);
 async function makeVideo(c, V, ratio) {
   const it = { id: uid('v'), prompt: V.prompt, model: V.model, res: V.res, ratio: ratio[0], t0: Date.now(), status: 'run', text: '그림을 준비하는 중이에요.', name: c.name, scene: V.swap ? c.scene : null, pj: state.project.id }; RUN.unshift(it); if (vidPaint) vidPaint();
-  const ctl = new AbortController(), t0 = Date.now(); it.stop = () => ctl.abort();
+  const ctl = new AbortController(), cr = costRun('video', V.model, estVid(V.model, V.res, 8), 'video'); it.stop = () => ctl.abort();   // 쓴 금액을 재서 다음 어림을 보정해요 (8초 기준 어림과 견줘요)
   try {
     const r = await runJob('AI 영상', async (job, say) => {
       job.signal.addEventListener('abort', () => ctl.abort(), { once: true });
@@ -258,14 +258,14 @@ async function makeVideo(c, V, ratio) {
     }, { hold: false, ai: false });   // 다 되면 그때의 작업에 넣어요. 만드는 1~3분 동안에도 되돌리기가 돼요
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
-    const usd = spentSince(usageLog(), t0, 'video');   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
+    const usd = cr.end(true) || 0;   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
     vids().unshift({ id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd });
     RUN.splice(RUN.indexOf(it), 1); commit('AI 영상 만들기');
     // 영상 작업실 장면에서 시작했으면 그 장면을 이 영상으로 바꿔요 (같은 작업이 열려 있을 때만)
     if (it.scene && state.project.id === it.pj) (await import('../rooms/video.js')).addClip(new File([r.blob], `${it.name} AI 영상.mp4`, { type: r.blob.type || 'video/mp4' }), { drop: it.scene, label: 'AI 영상으로 바꾸기' });
-    if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
+    if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(방금 쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
   } catch (e) {
-    it.status = 'fail'; it.text = e.message || '영상을 만들지 못했어요.'; logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
+    const used = spentText(cr.end(false)); it.status = 'fail'; it.text = (e.message || '영상을 만들지 못했어요.') + (used ? ` (${used})` : ''); logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
     if (vidPaint) vidPaint(); else toast('AI 영상을 만들지 못했어요. AI 메뉴의 AI 영상에서 이유를 볼 수 있어요.', 'err');
   }
 }
@@ -279,7 +279,7 @@ function videoDialog(from) {
   const pre = h('canvas.aiv-pre', { 'aria-label': '보낼 첫 장면 미리 보기' }); let flatNow = null;
   const drawPre = async () => { if (!c) return; flatNow = flatNow || c.flat || await flatten(c); const f = firstFrame(flatNow, ratioNow()[1], V.fit), k = 300 / Math.max(f.width, f.height); pre.width = Math.round(f.width * k); pre.height = Math.round(f.height * k); pre.getContext('2d').drawImage(f, 0, 0, pre.width, pre.height); };
   const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 움직일지', placeholder: '영어로 적으면 더 잘 알아들어요', value: V.prompt });
-  const vEst = () => estText(estVid(V.model, V.res, 8), `8초 기준, 길이에 따라 ${money(estVid(V.model, V.res, 4) || 0)}~${money(estVid(V.model, V.res, 10) || 0)}`), est = h('p.dlg-text.api-est', null, vEst());   // 만들기 전에 드는 금액 어림
+  const vEst = () => estText(estVid(V.model, V.res, 8), `8초 기준, 길이에 따라 ${money(estVid(V.model, V.res, 4) || 0)}~${money(estVid(V.model, V.res, 10) || 0)}`, 'video', V.model), est = h('p.dlg-text.api-est', null, vEst());   // 만들기 전에 드는 금액 어림
   const list = h('div.aiv-list'), urls = new Map(); let open = (vids()[0] || {}).id || null;
   const urlOf = async v => { if (!urls.has(v.id)) { const b = await idb.get('blobs', 'vid:' + v.id); urls.set(v.id, b ? URL.createObjectURL(b) : ''); } return urls.get(v.id); };
   const when = t => new Date(t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' });

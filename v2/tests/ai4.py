@@ -4,6 +4,9 @@
 #   - 일괄 처리: 그림판으로 열어서 검토 → 일괄 처리 마저 하기 (크기·이름·형식) → 검토한 그림판 닫기
 #   - 컷 작업실: AI 메뉴가 고른 컷의 그림에 (배경 지우기는 같은 자리 겹친 그림, 화질 키우기는 보이는 자리 그대로, 선화), 못 하는 것은 꺼지고 어디서 하는지 알림
 #     이미지 작업실에서 고치기 → 컷으로 돌려보내기, 영상 작업실에서는 그림판 AI가 꺼짐. 지우개는 고른 흰칠 레이어에서 바로 지워요
+#   - 글자 레이어를 고른 채 AI 그림 도구는 그 아래 그림에 (글자만 있으면 꺼짐), 고른 글자 레이어 그림을 바꾸면 그림 레이어로
+#   - 일괄 처리의 선화(흰 바탕·선만·그림 위에, 미리 보기 창), 흰칠은 원래 그림에서 찾아 맨 끝에 제자리로
+#   - 제미나이 글 일(대사 번역·그림 속 글자·AI로 번역·다듬기·대사 초안)의 예상 금액, 방금 쓴 금액, 지난 기록으로 보정(0.3~4배)
 #   python3 -I tests/ai4.py [캡처 폴더]
 import base64, io, os, re, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
@@ -19,7 +22,7 @@ for name, w, h, rgb in [('가', 240, 180, (40, 90, 220)), ('나', 200, 260, (30,
     p = os.path.join(D, name + '.png'); open(p, 'wb').write(png_bytes(w, h, lambda x, y, c=rgb: c + (255,))); FILES.append(p)
 P = lambda page, js: page.evaluate(js)
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
-toasts = lambda page: [t.inner_text() for t in page.locator('.toast').all()]
+toasts = lambda page: page.evaluate("[...document.querySelectorAll('.toast')].map(t => t.innerText)")   # 한 번에 읽어요 (읽는 사이 알림이 사라져도 기다리지 않게)
 def wait_toast(page, text, ms=8000):
     page.wait_for_function("t => [...document.querySelectorAll('.toast')].some(e => e.textContent.includes(t))", arg=text, timeout=ms)
 PUT = "(async ids => { const P = __potato.packs; for (const f of P.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(%s)"
@@ -237,6 +240,144 @@ with sync_playwright() as pw:
     assert not any(k.startswith('nai.up') or k in ('ai.bgCut', 'ai.up2', 'ai.censor', 'ai.line', 'ai.editByText', 'link.send', 'char.rigCanvas', 'ai.censorAll', 'ai.toCut') for k in on), on
     assert T('ai.bgCut')[0] == '배경 지우기 (이미지·컷 작업실에서)' and T('ai.dof')[0] == '거리에 따라 흐리게… (이미지 작업실에서)'
     page.keyboard.press('Alt+1'); page.wait_for_timeout(150); assert T('ai.bgCut') == ['배경 지우기', True]
+
+    # ---- 14) 글자 레이어를 고른 채 AI 그림 도구: 그 아래 그림에 해요 (글자를 고치면 AI 결과가 덮이지 않게). 글자만 있으면 꺼져요 ----
+    P(page, "__potato.image.showCanvas(%s[0].id)" % CVS); page.wait_for_timeout(150)
+    focus(page); page.keyboard.press('t'); page.mouse.click(*scr(page, 0.6, 0.6)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('글자'); page.keyboard.press('Escape')
+    page.wait_for_function(AC + ".layers.some(l => l.text)"); TX = AC + ".layers.find(l => l.text)"
+    assert P(page, "__potato.store.layerOf().text") is not None   # 글자 레이어를 고른 채로
+    tm0, bm0 = P(page, TX + ".mediaId"), P(page, AC + ".layers[0].mediaId")
+    P(page, "__potato.run('ai.bgCut')"); page.wait_for_function("%s.layers[0].mediaId !== '%s'" % (AC, bm0))
+    assert P(page, TX + ".mediaId") == tm0 and P(page, "__potato.store.history.items.at(-1).label") == '배경 지우기'   # 글자는 그대로, 바탕 그림이 바뀌어요
+    page.keyboard.press('Control+z'); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, bm0))
+    # NovelAI 화질 키우기도 글자 레이어를 고른 채면 그 아래 그림을 키워요 (글자를 쓴 뒤 바로 눌러도 글자에 Anlas를 쓰지 않게)
+    zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w'); z.writestr('image_0.png', png_bytes(480, 360, lambda x, y: (20, 20, 20, 255))); z.close()
+    P(page, """(z => { __potato.settings.set('naiToken', 'test'); const zip = Uint8Array.from(atob(z), c => c.charCodeAt(0)), of = window.fetch; window.__nf = of;
+      window.fetch = (u, o = {}) => String(u).includes('/ai/upscale') ? Promise.resolve(new Response(zip)) : String(u).includes('subscription') ? Promise.resolve(new Response('{}')) : of(u, o); })(%r)""" % base64.b64encode(zb.getvalue()).decode())
+    s0 = P(page, TX + ".scale"); P(page, "(() => { __potato.state.project.sel = %s.id; __potato.run('nai.up2'); })()" % TX); page.wait_for_selector('.dlg >> text=240 × 180 그림을'); page.click('.dlg button:has-text("키우기")')
+    page.wait_for_function("__potato.store.history.items.at(-1).label === 'NovelAI 화질 2배'")
+    tl = P(page, TX); assert tl['text']['text'] == '글자' and tl['mediaId'] == tm0, tl   # 글자는 그대로
+    assert P(page, AC + ".layers[0].mediaId") != bm0 and P(page, "[%s.w, %s.h]" % (AC, AC)) == [480, 360] and tl['scale'] == 2 * s0   # 바탕 그림이 커지고 그림판도 따라 커져요 (글자도 같은 자리·크기로)
+    page.keyboard.press('Control+z'); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, bm0)); P(page, "window.fetch = window.__nf; __potato.settings.set('naiToken', '')")
+    # 글자 말고 보이는 그림이 없으면 AI 그림 도구가 꺼져요
+    P(page, "(() => { const c = %s; c.layers.forEach(l => { if (!l.text) l.visible = false; }); __potato.state.project.sel = c.layers.find(l => l.text).id; __potato.emit(); })()" % AC)
+    assert T('ai.bgCut')[1] is False and T('ai.up2')[1] is False and T('ai.line')[1] is False
+    P(page, "(() => { const c = %s; c.layers.forEach(l => { l.visible = true; }); __potato.emit(); })()" % AC); assert T('ai.bgCut')[1] is True
+
+    # 흰칠한 뒤에 딴 선화는 흰칠 아래로 들어가요 (흰칠 위로 올라가면 가린 곳의 선이 다시 보여요). 흰칠을 다시 해도 맨 위 그대로
+    KS = AC + ".layers.map(l => l.link ? l.link.kind : l.text ? 'text' : 'pic')"
+    P(page, "__potato.run('ai.censorClear')"); nb = P(page, AC + ".layers.length"); assert P(page, KS) == ['pic', 'text'], P(page, KS)
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); __potato.run('ai.censor')" % AC); page.wait_for_function(AC + ".layers.length === %d" % (nb + 1))
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); __potato.run('ai.line')" % AC); page.wait_for_selector('.dlg .seg button >> text=선화 레이어로'); page.click('.dlg .seg button >> text=선화 레이어로')
+    page.click('.dlg-foot >> text=넣기'); page.wait_for_function(AC + ".layers.length === %d" % (nb + 2))
+    assert P(page, KS) == ['pic', 'line', 'censor', 'text'], P(page, KS)
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); __potato.run('ai.censor')" % AC); page.wait_for_function("__potato.store.history.items.at(-1).label === '자동 흰칠' && __potato.ai.jobs[0].state === 'done'"); page.wait_for_timeout(150)
+    assert P(page, KS) == ['pic', 'line', 'censor', 'text'], P(page, KS)
+    # 그림·선화·흰칠·글자 차례에서 글자를 고른 채 배경 지우기: 바로 아래 선화가 아니라 원래 그림에 해요
+    ML = AC + ".layers.map(l => l.mediaId)"; m4 = P(page, ML)
+    P(page, "__potato.state.project.sel = %s.layers[3].id; __potato.emit(); __potato.run('ai.bgCut')" % AC); page.wait_for_function("%s.layers[0].mediaId !== '%s'" % (AC, m4[0]))
+    assert P(page, ML)[1:] == m4[1:] and P(page, "__potato.store.history.items.at(-1).label") == '배경 지우기', (m4, P(page, ML))
+    P(page, "__potato.store.undo()"); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, m4[0]))
+    P(page, "__potato.store.undo(); __potato.store.undo(); __potato.store.undo()"); page.wait_for_timeout(150); assert P(page, KS) == ['pic', 'text'], P(page, KS)
+
+    # 인물과 배경 나누기 뒤에는 흰칠이 인물 레이어에 이어져요 (인물을 옮기면 흰칠도 따라가요). 나눈 뒤 다시 찾아도 흰칠 자리를 그린 인물 레이어에 이어요
+    LK = AC + ".layers.map(l => [l.name, l.id, l.link ? l.link.of : '', l.x])"
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); __potato.run('ai.censor')" % AC); page.wait_for_function(AC + ".layers.length === %d" % (nb + 1))
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit(); __potato.run('ai.bgSplit')" % AC); page.wait_for_function("__potato.store.history.items.at(-1).label === '인물과 배경 나누기'")
+    L = P(page, LK); fr = [x for x in L if x[0].endswith('인물')][0]; cz = [x for x in L if x[0].endswith('흰칠')][0]; assert cz[2] == fr[1], L
+    P(page, "(() => { const f = %s.layers.find(l => l.name.endsWith('인물')); f.x += 40; __potato.store.commit('시험: 인물 옮기기'); })()" % AC); page.wait_for_timeout(150)
+    assert [x for x in P(page, LK) if x[0].endswith('흰칠')][0][3] == cz[3] + 40, P(page, LK)
+    P(page, "__potato.store.undo()"); page.wait_for_timeout(100); nd0 = P(page, "__potato.ai.jobs.filter(j => j.title === '자동 흰칠' && j.state === 'done').length")
+    P(page, "__potato.run('ai.censor')"); page.wait_for_function("n => __potato.ai.jobs.filter(j => j.title === '자동 흰칠' && j.state === 'done').length > n", arg=nd0); page.wait_for_timeout(150)
+    L = P(page, LK); assert [x[2] for x in L if x[0].endswith('흰칠')] == [fr[1]], L
+    P(page, "__potato.store.undo(); __potato.store.undo(); __potato.store.undo()"); page.wait_for_timeout(150); assert P(page, KS) == ['pic', 'text'], P(page, KS)
+
+    # ---- 15) 일괄 처리의 선화: 선화 창과 같은 선 종류·진하기, 저장할 그림(흰 바탕·선만·그림 위에). 흰칠은 원래 그림에서 찾아 맨 끝에 얹어요 ----
+    P(page, "__potato.settings.set('batch', { from: 'all', fmt: 'image/png', meta: 'strip', out: 'file', cz: true, review: false, size: 'long', sv: 300, grow: true, up: 2, line: 'replace' })")
+    P(page, """(() => { window.BZ = []; __potato.batch.AI.cz = async c => { BZ.push([c.width, c.height]); const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const g = m.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(c.width * .1, c.height * .1, c.width * .2, c.height * .2); return { canvas: m, found: 900 }; }; })()""")
+    # 따라 하기는 그림판의 자동 흰칠은 따라 하지 않아요 (그 그림에만 맞는 자리라서. 흰칠은 그림마다 새로 찾아요)
+    P(page, "__potato.run('ai.censorClear')"); nl = P(page, AC + ".layers.length"); P(page, "__potato.run('ai.censor')"); page.wait_for_function(AC + ".layers.length === %d" % (nl + 1))
+    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); P(page, "window.showDirectoryPicker = undefined")
+    page.click('label:has-text("지금 그림판에서 한 일 따라 하기")'); page.wait_for_timeout(100)
+    ft = page.locator('.batch-flow').inner_text(); assert nl == 2 and '따라 하기 (위 레이어 1개)' in ft, (nl, ft)   # 글자 레이어만 (흰칠 레이어는 빼고)
+    page.click('label:has-text("지금 그림판에서 한 일 따라 하기")'); P(page, "__potato.store.undo(); __potato.store.undo()")
+    page.select_option('select[aria-label="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)   # 가·나·가 고침(컷에서 돌려보낸 그림)
+    assert '자동 흰칠 → 선화 (흰 바탕 선화, 가는 선 1.4) → 화질 2배 → 긴 쪽 300' in page.locator('.batch-flow').inner_text()
+    assert page.input_value('select[aria-label="lineM"]') == 'F'
+    with page.expect_download() as dl: page.click('.batch-go .btn.primary')
+    z = zipfile.ZipFile(dl.value.path()); assert sorted(z.namelist()) == ['캐릭터A/가 고침.png', '캐릭터A/가.png', '캐릭터A/나.png'], z.namelist()
+    assert sorted(map(tuple, P(page, "BZ"))) == [(200, 260), (240, 180), (240, 180)]   # 흰칠은 원래 크기 그림에서 찾아요
+    PX = "async ([b, pts]) => { const u = Uint8Array.from(atob(b), c => c.charCodeAt(0)), m = await createImageBitmap(new Blob([u], { type: 'image/png' })), c = new OffscreenCanvas(m.width, m.height), g = c.getContext('2d'); g.drawImage(m, 0, 0); return [m.width, m.height, ...pts.map(([fx, fy]) => [...g.getImageData(Math.floor(m.width * fx), Math.floor(m.height * fy), 1, 1).data])]; }"
+    zpx = lambda n, pts: page.evaluate(PX, [base64.b64encode(z.read(n)).decode(), pts])
+    a = zpx('캐릭터A/가.png', [(0.11, 0.11), (0.29, 0.29), (0.32, 0.32), (0.08, 0.08), (0.7, 0.7)]); assert a[:2] == [300, 225], a
+    assert white(a[2]) and white(a[3]) and a[4][0] < 40 and a[5][0] < 40 and a[6][0] < 40, a   # 흰칠은 키우고 줄인 뒤에도 제자리 (둘레는 선화: 파란 그림은 진한 선)
+    b = zpx('캐릭터A/나.png', [(0.2, 0.2), (0.7, 0.7)]); assert b[:2] == [231, 300] and white(b[2]) and b[3][0] < 40, b
+    # 투명 바탕 선만 + JPG → PNG로 (투명이 남게), 굵은 선. 미리 보기 창에서 정하면 일괄 처리 설정만 바뀌어요 (이미지 작업실의 선화 설정은 그대로)
+    la0 = P(page, "__potato.settings.get('lineArt')")
+    page.click('label:has-text("자동 흰칠")'); page.select_option('select[aria-label="fmt"]', 'image/jpeg'); page.select_option('select[aria-label="up"]', '0')
+    page.click('.batch-room button >> text=미리 보기…'); page.wait_for_selector('.dlg >> text=이대로 쓰기'); page.wait_for_selector('.dlg .seg button >> text=그림 + 선')
+    page.click('.dlg .seg button >> text=선만'); page.click('.dlg .seg button >> text=굵은 선'); page.wait_for_function("!document.querySelector('.dlg .liq-side [role=status]').textContent")
+    page.click('.dlg-foot >> text=이대로 쓰기'); page.wait_for_timeout(150)
+    bs = P(page, "__potato.settings.get('batch')"); assert (bs['line'], bs['lineM'], bs['lineG']) == ('layer', 'C', 1.4), bs
+    assert P(page, "__potato.settings.get('lineArt')") == la0 and '선화 (투명 바탕 선만, 굵은 선 1.4)' in page.locator('.batch-flow').inner_text()
+    with page.expect_download() as dl: page.click('.batch-go .btn.primary')
+    z = zipfile.ZipFile(dl.value.path()); assert sorted(z.namelist()) == ['캐릭터A/가 고침.png', '캐릭터A/가.png', '캐릭터A/나.png'], z.namelist()
+    a = zpx('캐릭터A/가 고침.png', [(0.1, 0.1), (0.7, 0.7)]); assert a[2][3] == 0 and a[3] == [0, 0, 0, 255], a   # 흰 곳은 투명, 선은 검게 (JPG로 두면 흰 바탕이 돼서 PNG로)
+    # 선화만 하고 크기·화질은 그대로일 때도 흰칠이 맨 위에 (선화가 남긴 그리기 방식 때문에 흰칠이 그림 뒤로 숨던 것)
+    P(page, "__potato.settings.set('batch', { ...__potato.settings.get('batch'), cz: true, review: false, line: 'over', size: '', up: 0, fmt: 'image/png' })"); page.keyboard.press('Alt+1'); page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room')
+    assert '자동 흰칠 → 선화 (그림 위에 선 얹기, 굵은 선 1.4) → PNG' in page.locator('.batch-flow').inner_text(), page.locator('.batch-flow').inner_text()
+    with page.expect_download() as dl: page.click('.batch-go .btn.primary')
+    z = zipfile.ZipFile(dl.value.path()); a = zpx('캐릭터A/가.png', [(0.2, 0.2), (0.7, 0.7)]); assert a[:2] == [240, 180] and white(a[2]) and not white(a[3]), a
+    P(page, "__potato.settings.set('batch', { ...__potato.settings.get('batch'), cz: false, line: '', fmt: 'image/png', from: 'all' })"); assert P(page, "__potato.cmds().some(c => c.id === 'batch.linePreview')")
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(100)
+
+    # ---- 16) 제미나이 글 일의 예상 금액과 방금 쓴 금액 (대사 번역·그림 속 글자·AI로 번역·다듬기·대사 초안), 지난 기록으로 보정 ----
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(200); P(page, "__potato.run('cut.newPage')"); page.wait_for_timeout(150)
+    P(page, """(() => { const pg = %s; pg.els = [{ id: 'p1', type: 'panel', x: 0, y: 0, w: 800, h: 1000, mediaId: null, ix: 0, iy: 0, is: 1, bw: 0 },
+      { id: 'b1', type: 'bubble', shape: 'ellipse', x: 300, y: 200, w: 240, h: 150, text: '안녕? 오늘 날씨 좋다', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 },
+      { id: 'b2', type: 'bubble', shape: 'ellipse', x: 300, y: 500, w: 240, h: 150, text: '산책 갈까?', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 }]; __potato.store.commit('시험: 대사'); __potato.cut.pick(null);
+      localStorage.removeItem('potato2.costCal'); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.settings.set('textModel', 'gemini-2.5-flash'); window.__gf = window.fetch;
+      window.fetch = async (u, o) => { if (!String(u).includes('generativelanguage')) return __gf(u, o); const b = JSON.parse(o.body), im = b.contents[0].parts.find(p => p.inlineData), sys = b.systemInstruction.parts.map(p => p.text).join(' ');
+        const text = im ? (/speech bubble listed/.test(sys) ? JSON.stringify(['가', '나']) : JSON.stringify([{ box: [100, 100, 200, 400], text: 'こんにちは', translation: '안녕하세요' }])) : /Give 3 different/.test(sys) ? JSON.stringify({ options: ['짧1', '짧2', '짧3'] }) : JSON.stringify(JSON.parse(b.contents[0].parts.at(-1).text.split('\\nOther lines')[0]).map(t => 'T:' + t));
+        await new Promise(r => setTimeout(r, 20));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: im ? 3000 : 900, candidatesTokenCount: 300, thoughtsTokenCount: 2000 } }), { status: 200 }); }; })()""" % PG)
+    page.wait_for_timeout(100); EST = '.dlg .api-est'; ELS = PG + '.els'
+    won = lambda t: int(re.search(r'약 ([\d,]+)원', t).group(1).replace(',', ''))
+    page.click('.vid-side >> text=대사 번역…'); page.wait_for_selector(EST); e0 = page.locator(EST).inner_text()
+    assert e0.startswith('예상 금액 약') and '대사 2줄' in e0 and '보정' not in e0, e0
+    page.locator('.dlg label:has-text("그림 속에 그려진 글자도") input').check(); e1 = page.locator(EST).inner_text(); assert '그림 1조각' in e1 and won(e1) > won(e0), (e0, e1)
+    page.click('.dlg-foot >> text=번역하기'); page.wait_for_selector('.toast >> text=대사 2줄을 번역했어요')
+    t = [x for x in toasts(page) if '대사 2줄을 번역했어요' in x][-1]; assert '방금 쓴 금액 약 ' in t, t
+    assert won(t.split('방금 쓴 금액')[1]) == 13, t   # 3,000·900토큰 보내고 2,300토큰씩 받으면 (100만 토큰에 0.3·2.5달러, 1달러 1,000원) 약 13원
+    cal = P(page, "JSON.parse(localStorage.getItem('potato2.costCal'))"); assert sorted(r['job'] for r in cal) == ['tr', 'trImg'] and all(r['est'] > 0 and r['usd'] > 0 for r in cal), cal
+    page.click('.vid-side >> text=대사 번역…'); page.wait_for_selector(EST); assert '보정' not in page.locator(EST).inner_text(); page.click('.dlg-foot >> text=번역하기'); page.wait_for_timeout(600)
+    page.click('.vid-side >> text=대사 번역…'); page.wait_for_selector(EST); e2 = page.locator(EST).inner_text(); assert '(지난 2번 기록으로 보정)' in e2, e2
+    page.click('.dlg-foot >> text=취소')
+    # 보정은 0.3~4배 사이로: 지난 기록이 10배여도 4배까지만
+    P(page, "localStorage.setItem('potato2.costCal', JSON.stringify([1, 2, 3].map(i => ({ t: i, job: 'tx', model: 'gemini-2.5-flash', est: 0.001, usd: 0.01 }))))")
+    P(page, "__potato.cut.pick('b1')"); page.wait_for_timeout(100); page.click('.vid-side >> text=AI로 번역·다듬기…'); page.wait_for_selector(EST)
+    e3 = page.locator(EST).inner_text(); assert '(지난 3번 기록으로 보정)' in e3 and '한 번 누를 때마다' in e3, e3
+    P(page, "localStorage.removeItem('potato2.costCal')"); page.click('.dlg button:has-text("더 짧게")'); page.wait_for_selector('.dlg .tx-opt')
+    raw = page.locator(EST).inner_text(); assert '(방금 쓴 금액 약 ' in page.locator('.dlg .tx-out').inner_text() and '보정' not in raw and abs(won(e3) - 4 * won(raw)) <= 3, (e3, raw)
+    page.click('.dlg .tx-opt >> nth=0'); assert P(page, ELS + ".find(e => e.id === 'b1').text") == '짧1'
+    # 대사 초안도 예상 금액을 보여 주고, 끝나면 쓴 금액을 알려요
+    P(page, "__potato.run('cut.draft')"); page.wait_for_selector(EST); assert page.locator(EST).inner_text().startswith('예상 금액 약')
+    page.click('.dlg-foot >> text=대사 받기'); page.wait_for_selector('.toast >> text=말풍선 2개에 대사를 채웠어요'); assert '방금 쓴 금액 약' in [x for x in toasts(page) if '말풍선 2개' in x][-1]
+    assert P(page, ELS + ".filter(e => e.type === 'bubble' && e.from == null).map(e => e.text)") == ['가', '나']
+    P(page, "window.fetch = window.__gf; __potato.settings.set('textModel', 'gemini-3.8-flash')")
+    # AI 더빙·AI 영상의 예상 금액도 같은 일·같은 모델의 지난 기록으로 보정해요 (기록이 하나면 아직 안 해요)
+    page.click('.zone-tab >> text=더빙')
+    if not page.locator('.zone-body textarea[aria-label="1번 대사"]').count(): page.click('.zone-body button >> text=+ 대사 더하기')
+    LN = '오늘은 정말 날씨가 좋네요. ' * 12; usd = lambda t: float(re.search(r'\(\$([\d.]+)\)', t).group(1))
+    page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
+    dm = page.input_value('.zone-body select[aria-label="모델"]'); d0 = page.locator('.zone-body .api-est').inner_text(); assert '예상 금액 약' in d0 and '보정' not in d0, d0
+    CAL = "(([job, model, n]) => { localStorage.setItem('potato2.costCal', JSON.stringify(Array.from({ length: n }, (_, i) => ({ t: i, job, model, est: 0.001, usd: 0.002 })))); })"
+    page.evaluate(CAL, ['dub', dm, 1]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN + '!'); page.wait_for_timeout(150); assert '보정' not in page.locator('.zone-body .api-est').inner_text()
+    page.evaluate(CAL, ['dub', dm, 3]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
+    d1 = page.locator('.zone-body .api-est').inner_text(); assert '(지난 3번 기록으로 보정)' in d1 and abs(usd(d1) - 2 * usd(d0)) <= 0.0003, (d0, d1)
+    page.evaluate(CAL, ['video', 'gemini-omni-1.1-flash', 2]); P(page, "__potato.settings.set('vid', { ...(__potato.settings.get('vid') || {}), model: 'gemini-omni-1.1-flash' })")
+    P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); v1 = page.locator('.dlg .api-est').inner_text(); assert '(지난 2번 기록으로 보정)' in v1 and '8초 기준' in v1, v1
+    page.keyboard.press('Escape'); P(page, "localStorage.removeItem('potato2.costCal')")
 
     assert not errs, errs
     br.close()
