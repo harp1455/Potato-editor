@@ -60,6 +60,11 @@ def wait_toast(page, text, ms=8000):
     page.wait_for_function("t => [...document.querySelectorAll('.toast')].some(e => e.textContent.includes(t))", arg=text, timeout=ms)
 # NAI가 만든 것 같은 PNG: 글자 칸(tEXt)에 설정 JSON, stealth면 투명도 끝 비트에 같은 정보를 gzip으로 (왼쪽 세로줄부터 위에서 아래로)
 UC_HEAVY = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page'
+def dub_lines(page, texts):   # 더빙 칸: 줄마다 대사 하나 (모자라면 '+ 대사 더하기'로 줄을 늘려요)
+    for i, t in enumerate(texts):
+        box = '.zone-body textarea[aria-label="%d번 대사"]' % (i + 1)
+        if not page.locator(box).count(): page.click('.zone-body button >> text=+ 대사 더하기')
+        page.fill(box, t)
 def nai_png(w, h, comment, text=True, stealth=False, rgb=(90, 120, 200)):
     px = [[list(rgb) + [255] for x in range(w)] for y in range(h)]
     info = {'Description': comment['prompt'], 'Software': 'NovelAI', 'Source': 'NovelAI Diffusion V4.5 4BDE2A90', 'Generation time': '3.2', 'Comment': json.dumps(comment)}
@@ -454,7 +459,7 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('.st-api').textContent.includes('/ 500원') && document.querySelector('.st-api').style.color.includes('bad')"); wait_toast(page, '예산(500원)을 넘었어요')
     P(page, "__potato.emit()"); page.wait_for_timeout(500)
     assert sum('예산(500원)' in t for t in toasts(page)) == 1 and P(page, "__potato.settings.get('apiBudgetWarned')")
-    page.click('.zone-tab >> text=더빙'); page.fill('textarea[aria-label="대사"]', '안녕하세요\n반가워요'); assert '예상 금액 약' in page.locator('.api-est').inner_text() and '대사 2줄' in page.locator('.api-est').inner_text()
+    page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕하세요', '반가워요']); est = page.locator('.zone-body .api-est').inner_text(); assert '예상 금액 약' in est and '남은 대사 2개' in est, est
     P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); e1 = page.locator('.dlg .api-est').inner_text()
     page.select_option('select[aria-label="화질"]', '1080p'); e2 = page.locator('.dlg .api-est').inner_text()
     assert '예상 금액 약' in e1 and '8초 기준' in e1 and e1 != e2, (e1, e2)
@@ -549,7 +554,7 @@ with sync_playwright() as pw:
     # 더빙: 도는 동안에도 되돌리기가 되고(작업 내용을 건드리지 않아요), 상태 줄의 멈추기로 기다리던 대사도 바로 끊어요
     P(page, """(() => { const of = window.fetch; window.__polls = 0; window.fetch = (u, o = {}) => { u = String(u); if (!u.includes('/interactions')) return of(u, o); if (!/\\/interactions\\//.test(u)) return Promise.resolve(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))); __polls++; return new Promise(r => setTimeout(() => r(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))), 150)); }; })()""")
     P(page, "%s[0].name = '더빙 전'; __potato.store.commit('이름 바꾸기')" % L0); h0 = P(page, "__potato.store.history.at")
-    page.click('.zone-tab >> text=더빙'); page.fill('textarea[aria-label="대사"]', '안녕\n잘 가'); page.click('.zone-body button >> text=소리 만들기')
+    page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕', '잘 가']); page.click('.zone-body [data-dub="go"]')
     page.wait_for_selector('.status .st-job'); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z')
     assert P(page, "__potato.store.history.at") == h0 - 1, '더빙 중에도 되돌리기가 돼요'
     page.wait_for_function("__polls >= 1", timeout=8000); page.click('.status .st-job button >> text=멈추기')

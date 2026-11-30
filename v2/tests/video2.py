@@ -169,7 +169,8 @@ with sync_playwright() as pw:
         fc.value.set_files(VAR); page.wait_for_function(SQ + ".scenes.length === %d" % (n0 + 3))
         assert P(page, SQ + ".scenes.slice(-3).map(x => x.dur)") == [0.1, 0.1, 1] and P(page, SQ + ".fps") == fps0
         assert P(page, "__potato.video.fitFps([0.1, 0.1, 1])") == 30 and P(page, "__potato.video.fitFps([0.04, 0.04])") == 25 and P(page, "__potato.video.fitFps([0.05, 0.05, 0.05])") == 60
-        P(page, "__potato.run('file.new')"); page.wait_for_function("!(__potato.state.project.sequences || []).length")
+        P(page, "__potato.run('file.new')"); page.check('.dlg input[name=npRoom][value=video]'); page.click('.dlg-foot >> text=만들기')   # 새 작업 창에서 영상 작업실로 시작해요
+        page.wait_for_function("!(__potato.state.project.sequences || []).length")
         with page.expect_file_chooser() as fc: page.click('.vid-bar >> text=영상 불러오기')
         fc.value.set_files(VAR); page.wait_for_function("(__potato.state.project.sequences[0] || { scenes: [] }).scenes.length === 3")
         assert P(page, SQ + ".scenes.map(x => x.dur)") == [0.1, 0.1, 1] and P(page, SQ + ".fps") == 30, P(page, SQ + ".fps")
@@ -536,16 +537,17 @@ with sync_playwright() as pw:
     # 34. 영상 메뉴는 '파일 넣기'가 맨 위, 내보내기는 아래쪽 (메뉴가 길어도 자주 쓰는 것을 바로 찾게)
     vm = P(page, "__potato.cmds().filter(c => c.menu === '영상').map(c => c.id)"); assert vm[0] == 'video.open' and vm.index('video.export') > vm.index('video.delete'), vm
     # 35. 보관함 그림에 초점이 있을 때 Delete는 보관함 몫이에요 (예전에는 고른 장면이 지워졌어요). 장면 줄을 만진 뒤의 Delete는 장면을 지워요
-    n0 = P(page, SQ + ".scenes.length"); page.locator('.vid-scene').nth(0).click(); m0 = P(page, "__potato.state.project.media.length")
+    VIS = "__potato.state.project.media.filter(m => !m.hidden).length"   # 보관함에 보이는 그림 수 ('보관함에서만 빼기'는 쓰는 곳을 위해 숨겨 둬요)
+    n0 = P(page, SQ + ".scenes.length"); page.locator('.vid-scene').nth(0).click(); m0 = P(page, VIS)
     page.locator('.media').first.click(); page.keyboard.press('Delete'); page.wait_for_timeout(300)
-    if page.locator('.dlg >> text=보관함에서 빼기').count(): page.click('.dlg-foot >> text=빼기')   # 이 그림을 쓰는 레이어가 있으면 먼저 물어봐요
-    assert P(page, SQ + ".scenes.length") == n0 and P(page, "__potato.state.project.media.length") < m0, (P(page, SQ + ".scenes.length"), n0)
-    page.keyboard.press('Control+z'); page.wait_for_function("__potato.state.project.media.length === %d" % m0)
+    if page.locator('.dlg >> text=보관함에서 빼기').count(): page.click('.dlg-foot >> text=보관함에서만 빼기')   # 장면·레이어에서 쓰는 그림이면 먼저 물어봐요
+    assert P(page, SQ + ".scenes.length") == n0 and P(page, VIS) < m0, (P(page, SQ + ".scenes.length"), n0)
+    page.keyboard.press('Control+z'); page.wait_for_function("%s === %d" % (VIS, m0))
     page.locator('.vid-scene').nth(0).click(); page.keyboard.press('Delete'); assert P(page, SQ + ".scenes.length") == n0 - 1; page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes.length") == n0
     # 보관함 그림을 누른 뒤 미리보기를 눌러 고르면, Delete는 미리보기에서 고른 것을 지워요 (보관함 그림은 그대로)
     CNT = "(() => { const s = %s; return s.scenes.length + (s.overs || []).length + (s.caps || []).length; })()" % SQ; c0 = P(page, CNT)
     page.locator('.media').first.click(); vb = page.locator('.vid-view').bounding_box(); page.mouse.click(vb['x'] + vb['width'] * 0.2, vb['y'] + vb['height'] * 0.2)
-    page.keyboard.press('Delete'); page.wait_for_timeout(200); assert P(page, CNT) == c0 - 1 and P(page, "__potato.state.project.media.length") == m0, (P(page, CNT), c0)
+    page.keyboard.press('Delete'); page.wait_for_timeout(200); assert P(page, CNT) == c0 - 1 and P(page, VIS) == m0, (P(page, CNT), c0)
     page.keyboard.press('Control+z'); assert P(page, CNT) == c0
     # 36. 장면 사이 ◇는 키보드(Enter)로도 넘김 고르기 창을 열어요
     page.locator('.vid-trm').first.focus(); page.keyboard.press('Enter'); page.wait_for_selector('.dlg >> text=장면 넘김 고르기'); page.click('.dlg-foot >> text=닫기')

@@ -5,8 +5,8 @@ import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { speak, animate, generate, usageLog } from '../api/gemini.js';
-import { estDub, estVid, estText, spentSince, money, costOf } from '../core/cost.js';
-import { runJob } from '../core/ai.js';
+import { estDub, estVid, estText, spentSince, money } from '../core/cost.js';
+import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
 import { download, saveFiles } from '../core/files.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
@@ -38,7 +38,7 @@ const voiceOf = l => (charOf(l.who) || {}).voice || l.voice || 'Charon';
 const styleOf = l => joinStyle((charOf(l.who) || {}).style, l.style, D.speed);
 const sigOf = l => [D.model, voiceOf(l), styleOf(l), String(l.text || '').trim()].join('\u0001');
 const isReady = l => !!l.dur && l.sig === sigOf(l);
-const DUB = { busy: new Set(), errs: new Map(), run: false, stop: false, now: null, nodes: [], tok: 0, focus: null, ctl: null, prev: new Map() };   // 만드는 중인 줄, 실패한 까닭, 지금 소리 나는 것('all'·줄 id·'c:'캐릭터 id)
+const DUB = { busy: new Set(), errs: new Map(), run: false, stop: false, now: null, nodes: [], tok: 0, focus: null, ctl: null, job: null, prev: new Map() };   // 만드는 중인 줄, 실패한 까닭, 지금 소리 나는 것('all'·줄 id·'c:'캐릭터 id)
 const hosts = new Set();   // 더빙 칸이 그려진 곳 (패널·큰 창)
 let actx = null; const ac = () => actx || (actx = new (window.AudioContext || window.webkitAudioContext)());
 const BUF = new Map();   // 줄 id → [sig, AudioBuffer] (들을 때·이어 붙일 때)
@@ -73,20 +73,21 @@ async function makeLine(l, force) {
   finally { DUB.busy.delete(l.id); paintDub(); }
 }
 async function makeAll() {
-  if (DUB.run) { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); return; }
+  if (DUB.run) { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); if (DUB.job) stopJob(DUB.job); return; }   // 더빙 칸의 멈추기도 상태 줄의 멈추기와 같아요
   const todo = D.lines.filter(l => String(l.text || '').trim() && !isReady(l)); if (!todo.length) return;
   DUB.run = true; DUB.stop = false; DUB.ctl = new AbortController(); paintDub(); let ok = 0, bad = 0; const t0 = Date.now();
   try {
     await runJob('더빙', async (job, say) => {
-      job.signal.addEventListener('abort', () => { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); }, { once: true });   // 상태 줄의 멈추기: 읽고 있던 대사도 바로 끊어요
+      DUB.job = job; job.signal.addEventListener('abort', () => { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); }, { once: true });   // 상태 줄의 멈추기: 읽고 있던 대사도 바로 끊어요
       for (let i = 0; i < todo.length && !DUB.stop; i++) {
         if (job.stop) { DUB.stop = true; DUB.ctl.abort(); break; }
         say(`${i + 1} / ${todo.length}번째 대사를 읽는 중`, i / todo.length);
         try { await makeLine(todo[i]); ok++; } catch (e) { if (DUB.stop || e.name === 'AbortError') break; bad++; if (bad === 1) toast(e.message || '소리를 만들지 못했어요.', 'err'); if (/키|key|quota|한도|model|모델/i.test(e.message || '')) break; }
       }
+      if (DUB.stop) throw new Error('stop');   // 멈췄으면 상태 줄·AI 작업 목록에도 '멈췄어요'로 남아요 ('멈추기 전에 끝났어요'가 아니라)
     }, { hold: false, ai: false });   // 작업 내용을 건드리지 않아서 도는 동안에도 되돌리기가 돼요
   } catch (e) { if (!DUB.stop) toast(e.message || '소리를 만들지 못했어요.', 'err'); }
-  const stopped = DUB.stop; DUB.run = false; DUB.stop = false; DUB.ctl = null; paintDub(true);
+  const stopped = DUB.stop; DUB.run = false; DUB.stop = false; DUB.ctl = null; DUB.job = null; paintDub(true);
   if (stopped) toast(`멈췄어요. ${ok}개는 만들어 뒀어요.`); else if (!bad && ok) toast(`대사 ${ok}개를 만들었어요(쓴 금액 약 ${money(spentSince(usageLog(), t0, 'dub'))}). '이어서 듣기'로 들어 보거나 '영상에 넣기'로 소리 줄에 넣어요.`); else if (bad) toast(`${ok}개 만들었고 ${bad}개는 못 만들었어요. 빨간 줄을 고쳐서 다시 해 보세요.`, 'err');
 }
 const doneLines = () => D.lines.filter(isReady);
@@ -106,11 +107,11 @@ function addLines(items) {
   for (const it of items) { if (D.lines.some(l => clean(l.text) === it.text && (l.t ?? null) === (it.t ?? null))) continue; D.lines.push(lineNew({ who: last ? last.who : '', voice: last ? last.voice : D.voice, ...it })); n++; }   // 이미 있는 대사(같은 글·같은 때)는 또 넣지 않아요
   keep(); return n;
 }
-// 남은 대사 예상 금액: 입력 = 대사·말투 글자, 출력 = 소리 1초에 25토큰쯤 (한국어는 1초에 8글자쯤 읽어요)
+// 남은 대사 예상 금액: 대사마다 (지시 + 대사 + 말투) 보내고, 읽는 시간만큼 소리를 받아요 (AI 영상·번역과 같은 어림으로)
 function estimate() {
   const left = D.lines.filter(l => String(l.text || '').trim() && !isReady(l)); if (!left.length) return D.lines.some(isReady) ? '만들 대사가 모두 준비됐어요.' : '';
-  const tin = left.reduce((a, l) => a + 30 + Math.ceil((String(l.text).length + styleOf(l).length) / 2), 0), tout = left.reduce((a, l) => a + Math.ceil(Math.max(1, String(l.text).replace(/<[^>]*>/g, '').length / 8) * 25), 0);
-  return `남은 대사 ${left.length}개 · 예상 ${money(costOf({ model: D.model, in: tin, out: tout, t: Date.now() }))}쯤`;
+  const each = left.map(l => estDub(D.model, [String(l.text)], styleOf(l))), usd = each.some(x => x == null) ? null : each.reduce((a, x) => a + x, 0);
+  return estText(usd, `남은 대사 ${left.length}개`);
 }
 // 영상 작업실 소리 줄에 넣기: 한 덩어리로 / 대사마다 따로(쉼을 두고 이어서) / 글자 나오는 때에 맞춰. 재생 막대 자리부터 넣어요
 export async function dubIntoVideo(how = D.into) {
@@ -183,7 +184,7 @@ function dubRender(H) {
       h('button.btn.small', { title: '대사 줄을 모두 지워요', disabled: DUB.run, onclick: async () => { if (D.lines.some(l => String(l.text || '').trim()) && !await confirmBox('대사 모두 지우기', '적은 대사와 만든 소리를 모두 지워요.', '지우기', true)) return; dubStop(); D.lines.forEach(l => idb.del('blobs', 'dub:' + l.id).catch(() => {})); BUF.clear(); D.lines = [lineNew()]; DUB.errs.clear(); keep(); paintDub(true); } }, '모두 지우기')),
     h('div.dub-chips', null, h('span.field-name', null, '감정'), EMO.filter(([v]) => v).map(([v, t]) => h('button.btn.small', { title: '고른 줄(마지막에 누른 줄)의 말투 칸에 더해요', onclick: () => { const l = focusLine(); if (!l) return; if (!String(l.style || '').includes(v)) l.style = joinStyle(l.style, v); DUB.errs.delete(l.id); keep(); const inp = el.querySelector(`.dub-line[data-id="${l.id}"] .dub-style`); if (inp) inp.value = l.style; dubState(H); } }, t))),
     h('div.dub-chips', null, h('span.field-name', null, '소리'), TAGS.map(([t, tag]) => h('button.btn.small', { title: `대사의 커서 자리에 ${tag}를 넣어요`, onclick: () => { const l = focusLine(); if (!l) return; const ta = el.querySelector(`.dub-line[data-id="${l.id}"] textarea`); if (!ta) return; const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a, pre = ta.value.slice(0, a), add = (pre && !/\s$/.test(pre) ? ' ' : '') + tag + ' '; ta.value = pre + add + ta.value.slice(b); l.text = ta.value; keep(); ta.focus(); ta.selectionStart = ta.selectionEnd = a + add.length; dubState(H); } }, t))),
-    h('p.panel-note.dub-est', { 'data-dub': 'est' }),
+    h('p.panel-note.dub-est.api-est', { 'data-dub': 'est' }),
     h('div.dub-foot', null, h('span.panel-note', { 'data-dub': 'sum' }), h('span.grow'),
       h('button.btn.small', { 'data-dub': 'all', title: '만들어 둔 대사를 순서대로 들어요', onclick: async () => { if (DUB.now === 'all') { dubStop(); paintDub(); return; } const bufs = []; for (const l of doneLines()) { const b = await bufOf(l); if (b) bufs.push(b); } dubPlay(bufs, +D.gap || 0, 'all'); } }, '이어서 듣기'),
       h('button.btn.small', { 'data-dub': 'each', title: '대사마다 WAV 파일 하나씩 (여러 개면 ZIP 하나로)', onclick: async () => { const L = doneLines(), files = []; for (const l of L) { const b = await dubBlob(l); if (b) files.push({ name: lineName(l) + '.wav', blob: b }); } if (!files.length) return; const r = files.length === 1 ? await download(files[0].blob, files[0].name) : await saveFiles(files, '더빙.zip'); if (r) toast(files.length === 1 ? 'WAV로 저장했어요.' : `대사 ${files.length}개를 저장했어요.`); } }, '따로 저장'),
