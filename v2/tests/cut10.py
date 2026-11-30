@@ -1,5 +1,5 @@
 # 컷 작업실 시험 4: 긴 페이지 보기(폭 맞춤·스크롤 막대·새로 만든 곳으로 가기), 세로 자동 배치 기본값, 설정 칸 화살표·막대,
-# 컷 작업실 단축키(Ctrl+E·Ctrl+Shift+W·Ctrl+O·Ctrl+0·Ctrl+1), 잠근 것·숨긴 것 고르기, 복사본 묶음, 미리보기 아껴 그리기,
+# 컷 작업실 단축키(Ctrl+E·Alt+W·Ctrl+O·Ctrl+0·Ctrl+1), 잠근 것·숨긴 것 고르기, 복사본 묶음, 미리보기 아껴 그리기,
 # 넣기 자리(X·Y와 꼬리, 글자 도구, 여기에 넣기), 묶인 컷의 그림 옮기기
 # 둘째 묶음: 자동 흰칠이 그림을 따라가기, 돌린 가리기, 나누기·자르기의 그림 자리, 투명한 그림 놓기, 마지막 설정 기억·글자에 맞추기, 여럿 고르기
 # 셋째 묶음: 내보내기 조각·가린 판/원본 판, 그림 속 글자 번역·대사 다듬기 창, 효과음 팩, 펜 굵기·가리기 지우개, 요소 목록 차례·이름·진하기·섞는 법
@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     # ---- CUT-4: 컷 작업실 단축키는 이 페이지 일을 해요 ----
     page.locator('canvas.viewport').focus(); page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=세로로 자르기'); assert not downs, downs   # 이미지 작업실 그림(nai_00.png)이 저장되면 안 돼요
     page.click('.dlg-foot >> text=취소')
-    page.keyboard.press('Control+Shift+w'); page.wait_for_selector('.toast >> text=이 페이지에 그림이 든 컷이 없어요'); assert P(page, "__potato.state.project.canvases[0].layers.length") == nl
+    page.keyboard.press('Alt+w'); page.wait_for_selector('.toast >> text=이 페이지에 그림이 든 컷이 없어요'); assert P(page, "__potato.state.project.canvases[0].layers.length") == nl
     page.keyboard.press('Control+1'); assert abs(V()['zoom'] - 1) < 1e-6
     page.click('.st-btn >> text=100%'); page.wait_for_timeout(100); assert abs(V()['zoom'] - 1) > 0.05 and V()['how'] == 'page'   # 아래 상태 줄의 배율을 눌러도 이 페이지를 맞춰요
     n0 = P(page, ELS + ".length")

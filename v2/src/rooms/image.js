@@ -8,7 +8,7 @@ import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
-import { addCmd, run, keyName, keysOf } from '../core/cmd.js';
+import { addCmd, run, keyName, keysOf, baseKey } from '../core/cmd.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
@@ -1008,7 +1008,7 @@ export const imageRoom = {
               ['mosaic', 'blur', 'dodge', 'burn', 'smudge'].includes(o.cover) && rg('세기', 'cstr', 5, 100, ''), o.cover !== 'aierase' && rg('가장자리 부드럽게', 'csoft', 0, 100, '%'),
               o.cover === 'white' && shaped && h('label.check', { title: '끌 때마다 흰칠이 따로 레이어가 돼요. 옮기기 도구로 옮기고, 크기를 바꾸고, 지울 수 있어요.' }, h('input', { type: 'checkbox', checked: !!o.csep, onchange: e => setPaint('csep', e.target.checked) }), '나중에 옮길 수 있게'),
               h('button.btn.small', { title: '가린 곳을 다시 지워요 (X). 자동 흰칠로 가린 곳도 지워져요.', onclick: () => run('tool.eraser') }, '가린 곳 지우개'),
-              h('button.btn.small', { title: 'AI가 가릴 곳을 찾아 모양대로 가려요 (Ctrl+Shift+W)', onclick: () => run('ai.censor') }, '자동 흰칠'),
+              h('button.btn.small', { title: `AI가 가릴 곳을 찾아 모양대로 가려요 (${fmtKeys(keysOf('ai.censor')) || '단축키 없음'})`, onclick: () => run('ai.censor') }, '자동 흰칠'),
               COVER_HINT[o.cover] && h('span.opt-hint', null, COVER_HINT[o.cover])]; })() : []),
           ...(PAINT_TOOLS.some(x => x.id === t.id) && t.id !== 'text' && t.id !== 'cover' ? (() => { const o = paintOpt(), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
             return [t.id === 'shape' && h('select.text', { 'aria-label': '도형 모양', style: 'width:auto;flex:none', onchange: e => { setPaint('shape', e.target.value); emit(); } }, SHAPES.map(([v, tt]) => h('option', { value: v, selected: o.shape === v }, tt))),
@@ -1523,10 +1523,10 @@ export function registerImageCmds() {
   addCmd({ id: 'tool.smaller', title: '붓 작게', menu: '도구', group: 'size', keys: '[', words: '붓 굵기 크기 브러시', enabled: sizeTool, run: () => sizeStep(-1) });
   addCmd({ id: 'layer.delete', title: '레이어 지우기', menu: '레이어', group: 'del', keys: 'Delete', enabled: hasLayer, run: () => { const c = canvasOf(), ps = picked(); c.layers = c.layers.filter(l => !ps.includes(l)); pickLayer(null); commit(ps.length > 1 ? `레이어 ${ps.length}개 지우기` : '레이어 지우기'); } });
   addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat && !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName)) { view.space = true; setCursor(); drawRing(); e.preventDefault(); } });
-  addEventListener('keyup', e => { if (e.code === 'Space') { view.space = false; setCursor(); drawRing(); } if (e.key === '\\') bareView(false); });
+  addEventListener('keyup', e => { if (e.code === 'Space') { view.space = false; setCursor(); drawRing(); } if (baseKey(e) === '\\') bareView(false); });
   addEventListener('blur', () => bareView(false));
   // \ 글쇠를 누르고 있는 동안 보정 전 원본을 보여요 (이미지 작업실에서, 글을 적는 칸 밖에서)
-  addEventListener('keydown', e => { if (e.key === '\\' && !e.ctrlKey && !e.metaKey && !e.altKey && settings.get('room') === 'image' && canvasOf() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.target.isContentEditable && !document.querySelector('.dlg-back')) { e.preventDefault(); if (!e.repeat) bareView(true); } });
+  addEventListener('keydown', e => { if (baseKey(e) === '\\' && !e.ctrlKey && !e.metaKey && !e.altKey && settings.get('room') === 'image' && canvasOf() && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.target.isContentEditable && !document.querySelector('.dlg-back')) { e.preventDefault(); if (!e.repeat) bareView(true); } });
   addEventListener('paste', e => {
     const fs = [...(e.clipboardData || {}).files || []], room = settings.get('room'); if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable) return;
     if (room === 'cut') { if (fs.length) import('./cut.js').then(c => c.placeFiles(fs)); return; }   // 컷 작업실에서는 붙여넣은 그림이 곧바로 컷이 돼요

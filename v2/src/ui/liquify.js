@@ -2,7 +2,7 @@
 // 창 안에서는 8.x처럼 Ctrl+Z로 한 획씩 되돌리고, '원래 그림 보기'를 누르고 있으면 고치기 전 그림이 보여요.
 import { h } from './dom.js';
 import { state, commit, layerOf, addMedia, ensureBitmap, pendRec } from '../core/store.js';
-import { addCmd } from '../core/cmd.js';
+import { addCmd, baseKey } from '../core/cmd.js';
 import { dialog, toast, busy } from './overlay.js';
 import { picLayer } from '../rooms/image.js';
 import { isText } from '../rooms/paint.js';
@@ -106,15 +106,15 @@ async function open() {
   const key = e => {
     if ([...document.querySelectorAll('.dlg-back')].at(-1) !== d.el.parentNode) return;
     const t = e.target; if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !/^(range|checkbox)$/.test(t.type)))) return;
-    const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    const c = e.ctrlKey || e.metaKey, bk = baseKey(e), k = bk.toLowerCase(), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };   // 한글 자판이어도 자리로 읽어요 (ㅈ → W)
     if (c && k === 'z') { stop(); if (e.shiftKey) doRedo(); else doUndo(); return; }
     if (c && k === 'y') { stop(); doRedo(); return; }
     if (c || e.altKey) return;
-    if (e.key === '\\') { stop(); showO(true); return; }
-    if (e.key === '[' || e.key === ']') { stop(); setSize(O.size * (e.key === ']' ? 1.2 : 1 / 1.2)); ask(); return; }
+    if (bk === '\\') { stop(); showO(true); return; }
+    if (bk === '[' || bk === ']') { stop(); setSize(O.size * (bk === ']' ? 1.2 : 1 / 1.2)); ask(); return; }
     const md = MODES.find(q => q[2].toLowerCase() === k); if (md) { stop(); setMode(md[0]); }
   };
-  const keyUp = e => { if (e.key === '\\') showO(false); };
+  const keyUp = e => { if (baseKey(e) === '\\') showO(false); };
   document.addEventListener('keydown', key, true); document.addEventListener('keyup', keyUp, true);
   const apply = async () => {
     if (!changed()) return;
