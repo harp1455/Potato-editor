@@ -9,13 +9,16 @@ import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
 import { addCmd, run, keyName, keysOf } from '../core/cmd.js';
+import { CURVE0, curveAt, advOn, advRun, advCached, keyOf as advKey, preKey, cmOn, cubeWait, glMax, tidyAdv, CM_KEYS } from './adjfx.js';
+import { lutLoad, matchMenu, matchAll, matchOff, refitCm, glNote } from './adjmore.js';
 export * as els from './imgels.js';   // 시험용: __potato.image.els
+export * as adv from './adjfx.js';   // 시험용: __potato.image.adv
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
 // bare = 보정을 빼고 보기 (원본 비교), moving = 끌고 있는 레이어 id들 (그동안 나머지 레이어는 그려 둔 것을 써요)
-export const view = { tool: 'move', zoom: 1, ox: 0, oy: 0, fitted: null, fitSize: null, space: false, mouse: null, draft: null, live: null, hover: null, pick: null, optRev: 0, bare: false, moving: null };
+export const view = { tool: 'move', zoom: 1, ox: 0, oy: 0, fitted: null, fitSize: null, space: false, mouse: null, draft: null, live: null, hover: null, pick: null, optRev: 0, bare: false, moving: null, quick: false };
 let cv = null, ctx = null, wrap = null, checker = null, ring = null, ringCv = null;
 
 const TOOLS = [
@@ -105,13 +108,8 @@ export const ADJ = [['bright', '밝기', -100, 100], ['contrast', '대비', -100
 // 톤 보정: 어두운 곳·밝은 곳의 끝점, 중간 밝기, 색온도. 색 단계표를 만들어 필터로 입혀요.
 export const TONE = [['exposure', '노출', -100, 100], ['hl', '밝은 곳', -100, 100], ['sh', '어두운 곳', -100, 100], ['black', '어두운 끝 조이기', 0, 100], ['white', '밝은 끝 조이기', 0, 100], ['gamma', '중간 밝기', -100, 100], ['temp', '색온도', -100, 100], ['tint', '색조 (초록–자주)', -100, 100], ['vib', '활기', -100, 100], ['sharp', '선명하게', 0, 100]];
 const luts = new Map();
-// 곡선: 밝기 0, 25, 50, 75, 100%인 곳이 각각 얼마나 밝아질지 다섯 점으로 정해요. 점 사이는 부드럽게 이어요.
-export const CURVE0 = [0, 0.25, 0.5, 0.75, 1];
-export function curveAt(cu, v) {
-  if (!cu) return v;
-  const t = Math.min(3.9999, Math.max(0, v * 4)), i = Math.floor(t), f = t - i, p0 = cu[Math.max(0, i - 1)], p1 = cu[i], p2 = cu[i + 1], p3 = cu[Math.min(4, i + 2)];
-  return Math.min(1, Math.max(0, 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)));
-}
+// 곡선(다섯 점)과 새 보정(색깔별·레벨·채널 곡선·효과·필터 파일·색 맞추기)은 adjfx.js에 있어요
+export { CURVE0, curveAt };
 function lutOf(a) {
   const cu = a.curve && a.curve.length === 5 ? a.curve : null, key = [a.black | 0, a.white | 0, a.gamma | 0, a.temp | 0, a.exposure | 0, a.hl | 0, a.sh | 0, a.tint | 0, a.vib | 0, a.sharp | 0].join('_') + (cu ? '_c' + cu.map(v => Math.round(v * 100)).join('x') : ''); if (/^0(_0)*$/.test(key)) return '';
   if (luts.has(key)) return luts.get(key);
@@ -154,6 +152,7 @@ export function paint(g, c, only) {
   if (scr && view.moving && !only) paintMoving(g, c, bare); else drawRange(g, c, 0, c.layers.length, bare, scr, only);
   // 전체 보정: 지금까지 그린 것(그림판 안쪽) 전체에 한 번 더 입혀요. 레이어를 하나만 볼 때는 안 입혀요
   const f = c.adj && !only && !bare ? filterOf({ adj: { ...c.adj, blur: 0 }, scale: 1 }) : 'none';
+  if (c.adj && !only && !bare && advOn(c.adj) && g.canvas.width && g.canvas.height && advWhole(g, c, c.adj, f)) return;   // 새 보정(색깔별·효과 등)까지 한 번에
   if (f !== 'none' && g.canvas.width && g.canvas.height) {   // 크기가 0인 캔버스(화면이 아직 자리 잡기 전)는 건너뛰어요: 그렇지 않으면 오류로 프로그램이 켜지지 않아요
     const t = document.createElement('canvas'); t.width = g.canvas.width; t.height = g.canvas.height; t.getContext('2d').drawImage(g.canvas, 0, 0);
     g.save(); g.beginPath(); g.rect(0, 0, c.w, c.h); g.clip(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.filter = f; g.drawImage(t, 0, 0); g.restore();
@@ -163,13 +162,47 @@ export function paint(g, c, only) {
 function drawOne(g, l, bare, scr, only) {
   if (scr && view.live && view.live.id === l.id) { drawLive(g, l); return true; }   // 고치는 중인 글자는 화면에서만 바로 그려요
   const bmp = state.bitmaps.get(l.mediaId); if (!bmp) { ensureBitmap(l.mediaId); return false; }
-  const s = layerSize(l);
-  g.save(); g.globalAlpha = l.opacity; g.filter = bare ? 'none' : filterOf(l); if (l.blend && !only) g.globalCompositeOperation = l.blend;
+  const s = layerSize(l); let img = l.maskId ? masked(l, bmp) : bmp, f = bare ? 'none' : filterOf(l);
+  if (!bare && advOn(l.adj)) { const r = advLayer(g, l, img, scr, bmp instanceof HTMLCanvasElement); if (r) { img = r; f = l.adj.blur ? `blur(${l.adj.blur * l.scale}px)` : 'none'; } else glNote(); }   // 새 보정은 계산해 둔 그림으로 (흐림만 그릴 때)
+  g.save(); g.globalAlpha = l.opacity; g.filter = f; if (l.blend && !only) g.globalCompositeOperation = l.blend;
   g.translate(l.x + s.w / 2, l.y + s.h / 2); g.rotate(l.rot * Math.PI / 180);
   g.imageSmoothingQuality = 'high';
   if (l.flipX || l.flipY) g.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1);
-  g.drawImage(l.maskId ? masked(l, bmp) : bmp, -s.w / 2, -s.h / 2, s.w, s.h);
+  g.drawImage(img, -s.w / 2, -s.h / 2, s.w, s.h);
   g.restore(); return true;
+}
+// ---- 새 보정 그리기 (색 맞추기 → 예전 보정(필터) → 레벨·채널 곡선·색깔별·필터 파일·분할 톤·색 바램·또렷하게·필름 알갱이) ----
+// 그림 크기는 그려지는 크기에 맞춰 계산해요: 화면에서는 보이는 만큼만(√2배 단위), 내보낼 때는 그림판에 들어가는 크기로
+const fitCv = (img, W, H) => { const t = mkCv(W, H), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, W, H); return t; };
+function advInput(img, W, H, a, f, src) {   // 새 보정에 넣는 그림: 색 맞추기를 먼저 하고 예전 보정(필터)을 입혀요
+  let cur = img;
+  if (cmOn(a)) cur = advRun(src ? src + '#' + W + 'x' + H : null, () => fitCv(img, W, H), W, H, a, { pre: true }) || img;
+  const t = mkCv(W, H), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.filter = f; g.drawImage(cur, 0, 0, W, H); return t;
+}
+// 새 보정에 들어가는 그림 (작은 견본으로): 레벨·곡선 칸의 히스토그램에 써요
+export const adjBase = (src, a) => advInput(src, src.width, src.height, a || {}, filterOf({ adj: { ...(a || {}), blur: 0 }, scale: 1 }), null);
+function advLayer(g, l, img, scr, live) {   // live = 붓으로 그리는 중인 그림 (그리는 동안 바뀌어서 계산해 둔 것을 안 써요)
+  const a = l.adj, T = g.getTransform(); if (cubeWait(a)) return null;   // 필터 파일을 읽는 중이면 다 읽은 뒤에 다시 그려요
+  let k = Math.min(1, Math.hypot(T.a, T.b) * l.scale);   // 그림 1칸이 그려지는 칸 수
+  if (scr) k = Math.min(1, Math.pow(2, Math.ceil(Math.log2(Math.max(1e-3, k)) * 2) / 2));   // 화면에서는 √2배씩만 바꿔요 (확대·축소할 때마다 다시 계산하지 않게)
+  if (scr && view.quick) k = Math.min(k, Math.sqrt(1e6 / (img.width * img.height)));   // 보정 막대를 끄는 동안은 작게(100만 칸까지) 계산해 빠르게 보여 줘요
+  k = Math.min(k, glMax() / Math.max(img.width, img.height));
+  const W = Math.max(1, Math.round(img.width * k)), H = Math.max(1, Math.round(img.height * k)), f = filterOf({ adj: { ...a, blur: 0 }, scale: l.scale }), src = live ? null : l.mediaId + '|' + (l.maskId || '');
+  const inKey = live ? null : [src, W, H, f, preKey(a)].join('#'), px = l.scale * img.width / W;
+  const make = () => advRun(inKey, () => advInput(img, W, H, a, f, src), W, H, a, { px, ref: Math.min(W, H), seed: l.id });
+  return live ? make() : advCached(l.id + (scr ? ':s' : ':x'), [inKey, advKey(a), px.toFixed(4)].join('|'), make);   // 레이어마다 화면용·내보내기용 하나씩 남겨 둬요
+}
+// 그림판 전체 보정: 지금까지 그린 것 가운데 그림판이 보이는 곳만 계산해요
+function advWhole(g, c, a, f) {
+  if (cubeWait(a)) return false;
+  const T = g.getTransform(), x0 = Math.max(0, Math.floor(T.e)), y0 = Math.max(0, Math.floor(T.f)), x1 = Math.min(g.canvas.width, Math.ceil(T.e + c.w * T.a)), y1 = Math.min(g.canvas.height, Math.ceil(T.f + c.h * T.d)), W = x1 - x0, H = y1 - y0;
+  if (W < 1 || H < 1) return true;
+  if (W > glMax() || H > glMax()) return false;
+  const snap = mkCv(W, H); snap.getContext('2d').drawImage(g.canvas, x0, y0, W, H, 0, 0, W, H);
+  const out = advRun(null, () => advInput(snap, W, H, a, f, null), W, H, a, { px: 1 / T.a, ref: Math.min(c.w, c.h) * T.a, org: [x0 - T.e, y0 - T.f], seed: c.id });
+  if (!out) { glNote(); return false; }
+  g.save(); g.beginPath(); g.rect(0, 0, c.w, c.h); g.clip(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(out, x0, y0); g.restore();
+  return true;
 }
 // 레이어 from부터 to 앞까지 차례로. 묶음 불투명도가 있는 묶음은 따로 그린 뒤 한 번에 얹어요 (묶음 속 레이어가 겹친 곳이 두 번 비치지 않게)
 let grpCv = null;   // 화면에서 묶음을 따로 그리는 캔버스 (다시 써요)
@@ -192,6 +225,8 @@ function drawRange(g, c, from, to, bare, scr, only) {
 // ---- 끄는 동안 가볍게 (레이어가 30장 넘어도 부드럽게): 옮기는 레이어(view.moving)의 아래·위 레이어는 한 번만 그려 두고 다시 써요 ----
 // 화면 틀(프레임)마다 한 번만 그리고, 패널은 손을 뗄 때 기록하면서 다시 그려요
 let mc = null, soon = 0;   // mc = { key, below, above }: 아래·위 레이어를 화면 크기로 그려 둔 것
+// 보정 막대·곡선을 끄는 동안(on): 새 보정을 작게 계산해 빠르게 보여 주고, 손을 떼면(off) 제 크기로 다시 그려요
+export function adjQuick(on) { on = !!on; if (view.quick === on) return; view.quick = on; if (on) addEventListener('pointerup', () => adjQuick(false), { once: true, capture: true }); else drawSoon(); }
 export function drawSoon() { if (!soon) soon = requestAnimationFrame(() => { soon = 0; draw(); }); }
 export const moveStart = ids => { view.moving = new Set(ids); mc = null; };
 export const moveEnd = () => { view.moving = null; mc = null; };
@@ -244,10 +279,10 @@ const maskFromSel = rec(async invert => {
   await ensureBitmap(m.id); l.maskId = m.id; selNone(); commit(invert ? '고른 곳 가리기' : '고른 곳만 보이기');
 });
 // 그림판을 한 장으로 합친 캔버스 (only = 그 레이어만)
-export async function flatten(c, only) {
-  await Promise.all(c.layers.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]).map(ensureBitmap));   // 가림막 그림도 (안 본 탭을 내보낼 때 가림막이 빠지지 않게)
-  const t = document.createElement('canvas'); t.width = c.w; t.height = c.h;
-  paint(t.getContext('2d'), c, only); return t;
+export async function flatten(c, only, k = 1) {   // k = 배율 (작게 보려고 할 때)
+  await Promise.all([...c.layers.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]), ...[c, ...c.layers].flatMap(t => (t.adj && t.adj.lut ? [t.adj.lut] : []))].map(ensureBitmap));   // 가림막 그림과 필터 파일도 (안 본 탭을 내보낼 때 빠지지 않게)
+  const t = document.createElement('canvas'); t.width = Math.max(1, Math.round(c.w * k)); t.height = Math.max(1, Math.round(c.h * k));
+  const g = t.getContext('2d'); if (k !== 1) g.scale(t.width / c.w, t.height / c.h); paint(g, c, only); return t;
 }
 // 안내선: 그림판에 세로(v)·가로(h) 선을 두고, 레이어를 옮길 때 가까우면 달라붙어요. 내보낼 때는 안 나와요
 function drawLines(g) {
@@ -667,39 +702,41 @@ function cropApply(all) {
   toast(all ? `그림판 ${list.length}개를 같은 자리로 잘랐어요. 그림판마다 Ctrl+Z로 그 그림판만 되돌릴 수 있어요.` : `${c.w} × ${c.h} 크기로 잘랐어요. 되돌리기(Ctrl+Z)로 돌릴 수 있어요.`);
 }
 // ---- 보정 도우미 (8.x 고급 보정처럼): 프리셋, 자동 보정, 보정 복사·붙여넣기, 다른 그림판에도 같은 보정, 누르고 원본 보기 ----
-// 기본 프리셋: 8.x의 보정 프리셋을 2.0 보정 값(노출·밝은 곳·어두운 곳·색온도·활기·선명하게·곡선 등)으로 옮겼어요
+// 기본 프리셋: 8.x의 보정 프리셋을 2.0 보정 값(노출·밝은 곳·어두운 곳·색온도·활기·선명하게·곡선)과 새 보정(또렷하게·필름 알갱이·색 바램·분할 톤·색깔별)으로 옮겼어요
 export const ADJ_LOOKS = [
-  ['선명한 애니', { vib: 30, sharp: 30, sh: 12, contrast: 6 }],
-  ['살짝 선명하게', { sharp: 45, vib: 10 }],
-  ['따뜻하게', { temp: 30, vib: 8, hl: 4 }],
+  ['선명한 애니', { vib: 28, sharp: 30, sh: 12, contrast: 6, clarity: 20 }],
+  ['살짝 선명하게', { sharp: 45, vib: 10, clarity: 10 }],
+  ['따뜻하게', { temp: 30, vib: 8, hl: 4, stA: 18, stSh: '#5a3a2a', stHi: '#ffb35c' }],
   ['차갑게', { temp: -30, tint: 4, vib: 6 }],
-  ['영화 느낌', { temp: -10, tint: -6, vib: 10, contrast: 8, curve: [0.04, 0.2, 0.5, 0.8, 0.97] }],
-  ['필름', { vib: -14, temp: 10, curve: [0.06, 0.24, 0.5, 0.77, 0.95] }],
-  ['빈티지', { temp: 24, vib: -30, sat: -10, curve: [0.15, 0.3, 0.52, 0.74, 0.92] }],
-  ['파스텔', { exposure: 8, hl: -20, sh: 30, vib: -20, curve: [0.1, 0.32, 0.56, 0.78, 0.97] }],
-  ['밤 분위기', { exposure: -22, temp: -38, tint: 8, hl: -20, vib: -6 }],
-  ['흑백 진하게', { sat: -100, contrast: 18, curve: [0, 0.2, 0.5, 0.82, 1] }],
-  ['뽀얗게', { exposure: 12, sh: 25, hl: -10, vib: -6, temp: 6, contrast: -10 }],
-  ['강렬하게', { vib: 40, sat: 8, contrast: 14, black: 10, curve: [0, 0.21, 0.5, 0.8, 1] }],
+  ['영화 느낌', { temp: -6, vib: 8, contrast: 6, fade: 8, stA: 38, stSh: '#1c6b8a', stHi: '#ffa85c', curve: [0.04, 0.2, 0.5, 0.8, 0.97] }],
+  ['필름', { vib: -12, temp: 8, fade: 30, grain: 28, grainSz: 1.6, curve: [0.06, 0.24, 0.5, 0.77, 0.95] }],
+  ['빈티지', { temp: 22, vib: -28, sat: -6, fade: 40, grain: 18, stA: 30, stSh: '#3b2a5c', stHi: '#ffd08a' }],
+  ['파스텔', { exposure: 8, hl: -20, sh: 30, vib: -18, fade: 22, curve: [0.1, 0.32, 0.56, 0.78, 0.97] }],
+  ['밤 분위기', { exposure: -22, temp: -36, tint: 8, hl: -20, vib: -6, stA: 30, stSh: '#0b1a4a', stHi: '#9fb6ff' }],
+  ['흑백 진하게', { sat: -100, contrast: 18, clarity: 30, curve: [0, 0.2, 0.5, 0.82, 1] }],
+  ['뽀얗게', { exposure: 12, sh: 25, hl: -10, vib: -6, temp: 6, contrast: -10, clarity: -30 }],
+  ['강렬하게', { vib: 40, sat: 8, contrast: 14, black: 10, clarity: 32, curve: [0, 0.21, 0.5, 0.8, 1] }],
 ];
 export const myAdjLooks = () => settings.get('adjLooks') || [];
 const isCv = t => !!(t && Array.isArray(t.layers));
 // 보정을 받을 곳: 고른 레이어들(잠긴 것은 빼고), 아무것도 안 골랐으면 그림판 전체 보정
 export function adjTargets() { const c = canvasOf(); if (!c) return []; return layerOf() ? picked().filter(l => !l.locked) : [c]; }
-// 쓸데없는 0 값을 뺀 보정 값 (전체 보정에는 흐림이 없어요). 비었으면 null
-function cleanAdj(a, cvWide) {
-  const o = {}; for (const [k, v] of Object.entries(a || {})) if (v && !(cvWide && k === 'blur')) o[k] = Array.isArray(v) ? [...v] : v;
+// 쓸데없는 0 값을 뺀 보정 값 (전체 보정에는 흐림이 없어요). 비었으면 null. 필터 파일·색 맞추기의 세기 0은 남겨요
+export function cleanAdj(a, cvWide) {
+  const o = {}; for (const [k, v] of Object.entries(a || {})) if ((v || (v === 0 && (k === 'lutA' || k === 'cmA'))) && !(cvWide && k === 'blur')) o[k] = Array.isArray(v) ? [...v] : v;
   if (o.curve && (o.curve.length !== 5 || o.curve.every((v, i) => Math.abs(v - CURVE0[i]) < 1e-3))) delete o.curve;
+  tidyAdv(o);
   return Object.keys(o).length ? o : null;
 }
-function putAdj(t, a) { const v = cleanAdj(a, isCv(t)); if (v) t.adj = v; else delete t.adj; }
+export function putAdj(t, a) { const v = cleanAdj(a, isCv(t)); if (v) t.adj = v; else delete t.adj; }
+const cmPart = a => Object.fromEntries(CM_KEYS.filter(k => a && a[k] != null).map(k => [k, a[k]]));   // 다른 그림 색에 맞추기 값 (그림마다 따로 계산한 것)
 export function applyLook(a, name) {
   const ts = adjTargets(); if (!ts.length) { if (layerOf()) toast('잠긴 레이어예요. 잠금을 풀고 다시 해 주세요.', 'err'); return; }
-  ts.forEach(t => putAdj(t, { ...a, blur: t.adj && t.adj.blur }));   // 흐림은 그대로 두고 색만 바꿔요
+  ts.forEach(t => putAdj(t, { ...a, blur: t.adj && t.adj.blur, ...cmPart(t.adj) }));   // 흐림과 색 맞추기는 그대로 두고 색감만 바꿔요
   commit('보정 프리셋: ' + name);
 }
 export async function saveLook() {
-  const t = adjTargets()[0], a = t && cleanAdj(t.adj, true); if (!t) return;
+  const t = adjTargets()[0], a = t && cleanAdj({ ...t.adj, ...Object.fromEntries(CM_KEYS.map(k => [k, 0])) }, true); if (!t) return;   // 색 맞추기는 그 그림에만 맞는 값이라 빼요
   if (!a) { toast('저장할 보정이 없어요. 먼저 보정을 바꿔 주세요.'); return; }
   const name = await askText('보정 프리셋 이름', '내 보정 ' + (myAdjLooks().length + 1), '저장'); if (!name || !name.trim()) return;
   const n = name.trim().slice(0, 20); settings.set('adjLooks', [...myAdjLooks().filter(x => x.name !== n), { name: n, v: a }]); emit();
@@ -713,18 +750,20 @@ function copyAdj() {
   if (!a) { toast('복사할 보정이 없어요. 먼저 보정을 바꿔 주세요.'); return; }
   adjClip = a; emit(); toast('보정을 복사했어요. 다른 레이어나 그림판을 고르고 붙여 넣어요.');
 }
-function pasteAdj() { const ts = adjTargets(); if (!adjClip || !ts.length) return; ts.forEach(t => putAdj(t, adjClip)); commit('보정 붙여넣기'); }
+// 붙여넣기: 다른 그림 색에 맞추기는 받는 그림마다 같은 기준으로 다시 계산해요 (그림마다 색이 달라서요)
+const pasteAdj = rec(async () => { const ts = adjTargets(), a = adjClip; if (!a || !ts.length) return; for (const t of ts) putAdj(t, await refitCm(t, a)); commit('보정 붙여넣기'); });
 // 다른 그림판에서 같은 보정을 받을 그림: 그 그림판을 연 그림, 없으면 맨 아래의 보이는 그림 레이어
-const mainPic = c => c.layers.find(l => l.mediaId === c.src && !l.locked) || c.layers.find(l => !l.paint && !l.cover && !l.text && !isEl(l) && l.visible && !l.locked) || null;
-function adjToCanvases(scope) {
+export const mainPic = c => c.layers.find(l => l.mediaId === c.src && !l.locked) || c.layers.find(l => !l.paint && !l.cover && !l.text && !isEl(l) && l.visible && !l.locked) || null;
+const adjToCanvases = rec(async scope => {
   keepRedo(state.project.activeCanvas);   // 이 그림판은 그대로라 다시 하기도 남겨요 (그 뒤에 작업을 다시 읽어요)
   const c0 = canvasOf(), t0 = adjTargets()[0], list = scope === 'fold' ? sameFolder() : state.project.canvases; if (!c0 || !t0) return;
-  const a = cleanAdj(t0.adj, false); let n = 0;
-  for (const c of list) { if (c === c0) continue; const t = isCv(t0) ? c : mainPic(c); if (!t) continue; putAdj(t, a); n++; }
+  const a = cleanAdj(t0.adj, false), ts = list.filter(c => c !== c0).map(c => (isCv(t0) ? c : mainPic(c))).filter(Boolean), vs = [];
+  for (const t of ts) vs.push(await refitCm(t, a));   // 색 맞추기는 그림판마다 다시 계산해요
+  let n = 0; ts.forEach((t, i) => { putAdj(t, vs[i]); n++; });
   if (!n) { toast('같은 보정을 넣을 다른 그림판이 없어요.'); return; }
   commit(`보정을 그림판 ${n}개에 넣기`);
   toast(`그림판 ${n}개에 같은 보정을 넣었어요${isCv(t0) ? ' (전체 보정)' : ' (그림판마다 바탕 그림에)'}. 그 그림판에서 Ctrl+Z를 누르면 그 그림판에서만 빠져요.`);
-}
+});
 // 자동 보정 (8.x처럼): 가장 어두운 곳·밝은 곳을 찾아 끝을 맞추고 중간 밝기를 고르게. 그림마다 따로 계산해요
 function levelsOf(img) {
   const k = Math.min(1, 400 / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), hh = Math.max(1, Math.round(img.height * k));
@@ -764,8 +803,9 @@ export function adjThumb(cv, src, a) {
   let t = m.get(key);
   if (!t) {
     t = document.createElement('canvas'); t.width = W; t.height = H; const g = t.getContext('2d'), k = Math.max(W / src.width, H / src.height), w = src.width * k, hh = src.height * k;
-    g.filter = filterOf({ adj: a, scale: 1 }); g.drawImage(src, (W - w) / 2, (H - hh) / 2, w, hh);
-    if (m.size > 60) m.clear(); m.set(key, t);
+    g.filter = filterOf({ adj: { ...a, blur: 0 }, scale: 1 }); g.drawImage(src, (W - w) / 2, (H - hh) / 2, w, hh);
+    if (advOn(a)) { const r = advRun(null, () => t, W, H, a, { px: 3, ref: Math.min(W, H), seed: 'look' }); if (r) t = r; }   // 새 보정(효과·분할 톤 등)까지 (견본은 작아서 알갱이를 줄인 그림처럼)
+    if (!cubeWait(a)) { if (m.size > 60) m.clear(); m.set(key, t); }   // 필터 파일을 읽는 중이면 다음에 다시
   }
   const g = cv.getContext('2d'); g.clearRect(0, 0, W, H); g.drawImage(t, 0, 0);
 }
@@ -1097,7 +1137,7 @@ export const imageRoom = {
     cv.addEventListener('contextmenu', e => {
       e.preventDefault(); if (!canvasOf()) return;
       if (!sel.any && (view.tool === 'move' || view.tool === 'text')) { const r = cv.getBoundingClientRect(), l = hit(canvasOf(), toDoc(e.clientX - r.left, e.clientY - r.top)); if (l && !picked().includes(l)) pickLayer(l.id, 'one'); }   // 누른 자리의 레이어를 골라서
-      const ids = view.tool === 'crop' ? (lvOn ? ['canvas.levelDone', 'canvas.level0', '-', 'view.fit'] : ['crop.apply', 'crop.all', 'canvas.level', 'crop.quit', '-', 'view.fit']) : sel.any ? ['sel.toLayer', 'layer.copy', 'layer.cut', 'sel.erase', 'sel.crop', 'sel.invert', 'sel.none', '-', 'view.fit', 'file.export'] : layerOf() ? [...layerMenuIds(), '-', 'sel.all', 'view.fit', 'file.export'] : ['layer.paste', 'layer.showAll', '-', 'sel.all', 'view.fit', 'file.export'];
+      const ids = view.tool === 'crop' ? (lvOn ? ['canvas.levelDone', 'canvas.level0', '-', 'view.fit'] : ['crop.apply', 'crop.all', 'canvas.level', 'crop.quit', '-', 'view.fit']) : sel.any ? ['sel.toLayer', 'layer.copy', 'layer.cut', 'sel.erase', 'sel.crop', 'sel.invert', 'sel.none', '-', 'view.fit', 'file.export'] : layerOf() ? [...layerMenuIds(), '-', 'sel.all', 'view.fit', 'file.export'] : ['layer.paste', 'layer.showAll', '-', 'layer.colorMatch', '-', 'sel.all', 'view.fit', 'file.export'];
       // 누른 자리에 바로 넣기 (8.x처럼): 말풍선·글자, 효과음 글자·도형
       const r = cv.getBoundingClientRect(), at = toDoc(e.clientX - r.left, e.clientY - r.top), x = e.clientX, y = e.clientY;
       const here = !sel.any && (view.tool === 'move' || view.tool === 'text') ? [{ label: '여기에 말풍선 넣기', keys: keysOf('layer.addBubble'), run: () => addBubble(at) }, { label: '여기에 글자 넣기', run: () => editText(null, at) }, { label: '여기에 효과음·도형 넣기…', run: () => insertMenu(x, y, at) }, '-'] : [];
@@ -1257,10 +1297,11 @@ function toCanvases(scope) {
   if (big.length) pendRec(Promise.all(big.map(t => refold(t, label))).then(done)); else done();   // 큰 그림판에서 커진 글자는 그 크기로 다시 구워 또렷하게 (기록은 하나로)
 }
 const sameFolder = () => { const c = canvasOf(), f = c && folderOfCv(c); return f ? scopeList('fold') : []; };
+const isPic = l => !!l && !l.text && !isEl(l) && !l.paint && !l.cover;   // 그림 레이어 (글자·말풍선·붓 자국·흰칠이 아닌 것)
 // 레이어 우클릭 메뉴 (그림판과 레이어 목록이 같이 써요): 지금 할 수 있는 것만
 export const layerMenuIds = () => { const l = layerOf(), n = picked().length; if (!l) return [];
   const g = grpOf(canvasOf(), l), G = pickedGroup(), grp = G ? ['layer.renameGroup', 'layer.ungroup'] : g ? ['layer.pickGroup', 'layer.ungroup'] : ['layer.group'];   // 묶기·묶음 풀기
-  return [...(isText(l) ? ['layer.editText'] : elHasText(l) ? ['layer.editEl'] : []), ...(G ? [] : ['layer.rename']), 'layer.dup', 'layer.copy', 'layer.paste', ...(l.adj ? ['layer.copyAdj'] : []), ...(adjClip ? ['layer.pasteAdj'] : []), '-', ...grp, '-', 'layer.up', 'layer.down', 'layer.hide', 'layer.lock', '-', n > 1 ? 'layer.mergePicked' : 'layer.mergeDown', 'layer.mergeVisible', '-', 'layer.center', 'layer.fitCanvas', 'layer.fillCanvas', 'layer.natural', '-', ...shareIds(), 'layer.delete']; };
+  return [...(isText(l) ? ['layer.editText'] : elHasText(l) ? ['layer.editEl'] : []), ...(G ? [] : ['layer.rename']), 'layer.dup', 'layer.copy', 'layer.paste', ...(l.adj ? ['layer.copyAdj'] : []), ...(adjClip ? ['layer.pasteAdj'] : []), ...(isPic(l) ? ['layer.colorMatch'] : []), '-', ...grp, '-', 'layer.up', 'layer.down', 'layer.hide', 'layer.lock', '-', n > 1 ? 'layer.mergePicked' : 'layer.mergeDown', 'layer.mergeVisible', '-', 'layer.center', 'layer.fitCanvas', 'layer.fillCanvas', 'layer.natural', '-', ...shareIds(), 'layer.delete']; };
 // 우클릭 메뉴에 넣을 '다른 그림판에도 넣기' 줄 (그림판이 둘 이상일 때만)
 export const shareIds = () => state.project.canvases.length > 1 && layerOf() ? ['layer.toAll', ...(sameFolder().length > 1 && sameFolder().length < state.project.canvases.length ? ['layer.toFolder'] : []), '-'] : [];
 async function closeCanvas(d) {
@@ -1474,7 +1515,7 @@ export function dropLayers(ids, refId, gid, up) {
 const mergeLayers = rec(async (list, name, label) => {
   const c = canvasOf(); list = list.filter(l => l.visible); if (!c || list.length < 2) return;
   if (list.some(l => l.locked)) { toast('잠긴 레이어는 합칠 수 없어요. 잠금을 먼저 풀어 주세요.'); return; }
-  await Promise.all(list.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]).map(ensureBitmap));
+  await Promise.all(list.flatMap(l => [l.mediaId, ...(l.maskId ? [l.maskId] : []), ...(l.adj && l.adj.lut ? [l.adj.lut] : [])]).map(ensureBitmap));   // 가림막·필터 파일도
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of list) { const s = layerSize(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2, a = (l.rot || 0) * Math.PI / 180, hw = (Math.abs(s.w * Math.cos(a)) + Math.abs(s.h * Math.sin(a))) / 2, hh = (Math.abs(s.w * Math.sin(a)) + Math.abs(s.h * Math.cos(a))) / 2; x0 = Math.min(x0, cx - hw); y0 = Math.min(y0, cy - hh); x1 = Math.max(x1, cx + hw); y1 = Math.max(y1, cy + hh); }
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
@@ -1586,7 +1627,7 @@ function roomUndo(dir) {
 // 한 칸씩 뒤로 간 기록이 모두 이 그림판 것이면, 다른 일에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게).
 // 이 그림판만 되돌릴 때와 다른 탭으로 넘어갈 때 불러요 (다른 탭에서 새로 한 일이 이 그림판의 다시 하기를 지우지 않게, 8.x처럼 그림마다 따로)
 // 기록되기를 기다리는 일이 있으면 그 일이 곧 기록되며 이어지니 그대로 둬요. (기록이 가득 차면 번호가 밀리니 번호 대신 기록 자체를 잡아 둬요)
-function keepRedo(id) {
+export function keepRedo(id) {
   const H = history, fut = H.items.slice(H.at + 1);   // 그림판을 열거나 지운 기록은 빼요 (되살릴 그림판 자체가 없어지니까요)
   if (!fut.length || recording() || view.live || !fut.every((it, k) => plainOf(it, id) && snapCv(H.at + k, id) && snapCv(H.at + k + 1, id))) return;
   // 아직 기록하지 않은 것(그림을 넣는 중 등)이 있으면 기록째 옮기다 잃을 수 있어서 그대로 둬요
@@ -1789,6 +1830,11 @@ export function registerImageCmds() {
   addCmd({ id: 'layer.pasteAdj', title: '보정 붙여넣기', menu: '레이어', group: 'adj', words: '보정 값 붙여넣기 색감 paste', enabled: () => adjOk() && !!adjClip, run: pasteAdj });
   addCmd({ id: 'layer.adjToAll', title: '이 보정을 다른 그림판 모두에', menu: '레이어', group: 'adj', words: '같은 보정 모든 그림 탭 색감 맞추기 일괄', enabled: () => hasAdj() && state.project.canvases.length > 1, run: () => adjToCanvases('all') });
   addCmd({ id: 'layer.adjToFolder', title: '이 보정을 같은 폴더 그림판에', menu: '레이어', group: 'adj', words: '같은 보정 폴더 색감 맞추기 일괄', enabled: () => hasAdj() && sameFolder().length > 1 && sameFolder().length < state.project.canvases.length, run: () => adjToCanvases('fold') });
+  // 고급 보정 (8.x처럼): 필터 파일(.cube), 다른 그림 색에 맞추기. 색깔별·레벨·채널 곡선·효과는 속성 탭의 보정 칸에서 바꿔요
+  addCmd({ id: 'layer.lutLoad', title: '.cube LUT 불러오기…', menu: '레이어', group: 'adj', words: '필터 파일 lut cube 룩 색감 영화 3d 고급 보정', enabled: adjOk, run: lutLoad });
+  addCmd({ id: 'layer.colorMatch', title: '다른 그림 색에 맞추기…', menu: '레이어', group: 'adj', keys: 'Ctrl+Alt+M', words: '색 맞추기 색감 맞추기 기준 그림 컷마다 같은 색 분위기 color match 합성 고급 보정', enabled: adjOk, run: () => matchMenu() });
+  addCmd({ id: 'layer.colorMatchAll', title: '다른 그림판 모두를 이 그림 색에 맞추기', menu: '레이어', group: 'adj', words: '색 맞추기 색감 맞추기 모든 그림 탭 같은 색 일괄 color match', enabled: () => adjOk() && state.project.canvases.length > 1, run: matchAll });
+  addCmd({ id: 'layer.colorMatchOff', title: '색 맞추기 없애기', menu: '레이어', group: 'adj', words: '색감 맞추기 빼기 지우기', enabled: () => adjOk() && adjTargets().some(t => t.adj && t.adj.cm), run: matchOff });
   addCmd({ id: 'view.bare', title: '보정 빼고 원본 보기', menu: '보기', group: 'bare', room: 'image', words: '원본 비교 전후 before after', checked: () => view.bare, enabled: hasCanvas, run: () => bareView(!view.bare) });
   // 레이어 정리 (8.x 레이어 탭처럼): 글자 고치기, 이름, 숨기기·잠그기, 합치기, 그림판에 맞추기
   const one = () => picked().length === 1, inCv = () => inImage() && hasCanvas();

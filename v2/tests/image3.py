@@ -4,7 +4,9 @@
 # 그림 크기 바꾸기, 지우면 그림으로, 복사·붙여넣기, AI 대상, 내보낸 그림, 다시 열기, 컷 페이지로 열기.
 # 둘째 묶음: 수평 맞추기(자르기 줄·메뉴·선 긋기·기울기 막대·빈 모서리·되돌리기·다시 열기), 글자를 고쳐도 가림막 자리 그대로, 다른 탭만 바꾸는 일 뒤의 다시 하기,
 # 큰 그림판의 아주 작은 고른 곳, 레이어 묶기(Ctrl+G·접기·묶음째 고르기·옮기기·숨기기·잠그기·묶음 불투명도·위아래·끌어 넣기·복제·복사·합치기·풀기·지우기·다시 열기),
-# 레이어를 끄는 동안 그림판만 그리기(패널은 놓을 때, 그려 둔 레이어로 그린 화면 = 그냥 그린 화면)  (python3 -I tests/image3.py)
+# 레이어를 끄는 동안 그림판만 그리기(패널은 놓을 때, 그려 둔 레이어로 그린 화면 = 그냥 그린 화면).
+# 셋째 묶음: 고급 보정 — 색깔별(HSL 8색)·레벨(히스토그램)·채널 곡선·필름 알갱이·색 바램·분할 톤·또렷하게·.cube 필터 파일·다른 그림 색에 맞추기,
+# 끄는 한 번 = 기록 하나, 원본 보기, 프리셋·복사·붙여넣기, 전체 보정, 다시 열기, 2048 그림에서 다시 그리는 시간  (python3 -I tests/image3.py)
 import base64, math, os, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
 
@@ -26,6 +28,14 @@ open(SEA, 'wb').write(png_bytes(600, 400, lambda x, y: (60, 120, 220, 255) if y 
 RED = os.path.join(tmp, '빨강.png'); GRN = os.path.join(tmp, '초록.png'); WIDE = os.path.join(tmp, '흰 바탕.png')
 open(RED, 'wb').write(png_bytes(120, 120, lambda x, y: (255, 0, 0, 255))); open(GRN, 'wb').write(png_bytes(120, 120, lambda x, y: (0, 160, 0, 255)))
 open(WIDE, 'wb').write(png_bytes(600, 300, lambda x, y: (255, 255, 255, 255)))
+# 고급 보정용: 위쪽 절반은 색상환(가로 = 색, 0~359도), 아래쪽 절반은 검정→흰색 회색 띠
+def hue(x):
+    h = x / 60.0; c = lambda n: round(255 * max(0, min(1, abs((h + n) % 6 - 3) - 1))); return (c(0), c(4), c(2), 255)
+BAND = os.path.join(tmp, '색띠.png'); open(BAND, 'wb').write(png_bytes(360, 120, lambda x, y: hue(x) if y < 60 else (round(x * 255 / 359),) * 3 + (255,)))
+BLUE = os.path.join(tmp, '파랑 판.png'); open(BLUE, 'wb').write(png_bytes(96, 96, lambda x, y: (40, 70 + x // 8, 200, 255)))
+SWAP = os.path.join(tmp, '빨강파랑.cube'); open(SWAP, 'w').write('# 빨강과 파랑을 바꿔요\nLUT_3D_SIZE 2\n' + ''.join('%d %d %d\n' % (b, g, r) for b in (0, 1) for g in (0, 1) for r in (0, 1)))
+ONED = os.path.join(tmp, '한줄.cube'); open(ONED, 'w').write('LUT_1D_SIZE 2\n0 0 0\n1 1 1\n')
+BADC = os.path.join(tmp, '망가진.cube'); open(BADC, 'w').write('LUT_3D_SIZE 4\n0 0 0\n')
 P = lambda page, js: page.evaluate(js)
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
 AC = "__potato.state.project.canvases.find(c => c.id === __potato.state.project.activeCanvas)"
@@ -422,6 +432,129 @@ with sync_playwright() as pw:
     assert nm() == ['기운 바다', '제목', '빨강@', '초록@'] and P(page, AC + ".groups[0].op") == 0.5 and rows()[:3] == ['G:묶음 1', '초록', '빨강']
     page.locator('.viewport').focus(); key('Shift+C'); assert angle() == '2'   # 다시 열어도 이어서 다듬어요
     rec(lambda: page.click('.optbar >> text=처음대로')); assert not P(page, AC + ".lv") and abs(P(page, AC + ".layers[0].rot") - 3) < 0.15
+
+    # ==== 고급 보정 (8.x 고급 보정처럼): 색깔별·레벨·채널 곡선·효과·필터 파일·다른 그림 색에 맞추기 ====
+    n0 = P(page, "__potato.state.project.canvases.length")
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.open')")
+    fc.value.set_files([BAND, BLUE]); page.wait_for_function("__potato.state.project.canvases.length === %d && __potato.state.project.canvases.at(-1).layers.every(l => __potato.state.bitmaps.has(l.mediaId))" % (n0 + 2)); page.wait_for_timeout(300)
+    def tab(name):   # 위쪽 탭을 눌러 그림판 고르기
+        page.locator('.doc-tab-name').filter(has_text=name).first.click(); page.wait_for_function(AC + ".name === '%s'" % name); page.wait_for_timeout(150)
+    tab('색띠'); page.locator('.viewport').focus(); key('v'); page.mouse.click(*S(180, 90)); page.wait_for_timeout(100)
+    assert P(page, "__potato.image.picked().map(l => l.name)") == ['색띠']
+    page.click('.zone-tab[data-panel="props"]'); page.wait_for_timeout(200)
+    L0 = AC + ".layers[0]"; A0 = L0 + ".adj"
+    FLAT2 = "(async (x, y) => { const f = await __potato.image.flatten(%s); return [...f.getContext('2d').getImageData(x, y, 1, 1).data]; })" % AC
+    px = lambda x, y: P(page, FLAT2 + "(%d, %d)" % (x, y))
+    MEAN = "(async () => { const f = await __potato.image.flatten(%s); const d = f.getContext('2d').getImageData(0, 0, f.width, f.height).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j]; return m.map(v => v / (d.length / 4)); })()" % AC
+    def fold(title):   # 접힌 칸 열기 (사람처럼 제목을 눌러서)
+        d = page.locator('details.sec-fold', has=page.locator('summary', has_text=title)).first
+        if d.get_attribute('open') is None: d.locator('summary').click(); page.wait_for_timeout(120)
+    def sdrag(sel, frac):   # 막대를 마우스로 한 번 끌어요 (가운데에서 frac 자리까지)
+        el = page.locator(sel); el.scroll_into_view_if_needed(); b = el.bounding_box(); y = b['y'] + b['height'] / 2
+        page.mouse.move(b['x'] + b['width'] / 2, y); page.mouse.down()
+        for i in range(1, 9): page.mouse.move(b['x'] + b['width'] * (0.5 + (frac - 0.5) * i / 8), y)
+        page.mouse.up()
+    def sset(sel, v): rec(lambda: (page.fill(sel, str(v)), page.dispatch_event(sel, 'change')))
+    raw_or, raw_bl = px(30, 30), px(240, 30); assert raw_or[:3] == [255, 128, 0] and raw_bl[:3] == [0, 0, 255], (raw_or, raw_bl)
+    # 색깔별: 주황만 채도를 빼요 (한 번 끈 것 = 기록 하나). 파랑은 그대로
+    fold('색깔별'); page.click('button[aria-label="주황 고르기"]'); page.wait_for_timeout(120)
+    s0 = P(page, LAST); rec(lambda: sdrag('input[aria-label="주황 채도"]', 0.0))
+    assert label() == '보정: 주황 채도' and P(page, LAST) == s0 + 1 and P(page, A0 + ".hsl[4]") <= -95, (label(), P(page, A0))
+    o, b = px(30, 30), px(240, 30); assert max(o[:3]) - min(o[:3]) < 30 and b[2] > 230 and b[0] < 20, (o, b)
+    page.locator('.viewport').focus(); page.wait_for_timeout(150); assert page.locator('details.sec-fold:has(summary:has-text("색깔별")) summary >> text=켜짐').count() == 1   # 바뀐 칸은 제목에 '켜짐' (막대에서 손을 떼고 다른 곳을 누르면)
+    # 레벨: 검은 세모를 끌어 어두운 끝을 올려요 (히스토그램 위에서)
+    lv = page.locator('canvas.lvbox'); lv.scroll_into_view_if_needed(); b = lv.bounding_box(); kx = b['width'] / 256
+    rec(lambda: (page.mouse.move(b['x'] + 5 * kx, b['y'] + b['height'] * 0.62), page.mouse.down(), page.mouse.move(b['x'] + (5 + 64 / 255 * 246) * kx, b['y'] + b['height'] * 0.62, steps=6), page.mouse.up()))
+    L = P(page, A0 + ".lv"); assert label() == '보정: 레벨' and 56 <= L[0] <= 72 and L[1:] == [1, 255, 0, 255], (label(), L)
+    assert px(70, 90)[0] <= 3 and px(359, 90)[0] >= 253   # 회색 50은 검정으로, 흰색은 그대로
+    # 분할 톤: 어두운 곳은 푸르게, 밝은 곳은 주황빛으로
+    fold('효과'); sdrag('input[aria-label="분할 톤 세기"]', 0.85); page.wait_for_function(A0 + ".stA > 50"); page.wait_for_timeout(200)
+    assert label() == '보정: 분할 톤 세기'; d, l = px(95, 90), px(340, 90); assert d[2] > d[0] + 4 and l[0] > l[2] + 4, (d, l)
+    # 색 바램: 검정이 떠요
+    sset('input[aria-label="색 바램"]', 60); assert label() == '보정: 색 바램' and px(0, 90)[0] > 12
+    # 필름 알갱이: 고른 회색 띠에도 알갱이가 생겨요 (그림마다 같은 무늬라 내보낼 때마다 같아요)
+    STRIP = "(async () => { const f = await __potato.image.flatten(%s); const d = f.getContext('2d').getImageData(200, 62, 1, 56).data, v = []; for (let i = 0; i < d.length; i += 4) v.push(d[i]); const m = v.reduce((a, b) => a + b) / v.length; return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); })()" % AC
+    sd0 = P(page, STRIP); sset('input[aria-label="필름 알갱이"]', 70); sd1 = P(page, STRIP); assert label() == '보정: 필름 알갱이' and sd0 < 0.6 and sd1 > 1.5 and P(page, STRIP) == sd1, (sd0, sd1)
+    # 또렷하게
+    P(page, "(async () => { window.__a = (await __potato.image.flatten(%s)).getContext('2d').getImageData(0, 0, 360, 120).data; })()" % AC)
+    sset('input[aria-label="또렷하게"]', 80); assert label() == '보정: 또렷하게'
+    dd = P(page, "(async () => { const b = (await __potato.image.flatten(%s)).getContext('2d').getImageData(0, 0, 360, 120).data; let mx = 0, far = 0; for (let i = 0; i < b.length; i += 4) { const y = (i / 4 / 360) | 0, d = Math.abs(b[i] - __a[i]); if (Math.abs(y - 60) < 4) mx = Math.max(mx, d); else if (Math.abs(y - 60) > 12) far = Math.max(far, d); } return [mx, far]; })()" % AC)
+    assert dd[0] > 6 and dd[1] <= 4, dd   # 경계(위 색 띠·아래 회색 띠)는 또렷해지고, 매끈한 곳은 거의 그대로
+    # 채널 곡선: 파랑만 가운데를 내려요. 되돌리기·다시 하기는 한 번에 한 번 끈 것씩
+    page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑').click(delay=150); page.wait_for_timeout(150)   # 막대를 쓴 뒤 천천히 눌러도 눌려요 (패널이 누르는 사이에 새로 그려지지 않게)
+    page.wait_for_function("[...document.querySelectorAll('div[aria-label=\"곡선·레벨 채널\"] button[aria-pressed=\"true\"]')].map(b => b.textContent).join() === '파랑'", timeout=3000)
+    cu = page.locator('canvas.curve'); cu.scroll_into_view_if_needed(); b = cu.bounding_box(); g0 = px(250, 90)
+    rec(lambda: (page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2), page.mouse.down(), page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] * 0.8, steps=6), page.mouse.up()))
+    assert label() == '보정: 파랑 곡선' and P(page, A0 + ".cb[2]") < 0.3 and not P(page, A0 + ".curve"), P(page, A0)
+    g1 = px(250, 90); assert g1[2] < g0[2] - 20 and abs(g1[0] - g0[0]) <= 2, (g0, g1)
+    page.locator('.viewport').focus(); key('Control+z'); assert not P(page, A0 + ".cb") and P(page, A0 + ".clarity") == 80
+    key('Control+Shift+z'); assert P(page, A0 + ".cb[2]") < 0.3
+    assert page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑 •').count() == 1   # 바뀐 채널에 점
+    # 원본 보기: 누르고 있는 동안은 보정을 모두 빼고 보여요
+    SCR = "(() => { const cv = document.querySelector('.viewport'), v = __potato.image.view, d = devicePixelRatio || 1; return [...cv.getContext('2d').getImageData(Math.round((v.ox + 30 * v.zoom) * d), Math.round((v.oy + 30 * v.zoom) * d), 1, 1).data]; })()"
+    a1 = P(page, SCR); hb = page.locator('button >> text=누르고 원본 보기'); hb.scroll_into_view_if_needed(); bb = hb.bounding_box()
+    page.mouse.move(bb['x'] + 10, bb['y'] + 8); page.mouse.down(); page.wait_for_timeout(150); a2 = P(page, SCR); page.mouse.up(); page.wait_for_timeout(150); a3 = P(page, SCR)
+    assert max(abs(a2[i] - [255, 128, 0][i]) for i in range(3)) <= 3 and a1[0] - a1[2] < 100 and a3 == a1, (a1, a2, a3)   # 누르는 동안 = 원래 주황
+    # 필터 파일(.cube): 불러오면 바로 들어가고 목록에 남아요. 세기 0 = 안 보여요. 1D 필터와 망가진 파일은 알려 줘요
+    fold('필터 파일'); bl0 = px(240, 30)
+    with page.expect_file_chooser() as fc: page.click('button >> text=.cube LUT 불러오기')
+    s0 = P(page, LAST); fc.value.set_files(SWAP); page.wait_for_function(LAST + " > %d" % s0, timeout=15000); page.wait_for_timeout(100)
+    assert label() == '필터 파일: 빨강파랑' and P(page, A0 + ".lutN") == '빨강파랑' and [x['name'] for x in P(page, "__potato.settings.get('adjLuts')")] == ['빨강파랑']
+    bl1 = px(240, 30); assert bl1[0] > 200 and bl1[2] < 80 and bl0[2] > 200, (bl0, bl1)   # 파랑 → 빨강
+    sset('input[aria-label="필터 세기"]', 0); assert label() == '보정: 필터 세기' and P(page, A0 + ".lutA") == 0 and px(240, 30) == bl0
+    rec(lambda: page.select_option('select[aria-label="필터 파일"]', '')); assert label() == '필터 파일 빼기' and not P(page, A0 + ".lut")
+    for f, msg in [(ONED, '1D 필터는 못 써요'), (BADC, '.cube 파일을 읽지 못했어요')]:
+        with page.expect_file_chooser() as fc: page.click('button >> text=.cube LUT 불러오기')
+        fc.value.set_files(f); page.wait_for_selector('.toast >> text=' + msg)
+    # 다른 그림 색에 맞추기 (Ctrl+Alt+M): 고르기 창에서 다른 그림판을 누르면 그 밝기·색 분위기로. 세기 0이면 원래대로
+    m0 = P(page, MEAN); page.locator('.viewport').focus(); key('Control+Alt+m'); page.wait_for_selector('.dlg button[aria-label="파랑 판 색에 맞추기"]')
+    assert page.locator('.dlg h3 >> text=보관함 그림').count() == 1
+    rec(lambda: page.click('.dlg button[aria-label="파랑 판 색에 맞추기"]'))
+    cm = P(page, A0 + ".cm"); m1 = P(page, MEAN); assert label() == '다른 그림 색에 맞추기: 파랑 판' and len(cm) == 6 and P(page, A0 + ".cmRef") == '파랑 판' and (m1[2] - m1[0]) > (m0[2] - m0[0]) + 30, (m0, m1)
+    fold('다른 그림 색에 맞추기'); sset('input[aria-label="색 맞추기 세기"]', 0); m2 = P(page, MEAN); assert P(page, A0 + ".cmA") == 0 and max(abs(m2[i] - m0[i]) for i in range(3)) < 1.5, (m0, m2)
+    rec(lambda: P(page, "__potato.run('layer.colorMatchOff')")); assert label() == '색 맞추기 없애기' and not P(page, A0 + ".cm") and P(page, A0 + ".grain") == 70
+    mid = P(page, "__potato.state.project.media.find(m => m.name === '파랑 판.png').id")   # 보관함 그림을 그 칸에 끌어다 놓아도 맞춰요
+    rec(lambda: page.locator('.media[data-id="%s"]' % mid).drag_to(page.locator('details.sec-fold[data-adj="cm"] summary')))
+    assert label() == '다른 그림 색에 맞추기: 파랑 판.png' and len(P(page, A0 + ".cm")) == 6
+    page.mouse.click(*S(180, 90), button='right'); page.wait_for_timeout(100); assert page.locator('.menu-item >> text=다른 그림 색에 맞추기…').count() == 1; page.keyboard.press('Escape')
+    page.locator('.viewport').focus(); key('Control+k'); page.keyboard.type('색 맞추기'); page.wait_for_timeout(150)   # 명령 찾기에서도
+    assert page.locator('.pal-dlg >> text=다른 그림 색에 맞추기…').count() == 1; page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    # 보정 복사 → 다른 그림판에 붙여넣기: 새 보정 값도 다 같이 (색 맞추기는 받는 그림에 맞춰 다시 계산)
+    rec(lambda: (P(page, "__potato.run('layer.colorMatch')"), page.click('.dlg button[aria-label="파랑 판 색에 맞추기"]')))
+    a_src = P(page, A0); P(page, "__potato.run('layer.copyAdj')")
+    tab('파랑 판'); page.locator('.viewport').focus(); page.mouse.click(*S(40, 40)); page.wait_for_timeout(100); rec(lambda: P(page, "__potato.run('layer.pasteAdj')"))
+    a_dst = P(page, A0); assert label() == '보정 붙여넣기' and {k: v for k, v in a_dst.items() if k != 'cm'} == {k: v for k, v in a_src.items() if k != 'cm'} and a_dst['cm'] != a_src['cm'] and abs(a_dst['cm'][0] - 1) < 0.1, (a_src, a_dst)
+    # 프리셋에도 새 보정이 들어 있어요 (견본 그림에도 보여요)
+    fold('보정 프리셋'); page.wait_for_timeout(300)
+    assert P(page, "(() => { const c = document.querySelector('button[aria-label=\"필름 보정 프리셋\"] canvas'), d = c.getContext('2d').getImageData(60, 40, 1, 1).data; return d[3]; })()") == 255
+    rec(lambda: page.click('button[aria-label="필름 보정 프리셋"]')); a = P(page, A0); assert label() == '보정 프리셋: 필름' and a['grain'] > 0 and a['fade'] > 0 and 'hsl' not in a and a.get('cm'), a   # 색 맞추기는 남겨요
+    # 그림판 전체 보정에도 같은 칸 (전체 …): 값을 바꾸면 '전체 보정: …', 처음으로 하면 모두 빠져요
+    tab('색띠'); P(page, "__potato.image.pickLayer(null)"); page.wait_for_timeout(200); fold('효과')
+    w0 = px(0, 90); sset('input[aria-label="전체 색 바램"]', 50); assert label() == '전체 보정: 색 바램' and P(page, AC + ".adj") == {'fade': 50} and px(0, 90)[0] > w0[0] + 8
+    # 다시 열어도 그대로 (필터 파일도 다시 읽어요)
+    page.locator('.viewport').focus(); page.mouse.click(*S(180, 90)); page.wait_for_timeout(150); rec(lambda: page.select_option('select[aria-label="필터 파일"]', label='빨강파랑'))
+    before = [px(240, 30), px(200, 80), px(30, 30)]; ad = P(page, A0)
+    page.wait_for_function("__potato.state.saved", timeout=10000); page.wait_for_timeout(300); page.reload()
+    page.wait_for_function("window.__potato && __potato.image && __potato.state.project.canvases.length >= %d" % (n0 + 2), timeout=20000); page.wait_for_timeout(500)
+    tab('색띠'); assert P(page, A0) == ad and [px(240, 30), px(200, 80), px(30, 30)] == before, (before, [px(240, 30), px(200, 80), px(30, 30)])
+    # 예전 작업(새 보정 값이 없는 것)은 예전처럼: 곡선 다섯 점과 노출만 있어도 그대로 그려요
+    rec(lambda: P(page, "(() => { const l = %s; l.adj = { exposure: 20, curve: [0, 0.3, 0.55, 0.8, 1] }; __potato.store.commit('예전 보정'); })()" % L0)); assert px(180, 90)[0] > 128 and P(page, "!__potato.image.adv.advOn(%s)" % A0)
+    key('Control+z')
+    # 2048 그림: 막대를 끄는 동안 한 번 다시 그리는 데 오래 걸리지 않아요 (화면 크기만큼만 계산해요)
+    BIG = os.path.join(tmp, '큰 그림.png'); rows = [b'\x00' + b''.join(bytes(hue((x + 7 * k) % 360)) for x in range(2048)) for k in range(16)]
+    ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    open(BIG, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', 2048, 1400, 8, 6, 0, 0, 0)) + ch(b'IDAT', zlib.compress(b''.join(rows[y % 16] for y in range(1400)), 1)) + ch(b'IEND', b''))
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.open')")
+    fc.value.set_files(BIG); page.wait_for_function("__potato.state.project.canvases.some(c => c.w === 2048) && __potato.state.bitmaps.size > 0"); tab('큰 그림'); page.wait_for_timeout(400)
+    T = """(async () => { const l = %s.layers[0], out = []; for (const k of ['clarity', 'grain', 'hsl', 'fade']) { const t = []; for (let i = 1; i <= 7; i++) { l.adj = k === 'hsl' ? { hsl: Array.from({ length: 24 }, (_, j) => (j === 1 ? i * 9 : 0)) } : { [k]: i * 9 }; const t0 = performance.now(); __potato.image.draw(); t.push(performance.now() - t0); await new Promise(r => setTimeout(r, 0)); } t.sort((a, b) => a - b); out.push(t[3]); } delete l.adj; __potato.image.draw(); return out; })()""" % AC
+    ms = P(page, T); assert max(ms) < 160, ms
+    # 100%로 크게 본 채 막대를 끄는 동안은 작게 계산해 빠르게 보여 주고(quick), 손을 떼면 제 크기로 다시 그려요
+    page.locator('.viewport').focus(); page.mouse.click(*S(1000, 700)); page.wait_for_timeout(150); assert P(page, "__potato.image.picked().map(l => l.name)") == ['큰 그림']
+    P(page, "(() => { const v = __potato.image.view; v.zoom = 1; v.ox = -200; v.oy = -100; __potato.image.draw(); })()")
+    el = page.locator('input[aria-label="또렷하게"]'); el.scroll_into_view_if_needed(); b = el.bounding_box(); y = b['y'] + b['height'] / 2
+    page.mouse.move(b['x'] + b['width'] / 2, y); page.mouse.down(); page.mouse.move(b['x'] + b['width'] * 0.7, y, steps=4); page.wait_for_timeout(100)
+    mid = P(page, "__potato.image.view.quick"); rec(lambda: page.mouse.up())
+    assert mid is True and P(page, "__potato.image.view.quick") is False and label() == '보정: 또렷하게' and P(page, AC + ".layers[0].adj.clarity") > 20
     assert not errs, errs
     br.close()
 print('통과')

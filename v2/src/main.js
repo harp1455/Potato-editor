@@ -618,7 +618,9 @@ async function start() {
   });
   addEventListener('keydown', e => { if (document.querySelector('#vsStudio:not([hidden])')) return;   // 영상 자막 번역 창이 떠 있으면 밑의 편집기는 키를 받지 않아요
     if (document.querySelector('.dlg-back') && (!/^Ctrl\+K$/.test(keyName(e)) || document.querySelector('.pal-dlg'))) return; if (handleKey(e)) closeMenu(); });
-  document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) setTimeout(() => updatePanels()); });
+  // 패널에서 초점이 빠지면 패널을 다시 그려요. 단추를 누르고 있는 중이면 뗀 뒤에 그려요 (누른 단추·끌던 칸이 사라져 누른 것이 없어지지 않게)
+  let down = false; for (const [t, v] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) document.addEventListener(t, () => { down = v; }, true);
+  document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) { if (down) addEventListener('pointerup', () => setTimeout(() => updatePanels()), { once: true }); else setTimeout(() => updatePanels()); } });
   addEventListener('beforeunload', () => { if (!state.saved) saveNow(); });
   // 끌어 놓기: 작업 파일(백업 ZIP·8.x .json)과 ZIP은 어느 작업실에 놓든 여기서 받아요 (보관함 안에 놓으면 그 폴더로 보관함이 받아요).
   // 받는 곳이 따로 없는 자리(패널, 위쪽 줄)에 놓은 그림은 보관함으로. 브라우저가 그 파일을 열어 편집기를 떠나 버리지 않게 해요

@@ -2,7 +2,7 @@
 import { h, icon, fmtKeys } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
 import { run, canRun, keysOf } from '../core/cmd.js';
-import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn, grpOf, members, pickedGroup, pickGroup, renameGroup, groupFlag, groupShut, foldGroup, dropLayers } from '../rooms/image.js';
+import { draw, drawSoon, adjQuick, view, ADJ, TONE, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn, grpOf, members, pickedGroup, pickGroup, renameGroup, groupFlag, groupShut, foldGroup, dropLayers } from '../rooms/image.js';
 import { isText, retext, presetPatch, textScale } from '../rooms/paint.js';
 import { isEl, editEl, elSec, reEl, EL_ICON, EL_NAME, FRAME_TEXT } from '../rooms/imgels.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
@@ -16,6 +16,8 @@ import { naiPanel } from './naipanel.js';
 import { jobsPanel } from './aitools.js';
 import { dubPanel } from './geminitools.js';
 import { sfxPanel } from './sfxpanel.js';
+import { advBox, adjBusy } from './adjpanel.js';
+let propsN = 0;
 
 const num = (label, value, step, on, unit) => {
   const i = h('input.num', { type: 'number', value, step, 'aria-label': label, onchange: () => { const v = parseFloat(i.value); if (!isNaN(v)) on(v); } });
@@ -117,6 +119,7 @@ export const PANELS = {
   },
   props: {
     title: '속성',
+    key: () => (adjBusy() ? 'drag' : ++propsN), patch: () => adjBusy(),   // 곡선·레벨을 끄는 동안은 그대로 두고, 그 밖에는 늘 새로 그려요
     render(el) {
       const c = canvasOf(), l = layerOf();
       if (!c) return el.append(h('p.empty', null, '고른 것의 값이 여기 보여요.'));
@@ -133,10 +136,10 @@ export const PANELS = {
           ...[...ADJ.filter(a => a[0] !== 'blur'), ...TONE].map(([k, label, min, max]) => {
             const v = (c.adj && c.adj[k]) || 0, out = h('span.field-unit', null, String(v));
             return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': '전체 ' + label,
-              oninput: e => { (c.adj || (c.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; draw(); },
-              onchange: () => { if (c.adj && !Object.values(c.adj).some(Boolean)) delete c.adj; commit('전체 보정: ' + label); } }), out);
+              oninput: e => { (c.adj || (c.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; adjQuick(true); drawSoon(); },
+              onchange: () => { adjQuick(false); if (c.adj && !Object.values(c.adj).some(Boolean)) delete c.adj; commit('전체 보정: ' + label); } }), out);
           }),
-          curveBox(c),
+          ...advBox(c, '전체 '),
           h('button.btn.small', { disabled: !c.adj, onclick: () => { delete c.adj; commit('전체 보정 처음으로'); } }, '전체 보정 처음으로'),
           h('p.panel-note', null, '전체 보정은 모든 레이어 위에 한 번에 입혀져요. 레이어를 고르면 그 레이어만 보정할 수 있어요.'));
       }
@@ -157,10 +160,10 @@ export const PANELS = {
         ...[...ADJ, ...TONE].map(([k, label, min, max]) => {
           const v = (l.adj && l.adj[k]) || 0, out = h('span.field-unit', null, String(v));
           return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': label,
-            oninput: e => { (l.adj || (l.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; draw(); },
-            onchange: () => { if (l.adj && !Object.values(l.adj).some(Boolean)) delete l.adj; commit('보정: ' + label); } }), out);
+            oninput: e => { (l.adj || (l.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; adjQuick(true); drawSoon(); },
+            onchange: () => { adjQuick(false); if (l.adj && !Object.values(l.adj).some(Boolean)) delete l.adj; commit('보정: ' + label); } }), out);
         }),
-        curveBox(l),
+        ...advBox(l),
         h('button.btn.small', { disabled: !l.adj, onclick: () => run('layer.resetAdj') }, '보정 처음으로'),
         h('p.panel-note', null, '보정은 원본 그림을 바꾸지 않아요. 언제든 값을 되돌릴 수 있어요.'));
     },
@@ -250,21 +253,4 @@ function rename(span, l) {
   span.replaceWith(i); i.focus(); i.select();
 }
 
-// 곡선 보정: 다섯 점을 위아래로 끌어요. 왼쪽이 어두운 곳, 오른쪽이 밝은 곳
-function curveBox(l) {
-  const S = 132, c = h('canvas.curve', { width: S, height: S, role: 'img', 'aria-label': '곡선 보정', title: '점을 위아래로 끌어요. 왼쪽이 어두운 곳, 오른쪽이 밝은 곳이에요. 두 번 누르면 처음으로 돌아가요.' }), g = c.getContext('2d');
-  const cur = () => (l.adj && l.adj.curve) || CURVE0;
-  const paint = () => {
-    const cu = cur(), css = getComputedStyle(document.documentElement), col = k => css.getPropertyValue(k).trim();
-    g.clearRect(0, 0, S, S); g.strokeStyle = col('--edge'); g.lineWidth = 1; g.beginPath(); for (let i = 1; i < 4; i++) { g.moveTo(i * S / 4 + .5, 0); g.lineTo(i * S / 4 + .5, S); g.moveTo(0, i * S / 4 + .5); g.lineTo(S, i * S / 4 + .5); } g.moveTo(0, S); g.lineTo(S, 0); g.stroke();
-    g.strokeStyle = col('--text'); g.lineWidth = 1.5; g.beginPath(); for (let x = 0; x <= S; x += 2) { const y = S - curveAt(cu, x / S) * S; if (x) g.lineTo(x, y); else g.moveTo(x, y); } g.stroke();
-    g.fillStyle = col('--potato'); cu.forEach((v, i) => { g.beginPath(); g.arc(Math.min(S - 4, Math.max(4, i * S / 4)), Math.min(S - 4, Math.max(4, S - v * S)), 4, 0, Math.PI * 2); g.fill(); });
-  };
-  c.addEventListener('pointerdown', e => {
-    const r = c.getBoundingClientRect(), i = Math.round((e.clientX - r.left) / r.width * 4), cu = [...cur()]; let mv = false;
-    drag(e, ev => { cu[i] = Math.min(1, Math.max(0, 1 - (ev.clientY - r.top) / r.height)); (l.adj || (l.adj = {})).curve = cu; mv = true; paint(); draw(); }, () => mv && commit('보정: 곡선'));
-  });
-  c.addEventListener('dblclick', () => { if (l.adj && l.adj.curve) { delete l.adj.curve; if (!Object.values(l.adj).some(Boolean)) delete l.adj; commit('곡선 처음으로'); } });
-  paint();
-  return h('div.field', null, h('span.field-name.w', null, '곡선'), c);
-}
+// 곡선(채널별)·레벨·색깔별·효과·필터 파일·색 맞추기는 adjpanel.js에 있어요
