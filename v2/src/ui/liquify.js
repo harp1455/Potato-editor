@@ -125,7 +125,8 @@ async function open() {
       const nm = await addMedia(new File([await new Promise(r => full.toBlob(r, 'image/png'))], `${m.name.replace(/\.[a-z0-9]+$/i, '')} 뒤틀기.png`, { type: 'image/png' }), m.folder || null, { hidden: true });
       await ensureBitmap(nm.id); l.mediaId = nm.id;
       const wasText = isText(l); if (wasText) delete l.text;   // 글자를 뒤틀면 그림이 돼요 (다시 구우면 뒤튼 모양이 사라지니까요)
-      commit('뒤틀기'); if (wasText) toast('글자를 뒤틀어서 이제 그림이 됐어요. 글자로 고치려면 Ctrl+Z로 되돌려요.');
+      const wasEl = !!(l.el && l.elm === m.id); if (l.el) { delete l.el; delete l.elm; delete l.ek; }   // 말풍선·도형도 마찬가지 (이미 그림이 된 것은 알리지 않아요)
+      commit('뒤틀기'); if (wasText || wasEl) toast(`${wasText ? '글자' : '말풍선·도형'}을 뒤틀어서 이제 그림이 됐어요. 다시 고치려면 Ctrl+Z로 되돌려요.`);
     } catch (e) { toast('뒤틀기: ' + (e.message || '실패했어요'), 'err'); }
     finally { b.done(); }
   };

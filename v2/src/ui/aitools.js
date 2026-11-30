@@ -163,7 +163,7 @@ export async function overlay(c, l, pic, name, kind, o = {}) {
     // 흰칠은 맨 위예요: 흰칠한 뒤에 딴 선화가 흰칠 위로 올라가면 가린 곳의 선이 다시 보여요
     const cz = x => x.link.kind === 'censor';
     let at = c.layers.indexOf(l); if (!o.look) while (at + 1 < c.layers.length && c.layers[at + 1].link && c.layers[at + 1].link.of === l.id && (kind === 'censor' || !cz(c.layers[at + 1]))) at++;
-    c.layers.splice(at + 1, 0, n); state.project.sel = state.project.activeCanvas === c.id ? n.id : s0;   // 새 레이어를 골라요 (흰칠은 바로 가리기 붓·지우개로 고쳐요)
+    c.layers.splice(at + 1, 0, n); if (l.group) n.group = l.group; state.project.sel = state.project.activeCanvas === c.id ? n.id : s0;   // 묶음 속 레이어의 결과는 그 묶음에. 새 레이어를 골라요 (흰칠은 바로 가리기 붓·지우개로 고쳐요)
   }
   if (was) { const { wd, ...pos } = was; Object.assign(n, pos, { scale: wd / w }); }   // 따로 움직이던 결과는 놓아 둔 자리 그대로
   else placeLike(n, l, w, o.baked);
