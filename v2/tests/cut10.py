@@ -2,15 +2,18 @@
 # 컷 작업실 단축키(Ctrl+E·Ctrl+Shift+W·Ctrl+O·Ctrl+0·Ctrl+1), 잠근 것·숨긴 것 고르기, 복사본 묶음, 미리보기 아껴 그리기,
 # 넣기 자리(X·Y와 꼬리, 글자 도구, 여기에 넣기), 묶인 컷의 그림 옮기기
 # 둘째 묶음: 자동 흰칠이 그림을 따라가기, 돌린 가리기, 나누기·자르기의 그림 자리, 투명한 그림 놓기, 마지막 설정 기억·글자에 맞추기, 여럿 고르기
-import json, os, struct, sys, tempfile, zlib
+# 셋째 묶음: 내보내기 조각·가린 판/원본 판, 그림 속 글자 번역·대사 다듬기 창, 효과음 팩, 펜 굵기·가리기 지우개, 요소 목록 차례·이름·진하기·섞는 법
+import io, json, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = 'file://' + os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html')
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+def pngb(w, h, f):
+    rows = b''.join(b'\x00' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 def png(name, w, h, f):
-    rows = b''.join(b'\x00' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h)); p = os.path.join(D, name)
-    open(p, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')); return p
+    p = os.path.join(D, name); open(p, 'wb').write(pngb(w, h, f)); return p
 D = tempfile.mkdtemp()
 A = png('줄무늬.png', 400, 300, lambda x, y: (230, 60, 60, 255) if (x // 10 + y // 10) % 2 else (250, 250, 250, 255))
 B = png('반반.png', 200, 200, lambda x, y: (40, 90, 220, 255) if x < 100 else (250, 200, 40, 255))
@@ -63,7 +66,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Home'); P(page, "__potato.cut.fitView('page')"); page.wait_for_timeout(50); assert not vb.is_visible(); page.keyboard.press('Control+0')
     # 요소 목록에서 화면 밖의 요소를 누르면 화면이 그쪽으로 가요
     P(page, "(() => { %s.push({ id: 'far', type: 'bubble', shape: 'ellipse', x: 200, y: 15000, w: 300, h: 180, text: '저 아래', size: 30, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3, tail: true, tx: 260, ty: 15240 }); __potato.store.commit('시험: 아래 말풍선'); })()" % ELS)
-    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=저 아래'); assert SEL() == 'far'; f = P(page, EL('far'))
+    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=저 아래'); page.wait_for_function("__potato.cut.sel() === 'far'"); f = P(page, EL('far'))
     assert 0 <= SY(f['y']) - box['y'] and SY(f['y'] + f['h']) - box['y'] <= box['height'], (SY(f['y']), box)
     # 긴 페이지에 컷 모양을 넣으면 새 컷이 있는 곳으로 화면이 가요
     page.keyboard.press('Escape'); page.keyboard.press('Home'); page.click('.cut-bar >> text=컷 나누기'); page.click('.menu-item >> text=모양 골라서 나누기'); page.click('.tpl-item >> text=4컷'); made = P(page, "__potato.cut.selected()")
@@ -136,7 +139,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Delete'); assert sorted(P(page, ELS + ".map(e => e.id)")) == ['h1', 'p1', 'w1']; page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert P(page, EL('q1') + ".x") == 40
     page.keyboard.press('Escape'); page.mouse.move(SX(10), SY(10)); page.mouse.down(); page.mouse.move(SX(790), SY(900), steps=4); page.mouse.up(); assert sorted(P(page, "__potato.cut.selected()")) == ['q1', 'q2']
     # 요소 목록에서 잠근 것을 골라 Delete를 눌러도 지우지 않고 알려 줘요
-    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=워터마크'); page.locator('canvas.viewport').focus(); page.keyboard.press('Delete'); page.wait_for_selector('.toast >> text=잠근 요소는 지우지 않아요'); assert P(page, EL('w1')) is not None
+    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=워터마크'); page.wait_for_function("__potato.cut.sel() !== null"); page.locator('canvas.viewport').focus(); page.keyboard.press('Delete'); page.wait_for_selector('.toast >> text=잠근 요소는 지우지 않아요'); assert P(page, EL('w1')) is not None
     # 돌린 요소는 돌린 모양으로 따져요: 상자는 걸치지만 실제 모양은 안 걸치면 안 골라져요
     P(page, "(() => { const p = %s; p.els.push({ id: 'r1', type: 'shape', kind: 'rect', x: 0, y: 1000, w: 600, h: 40, rot: 45, fill: '#000000', bw: 0 }); __potato.store.commit('시험: 돌린 도형'); __potato.cut.pick(null); })()" % PG)
     page.mouse.move(SX(20), SY(1060)); page.mouse.down(); page.mouse.move(SX(70), SY(1100), steps=3); page.mouse.up(); assert 'r1' not in P(page, "__potato.cut.selected()")   # 돌린 상자의 빈 모서리
@@ -356,5 +359,150 @@ with sync_playwright() as pw:
     assert L['mediaId'] == mm['누끼.png'] and (L['ix'], L['iy'], L['is'], L['ifx'], L['io'], L['hide']) == (30, 20, 0.5, True, 0.6, True), L
     assert b['mediaId'] == mm['누끼.png'] and (b['ix'], b['iy'], b['is']) == (5, 6, 0.9) and b['bgc'] == 'none' and 'layers' not in b and 'hide' not in b, b
     shot(page, '123-import8-layers'); assert not errs, errs
+
+    # ======== 셋째 묶음: 내보내기(조각마다 그리기·가린 판/원본 판), 그림 속 글자 번역·대사 다듬기, 효과음 팩, 펜 굵기·지우개, 요소 목록 ========
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3"); mids = P(page, "__potato.state.project.media.map(m => m.id)")
+    page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
+    box = page.locator('.viewport').bounding_box(); V = lambda: P(page, "__potato.cut.view()")
+    SX = lambda x: box['x'] + V()['ox'] + x * V()['zoom']; SY = lambda y: box['y'] + V()['oy'] + y * V()['zoom']; SEL = lambda: P(page, "__potato.cut.sel()")
+    RP = "(pts => { const pg = %s, c = document.createElement('canvas'); c.width = pg.w; c.height = pg.h; const g = c.getContext('2d'); __potato.cut.renderPage(g, pg); return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)); })(%%s)" % PG
+    # ---- CUT-12: 긴 페이지는 조각마다 따로 그려요. 모자이크·흐림이 조각 경계에 걸쳐도 한 장으로 그린 것과 같아요 ----
+    P(page, """(() => { const pg = %s, m = %s; pg.h = 4000; pg.els = [
+      { id: 'p1', type: 'panel', x: 0, y: 0, w: 800, h: 1350, mediaId: m[0], ix: 0, iy: 0, is: 1, bw: 0 },
+      { id: 'p2', type: 'panel', x: 0, y: 1400, w: 800, h: 1300, mediaId: m[1], ix: 0, iy: 0, is: 1, bw: 4 },
+      { id: 'p3', type: 'panel', x: 0, y: 2750, w: 800, h: 1200, mediaId: m[2], ix: 0, iy: 0, is: 1, bw: 4 },
+      { id: 'mo', type: 'cover', x: 100, y: 1150, w: 500, h: 400, kind: 'mosaic', shape: 'rect', str: 30 },
+      { id: 'bl', type: 'cover', x: 150, y: 2300, w: 400, h: 300, kind: 'blur', shape: 'ellipse', str: 20, soft: 6 } ]; __potato.store.commit('시험: 긴 페이지'); __potato.cut.pick(null); })()""" % (PG, json.dumps(mids)))
+    page.wait_for_timeout(300)
+    r = P(page, """(async () => { const dec = async b => { const bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, c.width, c.height); };
+      const full = await __potato.cut.exportFiles({ cut: 0 }), cut = await __potato.cut.exportFiles({ cut: 1280 }), raw = await __potato.cut.exportFiles({ cut: 0, cover: 'raw' }), F = await dec(full.files[0].blob), R = await dec(raw.files[0].blob); let y = 0, bad = 0;
+      for (const f of cut.files) { const S = await dec(f.blob); for (let i = 0; i < S.data.length; i++) if (Math.abs(S.data[i] - F.data[y * F.width * 4 + i]) > 2) bad++; y += S.height; }
+      const px = (I, x, yy) => [...I.data.slice((yy * I.width + x) * 4, (yy * I.width + x) * 4 + 3)];
+      return { names: cut.files.map(f => f.name), h: y, bad, full: full.files.map(f => f.name), raw: raw.files.map(f => f.name), mo: [px(F, 300, 1300), px(R, 300, 1300)], out: [px(F, 700, 3000), px(R, 700, 3000)] }; })()""")
+    assert r['names'] == ['1쪽-01.png', '1쪽-02.png', '1쪽-03.png', '1쪽-04.png'] and r['h'] == 4000 and r['bad'] == 0, r   # 1280마다 따로 그린 조각을 이으면 한 장과 같아요
+    assert r['full'] == ['1쪽.png'] and r['raw'] == ['1쪽_원본.png'] and r['mo'][0] != r['mo'][1] and r['out'][0] == r['out'][1], r   # 원본 판은 가리기만 빼고 그려요
+    # WebP는 16383px보다 길면 몰래 줄어들어서, 자르지 않아도 그보다 짧게 똑같이 나눠요 (실제 크기 그대로)
+    P(page, PG + ".h = 20000"); r = P(page, "(async () => { const r = await __potato.cut.exportFiles({ fmt: 'webp', cut: 0 }), out = []; for (const f of r.files) { const b = await createImageBitmap(f.blob); out.push([f.name, b.width, b.height]); } return [r.split, out]; })()")
+    assert r == [1, [['1쪽-01.webp', 800, 10000], ['1쪽-02.webp', 800, 10000]]], r
+    P(page, "(() => { %s.h = 4000; __potato.emit(); })()" % PG)
+    # ---- CUT-12·18: 내보내기 창. 긴 페이지는 1280마다 자르기가 기본, 가린 판이 기본이고 가린 곳이 없는 그림 컷을 알려 줘요 ----
+    page.locator('canvas.viewport').focus(); page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=세로로 자르기')
+    assert page.input_value('.dlg input[aria-label="세로로 자르기"]') == '1280' and page.input_value('.dlg select[aria-label="가리기"]') == 'cover'
+    page.wait_for_selector('.dlg >> text=가린 곳이 하나도 없는 그림 컷이 이 페이지에 1개'); shot(page, '124-export-dialog')
+    page.click('.dlg >> text=그 컷 보기'); page.wait_for_timeout(150); assert page.locator('.dlg').count() == 0 and P(page, "__potato.cut.selected()") == ['p3']
+    P(page, "__potato.cut.pick(null)"); page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=세로로 자르기')
+    page.select_option('.dlg select[aria-label="가리기"]', 'both'); page.wait_for_selector('.dlg >> text=원본 판은 가리기와 자동 흰칠을 빼고'); P(page, "window.showDirectoryPicker = undefined")
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
+    zn = sorted(zipfile.ZipFile(io.BytesIO(open(dl.value.path(), 'rb').read())).namelist()); assert zn == sorted(['%s/1쪽-%02d_%s.png' % (d, n, d) for d in ['가림', '원본'] for n in range(1, 5)]), zn   # 두 판을 폴더로 나눠 한 번에
+    sv = P(page, "__potato.settings.get('cutExport')"); assert sv['cutLong'] == 1280 and 'cover' not in sv, sv   # 원본 판은 기억하지 않아요
+    page.keyboard.press('Control+e'); page.wait_for_selector('.dlg >> text=세로로 자르기'); assert page.input_value('.dlg select[aria-label="가리기"]') == 'cover'; page.click('.dlg-foot >> text=취소')
+    with page.expect_download() as dl: P(page, "__potato.run('cut.export')")
+    assert dl.value.suggested_filename == '1쪽.png'   # 빠른 저장도 같은 길로
+    assert not errs, errs
+    # ---- CUT-8: 그림 속 글자 번역은 컷·스티커·가리기만 그린 그림을 보내요. 다시 하면 예전 덮개는 새것으로, 원문 보기·덮개 지우기 ----
+    P(page, """(() => { const pg = %s; pg.h = 1280; pg.els = [{ id: 'e1', type: 'panel', x: 0, y: 0, w: 800, h: 1280, mediaId: null, ix: 0, iy: 0, is: 1, bw: 0 },
+      { id: 'ab', type: 'bubble', shape: 'ellipse', x: 300, y: 200, w: 240, h: 150, text: '안녕?', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 },
+      { id: 'fr', type: 'frame', kind: 'rec', x: 0, y: 0, w: 800, h: 600, text: '00:00:12:05' }]; __potato.store.commit('시험: 번역'); __potato.cut.pick(null);
+      __potato.settings.set('apiKey', 'k'); window.__f0 = window.fetch; window.__sent = []; window.__px = [];
+      window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push(b); const im = b.contents[0].parts.find(p => p.inlineData), sys = b.systemInstruction.parts.map(p => p.text).join(' ');
+        if (im) { const u8 = Uint8Array.from(atob(im.inlineData.data), c => c.charCodeAt(0)), bm = await createImageBitmap(new Blob([u8], { type: 'image/jpeg' })), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); const k = bm.width / 800; __px.push([...g.getImageData(Math.round(420 * k), Math.round(275 * k), 1, 1).data].slice(0, 3)); }
+        const text = im ? JSON.stringify([{ box: [100, 100, 200, 400], text: 'こんにちは', translation: '안녕하세요' }]) : /Give 3 different/.test(sys) ? JSON.stringify({ options: ['짧1', '짧2', '짧3'] }) : JSON.stringify(JSON.parse(b.contents[0].parts[0].text.split('\\nOther lines')[0]).map(t => 'T:' + t));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] }), { status: 200 }); }; })()""" % PG)
+    page.wait_for_timeout(100)
+    for rnd in range(2):
+        page.click('.vid-side >> text=대사 번역…'); cb = page.locator('.dlg label:has-text("그림 속에 그려진 글자도") input')
+        if not cb.is_checked(): cb.check()
+        if rnd == 0: page.click('.dlg summary:has-text("용어집·말투 메모")'); page.fill('.dlg textarea[aria-label^="용어집"]', 'カイ = 카이'); page.keyboard.press('Tab')   # 비어 있으면 접혀 있어요
+        page.click('.dlg-foot >> text=번역하기'); page.wait_for_selector('.toast >> text=대사 1줄을 번역했어요'); page.wait_for_timeout(200)
+    els = P(page, ELS); ov = [e for e in els if e.get('from') is not None]
+    assert len(ov) == 1 and ov[0]['text'] == '안녕하세요' and ov[0]['from'] == 'こんにちは', els   # 두 번 해도 덮개는 하나 (겹겹이 쌓이지 않아요)
+    assert P(page, "__px") == [[233, 233, 233], [233, 233, 233]], P(page, "__px")   # 보낸 그림의 말풍선 자리는 빈 컷 색: 앱이 놓은 말풍선은 안 보내요
+    assert P(page, EL('ab') + ".text") == 'T:T:안녕?' and P(page, EL('fr') + ".text") == '00:00:12:05'   # 카메라 틀의 글은 번역하지 않아요
+    assert 'カイ = 카이' in P(page, "__sent[0].systemInstruction.parts.map(p => p.text).join(' ')") and 'カイ = 카이' in P(page, "__sent[1].systemInstruction.parts.map(p => p.text).join(' ')")   # 용어집은 그림 속 글자와 대사 번역 모두에
+    P(page, "__potato.cut.pick('%s')" % ov[0]['id']); page.wait_for_selector('.vid-side >> text=그림 속 원문: こんにちは'); page.click('.vid-side >> text=원문 보기')
+    assert P(page, ELS + ".find(e => e.from != null).hide") is True; P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80); page.click('.vid-side >> text=번역 보기'); assert P(page, ELS + ".find(e => e.from != null).hide") is None
+    page.click('.vid-side >> text=번역 덮개 지우기 (1)'); assert not any(e.get('from') is not None for e in P(page, ELS)); page.keyboard.press('Control+z'); assert any(e.get('from') is not None for e in P(page, ELS))
+    # ---- CUT-14: 대사 하나 AI로 다듬기는 창에서 할 일을 고르고 후보 셋 중에 골라요. 여럿이면 미리 보고 모두 넣기 ----
+    P(page, "__potato.cut.pick('ab')"); page.wait_for_timeout(80); n0 = len(P(page, "__sent"))
+    page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.dlg button:has-text("더 짧게")'); page.wait_for_selector('.dlg .tx-opt'); shot(page, '125-ai-text')
+    s = P(page, "__sent.at(-1)"); assert 'shorter' in s['systemInstruction']['parts'][-1]['text'] and 'カイ = 카이' in s['systemInstruction']['parts'][-1]['text'] and '안녕하세요' in s['contents'][0]['parts'][0]['text'], s   # 같은 페이지의 다른 대사를 문맥으로
+    page.click('.dlg .tx-opt >> nth=1'); assert P(page, EL('ab') + ".text") == '짧2' and page.locator('.dlg').count() == 0
+    page.keyboard.press('Control+z'); assert P(page, EL('ab') + ".text") == 'T:T:안녕?'
+    page.locator('canvas.viewport').focus(); page.keyboard.press('Control+a'); P(page, "__potato.run('cut.aiText')"); page.wait_for_selector('.dlg >> text=고른 대사 2개를'); page.click('.dlg button:has-text("반말로")'); page.click('.dlg >> text=2개 모두 넣기')
+    assert P(page, EL('ab') + ".text") == 'T:T:T:안녕?' and P(page, ELS + ".find(e => e.from != null).text") == 'T:안녕하세요'
+    assert P(page, "__potato.cmds().some(c => c.id === 'cut.aiText' && c.menu === '컷')"); P(page, "(() => { window.fetch = window.__f0; })()"); assert not errs, errs
+    # ---- CUT-16: 펜은 필압·빠르기로 굵기가 바뀌고 끝이 가늘어져요. [ ]로 굵기 ----
+    P(page, "(() => { const pg = %s; pg.els = [{ id: 'q1', type: 'panel', x: 40, y: 40, w: 720, h: 1000, mediaId: '%s', ix: 0, iy: 0, is: 1, bw: 4 }]; __potato.store.commit('시험: 펜'); __potato.cut.pick(null); __potato.cut.fitView('page'); })()" % (PG, mids[1]))
+    page.locator('canvas.viewport').focus(); page.keyboard.press('p'); page.mouse.move(SX(100), SY(1100)); page.mouse.down()
+    for i in range(1, 30): page.mouse.move(SX(100 + i * 20), SY(1100 + (i % 5) * 6))
+    page.mouse.up(); d = P(page, ELS + ".at(-1)"); ws = [q[2] for q in d['strokes'][0]]
+    assert d['type'] == 'draw' and len(ws) > 10 and all(len(q) == 3 for q in d['strokes'][0]) and ws[0] < max(ws) and ws[-1] < max(ws) * 0.5, ws   # 처음과 끝이 가늘어요
+    s0 = P(page, "(__potato.settings.get('cutPen') || {}).size || 5"); page.keyboard.press(']'); assert P(page, "__potato.settings.get('cutPen').size") > s0; page.keyboard.press('['); assert P(page, "__potato.settings.get('cutPen').size") == s0
+    # ---- CUT-16: 가리기 지우개(E)는 붓·네모 가리기와 자동 흰칠을 덜어 내요. 한 번 그은 것은 Ctrl+Z로 ----
+    page.keyboard.press('x'); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'brush'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'white')
+    page.mouse.move(SX(150), SY(300)); page.mouse.down(); page.mouse.move(SX(650), SY(300), steps=8); page.mouse.up(); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80)
+    page.select_option('.vid-side select[aria-label="가릴 모양"]', 'rect'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'mosaic'); page.mouse.move(SX(150), SY(500)); page.mouse.down(); page.mouse.move(SX(650), SY(650), steps=4); page.mouse.up()
+    P(page, """(async () => { const c = document.createElement('canvas'); c.width = 720; c.height = 1000; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(260, 760, 200, 200); const b = await new Promise(r => c.toBlob(r, 'image/png')), m = await __potato.store.addMedia(new File([b], 'cz.png', { type: 'image/png' }), null, { hidden: true }); await __potato.store.ensureBitmap(m.id); __potato.cut.addCz('q1', m.id); __potato.store.commit('시험: 흰칠'); __potato.cut.pick(null); })()""")
+    page.wait_for_timeout(300); before = P(page, RP % "[[440, 300], [440, 575], [440, 900], [300, 900]]"); cz0 = P(page, ELS + ".find(e => e.cz).mediaId")
+    assert before[0] == [255, 255, 255] and before[2] == [255, 255, 255], before
+    page.keyboard.press('e'); page.wait_for_selector('.vid-side >> text=가리기 지우개'); shot(page, '126-eraser')
+    page.mouse.move(SX(440), SY(250)); page.mouse.down(); page.mouse.move(SX(440), SY(950), steps=14); page.mouse.up(); page.wait_for_function("%s.find(e => e.cz).mediaId !== '%s'" % (ELS, cz0)); page.wait_for_timeout(200)
+    after = P(page, RP % "[[440, 300], [440, 575], [440, 900], [300, 900]]"); cvs = [e for e in P(page, ELS) if e['type'] == 'cover']
+    assert after[:3] == [[250, 200, 40]] * 3 and after[3] == [255, 255, 255], (before, after)   # 지나간 곳은 밑의 그림(노랑)이 그대로 보이고, 옆의 흰칠은 그대로
+    assert all(c['strokes'][-1][0][3] == 1 for c in cvs) and len(cvs) == 2, cvs   # 붓 가리기·네모 가리기 모두 지우개 획을 받아요
+    page.keyboard.press('Control+z'); page.wait_for_timeout(150); assert P(page, ELS + ".find(e => e.cz).mediaId") == cz0 and P(page, RP % "[[440, 900]]") == [[255, 255, 255]]
+    page.keyboard.press('b'); assert page.locator('.vid-side >> text=가리기 도구').count() == 1 and page.locator('.vid-side >> text=가리기 지우개').count() == 0   # B는 다시 칠하기
+    page.keyboard.press('Escape'); assert not errs, errs
+    # ---- CUT-M3: 요소 목록을 끌어 앞뒤를 바꾸고(컷의 자동 흰칠은 따라가요), 두 번 눌러 이름을 바꾸고, 진하기·섞는 법 ----
+    P(page, "(() => { const pg = %s; pg.els.push({ id: 'tx', type: 'shape', kind: 'rect', x: 100, y: 1060, w: 300, h: 100, fill: '#ff3366', bw: 0 }); __potato.store.commit('시험: 도형'); __potato.cut.pick(null); })()" % PG); page.wait_for_timeout(100)
+    order = lambda: [e['id'] if not e.get('cz') else 'cz' for e in P(page, ELS)]; o0 = order()
+    page.locator('.vid-side .el-list.els .el-row[data-id="q1"]').drag_to(page.locator('.vid-side .el-list.els .el-row[data-id="tx"]'), target_position={'x': 60, 'y': 3}); page.wait_for_timeout(150)
+    assert order()[-2:] == ['q1', 'cz'], order()   # 컷을 맨 앞으로 끌면 자동 흰칠도 바로 위에 따라와요
+    page.keyboard.press('Control+z'); assert order() == o0
+    page.locator('.vid-side .el-list.els .el-row[data-id="tx"] .el-name').dblclick(); page.wait_for_selector('.dlg >> text=이름 바꾸기'); page.fill('.dlg input[aria-label="요소 이름"]', '분홍 띠'); page.keyboard.press('Enter')
+    assert P(page, EL('tx') + ".name") == '분홍 띠' and page.locator('.vid-side .el-name >> text=분홍 띠').count() == 1 and SEL() is None   # 두 번 누르면 고르지 않고 이름만
+    page.click('.vid-side .el-list.els .el-row[data-id="tx"] .el-name', button='right'); page.click('.menu-item >> text=맨 뒤로'); assert order()[0] == 'tx'; page.keyboard.press('Control+z')
+    page.click('.vid-side .el-name >> text=분홍 띠'); page.wait_for_function("__potato.cut.sel() === 'tx'"); page.locator('canvas.viewport').focus(); page.keyboard.press('F2'); page.wait_for_selector('.dlg >> text=원래 이름으로'); page.click('.dlg-foot >> text=원래 이름으로'); assert P(page, EL('tx') + ".name") is None
+    P(page, "__potato.cut.pick('q1')"); page.wait_for_timeout(80); px0 = P(page, RP % "[[600, 100]]")[0]
+    page.fill('.vid-side input[aria-label="요소 진하기"]', '40'); page.keyboard.press('Tab'); page.wait_for_timeout(700); assert abs(P(page, EL('q1') + ".op") - 0.4) < 1e-6
+    px1 = P(page, RP % "[[600, 100]]")[0]; assert all(abs(px1[i] - round(px0[i] * 0.4 + 255 * 0.6)) <= 3 for i in range(3)), (px0, px1)   # 컷 전체가 40%로 (바탕이 비쳐요)
+    P(page, "__potato.cut.pick('tx')"); page.wait_for_timeout(80); page.select_option('.vid-side select[aria-label="섞는 법"]', 'multiply'); assert P(page, EL('tx') + ".blend") == 'multiply'
+    assert page.locator('.vid-side select[aria-label="섞는 법"]').count() == 1 and P(page, RP % "[[300, 1100]]")[0] == [255, 51, 102]   # 흰 바탕 위 곱하기는 제 색 그대로
+    P(page, "__potato.cut.pick(%s.find(e => e.type === 'cover').id)" % ELS); page.wait_for_timeout(80); assert page.locator('.vid-side select[aria-label="섞는 법"]').count() == 0   # 가리기는 진하기·섞는 법이 없어요 (가린 곳이 비치지 않게)
+    # 8.x 레이어 탭의 이름·진하기·섞는 법·숨기기·잠그기도 가져와요
+    old = {'app': 'potato-editor', 'v': 3, 'imageOrder': [], 'images': [], 'fonts': [], 'doc': {'name': '옛 레이어', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1280, 'bg': '#ffffff', 'els': [
+        {'id': 's1', 'type': 'shape', 'kind': 'rect', 'x': 10, 'y': 10, 'w': 100, 'h': 100, 'fillOn': True, 'fill': '#ff0000', 'stroke': '#000000', 'sw': 0, 'op': 80, 'name': '빨간 상자', 'eop': 50, 'eblend': 'multiply', 'hidden': True},
+        {'id': 't1', 'type': 'text', 'x': 10, 'y': 200, 'w': 100, 'h': 40, 'text': '쾅', 'fs': 40, 'op': 80, 'eop': 50, 'ulock': True},
+        {'id': 'f1', 'type': 'fx', 'kind': 'mosaic', 'str': 20, 'x': 0, 'y': 300, 'w': 100, 'h': 100, 's0': 100, 'strokes': [], 'shapes': [[0.5, 0.5, 0.5, 0.5]], 'eop': 30, 'eblend': 'screen'}]}]}}
+    oldf = os.path.join(D, '옛 레이어.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
+    fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
+    assert es[0]['name'] == '빨간 상자' and abs(es[0]['op'] - 0.4) < 1e-6 and es[0]['blend'] == 'multiply' and es[0]['hide'] is True, es[0]
+    assert es[1]['op'] == 40 and es[1]['lock'] is True and es[2]['type'] == 'cover' and 'blend' not in es[2] and 'op' not in es[2], es[1:]
+    assert not errs, errs
+    # ---- CUT-15: 효과음 팩은 효과음 탭에 남아 모든 작업에서 써요. index.json의 세 모양, 흰 배경 지우기, 놓은 효과음의 모양 바꾸기 ----
+    ink = pngb(60, 30, lambda x, y: (20, 20, 20, 255) if 10 < x < 50 and 8 < y < 22 else (0, 0, 0, 0)); outl = pngb(70, 40, lambda x, y: (20, 20, 20, 255) if 15 < x < 55 and 13 < y < 27 else (255, 255, 255, 255) if 10 < x < 60 and 8 < y < 32 else (0, 0, 0, 0))
+    zp = os.path.join(D, '내 효과음.zip')
+    with zipfile.ZipFile(zp, 'w') as z:
+        z.writestr('vol/index.json', json.dumps({'volume': 7, 'assets': [{'text': '쿠궁', 'category': '충격', 'ink': 'ink/a.png', 'white_outline': 'out/a.png'}, {'text': '휘익', 'category': '동작', 'ink': 'ink/b.png'}]}))
+        z.writestr('vol/ink/a.png', ink); z.writestr('vol/out/a.png', outl); z.writestr('vol/ink/b.png', ink)
+    WB = png('흰바탕.png', 50, 50, lambda x, y: (30, 30, 30, 255) if 15 < x < 35 and 15 < y < 35 else (255, 255, 255, 255))
+    page.click('.cut-page >> nth=0'); page.click('.zone-tab[data-panel="sfx"]'); page.wait_for_timeout(150)
+    with page.expect_file_chooser() as fc: page.click('.zone-body >> text=효과음 팩 넣기…')
+    fc.value.set_files([zp, WB]); page.wait_for_selector('.toast >> text=효과음 3개를 왼쪽 효과음 탭에 넣었어요')
+    heads = page.locator('.sfx-pack').all_inner_texts(); assert any('효과음 Vol.7' in t for t in heads) and any('내가 넣은 효과음' in t for t in heads), heads
+    assert P(page, "(async () => { const b = await __potato.store.idb.get('blobs', 'sfxp:sp-mine:0:ink'), bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(2, 2, 1, 1).data[3], g.getImageData(25, 25, 1, 1).data[3]]; })()")[0] == 0   # 흰 바탕은 지워서 넣어요
+    n0 = P(page, ELS + ".length"); page.fill('.sfx-head input[type=search]', '쿠궁'); page.click('.sfx-item[aria-label="효과음 쿠궁"]'); page.wait_for_function(ELS + ".length === %d" % (n0 + 1))
+    e = P(page, ELS + ".at(-1)"); assert e['type'] == 'pic' and e['sv'] == 'ink' and e['sfx'].endswith('|0'), e
+    page.select_option('.vid-side select[aria-label="효과음 모양"]', 'outline'); page.wait_for_function(ELS + ".at(-1).sv === 'outline'"); e2 = P(page, ELS + ".at(-1)")
+    assert e2['mediaId'] != e['mediaId'] and abs(e2['w'] / e['w'] - 70 / 60) < 0.02 and abs((e2['x'] + e2['w'] / 2) - (e['x'] + e['w'] / 2)) <= 1, (e, e2)   # 팩의 흰 테두리 그림으로, 가운데는 그대로
+    page.select_option('.vid-side select[aria-label="효과음 모양"]', 'white'); page.wait_for_function(ELS + ".at(-1).sv === 'white'"); assert P(page, ELS + ".at(-1).tint") == '#ffffff'   # 흰펜 그림이 없으면 색 입히기로 비슷하게
+    page.keyboard.press('Control+z'); assert P(page, ELS + ".at(-1).sv") == 'outline'; shot(page, '127-sfx-pack')
+    page.reload(); page.click('.zone-tab[data-panel="sfx"]') if not page.locator('.sfx-head').count() else None; page.wait_for_selector('.sfx-pack >> text=효과음 Vol.7')   # 다시 열어도 (다른 작업에서도) 그대로
+    page.fill('.sfx-head input[type=search]', '흰바탕'); page.click('.sfx-item[aria-label="효과음 흰바탕"]', button='right'); page.click('.dlg-foot >> text=빼기'); page.wait_for_function("!document.querySelector('.sfx-item[aria-label=\"효과음 흰바탕\"]')")
+    assert not errs, errs
     br.close()
 print('통과')

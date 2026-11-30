@@ -72,7 +72,7 @@ with sync_playwright() as pw:
     none(); page.mouse.click(SX(112), SY(250)); assert SEL() == fid, '틀 가장자리를 누르면 틀이 골라져야 해요'   # 띠: 450의 8% = 36
     none(); page.mouse.click(SX(100 + 600 - 20), SY(100 + 450 - 20)); assert SEL() == fid   # 모서리 쪽 띠
     none(); page.mouse.click(SX(100 + 60), SY(100 + 60)); assert SEL() == pid   # 띠 바로 안쪽은 컷
-    none(); page.click('.vid-side .el-name >> text=카메라 틀'); assert SEL() == fid and page.locator('.vid-side select[aria-label="틀 종류"]').count() == 1
+    none(); page.click('.vid-side .el-name >> text=카메라 틀'); page.wait_for_function("__potato.cut.sel() === '%s'" % fid); assert SEL() == fid and page.locator('.vid-side select[aria-label="틀 종류"]').count() == 1
     # 묶이지 않은 틀(페이지 전체)도 같아요. 틀을 숨기지 않아도 밑의 컷을 끌어 옮길 수 있어요
     none(); page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=녹화 중'); f2 = P(page, ELS + ".at(-1)"); assert f2['type'] == 'frame' and f2['w'] == P(page, PG + ".w") and 'gid' not in f2
     none(); page.mouse.click(SX(400), SY(325)); assert SEL() == pid
@@ -87,18 +87,19 @@ with sync_playwright() as pw:
     P(page, "__potato.cut.pick('%s')" % P(page, "(() => { const p = %s; p.els.push({ id: 'star1', type: 'shape', kind: 'star', x: 0, y: 600, w: 80, h: 80, fill: '#ffffff', bw: 2 }); __potato.emit(); return 'star1'; })()" % PG)); page.wait_for_timeout(80)
     assert page.locator('.vid-side select[aria-label="도형 모양"]').count() == 1 and page.locator('.vid-side .panel-note >> text=이 화면을 잠가').count() == 0   # 보통 도형에는 안내가 없어요
     shot(page, '106-frame-hit'); assert not errs, errs
-    # 대사 하나만 AI로 번역 (흉내 응답): 고른 말풍선의 글만 바뀌고, Ctrl+Z로 되돌아와요
+    # 대사 하나만 AI로 번역 (흉내 응답): 창에서 할 일을 고르면 후보 셋이 나오고, 고른 후보만 그 말풍선에 들어가요. Ctrl+Z로 되돌아와요
     P(page, """(() => { const p = %s; p.els = p.els.filter(e => e.type === 'panel'); p.els.push({ id: 'tb1', type: 'bubble', shape: 'ellipse', x: 150, y: 600, w: 240, h: 150, text: '안녕?', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 }, { id: 'tb2', type: 'bubble', shape: 'ellipse', x: 450, y: 600, w: 240, h: 150, text: '그대로', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 });
-        __potato.settings.set('apiKey', 'k'); window.__f0 = window.fetch; window.__sent = []; window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push({ u: String(u), b }); const lines = JSON.parse(b.contents[0].parts[0].text);
-        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(lines.map(t => 'EN:' + t)) }] }, finishReason: 'STOP' }] }), { status: 200 }); }; __potato.store.commit('시험 준비'); __potato.cut.pick('tb1'); })()""" % PG)
-    page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.menu-item >> text=영어'); page.wait_for_function(PG + ".els.find(e => e.id === 'tb1').text === 'EN:안녕?'")
-    sent = P(page, "__sent"); assert len(sent) == 1 and json.loads(sent[0]['b']['contents'][0]['parts'][0]['text']) == ['안녕?'] and any('English' in x['text'] for x in sent[0]['b']['systemInstruction']['parts']), sent
-    assert P(page, PG + ".els.find(e => e.id === 'tb2').text") == '그대로'; page.wait_for_selector('.toast >> text=대사 1개를 바꿨어요')
+        __potato.settings.set('apiKey', 'k'); window.__f0 = window.fetch; window.__sent = []; window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push({ u: String(u), b }); 
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ options: ['EN:안녕?', 'EN:Hi?', 'EN:Hey?'] }) }] }, finishReason: 'STOP' }] }), { status: 200 }); }; __potato.store.commit('시험 준비'); __potato.cut.pick('tb1'); })()""" % PG)
+    page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.dlg button:has-text("영어로")'); page.wait_for_selector('.dlg .tx-opt'); assert page.locator('.dlg .tx-opt').count() == 3
+    page.click('.dlg .tx-opt >> nth=0'); page.wait_for_function(PG + ".els.find(e => e.id === 'tb1').text === 'EN:안녕?'")
+    sent = P(page, "__sent"); assert len(sent) == 1 and '안녕?' in sent[0]['b']['contents'][0]['parts'][0]['text'] and '그대로' in sent[0]['b']['contents'][0]['parts'][0]['text'] and any('English' in x['text'] for x in sent[0]['b']['systemInstruction']['parts']), sent   # 같은 페이지의 다른 대사는 문맥으로
+    assert P(page, PG + ".els.find(e => e.id === 'tb2').text") == '그대로'; page.wait_for_selector('.toast >> text=바꿨어요')
     page.keyboard.press('Control+z'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == '안녕?'
     page.keyboard.press('Control+Shift+z'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == 'EN:안녕?'; page.keyboard.press('Control+z')
-    # 제미나이가 줄 수를 틀리게 돌려주면 글은 그대로 두고 까닭을 알려 줘요
+    # 제미나이가 빈 답을 돌려주면 글은 그대로 두고 창 안에 까닭을 알려 줘요
     P(page, "(() => { window.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] }, finishReason: 'STOP' }] }), { status: 200 }); })()")
-    page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.menu-item >> text=일본어'); page.wait_for_selector('.toast >> text=0줄이 돌아왔어요'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == '안녕?'
+    page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.dlg button:has-text("일본어로")'); page.wait_for_selector('.dlg >> text=후보가 비어 있어요'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == '안녕?'; page.click('.dlg-foot >> text=닫기')
     P(page, "(() => { window.fetch = window.__f0; })()"); assert not errs, errs
     # 8.x 작업 가져오기: 손그림·가리기·도형도 2.0의 같은 요소로 들어와요. 2.0에 없는 것(선, 도장 붓, 그림 없는 스티커)만 건너뛰어요
     pt = lambda u, v, w, *x: [u, v, w, *x]
@@ -119,9 +120,9 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
     fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
     assert [e['type'] for e in es] == ['panel', 'draw', 'cover', 'cover', 'cover', 'shape', 'shape', 'shape', 'shape'], [e['type'] for e in es]
-    d1 = es[1]; assert (d1['x'], d1['y'], d1['w'], d1['h'], d1['bw0'], d1['bh0']) == (100, 600, 200, 100, 200, 100) and d1['strokes'] == [[[0, 0], [100, 100], [200, 50]], [[50, 25]]] and d1['color'] == '#ff0000' and d1['ol'] == 3 and d1['olc'] == '#ffffff' and abs(d1['op'] - 0.8) < 1e-6, d1
+    d1 = es[1]; assert (d1['x'], d1['y'], d1['w'], d1['h'], d1['bw0'], d1['bh0']) == (100, 600, 200, 100, 200, 100) and d1['strokes'] == [[[0, 0, 0.67], [100, 100, 1], [200, 50, 1.33]], [[50, 25, 1]]] and d1['color'] == '#ff0000' and d1['ol'] == 3 and d1['olc'] == '#ffffff' and abs(d1['op'] - 0.8) < 1e-6, d1
     assert abs(d1['size'] - 6 * (20000 ** 0.5) / 100) < 0.06, d1['size']   # 점 굵기 평균(6) × 지금 크기 ÷ s0
-    c1, c2, c3 = es[2:5]; assert c1['kind'] == 'mosaic' and c1['shape'] == 'brush' and c1['str'] == 20 and c1['soft'] == 0 and c1['strokes'] == [[[30, 100], [270, 100]]] and (c1['bw0'], c1['bh0']) == (300, 200) and abs(c1['size'] - 60) < 0.1, c1   # 지우개 획은 빠져요
+    c1, c2, c3 = es[2:5]; assert c1['kind'] == 'mosaic' and c1['shape'] == 'brush' and c1['str'] == 20 and c1['soft'] == 0 and c1['strokes'] == [[[30, 100, 1], [270, 100, 1]], [[150, 40, 1, 1], [150, 160, 1]]] and (c1['bw0'], c1['bh0']) == (300, 200) and abs(c1['size'] - 60) < 0.1, c1   # 점마다 굵기(필압), 지우개 획도 차례 그대로 (첫 점의 네 번째 값 1)
     assert c2['kind'] == 'white' and c2['shape'] == 'ellipse' and (c2['x'], c2['y'], c2['w'], c2['h']) == (450, 200, 100, 100) and c2['soft'] == 6 and c2['color'] == '#ffeeee', c2
     assert c3['kind'] == 'blur' and c3['shape'] == 'rect' and (c3['x'], c3['y'], c3['w'], c3['h']) == (500, 350, 120, 90) and c3['str'] == 20 and c3['soft'] == 4, c3   # 윤곽 모양은 상자 전체 네모로
     s1, s2, s3, s5 = es[5:9]; assert s1['kind'] == 'star' and s1['fill'] == '#ffd400' and s1['fill2'] == '' and s1['bc'] == '#222222' and s1['bw'] == 5 and abs(s1['op'] - 0.7) < 1e-6 and s1['rot'] == 15, s1

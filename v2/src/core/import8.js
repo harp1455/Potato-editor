@@ -12,34 +12,38 @@ function blobOf(src) {   // data: 주소 → 파일
   return new Blob([u], { type: m[1] || 'image/png' });
 }
 
-const r1 = v => Math.round(v * 10) / 10;
-// 8.x의 획은 점마다 [가로 비율, 세로 비율, 굵기]예요 (비율은 요소 상자 기준 0~1, 굵기는 s0 크기일 때 기준). 2.0은 상자 왼쪽 위에서 잰 좌표에 굵기가 하나예요
+const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+// 8.x의 획은 점마다 [가로 비율, 세로 비율, 굵기]예요 (비율은 요소 상자 기준 0~1, 굵기는 s0 크기일 때 기준). 지우개 획은 첫 점의 네 번째 값이 1이에요.
+// 2.0은 상자 왼쪽 위에서 잰 좌표에 [x, y, 굵기 배율]이고 기본 굵기(size)가 따로 있어요. 필압으로 바뀐 굵기와 지우개 표시도 그대로 옮겨요
 const strokeK = e => Math.sqrt(Math.max(1, e.w * e.h)) / (e.s0 || 1);
-const strokesOf = (e, sts) => sts.map(st => st.map(([u, v]) => [r1(u * e.w), r1(v * e.h)]));
-function strokeSize(e, sts, def) {   // 2.0은 획 굵기가 하나라, 점마다 다르던 굵기(필압)는 평균으로 맞춰요
+function strokeSize(e, sts, def) {   // 기본 굵기: 점들의 굵기 평균
   let n = 0, sum = 0; for (const st of sts) for (const q of st) if (q[2] > 0) { sum += q[2]; n++; }
   return n ? Math.max(1, r1(sum / n * strokeK(e))) : def;
 }
-// 손그림(펜)
+// at(u, v): 8.x 상자 비율 → 2.0 요소 안 좌표
+const strokesOf = (e, sts, size, at = (u, v) => [r1(u * e.w), r1(v * e.h)]) => sts.map(st => st.map(([u, v, w, er], i) => [...at(u, v), w > 0 ? r2(w * strokeK(e) / size) : 1, ...(i === 0 && er ? [1] : [])]));
+// 손그림(펜): 진하기와 함께 필압 굵기도 옮겨요
 function drawOf(e, base) {
-  const sts = (e.strokes || []).filter(st => Array.isArray(st) && st.length); if (!sts.length) return null;
-  return { ...base, type: 'draw', bw0: base.w, bh0: base.h, strokes: strokesOf(e, sts), color: e.color || '#111111', size: strokeSize(e, sts, 6), ol: e.ow > 0 ? r1(e.ow) : 0, olc: e.oc || '#ffffff', ...((e.op ?? 100) < 100 ? { op: Math.max(0.05, e.op / 100) } : {}) };
+  const sts = (e.strokes || []).filter(st => Array.isArray(st) && st.length); if (!sts.length) return null; const size = strokeSize(e, sts, 6);
+  return { ...base, type: 'draw', bw0: base.w, bh0: base.h, strokes: strokesOf(e, sts, size), color: e.color || '#111111', size, ol: e.ow > 0 ? r1(e.ow) : 0, olc: e.oc || '#ffffff', ...((e.op ?? 100) < 100 ? { op: Math.max(0.05, e.op / 100) } : {}) };
 }
 // 가리기: 블러·모자이크·흰칠만 옮겨요. 지우기·도장·잡티 지우기·밝게·어둡게·문지르기 같은 붓 효과는 2.0에 없어서 건너뛰어요
 const COVER = { blur: 'blur', mosaic: 'mosaic', paint: 'white' };
 function coverOf(e, base) {
   const kind = COVER[e.kind]; if (!kind) return null;
-  const all = (e.strokes || []).filter(st => Array.isArray(st) && st.length), sts = all.filter(st => !st[0][3]), shapes = e.shapes || [], polys = e.polys || [];
+  const all = (e.strokes || []).filter(st => Array.isArray(st) && st.length), sts = all.filter(st => !st[0][3]), ers = all.filter(st => st[0][3]), shapes = e.shapes || [], polys = e.polys || [];
   if (!sts.length && !shapes.length && !polys.length && !e.mask) return null;
   // 세기: 모자이크는 둘 다 '칸 크기'라 그대로. 블러는 8.x가 blur(세기), 2.0이 blur(세기 × 0.6)이라 그만큼 키워요. 8.x 블러는 가장자리가 세기의 0.3배만큼 번졌어요
   const str = e.str || 10, look = { kind, str: Math.round(kind === 'blur' ? str / 0.6 : str), soft: Math.round(kind === 'white' ? e.soft || 0 : kind === 'blur' ? str * 0.3 : 0), color: e.color || '#ffffff' };
-  // 붓으로만 칠한 것 → 붓 가리기. 지우개 획(첫 점의 네 번째 값이 1)은 2.0에 없어서 빼요: 지워 뒀던 자리까지 다시 가려질 수 있어요
-  if (sts.length && !shapes.length && !polys.length && !e.mask) return { ...base, type: 'cover', shape: 'brush', ...look, size: strokeSize(e, sts, 40), bw0: base.w, bh0: base.h, strokes: strokesOf(e, sts) };
-  // 타원 하나만 있는 것 → 그 타원 그대로 (shapes의 한 칸은 [가운데 가로, 가운데 세로, 가로 반지름, 세로 반지름], 모두 상자 기준 비율)
-  if (shapes.length === 1 && !all.length && !polys.length && !e.mask) { const [u, v, rx, ry] = shapes[0]; return { ...base, type: 'cover', shape: 'ellipse', ...look, x: Math.round(e.x + (u - rx) * e.w), y: Math.round(e.y + (v - ry) * e.h), w: Math.max(2, Math.round(rx * 2 * e.w)), h: Math.max(2, Math.round(ry * 2 * e.h)) }; }
+  // 붓으로만 칠한 것 → 붓 가리기. 지우개 획도 차례 그대로 옮겨서, 지워 뒀던 자리는 2.0에서도 비어 있어요
+  const size = strokeSize(e, sts.length ? sts : ers, 40);
+  if (sts.length && !shapes.length && !polys.length && !e.mask) return { ...base, type: 'cover', shape: 'brush', ...look, size, bw0: base.w, bh0: base.h, strokes: strokesOf(e, all, size) };
+  // 타원 하나만 있는 것 → 그 타원 그대로 (shapes의 한 칸은 [가운데 가로, 가운데 세로, 가로 반지름, 세로 반지름], 모두 상자 기준 비율). 지우개 획은 타원 상자 기준으로 옮겨 덜어 내요
+  if (shapes.length === 1 && !sts.length && !polys.length && !e.mask) { const [u, v, rx, ry] = shapes[0], x = Math.round(e.x + (u - rx) * e.w), y = Math.round(e.y + (v - ry) * e.h), w = Math.max(2, Math.round(rx * 2 * e.w)), hh = Math.max(2, Math.round(ry * 2 * e.h));
+    return { ...base, type: 'cover', shape: 'ellipse', ...look, x, y, w, h: hh, ...(ers.length ? { size, bw0: w, bh0: hh, strokes: strokesOf(e, ers, size, (uu, vv) => [r1(e.x + uu * e.w - x), r1(e.y + vv * e.h - y)]) } : {}) }; }
   // 윤곽을 딴 모양(polys), 선택 도구로 만든 것(mask), 타원과 붓이 섞인 것은 2.0에서 그대로 나타낼 수 없어요.
   // 가장 가까운 것으로, 요소 상자 전체를 덮는 네모 가리기로 옮겨요. 가리려던 곳이 드러나면 안 되니까, 모자라게보다 넉넉하게 가리는 쪽을 골랐어요
-  return { ...base, type: 'cover', shape: 'rect', ...look };
+  return { ...base, type: 'cover', shape: 'rect', ...look, ...(ers.length ? { size, bw0: base.w, bh0: base.h, strokes: strokesOf(e, ers, size) } : {}) };
 }
 // 도형: 같은 모양이 있는 것만 옮겨요 ('선'은 2.0에 없어서 건너뛰어요). 둥근 모서리 크기, 별의 꼭짓점 수·안쪽 깊이는 2.0에서 정해진 모양이라 옮기지 않아요
 const SHAPE8 = { rect: 'rect', round: 'round', ellipse: 'ellipse', tri: 'tri', star: 'star', burst: 'burst', heart: 'heart', arrow: 'arrow' };
@@ -66,6 +70,12 @@ function panelOf(e, base, imap) {
   return { ...base, type: 'panel', ...b, bw: e.bw ?? 4, bc: e.bc || '#111111', ...(e.radius ? { br: e.radius } : {}), ...(e.fill ? { bgc: e.fill } : clear ? { bgc: 'none' } : {}), ...(ls.length ? { layers: ls } : {}) };
 }
 
+// 8.x 레이어 탭의 값: 이름, 요소 진하기(eop)·섞는 법(eblend), 숨기기·잠그기도 그대로. 가리기는 진하기·섞는 법을 옮기지 않아요 (가린 곳이 비치면 안 되니까)
+function layerOf(e, o) {
+  if (e.name) o.name = String(e.name).slice(0, 30); if (e.hidden) o.hide = true; if (e.ulock) o.lock = true; if (o.type === 'cover') return;
+  if (e.eblend && e.eblend !== 'source-over') o.blend = e.eblend;
+  const a = (e.eop ?? 100) / 100; if (o.type === 'text') { const t = (e.op ?? 100) * Math.min(1, a); if (t < 100) o.op = Math.max(5, Math.round(t)); } else if (a < 1) o.op = Math.max(0.05, Math.round((o.op ?? 1) * a * 100) / 100);   // 글자의 진하기는 0~100, 나머지는 0~1
+}
 export async function import8(file, onStep) {
   let d; try { d = JSON.parse(await file.text()); } catch (_) { throw new Error('작업 파일을 읽지 못했어요. 8.x의 "작업 파일 저장"으로 만든 .json 파일인지 확인해 주세요.'); }
   if (!d || (d.app !== 'potato-editor' && d.app !== 'cut-editor') || !d.doc) throw new Error('감자 편집기 8.x의 작업 파일이 아니에요.');
@@ -84,12 +94,13 @@ export async function import8(file, onStep) {
   for (const pg of doc.pages || []) {
     const n = { id: uid('g'), name: pg.name || `${(p.pages || []).length + made.length + 1}쪽`, w: Math.round(pg.w) || 800, h: Math.round(pg.h) || 1280, bg: pg.bg || '#ffffff', els: [] };
     for (const e of pg.els || []) {
-      const base = { id: uid('e'), x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h), ...(e.rot ? { rot: Math.round(e.rot * 10) / 10 } : {}) };
+      const base = { id: uid('e'), x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w), h: Math.round(e.h), ...(e.rot ? { rot: Math.round(e.rot * 10) / 10 } : {}) }, n0 = n.els.length;
       if (e.type === 'panel') n.els.push(panelOf(e, base, imap));
       else if (e.type === 'stamp' && imap.get(e.img)) n.els.push({ ...base, type: 'pic', mediaId: imap.get(e.img), op: (e.op ?? 100) / 100, ...(e.flip ? { fx: true } : {}), ...(e.tintOn && e.tint ? { tint: e.tint } : {}), ...(e.ow ? { ol: Math.min(10, Math.max(1, Math.round(e.ow / Math.max(1, Math.min(e.w, e.h)) * 100))), olc: e.oc || '#ffffff' } : {}) });   // 스티커·효과음 그림
       else if (e.type === 'bubble') n.els.push({ ...base, type: 'bubble', shape: SHAPE[e.shape] || 'ellipse', text: e.text || '', size: Math.round(e.fs) || 28, font: FONT[e.font] || '', color: e.color || '#111111', bold: !!e.bold, fill: e.fill || '#ffffff', bc: e.stroke || '#111111', bw: e.sw ?? 3, tail: !!e.tail, tx: Math.round(e.tx ?? base.x + base.w * 0.3), ty: Math.round(e.ty ?? base.y + base.h * 1.3), vert: !!e.vert, ...(e.auto ? { auto: true } : {}) });   // 글자에 맞춰 크기 자동 조절도 그대로
       else if (e.type === 'text') n.els.push({ ...base, type: 'text', text: e.text || '', size: Math.round(e.fs) || 48, font: FONT[e.font] || '', color: e.color || '#111111', bold: e.bold !== false, sw: e.sw ?? 0, sc: e.sc || '#ffffff', vert: !!e.vert });
       else { const n2 = e.type === 'draw' ? drawOf(e, base) : e.type === 'fx' ? coverOf(e, base) : e.type === 'shape' ? shapeOf(e, base) : null; if (n2) n.els.push(n2); else skipped++; }
+      if (n.els.length > n0) layerOf(e, n.els.at(-1));
     }
     made.push(n);
   }
