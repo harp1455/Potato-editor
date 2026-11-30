@@ -10,8 +10,8 @@ import { toast, showMenu, askText } from '../ui/overlay.js';
 import { PRESETS, SHAPES as BUB_SHAPES, LINES, TAILS } from '../core/bubble.js';
 import { SFX_PRESETS, textLayout } from '../core/lettering.js';
 import { renderEl, fitText, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, lastOf, defLook, styles } from './cut.js';
-import { view, draw, viewCenter, viewWrap, textEditor, fontSel, flatten, bgOn } from './image.js';
-import { addText, textLook, presetPatch, isText, textScale } from './paint.js';
+import { view, draw, drawSoon, moveStart, moveEnd, viewCenter, viewWrap, textEditor, fontSel, flatten, bgOn } from './image.js';
+import { addText, textLook, presetPatch, isText, textScale, moveMask } from './paint.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, showSfxTab } from '../ui/sfxpanel.js';
 
 // 틀·집중선·색 화면은 빈 곳이 많아서, 진하게 칠해진 곳(글·띠·선)을 눌렀을 때만 골라져요 (밑의 그림을 고르기 쉽게)
@@ -117,17 +117,16 @@ async function reEl0(id, patch, label, { fold = false, quiet = false } = {}) {
   const f0 = elScale(l), grow = fold && Math.abs(f0 - 1) > 0.005, fNew = grow ? 1 : f0; if (grow) growEl(e, f0);
   if (!grow && JSON.stringify(e) === JSON.stringify(old)) { if (fold && !quiet) commit(label); return l; }   // 다시 구울 것이 없으면 (옮긴 것만 기록)
   const b = await bake(e), m = await saveCv(b.cv, elName(e));
+  // 가림막도 새 그림 자리에 맞춰 옮겨요 (늘어난 곳은 보이게). 바꿔 끼우기 전에 만들어 두어 잠깐이라도 어긋나 보이지 않게
+  const M0 = media(l.mediaId), k0 = l.ek || 1, mask0 = l.maskId, k1 = grow ? f0 : 1;
+  const off = { x: mid(e).x - mid(old).x * k1 - b.x0, y: mid(e).y - mid(old).y * k1 - b.y0 };   // 옛 요소 자리 p → 새 요소 자리 p × k1 + off
+  const mask = mask0 && M0 ? await moveMask(mask0, m, off.x * b.k, off.y * b.k, M0.w / k0 * k1 * b.k, M0.h / k0 * k1 * b.k, elName(e)) : null;
   const l2 = c.layers.find(x => x.id === id); if (!state.project.canvases.includes(c) || l2 !== l || l.el !== old || !isEl(l)) return null;   // 그사이 되돌렸거나 다른 도구가 그림을 바꿨어요
   // 붙잡는 곳: 고치기 전 몸통 가운데가 지금 화면에 있는 자리에 새 몸통 가운데가 오게 (글자에 맞추기의 반올림으로 조금씩 밀리지 않게)
-  const P = elToCanvas(l, mid(old)), m0 = l.mediaId, M0 = media(m0), k0 = l.ek || 1, mask0 = l.maskId, k1 = grow ? f0 : 1;
-  const off = { x: mid(e).x - mid(old).x * k1 - b.x0, y: mid(e).y - mid(old).y * k1 - b.y0 };   // 옛 요소 자리 p → 새 요소 자리 p × k1 + off
+  const P = elToCanvas(l, mid(old)), m0 = l.mediaId;
   shift(e, -b.x0, -b.y0); l.el = e; l.mediaId = l.elm = m.id; l.ek = b.k; l.scale = fNew / b.k;
   const q = elToCanvas({ ...l, x: 0, y: 0 }, mid(e)); l.x = r3(P.x - q.x); l.y = r3(P.y - q.y);
-  if (mask0 && M0) {   // 가림막도 새 그림 자리에 맞춰 옮겨요 (늘어난 곳은 보이게)
-    const mb = await ensureBitmap(mask0), t = mkc(m.w, m.h), g = t.getContext('2d'), x = off.x * b.k, y = off.y * b.k, w = M0.w / k0 * k1 * b.k, hh = M0.h / k0 * k1 * b.k;
-    g.fillRect(0, 0, t.width, t.height); g.clearRect(x, y, w, hh); if (mb) g.drawImage(mb, x, y, w, hh);
-    if (c.layers.includes(l)) l.maskId = (await saveCv(t, l.name + ' 가림막')).id;
-  }
+  if (mask && l.maskId === mask0) l.maskId = mask;
   if (l.name === elName(old)) l.name = elName(e);
   if (!quiet) commit(label); dropBitmap(m0); if (++baked % 20 === 0) tidyMedia();
   return l;
@@ -149,9 +148,9 @@ export function drawTail(g, l) {
 }
 export function tailDown(e, l, p, at) {
   const t = tailAt(l); if (!t || l.locked || Math.hypot(p.x - t.x, p.y - t.y) * view.zoom > 9) return false;
-  const lv = view.live = { id: l.id, el: clone(l.el) }; let moved = false;
-  drag(e, ev => { const q = canvasToEl(l, at(ev)); lv.el.tx = r3(q.x); lv.el.ty = r3(q.y); moved = true; draw(); }, async () => {
-    try { if (moved) await reEl(l.id, { tx: lv.el.tx, ty: lv.el.ty }, '말풍선 꼬리'); } finally { if (view.live === lv) view.live = null; draw(); emit(); }
+  const lv = view.live = { id: l.id, el: clone(l.el) }; let moved = false; moveStart([l.id]);   // 끄는 동안 다른 레이어는 그려 둔 것을 써요
+  drag(e, ev => { const q = canvasToEl(l, at(ev)); lv.el.tx = r3(q.x); lv.el.ty = r3(q.y); moved = true; drawSoon(); }, async () => {
+    moveEnd(); try { if (moved) await reEl(l.id, { tx: lv.el.tx, ty: lv.el.ty }, '말풍선 꼬리'); } finally { if (view.live === lv) view.live = null; draw(); emit(); }
   });
   return true;
 }
@@ -340,7 +339,8 @@ export async function toCutPage() {
   const flat = await flatten({ ...c, layers: plain }), m = await saveCv(flat, c.name + ' (컷)'), els = [{ id: uid('e'), type: 'panel', name: c.name, x: 0, y: 0, w: c.w, h: c.h, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: 0, bgc: 'none' }];
   for (const l of vis) {
     if (!isEl(l) && !isText(l)) continue;
-    const op = l.opacity < 1 ? { op: l.opacity } : {}, bl = l.blend ? { blend: l.blend } : {}, rot = ((l.rot || 0) + 540) % 360 - 180;
+    const g = l.group && (c.groups || []).find(x => x.id === l.group), o = l.opacity * (g && g.op != null ? g.op : 1);   // 묶음 불투명도도 곱해서
+    const op = o < 1 ? { op: o } : {}, bl = l.blend ? { blend: l.blend } : {}, rot = ((l.rot || 0) + 540) % 360 - 180;
     if (isText(l)) { const L = textLayout(l.text), k = textScale(l), s = boxOf(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2; els.push({ ...clone(l.text), id: uid('e'), type: 'text', name: l.name, size: Math.round(l.text.size * k), ...(l.text.sw ? { sw: l.text.sw * k } : {}), ...(l.text.sw2 ? { sw2: l.text.sw2 * k } : {}), x: cx - L.w * k / 2, y: cy - L.h * k / 2, w: L.w * k, h: L.h * k, ...(rot ? { rot } : {}), ...op, ...bl }); continue; }
     const e = clone(l.el), P = elToCanvas(l, mid(e)), T = e.type === 'bubble' && Number.isFinite(e.tx) ? elToCanvas(l, { x: e.tx, y: e.ty }) : null; growEl(e, elScale(l)); const m2 = mid(e); shift(e, P.x - m2.x, P.y - m2.y);
     if (T) { e.tx = T.x; e.ty = T.y; }

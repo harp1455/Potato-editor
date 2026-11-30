@@ -1,8 +1,8 @@
 // 패널들: 어느 작업실에서든 같은 것을 써요. 어디에 붙일지는 dock.js가 정해요.
-import { h, icon } from './dom.js';
+import { h, icon, fmtKeys } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
-import { run, canRun } from '../core/cmd.js';
-import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn } from '../rooms/image.js';
+import { run, canRun, keysOf } from '../core/cmd.js';
+import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn, grpOf, members, pickedGroup, pickGroup, renameGroup, groupFlag, groupShut, foldGroup, dropLayers } from '../rooms/image.js';
 import { isText, retext, presetPatch, textScale } from '../rooms/paint.js';
 import { isEl, editEl, elSec, reEl, EL_ICON, EL_NAME, FRAME_TEXT } from '../rooms/imgels.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
@@ -35,12 +35,22 @@ export const PANELS = {
       const c = canvasOf();
       if (!c) return el.append(h('p.empty', null, '그림판을 열면 레이어가 보여요.'));
       if (!c.layers.length) el.append(h('p.empty', null, '레이어가 없어요. 보관함에서 그림을 올려 보세요.'));
-      const ps = picked(), list = h('div.layer-list', { role: 'listbox', 'aria-label': '레이어', 'aria-multiselectable': 'true' });
+      const ps = picked(), G = pickedGroup(), list = h('div.layer-list', { role: 'listbox', 'aria-label': '레이어', 'aria-multiselectable': 'true' });
       // 끌어서 순서 바꾸기 (8.x처럼): 놓는 줄의 위쪽 절반이면 그 위로, 아래쪽 절반이면 그 아래로. 함께 고른 레이어를 끌면 다 같이 옮겨져요
+      // 묶음 줄의 아래쪽 절반에 놓으면 그 묶음 안으로, 묶음 속 레이어 옆에 놓으면 그 묶음으로, 묶이지 않은 레이어 옆에 놓으면 묶음 밖으로
       const mark = (row, up) => { document.querySelectorAll('.layer-list .layer').forEach(r => { r.style.boxShadow = ''; }); if (row) row.style.boxShadow = up ? 'inset 0 2px 0 var(--potato)' : 'inset 0 -2px 0 var(--potato)'; };
-      [...c.layers].reverse().forEach(l => {
-        const on = ps.includes(l), badge = t => h('span', { style: 'flex:none;font-size:10.5px;color:var(--faint);padding:0 3px;border:1px solid var(--line);border-radius:3px' }, t);
-        const row = h('div.layer' + (on ? '.on' : '') + (l.visible ? '' : '.off'), { role: 'option', 'aria-selected': String(on), tabindex: '0', 'data-id': l.id, draggable: 'true', title: '끌어서 순서를 바꿔요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요.',
+      const badge = t => h('span', { style: 'flex:none;font-size:10.5px;color:var(--faint);padding:0 3px;border:1px solid var(--line);border-radius:3px' }, t);
+      const dnd = (row, ids, ref, gid) => ({ draggable: 'true',
+        ondragstart: e => { dragIds = ids(); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('application/x-potato-layer', dragIds[0]); } catch (_) { /* 순서만 바꿔요 */ } row().style.opacity = '.5'; },
+        ondragend: () => { dragIds = null; row().style.opacity = ''; mark(null); },
+        ondragover: e => { if (!layerDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const r = row().getBoundingClientRect(); mark(row(), e.clientY < r.top + r.height / 2); },
+        ondrop: e => {
+          if (!layerDrag(e)) return; e.preventDefault(); e.stopPropagation(); const r = row().getBoundingClientRect(), up = e.clientY < r.top + r.height / 2, got = dragIds; dragIds = null; mark(null);
+          dropLayers(got, ref, gid, up);
+        } });
+      const rowOf = (l, inG) => {
+        const on = ps.includes(l); let row = null;
+        return row = h('div.layer' + (on ? '.on' : '') + (l.visible ? '' : '.off'), { role: 'option', 'aria-selected': String(on), tabindex: '0', 'data-id': l.id, title: '끌어서 순서를 바꿔요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요.', style: inG ? 'padding-left:22px' : null,
           onclick: e => {
             // 누를 때마다 목록을 다시 그리기 때문에, 두 번 누르기는 시간으로 직접 재요
             if (e.ctrlKey || e.metaKey || e.shiftKey) { lastClick = { id: null, t: 0 }; return pickLayer(l.id, e.shiftKey ? 'range' : 'add'); }   // Ctrl은 넣고 빼기, Shift는 이어서
@@ -50,16 +60,7 @@ export const PANELS = {
           },
           onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { if (!ps.includes(l) || ps.length > 1) pickLayer(l.id, 'one'); } },
           oncontextmenu: e => { e.preventDefault(); if (!ps.includes(l)) pickLayer(l.id, 'one'); showMenu(layerMenuIds().map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
-          ondragstart: e => { dragIds = (ps.includes(l) ? ps : [l]).map(x => x.id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('application/x-potato-layer', l.id); } catch (_) { /* 순서만 바꿔요 */ } row.style.opacity = '.5'; },
-          ondragend: () => { dragIds = null; row.style.opacity = ''; mark(null); },
-          ondragover: e => { if (!layerDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const r = row.getBoundingClientRect(); mark(row, e.clientY < r.top + r.height / 2); },
-          ondrop: e => {
-            if (!layerDrag(e)) return; e.preventDefault(); e.stopPropagation(); const r = row.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2, ids = dragIds; dragIds = null; mark(null);
-            const moving = c.layers.filter(x => ids.includes(x.id)); if (!moving.length || moving.includes(l)) return;
-            const rest = c.layers.filter(x => !moving.includes(x)); rest.splice(rest.indexOf(l) + (up ? 1 : 0), 0, ...moving);   // 목록의 위 = 배열의 뒤
-            if (rest.every((x, i) => x === c.layers[i])) return;
-            c.layers = rest; commit(moving.length > 1 ? `레이어 ${moving.length}개 순서 바꾸기` : '레이어 순서 바꾸기');
-          },
+          ...dnd(() => row, () => (ps.includes(l) ? ps : [l]).map(x => x.id), l.id, null),
         },
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
           h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '', draggable: 'false' }),
@@ -68,18 +69,46 @@ export const PANELS = {
           h('span.layer-name', { title: isText(l) ? '두 번 눌러 글자 고치기' : isEl(l) && l.el.type === 'bubble' ? '두 번 눌러 대사 고치기' : '두 번 눌러 이름 바꾸기' }, l.name),
           l.opacity < 1 ? badge(Math.round(l.opacity * 100) + '%') : null, l.maskId ? badge('가림막') : null, l.blend ? badge('섞기') : null,
           h('button.icon-btn.small' + (l.locked ? '.on' : ''), { title: l.locked ? '잠금 풀기' : '잠그기', 'aria-label': l.locked ? '잠금 풀기' : '잠그기', 'aria-pressed': String(l.locked), onclick: e => { e.stopPropagation(); l.locked = !l.locked; commit(l.locked ? '레이어 잠그기' : '잠금 풀기'); } }, icon('lock', 14)));
-        list.append(row);
+      };
+      // 묶음 줄: 접기·펴기, 묶음째 보이기·잠그기, 누르면 묶음 전체를 골라요. 두 번 누르면 이름 바꾸기
+      const headOf = g => {
+        const ms = members(c, g.id), on = G === g, vis = ms.some(m => m.visible), lk = ms.every(m => m.locked), shut = groupShut(g.id); let row = null;
+        return row = h('div.layer.layer-grp' + (on ? '.on' : '') + (vis ? '' : '.off'), { role: 'option', 'aria-selected': String(on), 'aria-expanded': String(!shut), tabindex: '0', 'data-gid': g.id, title: '누르면 묶음 전체를 골라요. 두 번 누르면 이름 바꾸기, 끌면 묶음째 옮겨요.', style: 'height:32px',
+          onclick: e => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey) { lastClick = { id: null, t: 0 }; return pickGroup(g.id, 'add'); }
+            const twice = lastClick.id === g.id && Date.now() - lastClick.t < 450; lastClick = { id: g.id, t: Date.now() };
+            if (twice && e.target.closest('.layer-name')) return renameGroup(g);
+            if (!on) pickGroup(g.id);
+          },
+          onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!on) pickGroup(g.id); } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.stopPropagation(); if ((e.key === 'ArrowLeft') !== shut) foldGroup(g.id); } },   // ← 접기, → 펴기 (그림판의 레이어가 움직이지 않게)
+          oncontextmenu: e => { e.preventDefault(); if (!on) pickGroup(g.id); showMenu(layerMenuIds().map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
+          ...dnd(() => row, () => ms.map(x => x.id), null, g.id),
+        },
+          h('button.icon-btn.small', { title: shut ? '펼치기' : '접기', 'aria-label': shut ? `${g.name} 펼치기` : `${g.name} 접기`, onclick: e => { e.stopPropagation(); foldGroup(g.id); } }, h('span', { style: `display:inline-grid;transform:rotate(${shut ? 0 : 90}deg)` }, icon('chevron', 12))),
+          h('button.icon-btn.small', { title: vis ? '묶음 숨기기' : '묶음 보이기', 'aria-label': vis ? '묶음 숨기기' : '묶음 보이기', onclick: e => { e.stopPropagation(); groupFlag(g.id, 'visible'); } }, icon(vis ? 'eye' : 'eyeOff', 14)),
+          h('span', { style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon('folder', 16)),
+          h('span.layer-name', { title: '두 번 눌러 묶음 이름 바꾸기', style: 'font-weight:600' }, g.name), badge(String(ms.length)),
+          g.op != null && g.op < 1 ? badge(Math.round(g.op * 100) + '%') : null,
+          h('button.icon-btn.small' + (lk ? '.on' : ''), { title: lk ? '묶음 잠금 풀기' : '묶음 잠그기', 'aria-label': lk ? '묶음 잠금 풀기' : '묶음 잠그기', 'aria-pressed': String(lk), onclick: e => { e.stopPropagation(); groupFlag(g.id, 'locked'); } }, icon('lock', 14)));
+      };
+      let curG = null;
+      [...c.layers].reverse().forEach(l => {
+        const g = grpOf(c, l); if (!g) { curG = null; list.append(rowOf(l, false)); return; }
+        if (curG !== g.id) { curG = g.id; list.append(headOf(g)); }
+        if (!groupShut(g.id)) list.append(rowOf(l, true));
       });
       // 아래 칸 (8.x처럼): 고른 레이어의 불투명도·섞는 법을 여기서 바로. 함께 고른 레이어에 다 같이 입혀요
       const l = layerOf(), btn = (label, id, title) => h('button.btn.small', { title, disabled: !canRun(cmd(id)), onclick: () => run(id) }, label);
-      const opv = l && h('span.field-unit', null, Math.round(l.opacity * 100) + '%');
+      // 묶음 전체를 골랐으면 불투명도는 묶음 불투명도예요 (묶음을 한 장처럼 흐리게: 묶음 속 레이어가 겹친 곳이 더 진해지지 않아요)
+      const op0 = G ? (G.op != null ? G.op : 1) : l && l.opacity, opv = l && h('span.field-unit', null, Math.round(op0 * 100) + '%');
       const look = l && h('div', { style: 'display:grid;gap:4px;align-self:stretch;padding:6px 0 2px' },
-        h('label.field', null, h('span.field-name', null, '불투명도'), h('input.range', { type: 'range', min: 0, max: 100, value: Math.round(l.opacity * 100), 'aria-label': '불투명도',
-          oninput: e => { ps.forEach(x => { x.opacity = e.target.value / 100; }); opv.textContent = e.target.value + '%'; draw(); }, onchange: () => commit('불투명도') }), opv),
+        h('label.field', { title: G ? '묶음을 한 장처럼 흐리게 해요. 묶음 속 레이어 각각의 불투명도는 그대로예요.' : null }, h('span.field-name', null, G ? '묶음 불투명도' : '불투명도'), h('input.range', { type: 'range', min: 0, max: 100, value: Math.round(op0 * 100), 'aria-label': G ? '묶음 불투명도' : '불투명도',
+          oninput: e => { if (G) G.op = e.target.value / 100; else ps.forEach(x => { x.opacity = e.target.value / 100; }); opv.textContent = e.target.value + '%'; draw(); }, onchange: () => { if (G && G.op >= 1) delete G.op; commit(G ? '묶음 불투명도' : '불투명도'); } }), opv),
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { ps.forEach(x => { if (e.target.value) x.blend = e.target.value; else delete x.blend; }); commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))),
-        h('div.btn-row', null, ps.length > 1 ? btn(`고른 ${ps.length}개 합치기`, 'layer.mergePicked', '고른 레이어를 보이는 그대로 그림 한 장으로 합쳐요') : btn('아래와 합치기', 'layer.mergeDown', '바로 아래 레이어와 그림 한 장으로 합쳐요 (붓 자국·흰칠을 그림에 굳힐 때)'),
-          btn('모두 합치기', 'layer.mergeVisible', '보이는 레이어를 모두 그림 한 장으로 합쳐요'), c.layers.some(x => !x.visible) ? btn('모두 보이기', 'layer.showAll', '숨긴 레이어를 모두 보이게 해요') : null));
-      el.append(list, ...(look ? [look] : [h('p.panel-note', null, '레이어를 누르면 골라져요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 끌어서 순서를 바꿔요.')]), h('div.panel-foot', null,
+        h('div.btn-row', null, ps.length > 1 ? btn(G ? '묶음 합치기' : `고른 ${ps.length}개 합치기`, 'layer.mergePicked', G ? '묶음을 보이는 그대로 그림 한 장으로 합쳐요' : '고른 레이어를 보이는 그대로 그림 한 장으로 합쳐요') : btn('아래와 합치기', 'layer.mergeDown', '바로 아래 레이어와 그림 한 장으로 합쳐요 (붓 자국·흰칠을 그림에 굳힐 때)'),
+          btn('모두 합치기', 'layer.mergeVisible', '보이는 레이어를 모두 그림 한 장으로 합쳐요'), c.layers.some(x => !x.visible) ? btn('모두 보이기', 'layer.showAll', '숨긴 레이어를 모두 보이게 해요') : null),
+        h('div.btn-row', null, G ? null : btn('묶기', 'layer.group', `고른 레이어를 한 묶음으로 (${fmtKeys(keysOf('layer.group'))}). 그림판에서 누르면 묶음째 골라지고 같이 움직여요`), ps.some(x => x.group) ? btn('묶음 풀기', 'layer.ungroup', `묶음을 풀어요 (${fmtKeys(keysOf('layer.ungroup'))}). 레이어는 그대로 남아요`) : null, G ? btn('이름 바꾸기', 'layer.renameGroup', '묶음 이름을 바꿔요') : null));
+      el.append(list, ...(look ? [look] : [h('p.panel-note', null, '레이어를 누르면 골라져요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 끌어서 순서를 바꾸고, 여러 개를 골라 Ctrl+G로 묶어요.')]), h('div.panel-foot', null,
         h('button.icon-btn', { title: '레이어 위로', 'aria-label': '레이어 위로', onclick: () => run('layer.up') }, icon('up')),
         h('button.icon-btn', { title: '레이어 아래로', 'aria-label': '레이어 아래로', onclick: () => run('layer.down') }, icon('down')),
         h('span.grow'),
@@ -95,7 +124,7 @@ export const PANELS = {
         return el.append(h('h3.sec', null, '그림판'),
           h('label.field', null, h('span.field-name', null, '이름'), h('input.text', { type: 'text', value: c.name, 'aria-label': '그림판 이름', onchange: e => { c.name = e.target.value.trim() || c.name; commit('그림판 이름 바꾸기'); } })),
           h('div.field-row', null, num('가로', c.w, 1, v => { c.w = Math.max(1, Math.round(v)); commit('그림판 크기'); }, 'px'), num('세로', c.h, 1, v => { c.h = Math.max(1, Math.round(v)); commit('그림판 크기'); }, 'px')),
-          h('div.btn-row', null, h('button.btn.small', { title: '그림과 레이어를 같이 키우거나 줄여요 (절반·2배·긴 쪽 1080 등)', onclick: () => run('canvas.size') }, '그림 크기…'), h('button.btn.small', { title: '기준 자리를 정해 여백을 붙이거나 잘라요 (1:1·4:5 여백 맞추기)', onclick: () => run('canvas.extend') }, '캔버스 크기…'), h('button.btn.small', { title: '남길 곳을 끌어서 잘라요 (C)', onclick: () => run('tool.crop') }, '자르기')),
+          h('div.btn-row', null, h('button.btn.small', { title: '그림과 레이어를 같이 키우거나 줄여요 (절반·2배·긴 쪽 1080 등)', onclick: () => run('canvas.size') }, '그림 크기…'), h('button.btn.small', { title: '기준 자리를 정해 여백을 붙이거나 잘라요 (1:1·4:5 여백 맞추기)', onclick: () => run('canvas.extend') }, '캔버스 크기…'), h('button.btn.small', { title: '남길 곳을 끌어서 잘라요 (C)', onclick: () => run('tool.crop') }, '자르기'), h('button.btn.small', { title: `기울어진 그림을 똑바로: 수평이어야 할 선을 따라 그어요 (${fmtKeys(keysOf('canvas.level'))})`, onclick: () => run('canvas.level') }, '수평 맞추기')),
           h('label.field', { title: '그림 뒤에 깔리는 색이에요. 여백을 붙이거나 투명한 곳이 있을 때 보여요.' }, h('span.field-name', null, '바탕색'),
             h('input', { type: 'checkbox', checked: bgOn(c), 'aria-label': '바탕색 깔기', onchange: e => { c.bg = e.target.checked ? settings.get('padColor') || '#ffffff' : 'transparent'; commit(e.target.checked ? '바탕색 깔기' : '바탕색 없애기'); } }),
             bgOn(c) ? h('input', { type: 'color', value: c.bg, 'aria-label': '바탕색', onchange: e => { c.bg = e.target.value; settings.set('padColor', e.target.value); commit('바탕색'); } }) : h('span.field-unit', null, '투명')),

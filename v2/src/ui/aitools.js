@@ -138,7 +138,7 @@ export async function overlay(c, l, pic, name, kind, o = {}) {
     const s0 = state.project.sel; n = await layerFromBlob(c, blob, name, { hidden, folder: o.folder || null }); c.layers.splice(c.layers.indexOf(n), 1);
     // 원래 그림을 대신하는 결과(look: 거리 흐림)는 원래 레이어 바로 위, 덧얹는 결과(흰칠·선화)는 그 레이어의 결과들 맨 위 (흰칠이 다른 결과에 가려지지 않게)
     let at = c.layers.indexOf(l); if (!o.look) while (at + 1 < c.layers.length && c.layers[at + 1].link && c.layers[at + 1].link.of === l.id) at++;
-    c.layers.splice(at + 1, 0, n); state.project.sel = state.project.activeCanvas === c.id ? n.id : s0;   // 새 레이어를 골라요 (흰칠은 바로 가리기 붓·지우개로 고쳐요)
+    c.layers.splice(at + 1, 0, n); if (l.group) n.group = l.group; state.project.sel = state.project.activeCanvas === c.id ? n.id : s0;   // 묶음 속 레이어의 결과는 그 묶음에   // 새 레이어를 골라요 (흰칠은 바로 가리기 붓·지우개로 고쳐요)
   }
   if (was) { const { wd, ...pos } = was; Object.assign(n, pos, { scale: wd / w }); }   // 따로 움직이던 결과는 놓아 둔 자리 그대로
   else placeLike(n, l, w, o.baked);

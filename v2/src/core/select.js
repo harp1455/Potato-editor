@@ -53,13 +53,18 @@ export function selShift(dx, dy, first) {
   if (!sel.cv || !sel.any) return; if (first) push();
   const t = mk(sel.w, sel.h); t.getContext('2d').drawImage(sel.cv, 0, 0); const g = ctx(); g.clearRect(0, 0, sel.w, sel.h); g.drawImage(t, dx, dy); touched();
 }
-function touched() {
-  // 고른 곳이 하나라도 남았는지 (작게 줄여서 빠르게 봄)
+// 고른 곳이 하나라도 남았는지: 먼저 작게 줄여서 빠르게 보고, 거기서 안 보이면 한 줄씩 다 봐요
+// (큰 그림의 아주 작은 고른 곳은 줄이면 사라져서, 고른 곳이 있는데도 없다고 했어요). known = 이미 아는 답 (모두 고르기·풀기)
+function anyOn() {
+  if (!sel.w || !sel.h) return false;
   const t = mk(64, 64), g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(sel.cv, 0, 0, 64, 64);
-  const d = g.getImageData(0, 0, 64, 64).data; let any = false;
-  for (let i = 3; i < d.length; i += 4) if (d[i] > 8) { any = true; break; }
-  sel.any = any; sel.rev++; emit();
+  const d = g.getImageData(0, 0, 64, 64).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 8) return true;
+  const s = ctx(), rows = Math.max(1, Math.floor(4e6 / sel.w));   // 한 번에 400만 화소씩 (큰 그림도 메모리를 덜 써요)
+  for (let y = 0; y < sel.h; y += rows) { const b = s.getImageData(0, y, sel.w, Math.min(rows, sel.h - y)).data; for (let i = 3; i < b.length; i += 4) if (b[i] > 8) return true; }
+  return false;
 }
+function touched(known) { sel.any = known === undefined ? anyOn() : known; sel.rev++; emit(); }
 // op: 'new' 새로 고르기, 'add' 더하기(Shift), 'sub' 빼기(Alt)
 function apply(op, drawShape) {
   push(); const g = ctx();
@@ -71,8 +76,8 @@ export const selRect = (op, x, y, w, h) => apply(op, g => g.fillRect(x, y, w, h)
 export const selEllipse = (op, x, y, w, h) => apply(op, g => { g.beginPath(); g.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2); g.fill(); });
 export const selPoly = (op, pts) => apply(op, g => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); g.closePath(); g.fill(); });
 export const selMask = (op, maskCanvas) => apply(op, g => g.drawImage(maskCanvas, 0, 0, sel.w, sel.h));
-export function selNone() { if (!sel.cv) return; if (sel.any) push(); ctx().clearRect(0, 0, sel.w, sel.h); touched(); }
-export function selAll() { if (!sel.cv) return; push(); const g = ctx(); g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); touched(); }
+export function selNone() { if (!sel.cv) return; if (sel.any) push(); ctx().clearRect(0, 0, sel.w, sel.h); touched(false); }
+export function selAll() { if (!sel.cv) return; push(); const g = ctx(); g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); touched(sel.w > 0 && sel.h > 0); }
 export function selInvert() {
   if (!sel.cv) return;
   push(); const g = ctx(); g.save(); g.globalCompositeOperation = 'source-out'; g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.restore(); touched();
@@ -89,11 +94,13 @@ export function selGrow(px) {
   g.putImageData(id, 0, 0);
   const s = ctx(); s.clearRect(0, 0, sel.w, sel.h); s.drawImage(t, 0, 0); touched();
 }
+// 고른 곳을 감싸는 네모: 반 넘게 고른 곳으로 재요. 아주 가늘거나 흐린 고른 곳(반 넘게 고른 곳이 없어도 고른 곳은 있는 것)은 조금이라도 고른 곳으로
 export function selBounds() {
   if (!sel.cv || !sel.any) return null;
-  const d = ctx().getImageData(0, 0, sel.w, sel.h).data; let x0 = sel.w, y0 = sel.h, x1 = -1, y1 = -1;
-  for (let y = 0; y < sel.h; y++) for (let x = 0; x < sel.w; x++) if (d[(y * sel.w + x) * 4 + 3] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  const d = ctx().getImageData(0, 0, sel.w, sel.h).data, bound = lim => { let x0 = sel.w, y0 = sel.h, x1 = -1, y1 = -1;
+    for (let y = 0; y < sel.h; y++) for (let x = 0; x < sel.w; x++) if (d[(y * sel.w + x) * 4 + 3] > lim) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }; };
+  return bound(127) || bound(8);
 }
 
 // ---- 그림을 보고 고르기 (비슷한 색, 마법 붓) ----

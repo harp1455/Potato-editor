@@ -36,7 +36,7 @@ async function target(c) {
   const t = document.createElement('canvas'); t.width = c.w; t.height = c.h;
   const m = await addMedia(await pngFile(t, '그리기.png'), null, { hidden: true });
   const l = addLayer(c, m); l.x = 0; l.y = 0; l.scale = 1; l.name = '그리기'; l.paint = true;
-  if (cur) { const i = c.layers.indexOf(got || cur); c.layers.splice(c.layers.indexOf(l), 1); c.layers.splice(i + 1, 0, l); }
+  if (cur) { const i = c.layers.indexOf(got || cur); c.layers.splice(c.layers.indexOf(l), 1); c.layers.splice(i + 1, 0, l); if (cur.group) l.group = cur.group; }   // 묶음 속 그림 위면 그 묶음에
   if (!cur || !cur.paint) state.project.sel = cur ? cur.id : null;
   await ensureBitmap(m.id); return l;
 }
@@ -89,6 +89,14 @@ function coverPath(g, d, color) {
   else { const a = d.pts[0], b = d.pts[d.pts.length - 1]; g.beginPath(); if (d.o.cshape === 'ellipse') g.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2); else g.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); g.fill(); }
 }
 const mkc = (w, h) => { const t = document.createElement('canvas'); t.width = Math.max(1, Math.round(w)); t.height = Math.max(1, Math.round(h)); return t; };
+// 가림막을 새로 구운 그림(m) 크기로 옮겨요: 늘이지 않고 예전 그림이 있던 자리(x, y, w, hh = 새 그림의 화소)에 그대로 두고, 늘어난 곳은 보이게.
+// 글자·말풍선을 고쳐 그림 크기가 바뀌어도 가린 곳이 그림판에서 그 자리에 남아요. 자리를 화소에 맞춰 이음매가 비치지 않게 해요. 새 가림막 id
+export async function moveMask(id, m, x, y, w, hh, name) {
+  const mb = await ensureBitmap(id); if (!mb) return null;
+  const t = mkc(m.w, m.h), g = t.getContext('2d'), X = Math.round(x), Y = Math.round(y), W = Math.max(1, Math.round(x + w) - X), H = Math.max(1, Math.round(y + hh) - Y);
+  g.fillRect(0, 0, t.width, t.height); g.clearRect(X, Y, W, H); g.drawImage(mb, X, Y, W, H);
+  const mm = await addMedia(await pngFile(t, name + ' 가림막.png'), null, { hidden: true }); await ensureBitmap(mm.id); return mm.id;
+}
 // 투명한 곳(구멍)을 둘레 색으로 매끈하게 메워요: 절반씩 줄인 그림들을 밑에 차례로 깔아요
 function fillHoles(cv) {
   const lv = [cv]; while (lv[lv.length - 1].width > 1 || lv[lv.length - 1].height > 1) { const a = lv[lv.length - 1], b = mkc(Math.max(1, a.width >> 1), Math.max(1, a.height >> 1)), g = b.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(a, 0, 0, b.width, b.height); lv.push(b); }
@@ -209,10 +217,13 @@ async function retext0(id, patch, label, fold, quiet) {
   const old = l.text, m0 = state.project.media.find(m => m.id === l.mediaId), e = { ...old, ...patch }; let f = textScale(l);
   if (fold && f !== 1) { const s = Math.max(4, Math.min(1200, Math.round(e.size * f))), q = s / e.size; e.size = s; for (const k of ['sw', 'sw2']) if (e[k]) e[k] = Math.round(e[k] * q * 10) / 10; f = f / q; if (Math.abs(f - 1) < 0.005) f = 1; }
   if (JSON.stringify(e) === JSON.stringify(old)) { if (fold && !quiet) commit(label); return l; }   // 다시 구울 것이 없으면 (옮긴 것만 기록)
-  const cx = l.x + (m0 ? m0.w : 0) * l.scale / 2, cy = l.y + (m0 ? m0.h : 0) * l.scale / 2, { m, k } = await bakeText(e);
+  const cx = l.x + (m0 ? m0.w : 0) * l.scale / 2, cy = l.y + (m0 ? m0.h : 0) * l.scale / 2, W0 = m0 ? m0.w * l.scale : 0, H0 = m0 ? m0.h * l.scale : 0, { m, k } = await bakeText(e), s1 = f / k;
+  // 가림막은 새 그림 크기로 늘이지 않고, 가렸던 곳이 그림판에서 그 자리에 남게 옮겨요 (가운데가 같으니 가운데 맞춤, 늘어난 곳은 보이게). 바꿔 끼우기 전에 만들어 두어 잠깐이라도 늘어나 보이지 않게
+  const mask0 = l.maskId, mask = mask0 && W0 && H0 ? await moveMask(mask0, m, (m.w - W0 / s1) / 2, (m.h - H0 / s1) / 2, W0 / s1, H0 / s1, textName(e.text)) : null;
   const l2 = c.layers.find(x => x.id === id); if (!state.project.canvases.includes(c) || l2 !== l) return null;   // 그사이 되돌렸으면 그만둬요
   if (l.name === textName(old.text)) l.name = textName(e.text);
-  l.text = e; l.mediaId = m.id; l.scale = f / k; l.x = Math.round(cx - m.w * l.scale / 2); l.y = Math.round(cy - m.h * l.scale / 2);
+  l.text = e; l.mediaId = m.id; l.scale = s1; l.x = Math.round(cx - m.w * l.scale / 2); l.y = Math.round(cy - m.h * l.scale / 2);
+  if (mask && l.maskId === mask0) l.maskId = mask;
   if (!quiet) commit(label); if (m0) dropBitmap(m0.id); if (++strokes % 20 === 0) tidyMedia();
   if (LOOK_KEYS.some(k => patch[k] !== undefined) || fold) settings.set('imgText', lookOf(e));   // 다음 글자도 이 모양으로
   return l;
@@ -253,16 +264,16 @@ export async function paintDown(e, c, p, tool, api) {
     show();
   };
   const ready = begin(c, eraseOn).then(s => {
-    S = s; const g = S.g;
+    S = s; const g = S.g; if (api.moveStart) api.moveStart([S.l.id]);   // 긋는 동안 다른 레이어는 그려 둔 것을 써요 (레이어가 많아도 붓이 밀리지 않게)
     // 반투명 붓은 한 번 그은 선 안에서 겹쳐 진해지지 않게, 선 전체를 따로 그린 뒤 한 번에 얹어요
     const soft = tool === 'brush' && o.alpha < 100, mk = () => { const b = document.createElement('canvas'); b.width = S.w.width; b.height = S.w.height; return b; };
     const base = soft ? mk() : null, line = soft ? mk() : null; if (soft) base.getContext('2d').drawImage(S.w, 0, 0);
     lg = soft ? line.getContext('2d') : g; lg.lineCap = lg.lineJoin = 'round'; lg.lineWidth = o.size * S.k; lg.strokeStyle = lg.fillStyle = o.color;
     if (tool === 'eraser') g.globalCompositeOperation = 'destination-out';
-    show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } draw(); };
+    show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } (api.drawSoon || draw)(); };
     flush();
   });
   drag(e, ev => { const q = at(ev), last = pts[pts.length - 1]; if (Math.hypot(q.x - last.x, q.y - last.y) * view.zoom < 1) return; pts.push(q); flush(); },
-    () => pendRec((async () => { await ready; flush(); lastPt = pts[pts.length - 1]; await S.done(tool === 'eraser' ? '지우개' : '붓'); })()));   // 손을 떼자마자 누른 Ctrl+Z는 이 붓질이 기록된 뒤에 해요
+    () => pendRec((async () => { await ready; flush(); lastPt = pts[pts.length - 1]; if (api.moveEnd) api.moveEnd(); await S.done(tool === 'eraser' ? '지우개' : '붓'); })()));   // 손을 떼자마자 누른 Ctrl+Z는 이 붓질이 기록된 뒤에 해요
   emit();
 }
