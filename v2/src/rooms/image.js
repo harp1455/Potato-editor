@@ -3,7 +3,7 @@ import { PAINT_TOOLS, SHAPES, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paint
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -185,7 +185,8 @@ export async function selInLayer(l) {
   const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.scale(c.width / s.w, c.height / s.h); g.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1); g.rotate(-l.rot * Math.PI / 180); g.translate(-(l.x + s.w / 2), -(l.y + s.h / 2)); g.drawImage(sel.cv, 0, 0); return c;
 }
 export async function layerPic(l) { const bmp = await ensureBitmap(l.mediaId); if (!l.maskId) return bmp; await ensureBitmap(l.maskId); return masked(l, bmp); }
-async function maskFromSel(invert) {
+const rec = f => (...a) => pendRec(f(...a));   // 그림을 구운 뒤에 기록하는 일: 그사이 누른 Ctrl+Z는 기록된 뒤에 해요 (앞의 일까지 되돌려지지 않게)
+const maskFromSel = rec(async invert => {
   const l = layerOf(), bmp = await ensureBitmap(l.mediaId), s = layerSize(l), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.scale(c.width / s.w, c.height / s.h); g.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1); g.rotate(-l.rot * Math.PI / 180); g.translate(-(l.x + s.w / 2), -(l.y + s.h / 2)); g.drawImage(selSoft(feather()), 0, 0);
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -193,7 +194,7 @@ async function maskFromSel(invert) {
   if (l.maskId) { const old = await ensureBitmap(l.maskId); g.globalCompositeOperation = 'destination-in'; g.drawImage(old, 0, 0, c.width, c.height); }   // 이미 가린 곳은 계속 가려요
   const m = await addMedia(new File([await toBlob(c)], `${l.name} 가림막.png`, { type: 'image/png' }), null, { hidden: true });
   await ensureBitmap(m.id); l.maskId = m.id; selNone(); commit(invert ? '고른 곳 가리기' : '고른 곳만 보이기');
-}
+});
 // 그림판을 한 장으로 합친 캔버스 (only = 그 레이어만)
 export async function flatten(c, only) {
   await Promise.all(c.layers.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]).map(ensureBitmap));   // 가림막 그림도 (안 본 탭을 내보낼 때 가림막이 빠지지 않게)
@@ -306,7 +307,7 @@ function drawRing() {
 // 마우스 모양: 그리고 고르는 도구는 십자, 글자는 글자 커서, 옮기기는 화살표 (Space·손 도구·확대는 CSS가 정해요)
 function setCursor() {
   if (!cv) return; cv.dataset.tool = view.space ? 'hand' : view.tool;
-  cv.style.cursor = view.space || view.tool === 'hand' || view.tool === 'zoom' ? '' : view.pick ? 'crosshair' : view.tool === 'text' ? 'text' : view.tool === 'move' ? '' : view.tool === 'crop' && view.mouse && canvasOf() ? cropCursor(cropHit(cropOf(canvasOf()).r, view.mouse)) : 'crosshair';
+  cv.style.cursor = view.space || view.tool === 'hand' || view.tool === 'zoom' ? '' : view.pick ? 'crosshair' : view.tool === 'text' ? 'text' : view.tool === 'move' ? '' : view.tool === 'crop' && view.mouse && canvasOf() ? cropCursor((h => h && h.move && cropWhole(canvasOf(), cropOf(canvasOf()).r) ? null : h)(cropHit(cropOf(canvasOf()).r, view.mouse))) : 'crosshair';   // 그림판 전체를 남기는 동안 안쪽은 새로 고르기(십자)
 }
 
 // ---- 파일 ----
@@ -497,7 +498,7 @@ export const BLENDS = [['', '보통'], ['multiply', '곱하기 (어둡게)'], ['
 const feather = () => +opt('feather', 0) || 0;
 // 고른 곳의 네모를 경계 흐림만큼 넓혀요 (번진 가장자리가 잘리지 않게)
 const softBounds = (c, f) => { const b = selBounds(); if (!b || !f) return b; const e = Math.ceil(f * 2.5), x = Math.max(0, b.x - e), y = Math.max(0, b.y - e); return { x, y, w: Math.min(c.w, b.x + b.w + e) - x, h: Math.min(c.h, b.y + b.h + e) - y }; };
-async function selEffect(kind, color) {
+const selEffect = rec(async (kind, color) => {
   const c = canvasOf(), f = feather(), b = c && softBounds(c, f); if (!c || !b) return;
   const src = await flatten(c), t = document.createElement('canvas'); t.width = b.w; t.height = b.h; const g = t.getContext('2d'), size = Math.max(4, Math.round(Math.max(b.w, b.h) / (kind === 'mosaic' ? 18 : 28)));
   if (kind === 'fill') { g.fillStyle = color || '#ffffff'; g.fillRect(0, 0, b.w, b.h); }
@@ -506,7 +507,7 @@ async function selEffect(kind, color) {
   g.globalCompositeOperation = 'destination-in'; g.drawImage(selSoft(f), -b.x, -b.y);
   const name = { blur: '흐리게', mosaic: '모자이크', fill: '색 채우기' }[kind];
   await layerFromBlob(c, await toBlob(t), name, { x: b.x, y: b.y }); commit('고른 곳 ' + name);
-}
+});
 // 그림판을 네모 r로 잘라요. 레이어는 그대로 두고 자리만 옮겨요(되돌릴 수 있어요)
 function cropRect(c, r) {
   const x = Math.round(r.x), y = Math.round(r.y), w = Math.max(1, Math.round(r.w)), hh = Math.max(1, Math.round(r.h));
@@ -549,8 +550,10 @@ function cropHit(r, p) {
   return p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h ? { move: true } : null;
 }
 const cropCursor = h => !h ? 'crosshair' : h.move ? 'move' : h.hx && h.hy ? (h.hx === h.hy ? 'nwse-resize' : 'nesw-resize') : h.hx ? 'ew-resize' : 'ns-resize';
+// 남길 곳이 아직 그림판 전체면 안쪽을 끌어도 옮길 데가 없어요: 그때는 끈 만큼 새로 골라요 ('남길 곳을 끌어서 골라요'대로)
+const cropWhole = (c, r) => Math.round(r.x) <= 0 && Math.round(r.y) <= 0 && Math.round(r.w) >= c.w && Math.round(r.h) >= c.h;
 function cropDown(e, c, p, at) {
-  const C = cropOf(c), o = { ...C.r }, hit = cropHit(o, p), R = cropR(c), kind = !hit ? 'new' : hit.move ? 'move' : 'size', sx = clamp(p.x, 0, c.w), sy = clamp(p.y, 0, c.h);
+  const C = cropOf(c), o = { ...C.r }, hit = cropHit(o, p), R = cropR(c), kind = !hit || (hit.move && cropWhole(c, o)) ? 'new' : hit.move ? 'move' : 'size', sx = clamp(p.x, 0, c.w), sy = clamp(p.y, 0, c.h);
   drag(e, ev => {
     const q = at(ev), X = clamp(q.x, 0, c.w), Y = clamp(q.y, 0, c.h);
     if (kind === 'move') { C.r = { ...o, x: clamp(o.x + q.x - p.x, 0, c.w - o.w), y: clamp(o.y + q.y - p.y, 0, c.h - o.h) }; draw(); tick(); return; }
@@ -602,7 +605,7 @@ function cropApply(all) {
   const c = canvasOf(); if (!c || view.tool !== 'crop') return;
   const r = cropOf(c).r, list = all ? state.project.canvases.slice() : [c];
   if (r.w < 8 || r.h < 8) { toast('남길 곳이 너무 작아요. 그림판을 끌어서 다시 골라 주세요.'); return; }
-  if (!all && Math.round(r.x) === 0 && Math.round(r.y) === 0 && Math.round(r.w) === c.w && Math.round(r.h) === c.h) { toast('남길 곳을 끌어서 골라 주세요. 지금은 그림판 전체예요.'); return; }
+  if (cropWhole(c, r)) { toast('남길 곳을 끌어서 골라 주세요. 지금은 그림판 전체예요.'); return; }   // 모두 자르기도 (아무것도 안 바뀌는 기록이 남지 않게)
   const rs = list.map(cc => cropLike(c, r, cc)); selNone();
   list.forEach((cc, i) => cropRect(cc, rs[i])); crop = null;
   commit(all ? `그림판 ${list.length}개 자르기` : '자르기'); fit();
@@ -779,8 +782,8 @@ function sizeDialog(mode) {
     if (big) toast(`그림판 ${big}개는 16000 px보다 커져서 그대로 두었어요.`);
     if (!n) { if (!big) toast('바뀐 것이 없어요.'); return; }
     const label = S.mode === 'img' ? (n > 1 ? `그림판 ${n}개 그림 크기 바꾸기` : '그림 크기 바꾸기') : (n > 1 ? `그림판 ${n}개 크기 바꾸기` : '그림판 크기 바꾸기');
-    const done = () => { commit(label); fit(); const c = canvasOf(); toast(n > 1 ? `그림판 ${n}개의 크기를 바꿨어요. 그림판마다 Ctrl+Z로 따로 되돌릴 수 있어요.` : `${c.w} × ${c.h}로 바꿨어요. 되돌리기(Ctrl+Z)로 돌릴 수 있어요.`); };
-    if (texts.length) Promise.all(texts.map(t => retext(t.id, {}, label, true, true))).then(done); else done();
+    const done = () => { commit(label); fit(); const c = canvasOf(); toast(n > 1 ? `그림판 ${n}개의 크기를 바꿨어요. 그림판마다 Ctrl+Z로 따로 되돌릴 수 있어요.` : `${c.w} × ${c.h} 크기로 바꿨어요. 되돌리기(Ctrl+Z)로 돌릴 수 있어요.`); };
+    if (texts.length) pendRec(Promise.all(texts.map(t => retext(t.id, {}, label, true, true))).then(done)); else done();
   };
   render();
   dialog({ title: '그림판 크기', body, buttons: [{ label: '취소' }, { label: '바꾸기', primary: true, run: go }] });
@@ -808,13 +811,13 @@ async function selPiece(c) {
   g.drawImage(src, -b.x, -b.y); g.globalCompositeOperation = 'destination-in'; g.drawImage(selSoft(f), -b.x, -b.y);
   return { t, b, name: cur ? cur.name + ' 조각' : '고른 곳' };
 }
-async function selToLayer() {
+const selToLayer = rec(async () => {
   const c = canvasOf(), P = c && await selPiece(c); if (!P) return;
   await layerFromBlob(c, await toBlob(P.t), P.name, { x: P.b.x, y: P.b.y });
   commit('고른 곳을 새 레이어로');
-}
+});
 // 고른 곳 지우기: 고른 레이어의 그림에서 그 자리만 투명하게. 원본 그림은 보관함에 그대로 남아요
-async function selErase(label = '고른 곳 지우기') {
+const selErase = rec(async (label = '고른 곳 지우기') => {
   const c = canvasOf(), l = layerOf(); if (!c || !sel.any) return;
   if (!l) { toast('지울 레이어를 먼저 골라 주세요.', 'err'); return; }
   if (l.locked) { toast('잠긴 레이어예요.', 'err'); return; }
@@ -826,7 +829,7 @@ async function selErase(label = '고른 곳 지우기') {
   const nm = await addMedia(new File([await toBlob(t)], m.name.replace(/\.[a-z0-9]+$/i, '') + ' 고침.png', { type: 'image/png' }), m.folder || null, { hidden: true });
   l.mediaId = nm.id; await ensureBitmap(nm.id);
   commit(label);
-}
+});
 
 // ---- 화면 ----
 export const imageRoom = {
@@ -1075,15 +1078,15 @@ async function closeOthers() {
 // 서명·워터마크·흰칠을 여러 장에 한 번에 넣을 때 좋아요. 그림판마다 Ctrl+Z로 그 그림판 것만 뺄 수 있어요
 function toCanvases(list) {
   const c0 = canvasOf(), l = layerOf(); if (!c0 || !l) return;
-  const s0 = layerSize(l), fx = (l.x + s0.w / 2) / c0.w, fy = (l.y + s0.h / 2) / c0.h; let n = 0;
+  const s0 = layerSize(l), fx = (l.x + s0.w / 2) / c0.w, fy = (l.y + s0.h / 2) / c0.h, big = []; let n = 0;
   for (const c of list) {
     if (c === c0) continue;
     const k = Math.min(c.w / c0.w, c.h / c0.h), nl = { ...JSON.parse(JSON.stringify(l)), id: uid('l'), scale: l.scale * k }, s = layerSize(nl);
-    nl.x = Math.round(fx * c.w - s.w / 2); nl.y = Math.round(fy * c.h - s.h / 2); c.layers.push(nl); n++;
+    nl.x = Math.round(fx * c.w - s.w / 2); nl.y = Math.round(fy * c.h - s.h / 2); c.layers.push(nl); n++; if (isText(nl) && k > 1.01) big.push(nl);
   }
   if (!n) { toast('넣을 다른 그림판이 없어요.'); return; }
-  commit(`'${l.name}' 레이어를 그림판 ${n}개에 넣기`);
-  toast(`그림판 ${n}개에 똑같이 넣었어요. 그림판마다 자리를 고칠 수 있고, 그 그림판에서 Ctrl+Z를 누르면 그 그림판에서만 빠져요.`);
+  const label = `'${l.name}' 레이어를 그림판 ${n}개에 넣기`, done = () => { commit(label); toast(`그림판 ${n}개에 똑같이 넣었어요. 그림판마다 자리를 고칠 수 있고, 그 그림판에서 Ctrl+Z를 누르면 그 그림판에서만 빠져요.`); };
+  if (big.length) pendRec(Promise.all(big.map(t => retext(t.id, {}, label, true, true))).then(done)); else done();   // 큰 그림판에서 커진 글자는 그 크기로 다시 구워 또렷하게 (기록은 하나로)
 }
 const sameFolder = () => { const c = canvasOf(), f = c && folderOfCv(c); return f ? scopeList('fold') : []; };
 // 레이어 우클릭 메뉴 (그림판과 레이어 목록이 같이 써요): 지금 할 수 있는 것만
@@ -1093,8 +1096,8 @@ export const layerMenuIds = () => { const l = layerOf(), n = picked().length; if
 export const shareIds = () => state.project.canvases.length > 1 && layerOf() ? ['layer.toAll', ...(sameFolder().length > 1 && sameFolder().length < state.project.canvases.length ? ['layer.toFolder'] : []), '-'] : [];
 async function closeCanvas(d) {
   if (!await confirmBox('그림판 지우기', `'${d.name}' 그림판을 지울까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 살릴 수 있어요.`, '지우기', true)) return;
-  const p = state.project; p.canvases = p.canvases.filter(c => c.id !== d.id);
-  if (p.activeCanvas === d.id) { p.activeCanvas = (p.canvases[0] || {}).id || null; p.sel = null; }
+  const p = state.project, i = p.canvases.findIndex(c => c.id === d.id); if (i < 0) return; p.canvases = p.canvases.filter(c => c.id !== d.id);
+  if (p.activeCanvas === d.id) { p.activeCanvas = (p.canvases[Math.min(i, p.canvases.length - 1)] || {}).id || null; p.sel = null; }   // 지운 탭 자리의 다음 그림판으로 (여러 장을 차례로 고치다 지워도 맨 앞으로 튀지 않게)
   commit('그림판 지우기');
 }
 
@@ -1213,8 +1216,9 @@ export function pickLayer(id, how = 'one') {
 }
 // ---- 레이어 합치기 (8.x처럼): 고른 레이어들을 보이는 그대로 그림 한 장으로 (섞는 법·불투명도·보정·가림막까지). 그림판 밖으로 나간 곳도 담고,
 // 줄여서 올린 큰 그림은 그 해상도를 살려요. 숨긴 레이어는 빼요 ----
-async function mergeLayers(list, name, label) {
+const mergeLayers = rec(async (list, name, label) => {
   const c = canvasOf(); list = list.filter(l => l.visible); if (!c || list.length < 2) return;
+  if (list.some(l => l.locked)) { toast('잠긴 레이어는 합칠 수 없어요. 잠금을 먼저 풀어 주세요.'); return; }
   await Promise.all(list.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]).map(ensureBitmap));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of list) { const s = layerSize(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2, a = (l.rot || 0) * Math.PI / 180, hw = (Math.abs(s.w * Math.cos(a)) + Math.abs(s.h * Math.sin(a))) / 2, hh = (Math.abs(s.w * Math.sin(a)) + Math.abs(s.h * Math.cos(a))) / 2; x0 = Math.min(x0, cx - hw); y0 = Math.min(y0, cy - hh); x1 = Math.max(x1, cx + hw); y1 = Math.max(y1, cy + hh); }
@@ -1222,12 +1226,13 @@ async function mergeLayers(list, name, label) {
   const dense = Math.max(1, ...list.filter(l => !(l.paint || l.cover || isText(l))).map(l => 1 / l.scale)), k = Math.min(4, dense, Math.sqrt(60e6 / Math.max(1, (x1 - x0) * (y1 - y0))));
   const t = document.createElement('canvas'); t.width = Math.max(1, Math.round((x1 - x0) * k)); t.height = Math.max(1, Math.round((y1 - y0) * k));
   const g = t.getContext('2d'); g.scale(k, k); g.translate(-x0, -y0); paint(g, { ...c, layers: list, adj: null, bg: 'transparent' });
-  const m = await addMedia(new File([await toBlob(t)], name + '.png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id);
+  const b = t.width * t.height > 8e6 ? busy('레이어를 합치는 중이에요.') : null;   // 큰 그림은 몇 초 걸려요
+  let m; try { m = await addMedia(new File([await toBlob(t)], name + '.png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id); } finally { if (b) b.done(''); }
   if (canvasOf() !== c || list.some(l => !c.layers.includes(l))) return;   // 그사이 되돌렸으면 그만둬요
   const n = { id: uid('l'), name, mediaId: m.id, x: x0, y: y0, scale: (x1 - x0) / t.width, rot: 0, opacity: 1, visible: true, locked: false, ...(list.every(l => l.paint) ? { paint: true } : {}) };
   c.layers.splice(c.layers.indexOf(list[list.length - 1]) + 1, 0, n); c.layers = c.layers.filter(l => !list.includes(l)); state.project.sel = n.id; more = null;
   commit(label); toast(`레이어 ${list.length}개를 '${name}' 하나로 합쳤어요. 되돌리려면 Ctrl+Z예요.`);
-}
+});
 const below = () => { const c = canvasOf(), l = layerOf(); return c && l ? c.layers[c.layers.indexOf(l) - 1] || null : null; };
 function mergeDown() {
   const l = layerOf(), b = below(); if (!l || !b) return;
@@ -1245,7 +1250,7 @@ function placeLayer(how) {
     const s = layerSize(l); l.x = Math.round((c.w - s.w) / 2); l.y = Math.round((c.h - s.h) / 2);
   }
   const label = { center: '그림판 가운데로', fit: '그림판에 맞추기', fill: '그림판 채우기', natural: '원래 크기로' }[how], ts = how === 'fit' || how === 'fill' ? ls.filter(isText) : [];
-  if (ts.length) ts.forEach(t => retext(t.id, {}, label, true)); else commit(label);   // 글자는 그 크기로 다시 구워 또렷하게 (기록은 하나로)
+  if (ts.length) pendRec(Promise.all(ts.map(t => retext(t.id, {}, label, true, true))).then(() => commit(label))); else commit(label);   // 글자는 그 크기로 다시 구워 또렷하게 (기록은 하나로)
 }
 
 // ---- 되돌리기: 이미지 작업실의 Ctrl+Z는 지금 그림판에 생긴 일만 차례로 되돌려요 (8.x처럼) ----
@@ -1322,13 +1327,15 @@ function roomCan(dir) {
 setRoomUndo({ run: roomUndo, can: roomCan });
 
 // ---- 화살표로 옮기기: 1px씩, Shift와 함께면 10px씩. 고르는 도구로 고른 곳이 있으면 고른 곳을 옮겨요. 잠깐 멈추면 한 번에 기록해요 ----
-let nudgeT = 0, nudging = null;
-function nudgeDone() { clearTimeout(nudgeT); const k = nudging; nudging = null; if (k === 'layer') commit('레이어 옮기기'); }
+let nudgeT = 0, nudging = null, nudgeAt = null;   // nudgeAt = 옮기기 시작할 때의 마지막 기록
+// 그사이 다른 일(붓질 등)이 기록됐으면 옮긴 것도 그 기록에 같이 들어갔으니, 빈 '레이어 옮기기' 기록을 또 남기지 않아요
+function nudgeDone() { clearTimeout(nudgeT); const k = nudging; nudging = null; if (k === 'layer' && history.items[history.at] === nudgeAt) commit('레이어 옮기기'); }
 function nudge(dx, dy) {
   if (view.tool === 'crop') { const c = canvasOf(), C = cropOf(c), r = C.r; C.r = { ...r, x: clamp(r.x + dx, 0, c.w - r.w), y: clamp(r.y + dy, 0, c.h - r.h) }; draw(); tick(); return true; }   // 자르기: 남길 곳을 옮겨요
   const kind = toolOf().sel && sel.any ? 'sel' : 'layer', ls = picked().filter(l => !l.locked && l.visible);   // 함께 고른 레이어는 다 같이
   if (kind === 'layer' && !ls.length) return false;
   if (nudging && nudging !== kind) nudgeDone();
+  if (!nudging) nudgeAt = history.items[history.at];
   if (kind === 'sel') selShift(dx, dy, nudging !== 'sel'); else { ls.forEach(l => { l.x += dx; l.y += dy; }); emit(); }
   nudging = kind; clearTimeout(nudgeT); nudgeT = setTimeout(nudgeDone, 400); return true;
 }
@@ -1354,11 +1361,11 @@ function copyNow(cutting) {
   markNext = true; setTimeout(() => { if (!markNext) return; markNext = false; try { navigator.clipboard.writeText(CLIP_MARK).catch(() => {}); } catch (_) { /* 표시를 못 남겨도 붙여넣기는 돼요 */ } });   // 메뉴로 불렀을 때
   if (!cutting) { toast(`${sel.any ? '고른 곳을' : '레이어를'} 복사했어요. 다른 탭에 붙여 넣으면 같은 자리에 들어가요.`); return; }
   if (sel.any && !l) { toast('고른 곳을 복사했어요. 잘라 내려면 지울 레이어를 먼저 골라 주세요.'); return; }
-  if (sel.any) return clip.pend.then(() => selErase('고른 곳 잘라내기'));
+  if (sel.any) return pendRec(clip.pend.then(() => selErase('고른 곳 잘라내기')));
   if (l.locked) { toast('잠긴 레이어예요.', 'err'); return; }
   c.layers = c.layers.filter(x => x.id !== l.id); state.project.sel = null; commit('레이어 잘라내기');
 }
-async function pasteNow() {
+const pasteNow = rec(async () => {
   const x = clip && await clip.pend; if (!x) return;
   const p = state.project; let c = canvasOf();
   if (x.kind === 'pix') {
@@ -1377,7 +1384,7 @@ async function pasteNow() {
   else for (let k = 0; k < 50 && c.layers.some(o => o.mediaId === n.mediaId && o.x === n.x && o.y === n.y); k++) { n.x += 20; n.y += 20; }   // 같은 자리에 똑같은 것이 있으면 비켜서 (또 붙이면 또 비켜서)
   const cur = layerOf(); c.layers.splice(cur ? c.layers.indexOf(cur) + 1 : c.layers.length, 0, n); p.sel = n.id; ensureBitmap(n.mediaId); if (n.maskId) ensureBitmap(n.maskId);
   commit('레이어 붙여넣기');
-}
+});
 
 // ---- 명령 ----
 const hasCanvas = () => !!canvasOf(), hasLayer = () => !!layerOf(), hasSel = () => !!canvasOf() && sel.any, inImage = () => settings.get('room') === 'image';
@@ -1408,7 +1415,7 @@ export function registerImageCmds() {
   addCmd({ id: 'canvas.closeOthers', title: '다른 그림판 모두 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기 나머지', enabled: manyCv, run: closeOthers });
   addCmd({ id: 'layer.toAll', title: '이 레이어를 다른 그림판 모두에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 모든 그림 탭', enabled: () => hasLayer() && state.project.canvases.length > 1, run: () => toCanvases(state.project.canvases) });
   addCmd({ id: 'layer.toFolder', title: '이 레이어를 같은 폴더 그림판에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 폴더', enabled: () => hasLayer() && sameFolder().length > 1, run: () => toCanvases(sameFolder()) });
-  TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => view.tool === t.id, run: () => { if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool; view.tool = t.id; emit(); } }));
+  TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => view.tool === t.id, run: () => { if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool; view.tool = t.id; view.pick = null; emit(); } }));   // 도구를 바꾸면 기다리던 스포이트도 그만둬요
   // 자르기 도구에서 (위쪽 줄의 단추와 같아요): Enter = 자르기, Esc = 그만두기
   const cropping = () => inImage() && hasCanvas() && view.tool === 'crop';
   addCmd({ id: 'crop.apply', title: '자르기 (남길 곳만 남기기)', menu: '도구', group: 'crop', room: 'image', words: '크롭 crop 비율 4:5 1:1 인스타', enabled: cropping, run: () => cropApply(false) });
@@ -1483,7 +1490,7 @@ export function registerImageCmds() {
   addCmd({ id: 'layer.lock', get title() { const l = layerOf(); return l && l.locked ? '레이어 잠금 풀기' : '레이어 잠그기'; }, menu: '레이어', group: 'show', words: '잠금 고정', enabled: hasLayer, run: () => { const ps = picked(), v = !layerOf().locked; ps.forEach(l => { l.locked = v; }); commit(v ? '레이어 잠그기' : '잠금 풀기'); } });
   addCmd({ id: 'layer.showAll', title: '숨긴 레이어 모두 보이기', menu: '레이어', group: 'show', enabled: () => inCv() && canvasOf().layers.some(l => !l.visible), run: () => { canvasOf().layers.forEach(l => { l.visible = true; }); commit('숨긴 레이어 모두 보이기'); } });
   addCmd({ id: 'layer.mergeDown', title: '아래 레이어와 합치기', menu: '레이어', group: 'merge', words: '합치기 병합 merge 굳히기', enabled: () => inImage() && one() && !!below(), run: mergeDown });
-  addCmd({ id: 'layer.mergePicked', get title() { return `고른 레이어 합치기${picked().length > 1 ? ` (${picked().length}개)` : ''}`; }, menu: '레이어', group: 'merge', words: '합치기 병합 merge 여러', enabled: () => inImage() && picked().filter(l => l.visible).length > 1, run: () => { const ps = picked(); if (ps.some(l => l.locked)) { toast('잠긴 레이어는 합칠 수 없어요. 잠금을 먼저 풀어 주세요.'); return; } return mergeLayers(ps, '합친 레이어', `레이어 ${ps.filter(l => l.visible).length}개 합치기`); } });
+  addCmd({ id: 'layer.mergePicked', get title() { return `고른 레이어 합치기${picked().length > 1 ? ` (${picked().length}개)` : ''}`; }, menu: '레이어', group: 'merge', words: '합치기 병합 merge 여러', enabled: () => inImage() && picked().filter(l => l.visible).length > 1, run: () => { const ps = picked(); return mergeLayers(ps, '합친 레이어', `레이어 ${ps.filter(l => l.visible).length}개 합치기`); } });
   addCmd({ id: 'layer.mergeVisible', title: '보이는 레이어 모두 합치기', menu: '레이어', group: 'merge', words: '합치기 병합 merge 납작 flatten 전부', enabled: () => inCv() && canvasOf().layers.filter(l => l.visible).length > 1, run: () => mergeLayers(canvasOf().layers.slice(), '합친 그림', '보이는 레이어 합치기') });
   addCmd({ id: 'layer.center', title: '그림판 가운데로', menu: '레이어', group: 'place', words: '정렬 가운데 중앙 center', enabled: hasLayer, run: () => placeLayer('center') });
   addCmd({ id: 'layer.fitCanvas', title: '그림판에 맞추기 (다 보이게)', menu: '레이어', group: 'place', words: '맞추기 fit 크기', enabled: hasLayer, run: () => placeLayer('fit') });

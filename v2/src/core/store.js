@@ -73,6 +73,7 @@ export function commit(label, mark) {
   hist.items.length = hist.at + 1;
   const it = { label, snap: clone(state.project), t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
   it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
+  for (const id in now) if (now[id] === old[id]) now[id] = old[id];   // 안 바뀐 그림판은 앞 기록의 글을 같이 써요 (그림판이 많아도 기록이 메모리를 덜 먹게)
   hist.items.push(it);
   if (hist.items.length > MAX) hist.items.shift();
   hist.at = hist.items.length - 1;
@@ -93,9 +94,14 @@ export function jump(i) {
 let roomUndo = null;
 export const setRoomUndo = o => { roomUndo = o; };
 export const held = () => { if (!holds.size) return false; onHeld(); return true; };
-export const undo = () => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); };
-export const redo = () => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); };
-export const canUndo = () => { const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
+// 손을 뗀 뒤 조금 있다가 기록되는 일(붓질·글자 굽기·합치기 등): 그사이 누른 되돌리기·다시 하기는 그 일이 기록된 다음에 차례로 해요
+// (먼저 되돌리면 앞의 일까지 되돌려지고, 방금 한 일은 사라졌거든요). p는 꼭 끝나는 일만 (창을 띄워 기다리는 일은 빼요)
+const pend = new Set();
+export function pendRec(p) { pend.add(p); const out = () => pend.delete(p); p.then(out, out); return p; }
+const later = f => { if (!pend.size) return f(); Promise.allSettled([...pend]).then(() => later(f)); };
+export const undo = () => later(() => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); });
+export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); });
+export const canUndo = () => { if (pend.size) return true; const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
 export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 : r; };
 
 // ---- 저장 ----

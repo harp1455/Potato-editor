@@ -596,5 +596,61 @@ with sync_playwright() as pw:
     assert P(page, "__potato.cmds().find(c => c.id === 'layer.liquify').keys") == 'Ctrl+Shift+X'
     shot(page, '83-liquify')
     assert not errs, errs
+
+    # ======== 3부 (검수에서 고친 것): 손을 떼자마자 누른 Ctrl+Z, 자르기 첫 끌기, 끄는 사이 다시 그려진 레이어 목록, 탭 지우기 뒤 옆 탭, 잠긴 레이어 합치기 ========
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
+    errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files([A, B, C2]); page.wait_for_function("__potato.state.project.canvases.length === 3"); page.wait_for_timeout(300)
+    box = page.locator('.viewport').bounding_box(); CV = "__potato.state.project.canvases"
+    labels = lambda: P(page, "__potato.store.history.items.slice(0, __potato.store.history.at + 1).map(i => i.label)")
+    # 붓질하고 손을 떼자마자 Ctrl+Z: 방금 그은 붓만 되돌려요 (앞의 붓질은 그대로, 방금 붓질은 다시 하기로 살아나요)
+    P(page, "__potato.settings.set('paint', { color: '#000000', size: 16, alpha: 100 })"); page.locator('.viewport').focus(); key('p')
+    stroke((40, 40), (200, 50))
+    page.mouse.move(*S(40, 200)); page.mouse.down(); page.mouse.move(*S(300, 210), steps=4); page.mouse.up(); page.keyboard.press('Control+z')
+    page.wait_for_function("__potato.store.history.items.length === 4 && __potato.store.history.at === 2")
+    assert P(page, FLAT + "(120, 45)")[0] < 40 and P(page, FLAT + "(170, 205)")[0] > 200, labels()
+    key('Control+Shift+z'); assert P(page, FLAT + "(170, 205)")[0] < 40
+    # 글자 모서리를 끌어 키우자마자 Ctrl+Z: 키운 것만 되돌려요 (다시 굽는 사이에 앞의 일까지 되돌려지지 않게)
+    key('t'); page.mouse.click(*S(200, 150)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('글자'); page.mouse.click(*S(20, 280)); waitLabel('글자 넣기')
+    key('v'); page.mouse.click(*S(200, 150)); n0 = P(page, "__potato.store.history.items.length")
+    tl = P(page, "(() => { const l = %s.layers.find(l => l.id === __potato.state.project.sel), m = __potato.state.project.media.find(m => m.id === l.mediaId); return [l.x, l.y, m.w * l.scale, m.h * l.scale, l.text.size]; })()" % AC)
+    page.mouse.move(*S(tl[0] + tl[2], tl[1] + tl[3])); page.mouse.down(); page.mouse.move(*S(tl[0] + tl[2] * 1.5, tl[1] + tl[3] * 1.5), steps=4); page.mouse.up(); page.keyboard.press('Control+z')
+    page.wait_for_function("__potato.store.history.items.length === %d && __potato.store.history.items[__potato.store.history.at].label === '글자 넣기'" % (n0 + 1))
+    assert P(page, AC + ".layers.find(l => l.text).text.size") == tl[4] and names()[-1] == '글자'
+    # 글자 레이어를 더 큰 그림판에 넣으면 그 크기로 다시 구워 또렷해요 (기록은 하나)
+    P(page, "(() => { const c = %s.find(c => c.name === '다'); c.w = 800; c.h = 600; __potato.store.commit('크게'); })()" % CV)
+    P(page, "__potato.image.pickLayer(%s.layers.find(l => l.text).id)" % AC); n1 = P(page, "__potato.store.history.items.length"); P(page, "__potato.run('layer.toAll')"); page.wait_for_function("__potato.store.history.items.length === %d" % (n1 + 1))
+    big = P(page, "(() => { const l = %s.find(c => c.name === '다').layers.find(l => l.text); return [l.text.size, l.scale]; })()" % CV)
+    assert big[0] == tl[4] * 2 and abs(big[1] - 1) < 0.01, (big, tl)
+    # 자르기: 처음(그림판 전체)에는 안쪽을 끌어도 새로 골라요. 전체 그대로 '모두 자르기'는 기록을 남기지 않아요
+    key('c'); n2 = P(page, "__potato.store.history.items.length"); page.click('.optbar button:has-text("모두 자르기")'); page.wait_for_timeout(150)
+    assert P(page, "__potato.store.history.items.length") == n2 and page.locator('.toast >> text=지금은 그림판 전체예요').count() >= 1
+    drag((100, 80), (300, 230)); page.wait_for_timeout(80)
+    assert page.locator('.optbar input[aria-label="자를 가로"]').input_value() == '200' and page.locator('.optbar input[aria-label="자를 세로"]').input_value() == '150'
+    key('Escape'); assert P(page, "__potato.image.view.tool") == 'move'
+    # 글자 레이어 속성 탭에 'null' 같은 빈 글이 찍히지 않아요
+    P(page, "__potato.image.pickLayer(%s.layers.find(l => l.text).id)" % AC); page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('.zone-body h3.sec >> text=글자')
+    assert 'null' not in page.locator('.zone-body:has(button:has-text("그 자리에서 고치기"))').inner_text()
+    page.click('.zone-tab[data-panel="layers"]')
+    # 레이어 줄을 끄는 사이에 목록이 다시 그려져도(저장 알림 등) 놓으면 순서가 바뀌어요
+    nm = names(); rows = page.locator('.layer-list .layer'); ra = rows.nth(0).bounding_box(); rb = rows.nth(len(nm) - 1).bounding_box()
+    page.mouse.move(ra['x'] + 90, ra['y'] + 19); page.mouse.down(); page.mouse.move(ra['x'] + 95, ra['y'] + 15, steps=2); page.mouse.move(rb['x'] + 90, rb['y'] + 10, steps=4)
+    P(page, "__potato.emit()"); page.wait_for_timeout(100); page.mouse.move(rb['x'] + 90, rb['y'] + 6, steps=4); page.mouse.up(); waitLabel('레이어 순서 바꾸기')
+    assert names() == [nm[0], nm[2], nm[1]], (nm, names())   # 맨 위 줄을 맨 아래 줄의 위쪽 절반에 놓으면 바탕 그림 바로 위로
+    key('Control+z'); assert names() == nm
+    # 화살표로 옮긴 바로 뒤에 다른 일을 하면 옮긴 것도 그 기록에 같이 들어가요 (빈 '레이어 옮기기' 기록이 따로 생기지 않게)
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.locator('.viewport').focus(); page.keyboard.press('ArrowRight'); P(page, "__potato.run('layer.flipX')")
+    page.wait_for_timeout(600); assert labels()[-1] == '좌우로 뒤집기' and P(page, AC + ".layers[0].x") == 1, labels()[-3:]
+    key('Control+z'); assert P(page, AC + ".layers[0].x") == 0 and not P(page, AC + ".layers[0].flipX")
+    # 잠긴 레이어가 있으면 '보이는 레이어 모두 합치기'도 하지 않아요
+    P(page, "(() => { %s.layers[0].locked = true; __potato.store.commit('잠그기'); })()" % AC); n3 = P(page, "__potato.store.history.items.length")
+    P(page, "__potato.run('layer.mergeVisible')"); page.wait_for_selector('.toast >> text=잠긴 레이어는 합칠 수 없어요'); assert P(page, "__potato.store.history.items.length") == n3
+    # 보고 있던 탭을 지우면 그 자리의 다음 그림판이 보여요 (맨 앞으로 튀지 않게)
+    tab('나'); page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 2")
+    assert P(page, AC + ".name") == '다', P(page, AC + ".name")
+    shot(page, '90-review')
+    assert not errs, errs
     br.close()
 print('통과')

@@ -22,6 +22,8 @@ const num = (label, value, step, on, unit) => {
 };
 
 let lastClick = { id: null, t: 0 };
+// 끌고 있는 레이어 줄 (목록 밖에 둬요: 끄는 사이 저장 등으로 목록을 다시 그려도 놓을 때 잊지 않게)
+let dragIds = null; const layerDrag = e => !!dragIds && [...e.dataTransfer.types].includes('application/x-potato-layer');
 
 export const PANELS = {
   media: binPanel,
@@ -34,7 +36,7 @@ export const PANELS = {
       if (!c.layers.length) el.append(h('p.empty', null, '레이어가 없어요. 보관함에서 그림을 올려 보세요.'));
       const ps = picked(), list = h('div.layer-list', { role: 'listbox', 'aria-label': '레이어', 'aria-multiselectable': 'true' });
       // 끌어서 순서 바꾸기 (8.x처럼): 놓는 줄의 위쪽 절반이면 그 위로, 아래쪽 절반이면 그 아래로. 함께 고른 레이어를 끌면 다 같이 옮겨져요
-      let dragIds = null; const mark = (row, up) => { list.querySelectorAll('.layer').forEach(r => { r.style.boxShadow = ''; }); if (row) row.style.boxShadow = up ? 'inset 0 2px 0 var(--potato)' : 'inset 0 -2px 0 var(--potato)'; };
+      const mark = (row, up) => { document.querySelectorAll('.layer-list .layer').forEach(r => { r.style.boxShadow = ''; }); if (row) row.style.boxShadow = up ? 'inset 0 2px 0 var(--potato)' : 'inset 0 -2px 0 var(--potato)'; };
       [...c.layers].reverse().forEach(l => {
         const on = ps.includes(l), badge = t => h('span', { style: 'flex:none;font-size:10.5px;color:var(--faint);padding:0 3px;border:1px solid var(--line);border-radius:3px' }, t);
         const row = h('div.layer' + (on ? '.on' : '') + (l.visible ? '' : '.off'), { role: 'option', 'aria-selected': String(on), tabindex: '0', 'data-id': l.id, draggable: 'true', title: '끌어서 순서를 바꿔요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요.',
@@ -49,9 +51,9 @@ export const PANELS = {
           oncontextmenu: e => { e.preventDefault(); if (!ps.includes(l)) pickLayer(l.id, 'one'); showMenu(layerMenuIds().map(id => id === '-' ? '-' : cmdItem(cmd(id))), e.clientX, e.clientY); },
           ondragstart: e => { dragIds = (ps.includes(l) ? ps : [l]).map(x => x.id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('application/x-potato-layer', l.id); } catch (_) { /* 순서만 바꿔요 */ } row.style.opacity = '.5'; },
           ondragend: () => { dragIds = null; row.style.opacity = ''; mark(null); },
-          ondragover: e => { if (!dragIds) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const r = row.getBoundingClientRect(); mark(row, e.clientY < r.top + r.height / 2); },
+          ondragover: e => { if (!layerDrag(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const r = row.getBoundingClientRect(); mark(row, e.clientY < r.top + r.height / 2); },
           ondrop: e => {
-            if (!dragIds) return; e.preventDefault(); e.stopPropagation(); const r = row.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2, ids = dragIds; dragIds = null; mark(null);
+            if (!layerDrag(e)) return; e.preventDefault(); e.stopPropagation(); const r = row.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2, ids = dragIds; dragIds = null; mark(null);
             const moving = c.layers.filter(x => ids.includes(x.id)); if (!moving.length || moving.includes(l)) return;
             const rest = c.layers.filter(x => !moving.includes(x)); rest.splice(rest.indexOf(l) + (up ? 1 : 0), 0, ...moving);   // 목록의 위 = 배열의 뒤
             if (rest.every((x, i) => x === c.layers[i])) return;
@@ -107,7 +109,7 @@ export const PANELS = {
           h('button.btn.small', { disabled: !c.adj, onclick: () => { delete c.adj; commit('전체 보정 처음으로'); } }, '전체 보정 처음으로'),
           h('p.panel-note', null, '전체 보정은 모든 레이어 위에 한 번에 입혀져요. 레이어를 고르면 그 레이어만 보정할 수 있어요.'));
       }
-      if (isText(l)) el.append(...textSec(c, l));
+      if (isText(l)) el.append(...textSec(c, l).filter(Boolean));   // 빈 칸(null)이 글자로 찍히지 않게
       else if (l.text) el.append(h('p.panel-note', null, '예전 판에서 넣은 글자라 그림으로 되어 있어요. 고치려면 지우고 글자 도구(T)로 새로 넣어 주세요.'));
       const op = h('input.range', { type: 'range', min: '0', max: '100', value: Math.round(l.opacity * 100), 'aria-label': '불투명도',
         oninput: e => { l.opacity = e.target.value / 100; opv.textContent = e.target.value + '%'; draw(); }, onchange: () => commit('불투명도') });

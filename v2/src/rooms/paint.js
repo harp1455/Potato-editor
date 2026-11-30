@@ -1,5 +1,5 @@
 // 그리는 도구: 붓, 지우개, 도형, 글자. 그린 것은 '그리기' 레이어에 들어가서 원래 그림은 그대로예요.
-import { state, commit, emit, layerOf, addMedia, addLayer, ensureBitmap, tidyMedia, dropBitmap } from '../core/store.js';
+import { state, commit, emit, layerOf, addMedia, addLayer, ensureBitmap, tidyMedia, dropBitmap, pendRec } from '../core/store.js';
 import { LOOK_KEYS, textLayout, fontStr, drawLettering } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 
@@ -181,7 +181,8 @@ async function bakeText(e) {
   const m = await addMedia(await pngFile(t, textName(e.text) + '.png'), null, { hidden: true }); await ensureBitmap(m.id); return { m, k };
 }
 // 새 글자 레이어: 가운데가 (x, y)에 오게 맨 위에 올려요
-export async function addText(c, e, x, y) {
+export const addText = (c, e, x, y) => pendRec(addText0(c, e, x, y));   // 굽는 사이에 누른 Ctrl+Z는 글자가 들어간 뒤에
+async function addText0(c, e, x, y) {
   const { m, k } = await bakeText(e); if (!state.project.canvases.includes(c)) return null;
   const l = addLayer(c, m); l.scale = 1 / k; l.x = Math.round(x - m.w / k / 2); l.y = Math.round(y - m.h / k / 2); l.name = textName(e.text); l.text = e;
   commit('글자 넣기'); return l;
@@ -190,7 +191,7 @@ export async function addText(c, e, x, y) {
 // fold = 모서리로 키운 배율을 글자 크기에 넣어서 또렷하게 다시 구워요. 차례로 하나씩 (빨리 여러 번 바꿔도 앞의 것이 지워지지 않게)
 // quiet = 기록하지 않아요 (여러 글자를 한 번에 고친 뒤 부른 쪽에서 한 번에 기록할 때)
 let textQ = Promise.resolve();
-export const retext = (id, patch, label, fold = false, quiet = false) => (textQ = textQ.then(() => retext0(id, patch, label, fold, quiet)).catch(e => { console.error(e); }));
+export const retext = (id, patch, label, fold = false, quiet = false) => pendRec(textQ = textQ.then(() => retext0(id, patch, label, fold, quiet)).catch(e => { console.error(e); }));   // 굽는 사이에 누른 Ctrl+Z는 고친 것이 기록된 뒤에
 async function retext0(id, patch, label, fold, quiet) {
   const c = state.project.canvases.find(c => c.layers.some(l => l.id === id)), l = c && c.layers.find(l => l.id === id); if (!isText(l)) return null;
   const old = l.text, m0 = state.project.media.find(m => m.id === l.mediaId), e = { ...old, ...patch }; let f = textScale(l);
@@ -216,12 +217,12 @@ export async function paintDown(e, c, p, tool, api) {
     }
     const brushOnly = o.cover === 'smudge' || o.cover === 'clone'; if (brushOnly && o.cshape !== 'brush') o.cshape = 'brush';
     const d = view.draft = { kind: 'cover', pts: [p], o, off: cloneSrc ? { x: cloneSrc.x - p.x, y: cloneSrc.y - p.y } : null }; let moved = o.cshape === 'brush';
-    return drag(e, ev => { const q = at(ev); d.pts.push(q); moved = true; draw(); }, async () => { view.draft = null; const a = d.pts[0], b = d.pts[d.pts.length - 1]; if (!moved || (o.cshape !== 'brush' && Math.hypot(b.x - a.x, b.y - a.y) < 3)) { draw(); return; } draw(); if (o.cshape === 'outline') await outlineCover(c, d, api); else await applyCover(c, d, api); });
+    return drag(e, ev => { const q = at(ev); d.pts.push(q); moved = true; draw(); }, async () => { view.draft = null; const a = d.pts[0], b = d.pts[d.pts.length - 1]; if (!moved || (o.cshape !== 'brush' && Math.hypot(b.x - a.x, b.y - a.y) < 3)) { draw(); return; } draw(); if (o.cshape === 'outline') await outlineCover(c, d, api); else if (o.cover === 'aierase') await applyCover(c, d, api); else await pendRec(applyCover(c, d, api)); });   // 손을 떼자마자 누른 Ctrl+Z는 이 칠이 기록된 뒤에 (AI 작업은 따로 기다려요)
   }
   if (tool === 'shape') {
     view.draft = { kind: 'shape', shape: o.shape, a: p, b: p, o }; let moved = false;
     return drag(e, ev => { let q = at(ev); if (ev.shiftKey) { const dx = q.x - p.x, dy = q.y - p.y; if (o.shape === 'line' || o.shape === 'arrow') { const an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, L = Math.hypot(dx, dy); q = { x: p.x + Math.cos(an) * L, y: p.y + Math.sin(an) * L }; } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); q = { x: p.x + Math.sign(dx || 1) * m, y: p.y + Math.sign(dy || 1) * m }; } } view.draft.b = q; moved = true; draw(); },
-      async () => { const d = view.draft; view.draft = null; if (!moved || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 2) { draw(); return; } const S = await begin(c); drawShape(S.g, d.shape, S.toLayer(d.a), S.toLayer(d.b), o, S.k); await S.done('도형 그리기'); });
+      () => { const d = view.draft; view.draft = null; if (!moved || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 2) { draw(); return; } return pendRec((async () => { const S = await begin(c); drawShape(S.g, d.shape, S.toLayer(d.a), S.toLayer(d.b), o, S.k); await S.done('도형 그리기'); })()); });
   }
   let eraseOn = null;
   if (tool === 'eraser' && !(layerOf() && layerOf().paint)) {
@@ -248,6 +249,6 @@ export async function paintDown(e, c, p, tool, api) {
     flush();
   });
   drag(e, ev => { const q = at(ev), last = pts[pts.length - 1]; if (Math.hypot(q.x - last.x, q.y - last.y) * view.zoom < 1) return; pts.push(q); flush(); },
-    async () => { await ready; flush(); lastPt = pts[pts.length - 1]; await S.done(tool === 'eraser' ? '지우개' : '붓'); });
+    () => pendRec((async () => { await ready; flush(); lastPt = pts[pts.length - 1]; await S.done(tool === 'eraser' ? '지우개' : '붓'); })()));   // 손을 떼자마자 누른 Ctrl+Z는 이 붓질이 기록된 뒤에 해요
   emit();
 }
