@@ -3,7 +3,7 @@ import { PAINT_TOOLS, SHAPES, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paint
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, recording } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, heldSay, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, recording } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -1294,7 +1294,7 @@ function wholeJump(i, show) {
 const outside = q => JSON.stringify([q.name, q.folders, q.media.filter(m => !m.hidden)]);
 function roomUndo(dir) {
   const c = canvasOf(); if (settings.get('room') !== 'image' || !c) return false;
-  nudgeDone(); if (held()) return true;
+  nudgeDone(); if (heldSay()) return true;
   const H = history, top = H.items[H.at], S = cvStack(c.id), p = state.project;
   if (dir < 0) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일

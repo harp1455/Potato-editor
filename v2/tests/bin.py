@@ -98,8 +98,7 @@ with sync_playwright() as pw:
     # 일괄 처리: 폴더 하나를 긴 쪽 48로 줄여 WebP로 → 폴더 모양 그대로 ZIP
     page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-row')
     page.select_option('select[aria-label="from"]', label='폴더: 작업 › 캐릭터A')
-    page.select_option('select[aria-label="fit"]', '768'); page.select_option('select[aria-label="fmt"]', 'image/webp')
-    P(page, "__potato.settings.set('batch', { ...__potato.settings.get('batch'), fit: 48 })")
+    page.select_option('select[aria-label="size"]', 'long'); page.fill('input[aria-label="sv"]', '48'); page.locator('input[aria-label="sv"]').dispatch_event('change'); page.select_option('select[aria-label="fmt"]', 'image/webp')
     page.keyboard.press('Alt+1'); page.keyboard.press('Alt+5')
     n = P(page, "__potato.state.project.media.filter(m => !m.hidden).length")
     with page.expect_download() as dl: page.click('.btn.primary >> text=처리해서 저장')
@@ -110,7 +109,7 @@ with sync_playwright() as pw:
     has = P(page, "__potato.state.project.canvases.length")
     if has:
         P(page, "(() => { const c = __potato.state.project.canvases[0]; c.w = 100; c.h = 80; c.adj = { sat: -100 }; __potato.emit(); })()")
-        page.select_option('select[aria-label="fit"]', '0'); page.select_option('select[aria-label="fmt"]', 'image/png'); page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
+        page.select_option('select[aria-label="size"]', ''); page.select_option('select[aria-label="fmt"]', 'image/png'); page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
         with page.expect_download() as dl: page.click('.btn.primary >> text=처리해서 저장')
         z2 = zipfile.ZipFile(dl.value.path()); d0 = z2.read(z2.namelist()[0]); import struct as _s; assert len(z2.namelist()) == len(zn) and _s.unpack('>II', d0[16:24]) == (100, 80), _s.unpack('>II', d0[16:24])
         page.click('label:has-text("지금 그림판에서 한 일 따라 하기")'); page.keyboard.press('Control+z')

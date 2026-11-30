@@ -74,7 +74,8 @@ with sync_playwright() as pw:
     before = P(page, "__potato.state.project.canvases[0].layers[0].mediaId")
     page.locator('.viewport').focus(); page.keyboard.press('Backspace')
     page.wait_for_function("__potato.state.project.canvases[0].layers[0].mediaId !== '%s'" % before)
-    PIX = "(async (x, y) => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const g = c.getContext('2d'); const p = __potato.state.project, cv = p.canvases[0]; for (const l of cv.layers) { if (!l.visible) continue; g.filter = l.adj && l.adj.bright ? `brightness(${1 + l.adj.bright / 100})` : 'none'; g.drawImage(__potato.state.bitmaps.get(l.mediaId), l.x, l.y); } return [...g.getImageData(x, y, 1, 1).data]; })"
+    # 새 그림은 레이어가 먼저 바뀌고 그림은 조금 뒤에 읽혀요 (바쁠 때는 늦게). 그래서 그림이 다 읽힐 때까지 기다렸다가 그려 봐요
+    PIX = "(async (x, y) => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const g = c.getContext('2d'); const p = __potato.state.project, cv = p.canvases[0]; for (const l of cv.layers) { if (!l.visible) continue; g.filter = l.adj && l.adj.bright ? `brightness(${1 + l.adj.bright / 100})` : 'none'; g.drawImage(await __potato.store.ensureBitmap(l.mediaId), l.x, l.y); } return [...g.getImageData(x, y, 1, 1).data]; })"
     assert P(page, PIX + "(150, 130)")[3] == 0 and P(page, PIX + "(90, 70)")[3] == 255
     assert P(page, "__potato.state.project.media.filter(m => m.hidden).length") == 1 and page.locator('.media').count() == 2   # 고친 그림은 보관함 목록에 안 보임
     page.keyboard.press('Control+z'); assert P(page, "__potato.state.project.canvases[0].layers[0].mediaId") == before

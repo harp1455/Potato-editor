@@ -23,6 +23,9 @@ czbad = lambda page: page.evaluate("__potato.cut.czStaleIds()")
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
 PG = "__potato.state.project.pages.find(p => p.id === __potato.state.project.activePage)"; ELS = PG + ".els"
 EL = lambda i: ELS + ".find(e => e.id === '%s')" % i
+# 보관함은 넣을 때 이름 차례(숫자 차례)로 늘어서요. 그래서 그림 id는 넣은 파일 차례대로 이름으로 찾고, 썸네일도 이름으로 집어요
+ids = lambda page, paths: P(page, "%s.map(n => __potato.state.project.media.find(m => m.name === n).id)" % json.dumps([os.path.basename(x) for x in paths]))
+MED = lambda path: '.media >> text="%s"' % os.path.basename(path)
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
@@ -31,9 +34,9 @@ with sync_playwright() as pw:
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3")
-    mids = P(page, "__potato.state.project.media.map(m => m.id)")
+    mids = ids(page, [A, B, C])
     # 이미지 작업실에 그림판을 하나 열어 둬요 (컷 작업실 단축키가 이쪽으로 새지 않는지 보려고)
-    page.dblclick('.media >> nth=0'); page.wait_for_function("__potato.state.project.canvases.length === 1"); nl = P(page, "__potato.state.project.canvases[0].layers.length")
+    page.dblclick(MED(A)); page.wait_for_function("__potato.state.project.canvases.length === 1"); nl = P(page, "__potato.state.project.canvases[0].layers.length")
     page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
     box = page.locator('.viewport').bounding_box(); V = lambda: P(page, "__potato.cut.view()")
     SX = lambda x: box['x'] + V()['ox'] + x * V()['zoom']; SY = lambda y: box['y'] + V()['oy'] + y * V()['zoom']
@@ -81,7 +84,7 @@ with sync_playwright() as pw:
     np0 = P(page, "__potato.state.project.pages.length"); n1 = P(page, ELS + ".length")
     page.click('.vid-side >> text=세로로 자동 배치…'); page.wait_for_selector('.dlg >> text=새 페이지에')
     assert [page.input_value('.dlg input[aria-label="%s"]' % k) for k in ['옆 여백', '컷 사이 간격', '테두리']] == ['0', '80', '0']
-    page.check('.dlg input[type=radio] >> nth=1'); page.click('.dlg-foot >> text=배치하기'); page.wait_for_function("__potato.state.project.pages.length === %d" % (np0 + 1))
+    page.check('.dlg input[name=cutStackWhere] >> nth=1'); page.click('.dlg-foot >> text=배치하기'); page.wait_for_function("__potato.state.project.pages.length === %d" % (np0 + 1))
     ng = P(page, PG); assert len(ng['els']) == 2 and ng['els'][0]['y'] == 0 and ng['els'][0]['bw'] == 0 and ng['els'][1]['y'] == 600 + 80 and ng['h'] == 600 + 80 + 800, (ng['h'], [(e['y'], e['h']) for e in ng['els']])   # 새 페이지 높이는 내용에 꼭 맞아요
     page.keyboard.press('Control+z'); page.wait_for_function("__potato.state.project.pages.length === %d" % np0); assert P(page, ELS + ".length") == n1
     # 같은 페이지에서 '이어서': 빈 컷은 (고르면) 지우고, 그림 든 것·말풍선은 그대로 둔 채 그 아래로 이어요
@@ -200,9 +203,9 @@ with sync_playwright() as pw:
     DOT = png('점.png', 100, 100, lambda x, y: (40, 90, 220, 255) if (x - 50) ** 2 + (y - 50) ** 2 < 1600 else (0, 0, 0, 0))
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A, MK, DOT, B]); page.wait_for_function("__potato.state.project.media.length === 4")
-    mids = P(page, "__potato.state.project.media.map(m => m.id)")
+    mids = ids(page, [A, MK, DOT, B])
     # ---- CUT-M2: 배경이 투명한 그림은 보관함에 넣을 때 알아 두고 '투명' 표시를 해요 ----
-    assert P(page, "__potato.state.project.media.map(m => m.alpha)") == [False, True, True, False] and page.locator('.media-alpha').count() == 2
+    assert P(page, "%s.map(i => __potato.state.project.media.find(m => m.id === i).alpha)" % json.dumps(mids)) == [False, True, True, False] and page.locator('.media-tag.alpha').count() == 2   # '투명' 표시는 보관함 썸네일의 표시 줄에 (사용 중 표시와 함께)
     page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
     box = page.locator('.viewport').bounding_box()
     RP = "(pts => { const pg = %s, c = document.createElement('canvas'); c.width = pg.w; c.height = pg.h; const g = c.getContext('2d'); __potato.cut.renderPage(g, pg); return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)); })(%s)" % (PG, '%s')
@@ -247,7 +250,7 @@ with sync_playwright() as pw:
     while P(page, "__potato.store.history.at") > hat: page.keyboard.press('Control+z')
     P(page, "__potato.settings.set('cutCz', {})"); assert P(page, RP % "[[300, 200]]") == [RED] and not P(page, ELS + ".find(e => e.cz).kind"); P(page, "__potato.cut.pick('c1')")
     # ---- CUT-M2: 투명한 그림을 그림이 든 컷 위에 놓으면 바탕은 그대로 두고 겹쳐요. 놓은 자리가 그림 가운데예요 ----
-    page.locator('.media >> nth=2').drag_to(page.locator('canvas.viewport'), target_position={'x': SX(160) - box['x'], 'y': SY(150) - box['y']}); page.wait_for_timeout(300)
+    page.locator(MED(DOT)).drag_to(page.locator('canvas.viewport'), target_position={'x': SX(160) - box['x'], 'y': SY(150) - box['y']}); page.wait_for_timeout(300)
     c1 = P(page, EL('c1')); assert c1['mediaId'] == mids[0] and len(c1['layers']) == 1 and c1['layers'][0]['mediaId'] == mids[2] and abs(c1['layers'][0]['ix'] + 140) <= 2 and abs(c1['layers'][0]['iy'] + 50) <= 2, c1
     page.wait_for_selector('.toast >> text=배경이 투명한 그림이라 그 컷 위에 겹쳤어요'); assert czbad(page) == ['c1']   # 겹친 그림은 흰칠 때 없던 것이라 다시 찾으라고 해요
     shot(page, '118-alpha-layer')
@@ -266,12 +269,12 @@ with sync_playwright() as pw:
     page.keyboard.press('v'); page.keyboard.press('Control+z'); P(page, "(() => { const e = %s; e.rot = 0; __potato.store.commit('시험'); })()" % EL('c1'))
     # ---- CUT-M2: 빈 곳에 놓은 투명한 그림은 테두리·바탕 없는 컷이 돼요 (뒤가 비쳐요) ----
     P(page, "(() => { const p = %s; p.bg = '#ff00ff'; p.els = p.els.filter(e => e.id === 'c1' || e.cz); __potato.store.commit('시험'); __potato.cut.pick(null); })()" % PG)
-    page.locator('.media >> nth=2').drag_to(page.locator('canvas.viewport'), target_position={'x': SX(400) - box['x'], 'y': SY(900) - box['y']}); page.wait_for_timeout(300)
+    page.locator(MED(DOT)).drag_to(page.locator('canvas.viewport'), target_position={'x': SX(400) - box['x'], 'y': SY(900) - box['y']}); page.wait_for_timeout(300)
     n = P(page, ELS + ".at(-1)"); assert n['type'] == 'panel' and n['bw'] == 0 and n['bgc'] == 'none' and n['mediaId'] == mids[2], n
     assert P(page, RP % "[[%d, %d]]" % (n['x'] + 4, n['y'] + 4)) == [[255, 0, 255]] and page.locator('.vid-side select[aria-label="그림 뒤 바탕"]').input_value() == 'none'
     page.select_option('.vid-side select[aria-label="그림 뒤 바탕"]', ''); assert P(page, RP % "[[%d, %d]]" % (n['x'] + 4, n['y'] + 4)) == [[255, 255, 255]]; page.keyboard.press('Control+z')
     # 불투명한 그림을 흰칠 있는 컷에 놓으면 바탕을 바꾸고, 맞지 않게 된 흰칠은 지워요
-    page.locator('.media >> nth=3').drag_to(page.locator('canvas.viewport'), target_position={'x': SX(300) - box['x'], 'y': SY(250) - box['y']}); page.wait_for_timeout(300)
+    page.locator(MED(B)).drag_to(page.locator('canvas.viewport'), target_position={'x': SX(300) - box['x'], 'y': SY(250) - box['y']}); page.wait_for_timeout(300)
     page.wait_for_selector('.toast >> text=그림을 바꿔서 이 컷의 자동 흰칠을 지웠어요'); assert not [e for e in P(page, ELS) if e.get('cz')]; page.keyboard.press('Control+z'); assert [e for e in P(page, ELS) if e.get('cz')]
     shot(page, '119-alpha-panel'); assert not errs, errs
     # ---- CUT-7: 돌린 가리기는 돌린 모양 그대로 가리고, 보이는 곳을 누르면 골라져요 ----
@@ -353,7 +356,8 @@ with sync_playwright() as pw:
         {'id': 'c', 'type': 'bubble', 'x': 400, 'y': 80, 'w': 240, 'h': 150, 'shape': 'round', 'text': '옛 대사', 'fs': 30, 'color': '#111111', 'fill': '#ffffff', 'stroke': '#111111', 'sw': 3, 'tail': True, 'tx': 470, 'ty': 300, 'auto': True}]}]}}
     oldf = os.path.join(D, '겹친 그림.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els"); mm = P(page, "Object.fromEntries(__potato.state.project.media.slice(-2).map(m => [m.name, m.id]))")
+    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 지금 작업에 그림이 있으면 새 작업으로 열지, 여기에 더할지 물어요
+    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els"); mm = P(page, "Object.fromEntries(__potato.state.project.media.slice(-2).map(m => [m.name, m.id]))")
     a, b, bb = es; L = a['layers'][0]; assert bb['auto'] is True   # 8.x 말풍선의 글자에 맞춰 크기 자동 조절도 그대로
     assert a['mediaId'] == mm['바탕.png'] and (a['ix'], a['iy'], a['is'], a['ir'], a['io']) == (10, -5, 1.2, 15, 0.8) and 'bgc' not in a and len(a['layers']) == 1, a
     assert L['mediaId'] == mm['누끼.png'] and (L['ix'], L['iy'], L['is'], L['ifx'], L['io'], L['hide']) == (30, 20, 0.5, True, 0.6, True), L
@@ -364,7 +368,7 @@ with sync_playwright() as pw:
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
-    fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3"); mids = P(page, "__potato.state.project.media.map(m => m.id)")
+    fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3"); mids = ids(page, [A, B, C])
     page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
     box = page.locator('.viewport').bounding_box(); V = lambda: P(page, "__potato.cut.view()")
     SX = lambda x: box['x'] + V()['ox'] + x * V()['zoom']; SY = lambda y: box['y'] + V()['oy'] + y * V()['zoom']; SEL = lambda: P(page, "__potato.cut.sel()")
@@ -479,7 +483,8 @@ with sync_playwright() as pw:
         {'id': 'f1', 'type': 'fx', 'kind': 'mosaic', 'str': 20, 'x': 0, 'y': 300, 'w': 100, 'h': 100, 's0': 100, 'strokes': [], 'shapes': [[0.5, 0.5, 0.5, 0.5]], 'eop': 30, 'eblend': 'screen'}]}]}}
     oldf = os.path.join(D, '옛 레이어.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
+    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 새 작업으로 열지, 지금 작업에 더할지 물어요
+    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
     assert es[0]['name'] == '빨간 상자' and abs(es[0]['op'] - 0.4) < 1e-6 and es[0]['blend'] == 'multiply' and es[0]['hide'] is True, es[0]
     assert es[1]['op'] == 40 and es[1]['lock'] is True and es[2]['type'] == 'cover' and 'blend' not in es[2] and 'op' not in es[2], es[1:]
     assert not errs, errs

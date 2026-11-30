@@ -109,7 +109,8 @@ export const askText = (title, value = '', okLabel = '확인') => new Promise(re
   const i = h('input.text.wide', { type: 'text', value, 'aria-label': title, autofocus: true });
   let out = null;
   const d = dialog({ title, body: i, onClose: () => res(out), buttons: [{ label: '취소' }, { label: okLabel, primary: true, run: () => { out = i.value.trim() || null; } }] });
-  i.addEventListener('keydown', e => { if (e.key === 'Enter') { out = i.value.trim() || null; d.close(); } });
+  // Enter로 닫으면 초점이 창을 연 단추로 돌아가요. 그 Enter가 그 단추를 또 누르지 않게 막아요 (같은 창이 다시 뜨지 않게)
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); out = i.value.trim() || null; d.close(); } });
   i.focus(); i.select();
 });
 

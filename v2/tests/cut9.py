@@ -118,7 +118,8 @@ with sync_playwright() as pw:
         {'id': 'st', 'type': 'stamp', 'x': 0, 'y': 0, 'w': 50, 'h': 50}]}]}}
     oldf = os.path.join(D, '옛 요소.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
+    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 새 작업으로 열지, 지금 작업에 더할지 물어요
+    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
     assert [e['type'] for e in es] == ['panel', 'draw', 'cover', 'cover', 'cover', 'shape', 'shape', 'shape', 'shape'], [e['type'] for e in es]
     d1 = es[1]; assert (d1['x'], d1['y'], d1['w'], d1['h'], d1['bw0'], d1['bh0']) == (100, 600, 200, 100, 200, 100) and d1['strokes'] == [[[0, 0, 0.67], [100, 100, 1], [200, 50, 1.33]], [[50, 25, 1]]] and d1['color'] == '#ff0000' and d1['ol'] == 3 and d1['olc'] == '#ffffff' and abs(d1['op'] - 0.8) < 1e-6, d1
     assert abs(d1['size'] - 6 * (20000 ** 0.5) / 100) < 0.06, d1['size']   # 점 굵기 평균(6) × 지금 크기 ÷ s0

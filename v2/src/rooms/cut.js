@@ -2,8 +2,8 @@
 // 요소 = 컷(panel) · 말풍선(bubble) · 글자(text). 모두 페이지 좌표의 x, y, w, h를 가져요.
 import { logErr } from '../core/errlog.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
-import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob } from '../core/store.js';
-import { picked } from '../ui/bin.js';
+import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
+import { picked, sourcePick } from '../ui/bin.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { saveFiles, download, canvasBlob } from '../core/files.js';
@@ -642,7 +642,7 @@ export function placeSticker(id, at, look = {}) {
 // 컴퓨터의 그림 파일을 보관함에 넣고 곧바로 페이지에 놓아요 (끌어다 놓기·붙여넣기)
 // 그림이 든 컷 위에 놓은 투명한 그림(누끼)은 그 컷에 겹쳐요. 그 밖에는 새 컷으로
 export async function placeFiles(files, at) {
-  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta } = await import('../core/files.js'), made = [], over = at && panelAt(pg, at); let lay = 0;
+  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta, byName } = await import('../core/files.js'), made = [], over = at && panelAt(pg, at); let lay = 0; fs.sort((a, b) => byName(a.name, b.name));   // 끌어 놓은 차례가 아니라 이름의 숫자 차례로 (1, 2, 10)
   for (const [i, f] of fs.slice(0, 20).entries()) { try { const m = await addMedia(f, null, { meta: await hasMeta(f) }); if (over && over.mediaId && await alphaOf(m.id) && addLayer(over, m.id, at)) { lay++; continue; } const c = at || viewCenter(), n = newImagePanel(pg, m.id, { x: c.x + i * 24, y: c.y + i * 24 }); if (n) made.push(n.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
   if (lay) { setSel([...made, over.id]); commit(made.length ? '그림 넣기' : '그림 겹치기'); toast(`배경이 투명한 그림 ${lay}장을 그 컷 위에 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.`); }
   else if (made.length) { setSel(made); commit('그림으로 컷 만들기'); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }
@@ -664,11 +664,11 @@ const distributeSel = ax => arrange(g0 => {
   for (const e of g) { const o = e[k]; e[k] = Math.round(at); at += e[s] + gap; if (isB(e)) { if (ax === 'x') e.tx += e[k] - o; else e.ty += e[k] - o; } } }, '간격 똑같이');
 // 세로로 자동 배치(웹툰): 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 기본은 8.x처럼 여백·테두리 없이 이어지는 웹툰이에요
 function stackDialog() {
-  const pg0 = pageOf(), ms = (picked.size ? [...picked].map(mediaOf).filter(Boolean) : state.project.media.filter(m => !m.hidden)); if (!pg0) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }
+  const pg0 = pageOf(), ms = [], src = sourcePick(ms); if (!pg0) return; if (!ms.length) { toast('보관함에 그림이 없어요.'); return; }
   const sv = settings.get('cutStack') || {}, O = { m: 0, gap: Math.round(pg0.w * 0.1), bw: 0, ...(sv.v === 2 ? sv : {}), where: 'end', clear: true }, blank = e => e.type === 'panel' && !e.mediaId, blanks = pg0.els.filter(blank).length, rest = pg0.els.length - blanks;   // 예전 기본값(여백·테두리 4)은 따르지 않아요
   const numF = (label, k, max) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min: 0, max, value: O[k], 'aria-label': label, onchange: ev => { O[k] = clamp(parseFloat(ev.target.value) || 0, 0, max); } }));
   const radio = (v, t) => h('label.check', null, h('input', { type: 'radio', name: 'cutStackWhere', checked: O.where === v, onchange: () => { O.where = v; } }), t);
-  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, h('p.dlg-text', null, `${picked.size ? '보관함에서 고른' : '보관함의'} 그림 ${ms.length}장을 ${picked.size ? '고른 차례대로' : '보관함 차례대로'} 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지 높이는 알아서 맞춰져요.`),
+  dialog({ title: '세로로 자동 배치', body: h('div.vid-form', null, src, h('p.dlg-text', null, '고른 그림들을 페이지 폭에 맞춰 위에서 아래로 쌓아요. 페이지 높이는 알아서 맞춰져요.'),   // 어떤 그림을: 고른 N장 / 폴더 / 보관함 전체 (ms가 그 자리에서 바뀌어요)
     h('div.field-row', null, numF('옆 여백', 'm', 400), numF('컷 사이 간격', 'gap', 2000)), h('div.field-row', null, numF('테두리', 'bw', 40), h('span')),
     h('div.btn-row', { role: 'radiogroup', 'aria-label': '놓을 곳' }, radio('end', rest ? '지금 내용 아래에 이어서' : blanks ? '이 페이지에' : '이 페이지 맨 위부터'), radio('new', '새 페이지에')),
     blanks ? h('label.check', null, h('input', { type: 'checkbox', checked: O.clear, onchange: ev => { O.clear = ev.target.checked; } }), `그림 없는 빈 컷 ${blanks}개는 지우고 쌓기`) : null,

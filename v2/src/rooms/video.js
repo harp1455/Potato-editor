@@ -200,6 +200,15 @@ const startOf0 = (s, id) => { let a = 0; for (const x of s.scenes) { if (x.id ==
 const clipTracks = s => s.scenes.filter(x => x.clip && (x.vol ?? 1) > 0).map(x => ({ id: 'ca:' + x.id, clip: x.clip, name: x.name, vol: x.vol ?? 1, t0: startOf0(s, x.id), from: x.from || 0, dur: x.dur }));
 const allTracks = s => [...tracksOf(s), ...clipTracks(s)];
 function ownTracks(s) { if (!s.audios) { s.audios = tracksOf(s).map(a => ({ ...a })); delete s.audio; } return s.audios; }
+// 탐색기에서 끌어 놓은 그림·소리 파일 (8.x처럼 한 번에 다 받아요): 그림은 보관함에 넣고 맨 끝 장면으로, 소리는 지금 시각부터 나오는 소리 줄로
+export async function addFilesToVideo(files) {
+  const [{ importItems }, { isImage }] = await Promise.all([import('../core/library.js'), import('../core/files.js')]);
+  const pics = files.filter(isImage), auds = files.filter(f => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus)$/i.test(f.name)), out = [];
+  if (pics.length) { const { made, failed } = await importItems(pics.map(file => ({ file, dir: '' }))); const n = made.length ? addScenes(made.map(m => m.id)) : 0; if (n) out.push(`장면 ${n}개`); if (failed.length) toast(`열 수 없는 그림 ${failed.length}개는 건너뛰었어요.`, 'err'); }
+  for (const f of auds) { const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); commit('소리 넣기'); }
+  if (auds.length) out.push(`소리 ${auds.length}개`);
+  if (out.length) toast(out.join(', ') + '를 넣었어요.'); else if (files.length) toast('넣을 수 있는 파일이 아니에요. 그림, 영상, 움짤, 소리 파일을 놓아 주세요.', 'err');
+}
 const AUD = new Map();   // id → { el, len, peaks }
 const AUDBAD = new Set();   // 파일을 찾지 못한 소리
 const AUDP = new Map();   // 불러오는 중인 것 (같은 소리를 두 번 만들지 않게: 겹쳐 만들면 먼저 튼 것이 멈추지 않아요)
@@ -326,7 +335,7 @@ export const videoRoom = {
     new ResizeObserver(() => draw()).observe(wrap);
     const ro = new ResizeObserver(draw); ro.observe(wrap);
     const isClip = f => /^video\//.test(f.type) || /\.(mp4|mkv|mov|m4v|webm|avi|gif|webp)$/i.test(f.name);
-    const drop = e => { e.preventDefault(); strip.classList.remove('over'); const fs = [...(e.dataTransfer.files || [])].filter(isClip); if (fs.length) { e.stopPropagation(); (async () => { for (const f of fs) await clipToScenes(f); })(); return; } let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) addScenes(ids); };
+    const drop = e => { e.preventDefault(); strip.classList.remove('over'); const all = [...(e.dataTransfer.files || [])], fs = all.filter(isClip); if (all.length) { e.stopPropagation(); (async () => { for (const f of fs) await clipToScenes(f); await addFilesToVideo(all.filter(f => !isClip(f))); })(); return; } let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) addScenes(ids); };
     strip.addEventListener('dragover', e => { e.preventDefault(); strip.classList.add('over'); }); strip.addEventListener('dragleave', () => strip.classList.remove('over')); strip.addEventListener('drop', drop);
     wrap.addEventListener('dragover', e => e.preventDefault()); wrap.addEventListener('drop', drop);
 

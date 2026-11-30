@@ -84,6 +84,7 @@ export function commit(label, mark) {
 const holds = new Set(); let onHeld = () => {};
 export const setHeldHandler = f => { onHeld = f; };
 export function hold() { const k = {}; holds.add(k); const t = setTimeout(() => holds.delete(k), 15 * 60000); return () => { clearTimeout(t); holds.delete(k); }; }
+export const held = () => holds.size > 0;   // 오래 걸리는 일이 도는 중인지 (그동안은 다른 작업으로 바꾸지 않아요)
 export function jump(i) {
   if (i < 0 || i >= hist.items.length || i === hist.at) return;
   if (holds.size) { onHeld(); return; }
@@ -93,7 +94,7 @@ export function jump(i) {
 // 작업실이 되돌리기를 따로 다룰 수 있게: f(dir)가 true를 돌려주면 그 작업실이 처리한 거예요 (이미지 작업실: 지금 그림판 것만)
 let roomUndo = null;
 export const setRoomUndo = o => { roomUndo = o; };
-export const held = () => { if (!holds.size) return false; onHeld(); return true; };
+export const heldSay = () => { if (!holds.size) return false; onHeld(); return true; };   // held()와 같고, 도는 중이면 '끝난 뒤에…' 알림도 띄워요 (작업실 되돌리기용)
 // 손을 뗀 뒤 조금 있다가 기록되는 일(붓질·글자 굽기·합치기 등): 그사이 누른 되돌리기·다시 하기는 그 일이 기록된 다음에 차례로 해요
 // (먼저 되돌리면 앞의 일까지 되돌려지고, 방금 한 일은 사라졌거든요). p는 꼭 끝나는 일만 (창을 띄워 기다리는 일은 빼요)
 const pend = new Set();
@@ -123,7 +124,10 @@ function say(m) { try { if (chan) chan.postMessage({ ...m, tab: TAB }); } catch 
 try {
   chan = new BroadcastChannel('potato2');
   chan.onmessage = async e => {
-    const m = e.data || {}; if (m.tab === TAB || !state.project || m.id !== state.project.id) return;
+    const m = e.data || {}; if (m.tab === TAB || !state.project) return;
+    if (m.type === 'gc?') { say({ type: 'gc!', q: m.q, ids: [...liveIds()] }); return; }   // 저장 공간 정리 전에 다른 탭이 묻는 것: 이 탭에서 아직 쓰는(되돌리기 포함) 조각들
+    if (m.type === 'gc!') { const g = asks.get(m.q); if (g) g.push(...(m.ids || [])); return; }
+    if (m.id !== state.project.id) return;
     if (m.type === 'opened') { say({ type: 'here', id: m.id }); onOther('opened'); }
     else if (m.type === 'here') onOther('here');
     else if (m.type === 'saved' && !holds.size && state.saved) { clearTimeout(saveT); try { await openProject(m.id, true); onOther('reloaded'); } catch (_) { /* 다음 저장 때 다시 맞춰져요 */ } }
@@ -169,38 +173,133 @@ export function ensureBitmap(id) {
 function reset(p, label) {
   state.project = p; hist.items = [{ label, snap: clone(p), t: Date.now() }]; hist.at = 0; state.saved = true; emit();
 }
-export async function newProject(name) {
+// ---- 작업 바꾸기 ----
+// 작업을 오가도 되돌리기가 이어지게: 최근에 오간 작업 세 개의 기록을 이 창을 켜 둔 동안 들고 있어요 (8.x처럼).
+// 돌아왔을 때 저장된 작업이 떠날 때와 같을 때만 이어 붙여요 (다른 탭에서 고쳤으면 '작업 열기'부터 새로)
+const stash = new Map(), sig = p => JSON.stringify({ ...p, at: 0 });
+function stashHist() {
+  const p = state.project; stash.delete(p.id); stash.set(p.id, { hist: { ...hist }, sig: sig(p) });
+  while (stash.size > 3) stash.delete(stash.keys().next().value);
+}
+function takeHist(p) {
+  const s = stash.get(p.id); stash.delete(p.id);
+  if (!s || s.sig !== sig(p)) return false;
+  Object.assign(hist, s.hist); state.project = p; state.saved = true; emit(); return true;
+}
+// 아무것도 안 넣은 빈 작업인지: 새 작업을 만들 때 이 자리를 다시 쓰고, 다른 작업으로 떠날 때 이름도 안 바꾼 빈 작업은 남기지 않아요 (같은 이름의 빈 작업이 쌓이지 않게)
+export const isBlank = (p = state.project) => !(p.media || []).length && !(p.canvases || []).length && !(p.pages || []).some(g => (g.els || []).length) && !(p.sequences || []).some(q => Object.values(q).some(v => Array.isArray(v) && v.length)) && !(p.characters || []).length && !(p.videos || []).length && !(p.fonts || []).length;
+const plainName = n => /^새 작업( \d+)?$/.test(n || '');
+// 최근에 연 차례 (Ctrl+Tab, 파일 메뉴의 최근 작업)
+const RK = 'potato2.recent';
+export const recentIds = () => { try { return JSON.parse(localStorage.getItem(RK) || '[]'); } catch (_) { return []; } };
+export function setRecentOrder(ids) { try { localStorage.setItem(RK, JSON.stringify([...ids, ...recentIds().filter(x => !ids.includes(x))].slice(0, 40))); } catch (_) { /* 차례만 못 기억해요 */ } }
+function touchRecent(id, drop = false) { try { const r = recentIds().filter(x => x !== id); if (!drop) r.unshift(id); localStorage.setItem(RK, JSON.stringify(r.slice(0, 40))); } catch (_) { /* 차례만 못 기억해요 */ } }
+// 지금 작업에서 떠나기 전에: 저장하고 되돌리기 기록을 맡겨 둬요. 손대지 않은 빈 작업은 지워요
+// 손을 뗀 뒤 조금 있다가 기록되는 일(붓질·글자 굽기 등)이 남아 있으면 지금 작업에 다 기록될 때까지 기다려요 (다른 작업으로 바꾼 뒤에 엉뚱한 작업에 기록되거나 빠지지 않게)
+const settle = async () => { while (pend.size) await Promise.allSettled([...pend]); };
+async function leave() {
+  if (!hist.items.length) return;   // 켜는 중 (아직 연 작업이 없음)
+  await settle(); const p = state.project;
+  if (isBlank(p) && plainName(p.name)) { stash.delete(p.id); touchRecent(p.id, true); await idb.del('projects', p.id).catch(() => {}); return; }
+  // 저장하지 못했으면 떠나지 않아요 (떠나면 저장 못 한 내용이 사라져요)
+  if (!await saveNow()) throw new Error('지금 작업을 저장하지 못해서 다른 작업으로 바꾸지 않았어요. 저장 공간을 비우거나 파일 메뉴의 \'이 작업 백업\'으로 먼저 파일로 남겨 두세요.');
+  stashHist();
+}
+// 새 작업. 지금 작업이 비어 있으면 새로 만들지 않고 그 자리를 써요. init(p)으로 처음 모양(페이지 크기 등)을 정해요. 결과: { reused }
+export async function newProject(name, init) {
+  await settle(); const reuse = hist.items.length && isBlank() ? state.project.id : null;
+  if (reuse) stash.delete(reuse); else await leave();
   await loadBitmaps({ media: [], canvases: [] });
-  reset(blank(name), '새 작업');
+  const p = blank(name); if (reuse) p.id = reuse; if (init) init(p);
+  reset(p, '새 작업'); touchRecent(p.id);
   await saveNow();
+  return { reused: !!reuse };
 }
 export async function openProject(id, quiet) {
   const p = await idb.get('projects', id);
   if (!p) return false;
   for (const k of ['media', 'folders', 'canvases']) if (!Array.isArray(p[k])) p[k] = [];   // 옛 판이나 깨진 기록에 빠진 칸은 비워서 열어요
-  await loadBitmaps(p); reset(p, '작업 열기');
+  if (state.project.id !== id) await leave();
+  await loadBitmaps(p); if (!takeHist(p)) reset(p, '작업 열기');
   try { localStorage.setItem('potato2.last', id); } catch (_) { /* 기억만 못 해요 */ }
+  touchRecent(id);
   if (!quiet) say({ type: 'opened', id });
   return true;
 }
-export const listProjects = async () => (await idb.all('projects')).sort((a, b) => b.at - a.at).map(p => ({ id: p.id, name: p.name, at: p.at, media: p.media.length, canvases: p.canvases.length }));
+// 작업 목록에 보일 것: 그림 수(보관함에 보이는 것), 페이지·장면·그림판 수, 그림 파일 크기
+export const listProjects = async () => (await idb.all('projects')).sort((a, b) => b.at - a.at).map(p => ({ id: p.id, name: p.name, at: p.at, media: (p.media || []).filter(m => !m.hidden).length, canvases: (p.canvases || []).length, pages: (p.pages || []).length, scenes: (p.sequences || []).reduce((a, q) => a + (q.scenes || []).length, 0), bytes: (p.media || []).reduce((a, m) => a + (m.size || 0), 0), blank: isBlank(p) }));
+// 다른 탭에 '이 작업이 바뀌었어요'를 알려요 (그 작업을 열어 둔 탭은 다시 읽어요)
+export const announce = id => say({ type: 'saved', id });
+// 작업 이름 바꾸기 (닫혀 있는 작업도)
+export async function renameProject(id, name) {
+  name = String(name || '').trim(); if (!name) return false;
+  if (id === state.project.id) { if (state.project.name !== name) { state.project.name = name; commit('작업 이름 바꾸기'); } return true; }
+  const p = await idb.get('projects', id); if (!p) return false;
+  p.name = name; await idb.put('projects', id, p); announce(id);
+  const s = stash.get(id); if (s) { for (const x of s.hist.items) x.snap.name = name; s.sig = sig(p); }   // 맡겨 둔 되돌리기도 새 이름으로
+  return true;
+}
+// 작업 복제 (번역판·수정판 만들기). 그림 파일은 두 작업이 함께 써서 저장 공간을 더 쓰지 않아요
+export async function copyProject(id, name) {
+  if (id === state.project.id) await saveNow();
+  const p = await idb.get('projects', id); if (!p) return null;
+  const q = { ...p, id: uid('p'), name: name || p.name + ' 사본', at: Date.now() };
+  await idb.put('projects', q.id, q); return q;
+}
 // 안 쓰는 그림 정리: 붓질·AI 도구가 남긴 '보이지 않는 그림' 가운데, 지금 작업에서도 되돌리기 기록에서도 쓰지 않는 것을 지워요.
 // 돌려주는 값 = { n(지운 장 수), bytes }
 export async function tidyMedia() {
   const p = state.project; if (!p) return { n: 0, bytes: 0 };
-  const strip = q => JSON.stringify({ ...q, media: [] }), used = strip(p) + hist.items.map(x => strip(x.snap)).join('');
+  const strip = q => JSON.stringify({ ...q, media: [] }), used = strip(p) + hist.items.map(x => strip(x.snap)).join('') + pinned();
   const dead = p.media.filter(m => m.hidden && !used.includes('"' + m.id + '"')); if (!dead.length) return { n: 0, bytes: 0 };
   const ids = new Set(dead.map(m => m.id)); let bytes = 0;
   p.media = p.media.filter(m => !ids.has(m.id)); for (const x of hist.items) x.snap.media = x.snap.media.filter(m => !ids.has(m.id));
-  for (const m of dead) { bytes += m.size || 0; const b = state.bitmaps.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
-  state.saved = false; scheduleSave(); return { n: dead.length, bytes };
+  state.saved = false; scheduleSave();
+  // 복제한 작업·다른 탭·맡겨 둔 되돌리기가 함께 쓰는 그림 파일은 남겨요
+  const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) quoted(JSON.stringify(q), keep);
+  for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
+  for (const m of dead) { const b = state.bitmaps.get(m.id), u = state.thumbs.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(m.id); } if (keep.has(m.id)) continue; bytes += m.size || 0; await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
+  return { n: dead.length, bytes };
 }
 // 작업 하나에 딸린 저장 조각들: 그림과 미리보기, 영상 작업실의 소리·클립, 영상
-export const blobKeys = p => [...(p.media || []).flatMap(m => [m.id, 't:' + m.id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
+// 그림은 보관함 목록에 없어도 컷·장면·레이어가 아직 가리키는 것까지 넣어요 (예전에 보관함에서만 뺀 그림도 백업에 들어가게)
+const born = id => parseInt(String(id).slice(1, 9), 36);   // uid의 앞부분 = 만든 때
+const isMid = id => /^m[0-9a-z]{9,13}$/.test(id) && born(id) > 1.5e12 && born(id) < Date.now() + 864e5;
+const quoted = (text, out = new Set()) => { for (const x of text.matchAll(/"([a-z][0-9a-z]{9,13})"/g)) out.add(x[1]); return out; };
+const refMedia = p => [...quoted(JSON.stringify({ ...p, media: [] }))].filter(isMid);
+export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
 export async function deleteProject(id) {
   const p = await idb.get('projects', id);
-  if (p) for (const k of blobKeys(p)) await idb.del('blobs', k);
-  await idb.del('projects', id);
+  await idb.del('projects', id); stash.delete(id); touchRecent(id, true); await idb.del('blobs', 'pt:' + id).catch(() => {});   // pt: = 작업 목록의 미리보기
+  if (p) await gcBlobs(blobKeys(p));
+}
+// ---- 저장 공간 정리 ----
+// 보관함에서 뺀 그림은 되돌리기로 살릴 수 있게 바로 지우지 않아요. 대신 어느 작업에도, 되돌리기 기록에도, 열린 다른 탭에도 없는
+// 조각(그림·미리보기·소리·클립·영상·글꼴)을 여기서 지워요. AI 팩·연결 폴더 같은 다른 조각은 건드리지 않아요.
+// 방금(2분 안) 만든 조각은 아직 작업에 붙기 전일 수 있어서 남겨요. now = 나이와 상관없이 살펴볼 키들(지운 작업의 조각). 돌려주는 값 = { n, bytes }
+const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|font):([a-z][0-9a-z]{9,13})$/;
+// 작업 밖에서 그림 파일을 가리키는 것(일괄 처리의 '내 방법'에 담아 둔 그림판 등): pinRefs(() => 글자)로 알려 주면 정리할 때 남겨요
+const pins = []; export const pinRefs = f => { pins.push(f); };
+const pinned = () => pins.map(f => { try { return f() || ''; } catch (_) { return ''; } }).join('');
+// 들여오는 중(백업)이라 아직 작업에 붙지 않은 조각들: 그동안은 정리에서 빼요 (다른 탭의 정리가 물어 와도 같이 지켜요). 결과 = 다 들여온 뒤 부르는 풀기
+const guards = new Set();
+export function guardRefs(obj) { const s = quoted(JSON.stringify(obj)); guards.add(s); return () => { guards.delete(s); }; }
+const liveIds = () => { const out = quoted(JSON.stringify(state.project) + pinned()); for (const g of guards) for (const id of g) out.add(id); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
+let gcRun = null; const asks = new Map();   // 물어본 것마다 따로 모아요 (정리 둘이 겹쳐도 대답이 섞이지 않게)
+const askTabs = () => new Promise(res => { if (!chan) return res([]); const q = Math.random(), got = []; asks.set(q, got); say({ type: 'gc?', q }); setTimeout(() => { asks.delete(q); res(got); }, 400); });
+export function gcBlobs(now = [], age = 120000) {
+  const go = async () => {
+    const keys = await idb.keys('blobs'), mine = keys.filter(k => OWNED.test(k)); if (!mine.length) return { n: 0, bytes: 0 };
+    const keep = liveIds(); for (const p of await idb.all('projects')) quoted(JSON.stringify(p), keep); for (const id of await askTabs()) keep.add(id);
+    const force = new Set(now), old = Date.now() - age; let n = 0, bytes = 0;
+    for (const k of mine) {
+      const [, mid, other] = k.match(OWNED), id = mid || other; if (keep.has(id) || [...guards].some(g => g.has(id)) || (!force.has(k) && !(born(id) < old))) continue;   // 정리하는 사이에 들여오기가 시작됐어도 지켜요
+      try { const b = await idb.get('blobs', k); bytes += (b && b.size) || 0; await idb.del('blobs', k); n++; } catch (_) { /* 다음 정리 때 다시 해요 */ }
+      if (mid && !keep.has(mid)) { const u = state.thumbs.get(mid); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(mid); } const b = state.bitmaps.get(mid); if (b) { if (b.close) b.close(); state.bitmaps.delete(mid); } }
+    }
+    return { n, bytes };
+  };
+  const r = (gcRun || Promise.resolve()).then(go, go); gcRun = r.catch(() => {}); return r;   // 한 번에 하나씩
 }
 export async function boot() {
   // 마지막 작업을 못 열어도 프로그램은 켜져야 해요: 빈 작업으로 시작하고 까닭을 돌려줘요

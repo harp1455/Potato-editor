@@ -328,11 +328,11 @@ with sync_playwright() as pw:
     page.wait_for_function(AC + ".layers.length === 3"); assert ly() == ['ㄷ', 'ㅂ', 'ㅅ'] and label() == '그림 2장 넣기'
     P(page, DROP + "(['ㅇ.png'], false)"); page.wait_for_function(AC + ".layers.length === 4"); assert page.locator('.menu-head').count() == 0   # 한 장은 설정대로 바로 레이어로
     P(page, DROP + "(['ㅈ.png', 'ㅊ.png'], true)"); page.wait_for_function(CV + ".length === 7"); assert page.locator('.menu-head').count() == 0 and act() == 'ㅈ'   # Shift는 바로 새 그림판으로
-    # 보관함에서 여러 장을 골라 '레이어로 올리기'는 한 번에 (기록 하나)
+    # 보관함에서 여러 장을 골라 '레이어 N개로 올리기'는 한 번에 (기록 하나)
     tabTo('ㄷ'); h0 = P(page, "__potato.store.history.items.length")
-    mid = lambda n: P(page, "(() => { const e = [...document.querySelectorAll('.media')].find(e => e.textContent === '%s'); let s = e.parentElement; while (s && !/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s = s.parentElement; s.scrollTop += e.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 3; })()" % n)   # 보관함 아래 안내 줄에 가리지 않게
+    mid = lambda n: P(page, "(() => { const e = [...document.querySelectorAll('.media')].find(e => (e.querySelector('.media-name') || e).textContent === '%s'); let s = e.parentElement; while (s && !/(auto|scroll)/.test(getComputedStyle(s).overflowY)) s = s.parentElement; s.scrollTop += e.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 3; })()" % n)   # 보관함 아래 안내 줄에 가리지 않게
     mid('ㄱ.png'); assert P(page, "(() => { const f = document.querySelector('.bin-foot'); return Math.abs(f.getBoundingClientRect().bottom - f.parentElement.getBoundingClientRect().bottom) < 2; })()"), '보관함 아래 안내 줄은 내려 봐도 늘 맨 아래에 (목록 가운데를 가리지 않게)'
-    page.click('.media >> text=ㄱ.png'); mid('ㄴ.png'); page.click('.media >> text=ㄴ.png', modifiers=['Control']); page.click('.media >> text=ㄴ.png', button='right'); page.click('.menu-item >> text=레이어로 올리기')
+    page.click('.media >> text=ㄱ.png'); mid('ㄴ.png'); page.click('.media >> text=ㄴ.png', modifiers=['Control']); page.click('.media >> text=ㄴ.png', button='right'); page.click('.menu-item >> text=레이어 2개로 올리기')   # 보관함 메뉴는 몇 개가 올라가는지 보여 줘요
     page.wait_for_function(AC + ".layers.length === 6"); assert P(page, "__potato.store.history.items.length") == h0 + 1 and label() == '그림 2장을 레이어로 올리기'
     # Ctrl+PageDown·PageUp도 그림판을 넘겨요 (설치판). 그림 열기의 이름은 작업실에 따라 하는 일대로
     page.locator('.viewport').focus(); key('Control+PageDown'); assert act() == 'ㄹ'; key('Control+PageUp'); assert act() == 'ㄷ'
@@ -721,9 +721,9 @@ with sync_playwright() as pw:
     key('m'); drag((150, 100), (200, 200)); P(page, "__potato.image.pickLayer('%s')" % tid); key('Delete'); waitLabel('고른 곳 지우기')
     assert not P(page, AC + ".layers.at(-1).text"); page.wait_for_selector('.toast >> text=글자의 일부를 지워서 이제 그림이 됐어요')
     key('Control+z'); assert P(page, AC + ".layers.at(-1).text.text") == '가나다'; key('Escape')
-    # 다른 작업실의 보관함에서 '새 그림판으로 열기'를 누르면 이미지 작업실로 가서 연 그림판을 보여요 (보이지 않는 곳에 열리지 않게)
+    # 다른 작업실의 보관함에서 '이미지 작업실에서 열기'(이미지 작업실에서는 '새 그림판으로 열기')를 누르면 이미지 작업실로 가서 연 그림판을 보여요 (보이지 않는 곳에 열리지 않게)
     P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(300)
-    page.click('.media >> text=나.png', button='right'); page.click('.menu-item >> text=새 그림판으로 열기')
+    page.click('.media >> text=나.png', button='right'); page.click('.menu-item >> text=이미지 작업실에서 열기')
     page.wait_for_function(CV + ".length === 3"); assert P(page, "__potato.settings.get('room')") == 'image' and P(page, AC + ".name") == '나'
     # 전체 보정(아무것도 안 골랐을 때의 보정 프리셋)을 넣은 작업도 다시 열면 그대로 켜져요 (화면이 자리 잡기 전에 그리다 오류로 프로그램이 안 켜지던 것)
     P(page, "__potato.image.pickLayer(null)"); P(page, "__potato.run('layer.adjLooks')"); page.click('.menu-item >> text=따뜻하게'); assert P(page, AC + ".adj.temp") == 30

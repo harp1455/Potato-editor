@@ -137,7 +137,7 @@ with sync_playwright() as pw:
     with page.expect_download() as dl: page.click('.dlg >> text=모든 작업 백업')
     zp = dl.value.path(); import zipfile as _z; names = _z.ZipFile(zp).namelist(); assert 'potato2-backup.json' in names and any(n.startswith('projects/') for n in names) and sum(n.startswith('blobs/') for n in names) >= 2, names
     with page.expect_file_chooser() as fc: page.click('.dlg >> text=백업 들여오기')
-    fc.value.set_files(zp); page.wait_for_selector('.toast >> text=이미 있는')
+    fc.value.set_files(zp); page.click('.dlg-foot >> text=건너뛰기'); page.wait_for_selector('.toast >> text=이미 있는')   # 이미 있는 작업은 사본·덮어쓰기·건너뛰기를 물어요
     page.fill('input[aria-label="작업 찾기"]', '없는이름zz'); page.wait_for_selector('.dlg >> text=그 이름의 작업이 없어요'); page.keyboard.press('Escape')
     # 색 견본: 넣은 색이 색 고르는 칸의 견본으로 붙어요
     P(page, "__potato.run('tool.swatches')"); page.click('.dlg >> text=이 색 넣기'); assert P(page, "__potato.settings.get('swatches')") == ['#d3a94e'] and P(page, "document.querySelector('.dlg input[type=color]').getAttribute('list')") == 'swatches' and P(page, "document.querySelectorAll('#swatches option').length") == 1
