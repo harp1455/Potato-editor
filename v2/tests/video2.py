@@ -530,6 +530,24 @@ with sync_playwright() as pw:
     # 컷 작업실: 고른 말풍선·글자를 바로 더빙 창으로 (메뉴 AI > 고른 말풍선·글자를 AI 더빙으로)
     page.keyboard.press('Alt+2'); page.wait_for_timeout(300); P(page, "__potato.cut.pick('e3')"); assert P(page, "__potato.run('ai.dubPick')")
     page.wait_for_selector('.dlg >> text=AI 더빙 (제미나이)'); assert page.locator('.dlg .dub-line textarea').last.input_value() == '안녕'; page.click('.dlg-foot >> text=닫기')
+
+    # ---- 5부: 검수 ----
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_timeout(300)
+    # 34. 영상 메뉴는 '파일 넣기'가 맨 위, 내보내기는 아래쪽 (메뉴가 길어도 자주 쓰는 것을 바로 찾게)
+    vm = P(page, "__potato.cmds().filter(c => c.menu === '영상').map(c => c.id)"); assert vm[0] == 'video.open' and vm.index('video.export') > vm.index('video.delete'), vm
+    # 35. 보관함 그림에 초점이 있을 때 Delete는 보관함 몫이에요 (예전에는 고른 장면이 지워졌어요). 장면 줄을 만진 뒤의 Delete는 장면을 지워요
+    n0 = P(page, SQ + ".scenes.length"); page.locator('.vid-scene').nth(0).click(); m0 = P(page, "__potato.state.project.media.length")
+    page.locator('.media').first.click(); page.keyboard.press('Delete'); page.wait_for_timeout(300)
+    if page.locator('.dlg >> text=보관함에서 빼기').count(): page.click('.dlg-foot >> text=빼기')   # 이 그림을 쓰는 레이어가 있으면 먼저 물어봐요
+    assert P(page, SQ + ".scenes.length") == n0 and P(page, "__potato.state.project.media.length") < m0, (P(page, SQ + ".scenes.length"), n0)
+    page.keyboard.press('Control+z'); page.wait_for_function("__potato.state.project.media.length === %d" % m0)
+    page.locator('.vid-scene').nth(0).click(); page.keyboard.press('Delete'); assert P(page, SQ + ".scenes.length") == n0 - 1; page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes.length") == n0
+    # 36. 장면 사이 ◇는 키보드(Enter)로도 넘김 고르기 창을 열어요
+    page.locator('.vid-trm').first.focus(); page.keyboard.press('Enter'); page.wait_for_selector('.dlg >> text=장면 넘김 고르기'); page.click('.dlg-foot >> text=닫기')
+    # 37. 장을 넣는 사이 다른 작업을 열면, 반쯤 만든 장면을 새 작업에 넣지 않아요 (그림이 옛 작업에 들어가 빈 장면이 되지 않게)
+    r = P(page, """(async () => { const V = __potato.video, S = __potato.store, c = document.createElement('canvas'); c.width = 8; c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8);
+      const n = await V.framesIn(4, async i => { if (i === 2) await S.newProject('다른 작업'); return c; }, 10, '바뀜'); return [n, (__potato.state.project.sequences || []).length, __potato.state.project.media.length]; })()""")
+    assert r == [0, 0, 0], r
     assert not errs, errs
     br.close()
 print('통과')

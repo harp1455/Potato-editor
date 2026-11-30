@@ -324,14 +324,14 @@ export const addFrames = (frames, fps, name, onStep) => framesIn(frames.length, 
 // durs = 초당 장 수, 또는 장마다의 길이(초) 목록 (움짤은 장마다 머무는 시간이 달라요. get이 채워 가도 돼요)
 // o = { drop(이 장면 자리에 바꿔 넣기), type('image/png' | 'image/webp'), stop(), label, prep(s, 넣은 장 수: 같은 기록에 함께 넣을 일) }
 export async function framesIn(n, get, durs, name, onStep, o = {}) {
-  const ids = [], type = o.type || 'image/png', ext = type === 'image/webp' ? 'webp' : 'png';
-  for (let i = 0; i < n && !(o.stop && o.stop()); i++) {
+  const ids = [], type = o.type || 'image/png', ext = type === 'image/webp' ? 'webp' : 'png', P0 = state.project;
+  for (let i = 0; i < n && !(o.stop && o.stop()) && state.project === P0; i++) {
     const c = await get(i); if (!c) break;
-    const blob = await new Promise(r => c.toBlob(r, type, 0.92)); if (!blob) break;
+    const blob = await new Promise(r => c.toBlob(r, type, 0.92)); if (!blob || state.project !== P0) break;
     ids.push((await addMedia(new File([blob], `${name} ${String(i + 1).padStart(3, '0')}.${ext}`, { type }), null, { hidden: true })).id);
     if (onStep) onStep(i + 1, n);
   }
-  if (!ids.length) return 0;
+  if (!ids.length || state.project !== P0) return 0;   // 도는 사이 다른 작업을 열었으면 넣지 않아요 (그림이 다른 작업에 들어가 장면이 비지 않게)
   const D = Array.isArray(durs) ? durs.slice(0, ids.length) : null, fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = state.project.media.find(m => m.id === ids[0]), grp = uid('g');
   if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = even(m0.w * k); s.h = even(m0.h * k); s.fps = D ? fitFps(D) : durs; }
   const made = ids.map((id, i) => ({ id: uid('s'), mediaId: id, dur: D ? D[i] : 1 / durs, fit: 'contain', grp }));
@@ -921,7 +921,7 @@ export const videoRoom = {
           w > 26 && h('span.vid-sn', null, String(i + 1)), w > 84 && !x.clip && h('span.vid-sd', null, x.dur < 1 ? x.dur.toFixed(2) + '초' : x.dur.toFixed(1) + '초')); }),
           // 장면 사이 ◇: 누르면 넘김을 골라요 (넘김이 있으면 감자색). 아주 좁은 장(움짤 한 장 등) 사이는 넘김이 있을 때만
           s.scenes.map((x, i) => { const on = x.fade > 0; if (!i || (!on && (s.scenes[i - 1].dur * pps < 22 || x.dur * pps < 22))) return null;
-            return h('button.vid-trm' + (on ? '.on' : ''), { style: `left:${st[i] * pps}px`, 'data-tr': i, 'aria-label': `${i}번과 ${i + 1}번 장면 사이 넘김: ${trWord(x)}`, title: `${i + 1}번 장면으로 넘어갈 때: ${trWord(x)}. 누르면 넘김을 골라요.` }); })),
+            return h('button.vid-trm' + (on ? '.on' : ''), { style: `left:${st[i] * pps}px`, 'data-tr': i, 'aria-label': `${i}번과 ${i + 1}번 장면 사이 넘김: ${trWord(x)}`, title: `${i + 1}번 장면으로 넘어갈 때: ${trWord(x)}. 누르면 넘김을 골라요.`, onclick: e => { if (!e.detail) { V.focus = null; V.sel = new Set([x.id]); emit(); transDialog([x.id]); } } }); })),   // 키보드(Enter)로 누를 때. 마우스는 아래 pointerdown이 맡아요
         h('div.vid-head', { style: `left:${headX()}px` }), h('div.vid-ins', { hidden: true }), h('div.vid-tip', { hidden: true }));
     };
     const tAt = ev => (ev.clientX - strip.getBoundingClientRect().left + strip.scrollLeft - X0) / V.pps;
@@ -1022,7 +1022,8 @@ export const videoRoom = {
       const n = sceneNow(s); if (!n) return null; const b = scenePic(n.x, n.lt / n.x.dur);
       return { ...(b ? sceneGeo(n.x, b, w, hh, n.lt / n.x.dur) : { cx: w / 2, cy: hh / 2 }), k: 'scene', o: n.x, lt: n.lt, m: 0, how: 'move', fresh: true };   // 아직 고르지 않은 장면: 누르면 골라요
     };
-    let wheelT = 0; const later = label => { clearTimeout(wheelT); wheelT = setTimeout(() => commit(label), 400); };
+    // 휠로 바꾼 크기는 굴리기를 멈춘 뒤 한 번만 기록해요. 그사이 되돌렸으면(작업이 통째로 바뀜) 기록하지 않아요 (다시 하기 목록이 지워지지 않게)
+    let wheelT = 0; const later = label => { clearTimeout(wheelT); const P0 = state.project; wheelT = setTimeout(() => { if (state.project === P0) commit(label); }, 400); };
     cv.addEventListener('pointerdown', e => {
       const s = seqOf(); if (!s || !s.scenes.length || e.button !== 0) return;
       if (V.playing) play(false);
@@ -1417,12 +1418,12 @@ const blobOf = (c, type, q) => new Promise(r => toCanvas(c).toBlob(r, type, q));
 // frames = 캔버스들, fps = 초당 장 수(또는 장마다의 길이 목록). o = { rig: { key, src(원본 그림: 다시 고칠 때) }, drop(이 장면을 바꿔 넣기), at, label, loop }
 // 돌려주는 값 = 넣은 장 수. 바꿔 넣으면 넘김·그림 자리·되풀이로 늘린 길이는 그대로 둬요 (8.x '장면 바꾸기'처럼)
 export async function addMotion(frames, fps, name, onStep, o = {}) {
-  const ids = [], N = frames.length, D = Array.isArray(fps) ? fps.slice(0, N) : null, nm = String(name || '움직임').replace(/\.[a-z0-9]+$/i, '');
-  for (let i = 0; i < N; i++) {
-    const b = await blobOf(frames[i], 'image/webp', 0.95); if (!b) break;   // 투명한 곳도 그대로 (WebP)
+  const ids = [], N = frames.length, D = Array.isArray(fps) ? fps.slice(0, N) : null, nm = String(name || '움직임').replace(/\.[a-z0-9]+$/i, ''), P0 = state.project;
+  for (let i = 0; i < N && state.project === P0; i++) {
+    const b = await blobOf(frames[i], 'image/webp', 0.95); if (!b || state.project !== P0) break;   // 투명한 곳도 그대로 (WebP)
     ids.push((await addMedia(new File([b], `${nm} 움직임 ${String(i + 1).padStart(3, '0')}.webp`, { type: 'image/webp' }), null, { hidden: true })).id); if (onStep) onStep(i + 1, N);
   }
-  if (!ids.length) return 0;
+  if (!ids.length || state.project !== P0) return 0;   // 도는 사이 다른 작업을 열었으면 넣지 않아요
   let src = null;
   if (o.rig && o.rig.src) { const hit = [...state.bitmaps].find(([, b]) => b === o.rig.src); src = hit ? hit[0] : (await addMedia(new File([await blobOf(o.rig.src, 'image/png')], `${nm} 원본.png`, { type: 'image/png' }), null, { hidden: true })).id; }
   const sd = D ? D.slice(0, ids.length).map(d => fine(d)) : fine(1 / fps), L = D ? sd.reduce((a, d) => a + d, 0) : ids.length / fps;
@@ -1532,7 +1533,8 @@ async function sendCut(kind, dur, pg, sel, boxes) {
   const b = busy('페이지를 장면으로 그리는 중이에요.'), ids = [];
   try {
     for (let i = 0; i < list.length; i++) { const [p, r] = list[i]; b.set(`페이지를 장면으로 그리는 중이에요. ${i + 1} / ${list.length}`); ids.push(await pageShot(p, r, `${p.name || '페이지'}${list.length > 1 ? ' ' + (i + 1) : ''}`)); }
-    const n = addScenes(ids, dur, kind === 'panels' ? `컷 ${ids.length}개를 장면으로` : kind === 'all' ? `페이지 ${ids.length}쪽을 장면으로` : '페이지를 장면으로'); V.sel = new Set(seqOf().scenes.slice(-n).map(x => x.id));
+    const n = addScenes(ids, dur, kind === 'panels' ? `컷 ${ids.length}개를 장면으로` : kind === 'all' ? `페이지 ${ids.length}쪽을 장면으로` : '페이지를 장면으로'); if (!n) throw new Error('그리는 사이 다른 작업을 열었어요.');
+    V.sel = new Set(seqOf().scenes.slice(-n).map(x => x.id));
     if (settings.get('room') !== 'video') settings.set('room', 'video'); b.done(`장면 ${n}개를 영상 작업실에 넣었어요.`);
   } catch (e) { b.done('장면으로 넣지 못했어요. ' + ((e && e.message) || ''), 'err'); }
 }
@@ -1542,7 +1544,8 @@ async function sendImage() {
   const b = busy('그림판을 장면으로 넣는 중이에요.');
   try {
     const { flatten } = await import('./image.js'), f = await flatten(c), m = await addMedia(new File([await canvasBlob(toCanvas(f), 'image/png', 0.92, true)], (c.name || '그림판') + '.png', { type: 'image/png' }), null, { hidden: true });
-    addScenes([m.id], 0, '그림판을 장면으로'); V.sel = new Set([seqOf().scenes[seqOf().scenes.length - 1].id]); if (settings.get('room') !== 'video') settings.set('room', 'video'); b.done(`'${c.name}' 그림판을 장면으로 넣었어요.`);
+    if (!addScenes([m.id], 0, '그림판을 장면으로')) throw new Error('그리는 사이 다른 작업을 열었어요.');
+    V.sel = new Set([seqOf().scenes[seqOf().scenes.length - 1].id]); if (settings.get('room') !== 'video') settings.set('room', 'video'); b.done(`'${c.name}' 그림판을 장면으로 넣었어요.`);
   } catch (e) { b.done('장면으로 넣지 못했어요. ' + ((e && e.message) || ''), 'err'); }
 }
 // ---- AI 중간 장면 (RIFE): 두 장면 사이에 새 장면을 그려 넣어 부드럽게 이어요. 8.x처럼 2·4·8배, 슬로모션, 그림이 확 바뀌는 곳은 건너뛰기 ----
@@ -1614,7 +1617,7 @@ async function interpRun(s, pairs, mult, slow, force) {
     await runJob(`AI 중간 장면 (${pairs.length}곳)`, async (job, say) => {
       say('모델을 불러오는 중'); await aiLoad('rife');
       const all = pairs.length * (mult - 1), t0 = performance.now(), M = mediaMap(); let done = 0;
-      const halt = () => { if (state.project !== P0) { gone = true; throw new Error('stop'); } if (job.stop) { stopped = true; throw new Error('stop'); } };
+      const halt = () => { if (state.project !== P0) { gone = true; job.stop = true; throw new Error('stop'); } if (job.stop) { stopped = true; throw new Error('stop'); } };   // 다른 작업을 열었으면 작업 목록에도 '멈췄어요'로 (영어 'stop'이 보이지 않게)
       for (const [x, y] of pairs) {
         halt(); const i = s.scenes.indexOf(x); if (i < 0 || s.scenes[i + 1] !== y) continue;   // 그사이 옮기거나 지웠으면 건너뛰어요
         const vid = !!(x.clip || x.seq), here = slow || (vid && x.dur - (mult - 1) / fps < 0.1), step = vid ? 1 / fps : here ? x.dur : x.dur / mult, endP = vid && !here ? (x.dur - (mult - 1) / fps) / x.dur : 1;   // 영상·움직임 장면은 끝을 당겨요
@@ -1798,6 +1801,16 @@ export function registerVideoCmds() {
   // J·K·L: 거꾸로 감기·멈춤·빨리 감기. 같은 쪽을 또 누르면 2배, 4배로 빨라져요
   // (J·K·L과 크게·작게 보기는 메뉴가 길어지지 않게 명령 찾기·단축키·단추로만 둬요)
   const shuttle = d => { if (!d) { if (V.playing) play(false); return; } if (V.playing && Math.sign(V.rate) === d) { V.rate = d * Math.min(4, Math.abs(V.rate) * 2); syncAudio(seqOf(), true); emit(); } else play(true, d); };
+  // 영상 메뉴는 넣기 → 글자·자막 → 재생 → 장면 → 내보내기 순서예요 (자주 쓰는 '파일 넣기'가 맨 위에)
+  // 컴퓨터 파일·다른 작업실에서 장면으로 (8.x '사진·움짤·영상 넣기', '지금 페이지'처럼)
+  const pickFiles = () => { if (settings.get('room') !== 'video') settings.set('room', 'video'); const i = h('input', { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*,.gif,.webp,.mkv,.mov,.m4v,.mp3,.wav,.m4a' }); i.onchange = () => { if (i.files.length) addFiles([...i.files], (() => { const s = seqOf(), L = s ? picks(s) : []; return L.length ? s.scenes.indexOf(L[L.length - 1]) + 1 : null; })()); }; i.click(); };
+  addCmd({ id: 'video.open', title: '파일을 장면으로 넣기… (그림·영상·움짤·소리)', menu: '영상', group: 'in', keys: 'Ctrl+O', words: '열기 불러오기 추가 png jpg 사진 mp4 gif mp3 소리', run: pickFiles });
+  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 그림을 장면으로', menu: '영상', group: 'in', enabled: () => picked.size > 0, run: () => { const n = addScenes([...picked]); if (n) toast(`장면 ${n}개를 넣었어요.`); } });
+  addCmd({ id: 'video.import', title: '영상·움짤 파일 불러오기… (영상은 클립 하나로)', menu: '영상', group: 'in', words: 'mp4 gif webp 불러오기 클립', run: () => importClip() });
+  addCmd({ id: 'video.importFrames', title: '영상을 한 장씩 장면으로 풀어 불러오기…', menu: '영상', group: 'in', words: 'mp4 프레임 움짤처럼 장면 나누기', run: () => importClip(true) });
+  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
+  addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
+  addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); let last = null; [...picked].forEach((id, i) => { last = { id: uid('o'), mediaId: id, t0, dur: +Math.min(2, Math.max(0.5, T - t0)).toFixed(2), x: 50 + i * 3, y: 50 + i * 3, size: 30, opacity: 1 }; (s.overs || (s.overs = [])).push(last); ensureBitmap(id); }); if (last) V.focus = { k: 'over', id: last.id }; commit('그림 얹기'); } });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
   addCmd({ id: 'video.addStyled', title: '꾸민 글자 얹기… (빠른 꾸미기 16가지)', menu: '영상', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
@@ -1807,8 +1820,6 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.capsPerScene', title: '장면마다 자막 한 줄씩 만들기', menu: '영상', group: 'cap', words: '자막 한꺼번에 장면별', enabled: any, run: capsPerScene });
   addCmd({ id: 'video.srtIn', title: 'SRT 자막 파일 불러오기…', menu: '영상', group: 'cap', words: 'srt vtt 자막 파일 열기', enabled: () => inRoom() || !!seqOf(), run: srtIn });
   addCmd({ id: 'video.srtOut', title: '자막을 SRT 파일로 저장', menu: '영상', group: 'cap', words: 'srt 자막 파일 내보내기', enabled: () => !!seqOf() && (seqOf().caps || []).length > 0, run: srtOut });
-  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 그림을 장면으로', menu: '영상', enabled: () => picked.size > 0, run: () => { const n = addScenes([...picked]); if (n) toast(`장면 ${n}개를 넣었어요.`); } });
-  addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
   addCmd({ id: 'video.play', title: '재생·멈춤', menu: '영상', group: 'play', keys: 'Space', enabled: () => inRoom() && !!seqOf() && noForm(), run: () => play(!V.playing) });
   addCmd({ id: 'video.home', title: '처음으로', menu: '영상', group: 'play', keys: 'Home', enabled: keyOk, run: () => seekTo(0) });
   addCmd({ id: 'video.end', title: '끝으로 (마지막 장)', menu: '영상', group: 'play', keys: 'End', enabled: keyOk, run: () => seekTo(lastFrameT(seqOf())) });
@@ -1845,10 +1856,6 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.picReset', title: '장면 그림 원래대로 (자리·크기·회전)', menu: null, group: 'pic', words: '초기화 위치 크기 회전 뒤집기', enabled: any, run: () => picSet('reset') });
   addCmd({ id: 'video.picAll', title: '장면 그림 자리를 모든 장면에 같게', menu: null, group: 'pic', words: '위치 크기 회전 한꺼번에', enabled: any, run: () => picSet('all') });
   addCmd({ id: 'video.delete', title: '장면 지우기', menu: '영상', group: 'scene', enabled: has, run: () => { const s = seqOf(); s.scenes = s.scenes.filter(x => !V.sel.has(x.id)); V.sel.clear(); commit('장면 지우기'); } });
-  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
-  addCmd({ id: 'video.import', title: '영상·움짤 파일 불러오기… (영상은 클립 하나로)', menu: '영상', group: 'in', words: 'mp4 gif webp 불러오기 클립', run: () => importClip() });
-  addCmd({ id: 'video.importFrames', title: '영상을 한 장씩 장면으로 풀어 불러오기…', menu: '영상', group: 'in', words: 'mp4 프레임 움짤처럼 장면 나누기', run: () => importClip(true) });
-  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
   addCmd({ id: 'video.interp', title: 'AI 중간 장면 넣기…', menu: '영상', group: 'scene', words: '보간 부드럽게 rife 2배 4배 8배 슬로모션 프레임', enabled: () => any() && seqOf().scenes.length > 1, run: () => interpDialog() });
   // 여러 장면 한꺼번에 (메뉴가 길어지지 않게 명령 찾기·장면 오른쪽 단추 메뉴·오른쪽 칸에 둬요)
   const many = () => has() && V.sel.size > 1;
@@ -1861,11 +1868,8 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.explode', title: '이 영상·움직임 장면을 한 장씩 풀기…', menu: null, group: 'scene', words: '클립 프레임 나누기 풀기 장면들로 움직임', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!(L[0].clip || L[0].seq); }, run: () => { const x = picks(seqOf())[0]; return x.seq ? explodeSeq(x) : explodeClip(x); } });
   addCmd({ id: 'video.bundle', title: '고른 장면을 한 장면으로 묶기 (움직임 장면)', menu: null, group: 'batch', words: '움짤 프레임 합치기 묶음 하나로 gif', enabled: many, run: bundleScenes });
   addCmd({ id: 'video.rig', title: '고른 장면을 캐릭터 움직이기로 고치기…', menu: '영상', group: 'scene', words: '리깅 뼈대 움직임 캐릭터 애니메이션 장면 바꾸기', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!(L[0].rig || L[0].mediaId); }, run: () => rigScene(picks(seqOf())[0]) });
-  // 컴퓨터 파일·다른 작업실에서 장면으로 (8.x '사진·움짤·영상 넣기', '지금 페이지'처럼)
-  const pickFiles = () => { if (settings.get('room') !== 'video') settings.set('room', 'video'); const i = h('input', { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*,.gif,.webp,.mkv,.mov,.m4v,.mp3,.wav,.m4a' }); i.onchange = () => { if (i.files.length) addFiles([...i.files], (() => { const s = seqOf(), L = s ? picks(s) : []; return L.length ? s.scenes.indexOf(L[L.length - 1]) + 1 : null; })()); }; i.click(); };
-  addCmd({ id: 'video.open', title: '파일을 장면으로 넣기… (그림·영상·움짤·소리)', menu: '영상', group: 'in', keys: 'Ctrl+O', words: '열기 불러오기 추가 png jpg 사진 mp4 gif mp3 소리', run: pickFiles });
-  addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
-  addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
+  addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', group: 'out', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
+  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
   addCmd({ id: 'video.sendCut', title: '영상 작업실로 보내기… (페이지·컷을 장면으로)', menu: '컷', group: 'send', words: '영상 장면 움짤 쇼츠 홍보', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.sendImage', title: '그림판을 영상 작업실 장면으로 보내기', menu: '레이어', group: 'send', words: '영상 장면 움짤', enabled: () => !!canvasOf(), run: sendImage });
   addEventListener('keydown', e => {
@@ -1873,9 +1877,10 @@ export function registerVideoCmds() {
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyM') { stop(); run('video.export'); return; }   // 8.x의 내보내기 키도 그대로 받아요
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    const here = e.target === document.body || !!(UI && UI.room.contains(e.target));   // 보관함·기록 같은 옆 패널을 만지는 중이면 Delete는 그 패널 몫이에요 (보관함 그림 지우기)
     if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && keyOf('video.play') === 'Space') { stop(); if (seqOf()) play(!V.playing); }
-    else if (e.key === 'Delete' && V.focus && curItem()) { stop(); delItem(); }   // 자막·글자를 고르고 있으면 그것을 지워요
-    else if (e.key === 'Delete' && V.sel.size) { stop(); run('video.delete'); }
+    else if (e.key === 'Delete' && here && V.focus && curItem()) { stop(); delItem(); }   // 자막·글자를 고르고 있으면 그것을 지워요
+    else if (e.key === 'Delete' && here && V.sel.size) { stop(); run('video.delete'); }
     else if (e.key === '+' && !e.ctrlKey && !e.metaKey && !e.altKey) { stop(); run('video.zoomIn'); }
   }, true);
 }

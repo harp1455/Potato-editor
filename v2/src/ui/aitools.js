@@ -160,11 +160,12 @@ export function registerAiCmds(openPacks) {
       if (W2 !== W || H2 !== Hh) { const s2 = mk(W2, H2); s2.getContext('2d').drawImage(bmp, 0, 0, W2, H2); Q = await A.dpPrepare(s2, W2, H2, null, { set: t => b.set(`고른 크기로 다시 준비하는 중이에요. ${String(t || '').replace('…', '')}`), stop: false }); }   // 미리보기와 다른 크기면 그 크기로 다시 재요 (8.x처럼)
       for (let i = 0; i < n; i++) { const c = mk(W2, H2), id = c.getContext('2d').createImageData(W2, H2); A.dpFrame(Q, i / n, O, id); c.getContext('2d').putImageData(id, 0, 0); frames.push(c); if (i % 4 === 0) { b.set(`입체 움짤을 만드는 중이에요. ${i + 1} / ${n}`); await new Promise(r => setTimeout(r)); } }
       const { addMotion } = await import('../rooms/video.js'); await addMotion(frames, O.fps, l.name + ' 입체', (i, t) => b.set(`영상 작업실로 보내는 중이에요. ${i} / ${t}`)); b.done(`입체 움짤 ${n}장을 영상 작업실에 장면 하나로 넣었어요. 영상 작업실에서 늘이면 되풀이하고, MP4·GIF·WebP로 내보내요.`); } catch (e) { b.done(e.message || '만들지 못했어요.', 'err'); } };
+    const big = Math.max(bmp.width, bmp.height), SZ = [...[360, 480, 640, 720, 960, 1080].filter(v => v < big), ...(big <= 1080 ? [big] : [])]; if (!SZ.includes(O.size)) O.size = Math.min(720, big);   // 고를 수 있는 크기만 (보이는 칸과 실제 크기가 같게)
     dialog({ title: '입체 움짤', wide: true, onClose: () => cancelAnimationFrame(raf), body: h('div.liq', null, h('div.liq-stage', null, cv), h('div.liq-side', null,
       sel('움직임', 'move', [['orbit', '빙글'], ['sway', '좌우'], ['nod', '위아래'], ['zoom', '다가가기']]), sel('기준', 'base', [['subj', '인물 고정 (배경이 움직임)'], ['bg', '배경 고정 (인물이 움직임)']]),
       h('label.field', null, h('span.field-name.w', null, '세기'), h('input.range', { type: 'range', min: 10, max: 100, value: O.amt, 'aria-label': '세기', oninput: e => { O.amt = +e.target.value; } })),
       sel('길이', 'secs', [[1.5, '1.5초'], [2, '2초'], [3, '3초'], [4, '4초']], true), sel('빠르기', 'fps', [[10, '초당 10장'], [12, '초당 12장'], [15, '초당 15장'], [24, '초당 24장']], true),
-      sel('크기 (긴 쪽)', 'size', [360, 480, 640, 720, 960, 1080].filter(v => v <= Math.max(bmp.width, bmp.height) || v === 360).map(v => [v, `${v}px${v === 720 ? ' (미리보기 크기)' : ''}`]), true),
+      sel('크기 (긴 쪽)', 'size', SZ.map(v => { const t = [v === big ? '원래 크기' : '', v === Math.min(720, big) ? '미리보기 크기' : ''].filter(Boolean).join('·'); return [v, `${v}px${t ? ` (${t})` : ''}`]; }), true),
       h('p.dlg-text', null, /lama/.test(P.by) ? '인물 뒤 배경은 AI가 메웠어요. 세기가 크면 메운 자리가 흐릿하게 보일 수 있어요.' : '세기가 크면 가장자리가 어색해질 수 있어요.'))),
       buttons: [{ label: '닫기' }, { label: '영상 작업실로 보내기', primary: true, run: () => { send(); } }] });
     raf = requestAnimationFrame(loop);
