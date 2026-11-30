@@ -1,7 +1,7 @@
 // 캐릭터 작업실: 그림 속 캐릭터를 나누고, 뼈대를 넣어 움직여요.
 // 움직임 편집 창은 8.x의 '캐릭터 움직이기'를 그대로 가져와 써요(legacy/shim.js). 나누는 단계는 2.0의 AI 도구와 고르는 도구로 해요.
 import { h } from '../ui/dom.js';
-import { state, commit, canvasOf, ensureBitmap, ensureFolder, addMedia } from '../core/store.js';
+import { state, commit, canvasOf, ensureFolder, addMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { run } from '../core/cmd.js';
 import { addCmd } from '../core/cmd.js';
@@ -72,22 +72,33 @@ function pickOutside() {
     document.body.append(bar);
   });
 }
-// src = 그림(캔버스·비트맵), key = 이어서 하기용 이름
-export async function rigOpen(src, name, key, selMask) {
+// src = 그림(캔버스·비트맵), key = 이어서 하기용 이름, from = 레이어에서 열었으면 { c: 그림판 id, l: 레이어 id } ('자세를 레이어로'가 그 레이어 자리에 놓여요)
+export async function rigOpen(src, name, key, selMask, from) {
   const c0 = canvasOf();
   await openRig({ src, W: src.width, H: src.height, name, key, goLabel: '내보내기', selMask, pickOutside, findParts: async rig => (await import('../ui/aitools.js')).censorSegments(rig.src),
     onFrames: async (frames, fps) => { if (frames && frames.length) framesDialog(frames, fps, name); },
-    onStill: async cv => { const c = canvasOf() || c0; if (!c) return; await layerFromBlob(c, await png(cv), name + ' 자세', { scale: Math.min(c.w / cv.width, c.h / cv.height), hidden: true }); commit('자세를 레이어로'); toast('이 자세를 새 레이어로 올렸어요.'); },
+    onStill: async cv => {
+      // 레이어에서 열었으면 그 레이어 바로 위, 같은 자리·크기·돌리기로 (8.x처럼). 뒤집기·보정·가림막은 그림에 이미 들어가 있어요
+      const fc = from && state.project.canvases.find(x => x.id === from.c), fl = fc && fc.layers.find(x => x.id === from.l);
+      if (fl && mediaOf(fl)) { const { overlay } = await import('../ui/aitools.js'); await overlay(fc, fl, cv, name + ' 자세', 'pose', { keep: true, link: false, baked: true }); }
+      else { const c = canvasOf() || c0; if (!c) return; await layerFromBlob(c, await png(cv), name + ' 자세', { scale: Math.min(c.w / cv.width, c.h / cv.height), hidden: true }); }
+      commit('자세를 레이어로'); toast('이 자세를 새 레이어로 올렸어요.');
+    },
   });
 }
-// 이미지 작업실에서 고른 곳을 그 레이어 그림의 자리로 옮겨서 내줘요 (레이어를 옮기거나 키웠어도 맞게)
+// 이미지 작업실에서 고른 곳을 그 레이어의 '보이는 그대로' 그림 자리로 옮겨서 내줘요 (레이어를 옮기거나 키우거나 돌렸어도 맞게. 뒤집기는 그림에 이미 들어가 있어요)
 function selOnLayer(l, m) {
   if (!sel.any || sel.id !== (canvasOf() || {}).id) return null;
   const t = document.createElement('canvas'); t.width = m.w; t.height = m.h; const g = t.getContext('2d'), w = m.w * l.scale, hh = m.h * l.scale;
-  g.translate(m.w / 2, m.h / 2); g.scale(1 / l.scale, 1 / l.scale); g.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1); g.rotate(-l.rot * Math.PI / 180); g.translate(-(l.x + w / 2), -(l.y + hh / 2)); g.drawImage(sel.cv, 0, 0);
+  g.translate(m.w / 2, m.h / 2); g.scale(1 / l.scale, 1 / l.scale); g.rotate(-(l.rot || 0) * Math.PI / 180); g.translate(-(l.x + w / 2), -(l.y + hh / 2)); g.drawImage(sel.cv, 0, 0);
   return t;
 }
-async function rigLayer(l) { const m = mediaOf(l), bmp = await ensureBitmap(l.mediaId); if (bmp) rigOpen(bmp, l.name, state.project.id + ':m' + m.id, () => selOnLayer(l, m)); }
+// 레이어를 '보이는 그대로'(가림막·뒤집기·보정 포함) 움직여요. 이어서 하기 이름은 예전처럼 그림(보관함) 기준이에요
+async function rigLayer(l) {
+  const m = mediaOf(l), c = canvasOf(); if (!m) return;
+  const { layerLook } = await import('../ui/aitools.js'), pic = await layerLook(l);
+  rigOpen(pic, l.name, state.project.id + ':m' + m.id, () => selOnLayer(l, m), c && { c: c.id, l: l.id });
+}
 async function rigCanvas() { const c = canvasOf(); if (c) rigOpen(await flatten(c), c.name, state.project.id + ':c' + c.id, () => (sel.any && sel.id === c.id ? sel.cv : null)); }
 
 export const characterRoom = {

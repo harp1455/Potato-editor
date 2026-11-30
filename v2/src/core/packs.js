@@ -6,7 +6,7 @@ import { settings } from './settings.js';
 
 export const PACK_TAG = 'packs-7';
 export const PACK_PAGE = 'https://github.com/harp1455/Potato-editor/releases/tag/' + PACK_TAG;
-const PACK_URL = 'https://github.com/harp1455/Potato-editor/releases/download/' + PACK_TAG + '/';
+export const PACK_URL = 'https://github.com/harp1455/Potato-editor/releases/download/' + PACK_TAG + '/';   // 파일마다 바로 받는 주소 (HTML판 넣기 창의 링크)
 export const MAN = typeof __PACKS__ === 'object' ? __PACKS__ : { packs: {}, files: [] };
 const tauri = () => (window.__TAURI__ && window.__TAURI__.fs && window.__TAURI__.upload) ? window.__TAURI__ : null;
 export const canDownload = () => !!tauri() || /^https?:/.test(location.protocol);
@@ -41,8 +41,8 @@ const store = (() => {
     async size(f) { if (!sizes.has(f)) { const b = await idb.get('blobs', key(f)); sizes.set(f, b ? b.size : -1); } return sizes.get(f); },
     async read(f) { const b = await idb.get('blobs', key(f)); if (!b) throw new Error('nopack'); return new Uint8Array(await b.arrayBuffer()); },
     async write(f, u8) { await idb.put('blobs', key(f), new Blob([u8])); sizes.set(f, u8.length); },
-    async fetch(f, onBytes) {   // 편집기와 같은 자리에 packs/ 폴더가 있을 때 (웹 주소로 열었을 때·시험)
-      const res = await fetch(new URL('packs/' + f, location.href), { cache: 'no-store' }); if (!res.ok) throw new Error('HTTP ' + res.status);
+    async fetch(f, onBytes, signal) {   // 편집기와 같은 자리에 packs/ 폴더가 있을 때 (웹 주소로 열었을 때·시험)
+      const res = await fetch(new URL('packs/' + f, location.href), { cache: 'no-store', signal }); if (!res.ok) throw new Error('HTTP ' + res.status);
       const rd = res.body.getReader(), parts = []; let n = 0;
       for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(n); }
       const u8 = new Uint8Array(n); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; }
@@ -62,18 +62,53 @@ export async function packState() {
   return st;
 }
 export async function missingFiles(ids) { const out = []; for (const f of filesOf(ids)) if (await store.size(f.file) !== f.size) out.push(f); return out; }
-// 받기 (설치판, 또는 같은 자리에 packs/ 폴더가 있을 때). onProg(받은 바이트, 전체 바이트)
-export async function packGet(ids, onProg) {
+// 받기 (설치판, 또는 같은 자리에 packs/ 폴더가 있을 때). onProg(받은 바이트, 전체 바이트), signal로 그만 받아요
+// 같은 파일은 한 번만 받아요: 다른 기능이 같은 파일을 기다리면 받던 것을 같이 기다려요 (따로 받으면 받던 .part를 서로 지워 버려요)
+const inflight = new Map();   // 파일 이름 → { p, subs(진행을 듣는 것들), n(기다리는 수), ctl }
+const abortErr = () => Object.assign(new Error('받기를 멈췄어요.'), { name: 'AbortError' });
+function getFile(f, onBytes, signal) {
+  let e = inflight.get(f.file);
+  if (!e) {
+    e = { subs: new Set(), n: 0, ctl: new AbortController() };
+    e.p = (async () => {
+      for (let tries = 0; tries < 2; tries++) {   // 깨져서 오면 한 번 더 받아요
+        const t = await store.fetch(f.file, b => e.subs.forEach(s => s(b)), e.ctl.signal);
+        if (t.u8.length === f.size && await sha(t.u8) === f.sha256) { await t.keep(); return; }
+        await t.drop(); if (e.ctl.signal.aborted) throw abortErr();   // 그만 받았으면 깨진 파일을 다시 받지 않아요 (설치판은 받던 파일이 끝까지 와요)
+      }
+      throw new Error(f.file + ' 파일이 깨져서 왔어요');
+    })();
+    e.p.catch(() => {}).finally(() => inflight.delete(f.file));
+    inflight.set(f.file, e);
+  }
+  e.subs.add(onBytes); e.n++;
+  return new Promise((res, rej) => {
+    let out = false; const end = (fn, v) => { if (out) return; out = true; e.subs.delete(onBytes); e.n--; if (signal) signal.removeEventListener('abort', ab); fn(v); };
+    // 기다리던 것이 모두 그만두면 받기도 멈춰요 (설치판은 받던 파일 하나는 끝까지 받아 둬요)
+    const ab = () => { end(rej, abortErr()); if (!e.n) e.ctl.abort(); };
+    if (signal) { if (signal.aborted) return ab(); signal.addEventListener('abort', ab); }
+    e.p.then(v => end(res, v), err => end(rej, err));
+  });
+}
+export const packsInFlight = ids => filesOf(ids).filter(f => inflight.has(f.file));   // 지금 받고 있는 파일들
+export async function packGet(ids, onProg, signal) {
   const todo = await missingFiles(ids), total = todo.reduce((a, f) => a + f.size, 0); let done = 0;
   for (const f of todo) {
-    let ok = false;
-    for (let tries = 0; tries < 2 && !ok; tries++) {
-      const t = await store.fetch(f.file, n => onProg && onProg(done + Math.min(n, f.size), total));
-      if (t.u8.length === f.size && await sha(t.u8) === f.sha256) { await t.keep(); ok = true; } else await t.drop();
-    }
-    if (!ok) throw new Error(f.file + ' 파일이 깨져서 왔어요');
+    if (signal && signal.aborted) throw abortErr();
+    await getFile(f, n => onProg && onProg(done + Math.min(n, f.size), total), signal);
     done += f.size; if (onProg) onProg(done, total);
   }
+}
+// 받기 실패를 알아듣기 쉬운 말로 (까닭에 따라 할 일이 달라요). 원래 글도 조금 붙여요
+export function packErrText(e) {
+  const m = String((e && e.message) || e || '');
+  if (e && e.name === 'AbortError') return '받기를 멈췄어요.';
+  const why = /깨져서 왔어요/.test(m) ? '받은 파일이 두 번 다 깨져서 왔어요. 잠시 뒤에 다시 받아 주세요.'
+    : /space|ENOSPC|os error 112|disk full|quota|모자라/i.test(m) ? '저장할 자리가 모자라요. 디스크를 비우거나, 설정 > AI 팩에서 저장 폴더를 다른 디스크로 바꿔 주세요.'
+    : /denied|permission|EACCES|EPERM|os error 5\b|not allowed|forbidden/i.test(m) ? '팩 폴더에 쓸 수 없어요. 설정 > AI 팩에서 저장 폴더를 바꾸거나, 프로그램을 다시 켜 주세요.'
+    : /HTTP (4|5)\d\d/.test(m) ? '받는 곳이 파일을 주지 않았어요. 잠시 뒤 다시 받거나, 팩 받는 곳에서 파일을 직접 받아 넣어 주세요.'
+    : '인터넷 연결을 확인해 주세요. 계속 안 되면 팩 받는 곳에서 파일을 직접 받아 넣어 주세요.';
+  return `AI 팩을 받지 못했어요. ${why} (${m.slice(0, 80)})`;
 }
 // 내려받은 팩 파일을 직접 넣기 (HTML판). 이름과 내용이 맞는 파일만 받아요 → 넣은 파일 이름들
 export async function packAdd(files) {
@@ -88,12 +123,16 @@ export async function packAdd(files) {
   return { added, bad };
 }
 export async function packDel(pack) { for (const f of MAN.files) if (f.pack === pack) await store.remove(f.file); }
+// 파일 하나만 지우기 (깨진 것을 다시 받기 전에)
+export async function packDrop(id) { const f = MAN.files.find(x => x.id === id); if (f) await store.remove(f.file); }
 // 모델 하나의 원래 바이트 (팩 파일은 gzip으로 눌려 있어요)
 export async function packBytes(id) {
   const f = MAN.files.find(x => x.id === id);
   if (!f || await store.size(f.file) !== f.size) throw new Error('nopack:' + (f ? f.pack : id));
   const gz = await store.read(f.file);
-  return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  // 풀다가 실패하면 내용이 깨진 팩이에요 (크기는 맞는데 디스크가 망가졌거나 다른 파일을 덮어쓴 경우)
+  try { return await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
+  catch (e) { const m = String((e && e.message) || e); if (/memory|alloc/i.test(m)) throw e; throw Object.assign(new Error('badpack:' + id), { detail: m }); }   // 메모리가 모자란 것은 깨진 팩이 아니에요 (멀쩡한 팩을 지우지 않게)
 }
 
 // AI 팩 저장 폴더 바꾸기 (설치판). 이미 받은 팩 파일은 새 폴더로 옮겨요(복사 → 확인 → 지우기). to가 ''이면 기본 자리로

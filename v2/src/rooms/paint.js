@@ -127,9 +127,9 @@ async function applyCover(c, d, api) {
 // 끌어서 윤곽 따기: 끈 네모 안의 물건 모양을 AI가 따서 그 모양대로 가려요
 async function outlineCover(c, d, api) {
   const a = d.pts[0], b = d.pts[d.pts.length - 1], box = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
-  const { ensurePacks } = await import('../ui/aitools.js'), ai = await import('../core/ai.js'), { toast } = await import('../ui/overlay.js');
+  const { ensurePacks, outlineMask } = await import('../ui/aitools.js'), ai = await import('../core/ai.js'), { toast } = await import('../ui/overlay.js');
   if (!await ensurePacks(['samE', 'samD'])) return;
-  try { await ai.runJob('윤곽 따서 가리기', async (j, say) => { const src = await api.flatten(c), M = await ai.samMask(src, 'cover:' + c.id + ':' + Date.now(), [], box, j, say); d.maskCv = M; await applyCover(c, d, api); }); }
+  try { await ai.runJob('윤곽 따서 가리기', async (j, say) => { d.maskCv = await outlineMask(c, box, j, say); await applyCover(c, d, api); }); }   // 같은 그림이면 다시 읽지 않아요 (연달아 끌면 두 번째부터 바로)
   catch (e) { toast('윤곽을 따지 못했어요. ' + (e.message || ''), 'err'); }
 }
 

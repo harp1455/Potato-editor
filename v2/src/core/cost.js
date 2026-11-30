@@ -33,3 +33,27 @@ export function totals(log) {
   const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), sum = f => log.filter(f).reduce((a, r) => a + (costOf(r) || 0), 0);
   return { day: sum(r => r.t >= d0), month: sum(r => r.t >= m0), all: sum(() => true) };
 }
+
+// ---- 미리 어림 (8.x처럼 돌리기 전에 보여 줘요) ----
+// 글 → 대략 토큰 수 (한글·일본어·한자는 한 글자에 약 1토큰, 나머지는 4글자에 1토큰)
+export function tokOf(s) { s = String(s || ''); const c = (s.match(/[ᄀ-ᇿ぀-ヿ㄰-㆏㐀-鿿가-힯豈-﫿]/g) || []).length; return Math.ceil(c + (s.length - c) / 4); }
+// 말하는 데 걸리는 시간 (초, 대략)
+function speechSec(s) {
+  s = String(s || '').replace(/<[^>]*>/g, ' '); const cjk = (s.match(/[぀-ヿ㐀-鿿가-힯]/g) || []).length, words = (s.replace(/[぀-ヿ㐀-鿿가-힯]/g, ' ').match(/[A-Za-z0-9']+/g) || []).length;
+  return 0.5 + cjk / 6.5 + words / 2.6 + ((String(s).match(/<(short pause|long pause|laugh|sigh|cough)>/g) || []).length) * 0.6;
+}
+// 더빙: 대사마다 (지시 30 + 대사 + 말투) 보내고, 목소리 1초에 25토큰을 받아요
+export const estDub = (model, lines, style = '') => costOf({ model, in: lines.reduce((a, t) => a + 30 + tokOf(t) + tokOf(style), 0), out: lines.reduce((a, t) => a + speechSec(t) * 25, 0) });
+// AI 영상: 영상 1초당 받는 토큰 (720p 1초 = 5,792토큰)
+const VID_TOK = { '360p': 5792 / 3, '720p': 5792, '1080p': 5792 * 1.5 };
+export const estVid = (model, res, sec = 8) => costOf({ model, in: 1500, out: sec * (VID_TOK[res] || 5792) });
+export const estText = (usd, extra) => (usd == null ? '예상 금액: 이 모델은 요금을 몰라요' : `예상 금액 약 ${money(usd)}`) + (extra ? ` · ${extra}` : '');
+// t0 뒤로 그 종류(kind, 없으면 모두)에 쓴 금액 (달러, 요금을 아는 것만)
+export const spentSince = (log, t0, kind) => log.filter(r => r.t >= t0 && (!kind || r.kind === kind)).reduce((a, r) => a + (costOf(r) || 0), 0);
+// 이번 달: 제미나이 금액(달러)과 NovelAI에 쓴 Anlas (쓴 양을 확인한 요청만), NovelAI 요청 수
+export function monthOf(log) {
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), M = log.filter(r => r.t >= m0), nai = M.filter(r => String(r.kind).startsWith('nai'));
+  return { usd: M.reduce((a, r) => a + (costOf(r) || 0), 0), anlas: nai.reduce((a, r) => a + (+r.anlas || 0), 0), nai: nai.length, key: `${now.getFullYear()}-${now.getMonth() + 1}` };
+}
+// 예산(원, 0이면 없음)
+export const budget = () => Math.max(0, +settings.get('apiBudget') || 0);

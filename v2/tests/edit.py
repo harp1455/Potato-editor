@@ -211,6 +211,7 @@ with sync_playwright() as pw:
     page.fill('textarea[aria-label="프롬프트"]', '1boy, solo, smile'); page.fill('textarea[aria-label="빼고 싶은 것"]', 'hat')
     page.fill('textarea[aria-label="인물별 설명"]', 'girl, red dress\nboy, glasses')
     page.keyboard.press('Tab'); page.select_option('select[aria-label="2번째 인물 자리"]', 'r')
+    page.select_option('select[aria-label="넣을 곳"]', 'layer')   # 새 그림은 기본으로 새 그림판에 열려요. 여기서는 지금 그림판에 올려 이어서 시험해요
     page.click('text=그림 만들기'); page.wait_for_function("__sent.length === 1 && __potato.state.project.canvases[0].layers.length === 3")
     s = P(page, "__sent[0]"); b = s['b']; pr = b['parameters']
     assert s['u'] == 'https://image.novelai.net/ai/generate-image' and s['auth'] == 'Bearer pst-test'

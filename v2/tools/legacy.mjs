@@ -182,7 +182,7 @@ ${pick('cz.js', ['czDrawShapes'])}
 ${pick('ai.js', ['aiPixels', 'aiLineArt'])}
 ${pick('depth.js', ['dpRaw', 'dpBox', 'dpGuided', 'dpGray', 'dpDepth', 'dpSubject', 'dpOtsu', 'dpNormBlur', 'dpDof', 'dpFill', 'dpExtend', 'dpPrepare', 'dpFrame'])}
 ${pick('gif2.js', ['riPlane', 'riRun'])}
-  return { czCfg, czNewState, czAnalyze, czComposeMask, czDilate, aiLineArt, dpDepth, dpOtsu, dpDof, dpPrepare, dpFrame, riRun };
+  return { czCfg, czNewState, czAnalyze, czComposeMask, czDilate, aiLineArt, dpDepth, dpSubject, dpOtsu, dpDof, dpPrepare, dpFrame, riRun };
 }
 `);
 // 6) 움짤 연출: 움직임 97가지(Animate.css), 장면 넘김 196가지(gl-transitions), 입자·화면 효과, 카메라 화면

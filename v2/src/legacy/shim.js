@@ -2,11 +2,11 @@
 import { makeRig } from './rig.gen.js';
 import { makeAi2 } from './ai2.gen.js';
 import { idb as store } from '../core/store.js';
-import { aiLoad, aiCall, samState, aiDevice, charMask, samIds } from '../core/ai.js';
+import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText, runJob, stopJob } from '../core/ai.js';
 import { missingFiles, idsOfPack } from '../core/packs.js';
 import { saveFiles } from '../core/files.js';
 import { ensureModels } from '../ui/aitools.js';
-import { toast as say, dialog, busy } from '../ui/overlay.js';
+import { toast as say, dialog } from '../ui/overlay.js';
 import { settings } from '../core/settings.js';
 import { infillCanvas, naiPrompt } from '../ui/naipanel.js';
 import { h } from '../ui/dom.js';
@@ -33,12 +33,8 @@ function czProgress(title) {
   tk.done = () => { if (m.isConnected) closeModal(); };
   return tk;
 }
-function czErrText(e) {
-  const m = String((e && e.message) || e || '');
-  if (m.startsWith('nopack')) return '필요한 AI 팩이 없어요. 설정 > AI 팩에서 받아 주세요.';
-  if (/memory|Memory|allocation/.test(m)) return '메모리가 모자라서 멈췄어요. 다른 프로그램을 닫고 다시 해 보세요.';
-  return '(' + m.slice(0, 80) + ')';
-}
+// 오류 문구는 AI 도구 전체가 같은 말을 써요 (core/ai.js aiErrText)
+const czErrText = e => { const t = aiErrText(e); return /^처리하지 못했어요\./.test(t) ? `(${String((e && e.message) || e).slice(0, 80)})` : t || '멈췄어요.'; };
 const PACKS = ['bg', 'erase', 'rig'];
 const NEED = () => ['czWasm', ...samIds(), ...PACKS.flatMap(idsOfPack)];
 
@@ -52,8 +48,10 @@ function naiFill(pic, mask, label) {
       buttons: [{ label: '취소' }, { label: '다시 그리기', primary: true, run: () => { go = true; } }],
       onClose: async () => {
         if (!go || !ta.value.trim()) return res(null);
-        const b = busy('NovelAI가 그리는 중이에요.');
-        try { const img = await infillCanvas(pic, mask, ta.value.trim()); b.done(''); res(img); } catch (e) { b.done(e.message || 'NovelAI 요청이 실패했어요.', 'err'); res(null); }
+        // 그리는 동안 작은 창에 멈추기가 있어요 (움직이기 창이 상태 줄을 덮고 있어서). 메울 자리 둘레만 잘라 보내요
+        let J = null; const w = dialog({ title: 'NovelAI가 그리는 중이에요', dismiss: false, body: h('p.dlg-text', { role: 'status' }, `'${label}'의 메운 자리를 다시 그려요. 메울 자리가 작으면 그 둘레만 잘라 크게 보내서 또렷해요. 보통 십여 초 걸려요.`), buttons: [{ label: '멈추기', run: () => { if (J) stopJob(J); } }] });
+        try { const img = await runJob('NovelAI로 메운 자리 다시 그리기', j => { J = j; return infillCanvas(pic, mask, ta.value.trim(), j.signal); }, { ai: false }); w.close(); if (!img || J.stop) { say('멈췄어요.'); return res(null); } res(img); }
+        catch (e) { w.close(); say(e.message || 'NovelAI 요청이 실패했어요.', 'err'); res(null); }
       } });
   });
 }
