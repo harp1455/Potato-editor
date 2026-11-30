@@ -120,6 +120,24 @@ export function canvasBlob(c, type = 'image/png', q, keepNai = false) {
   return new Promise(r => src.toBlob(r, type, q));
 }
 
+// 'NAI 정보 남기기': PNG의 글자 칸(tEXt·iTXt·zTXt)을 떼어 두었다가 새로 구운 PNG에 다시 넣어요 (8.x처럼 IHDR 바로 뒤에)
+export async function pngText(blob) {
+  const u = await head(blob, 4 << 20), out = []; if (!isPng(u)) return out;
+  const dv = new DataView(u.buffer);
+  for (let p = 8; p + 12 <= u.length;) {
+    const len = dv.getUint32(p), type = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]);
+    if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt') out.push(u.slice(p, p + 12 + len));
+    if (type === 'IDAT' || type === 'IEND') break; p += 12 + len;
+  }
+  return out;
+}
+export async function withPngText(blob, chunks) {
+  if (!chunks || !chunks.length) return blob;
+  const u = new Uint8Array(await blob.arrayBuffer()); if (!isPng(u)) return blob;
+  const at = 8 + 12 + new DataView(u.buffer).getUint32(8);
+  return new Blob([u.slice(0, at), ...chunks, u.slice(at)], { type: 'image/png' });
+}
+
 async function reencode(blob, type, q) {
   const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0); bmp.close();

@@ -1,7 +1,8 @@
 # 보관함·작업 관리 시험 2: 숫자 차례로 넣기, 보관함의 키는 보관함 것만(레이어·컷·장면을 지우지 않음), 작업실에 맞는 두 번 누르기·우클릭,
 # 고른 차례 번호와 자동 배치의 '어떤 그림을', 쓰는 그림 빼기(보관함에서만 / 쓰는 곳에서도), 백업, 저장 공간 정리, 다시 그리지 않기,
 # 새 작업 창(이름·작업실·페이지 크기·끌어 놓기·빈 작업 다시 쓰기), 작업 바꾸기(Ctrl+Tab, 최근 작업, 되돌리기 이어짐), 작업 목록(미리보기·이름 바꾸기·복제·저장 공간),
-# 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP·8.x 작업 파일 끌어 놓기, 자리 접기·그림만 크게  (python3 -I tests/shell2.py)
+# 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP·8.x 작업 파일 끌어 놓기, 자리 접기·그림만 크게,
+# 일괄 처리(NAI 숨은 정보 지우기·남기기, 폭 맞추기·이름 규칙·보관함 새 폴더, 멈추기·처리한 것만 저장, 자동 흰칠 확인 창, 내 방법)  (python3 -I tests/shell2.py)
 import base64, io, json, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
 
@@ -16,6 +17,13 @@ def png(path, w, h, rgb, clear=False):   # clear = 왼쪽 절반이 투명한 �
     rows = b''.join(b'\x00' + b''.join(bytes((*rgb, 0 if clear and x < w // 2 else 255)) for x in range(w)) for y in range(h))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    return path
+
+
+def nai(path, w, h, rgb):   # NAI 그림 흉내: 글자 칸(프롬프트) + 투명도 254/255 무늬(숨은 정보)
+    rows = b''.join(b'\x00' + b''.join(bytes((*rgb, 254 if (x + y) % 2 else 255)) for x in range(w)) for y in range(h))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'tEXt', b'Comment\x00{"prompt":"secret"}') + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
     return path
 
 
@@ -357,6 +365,130 @@ with sync_playwright() as pw:
     page.wait_for_function("__potato.state.saved"); page.reload(); page.wait_for_function("window.__potato && __potato.store")
     assert P(page, "document.querySelector('.zone.right').classList.contains('folded')") and P(page, "getComputedStyle(document.querySelector('.status')).display") == 'none'
     P(page, "__potato.run('view.status')"); P(page, "__potato.run('view.foldRight')")
+    assert not errs, errs
+
+    # ===== 일괄 처리 (새 브라우저 저장 공간에서) =====
+    ctx3 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
+    page = ctx3.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.batch && __potato.image")
+    P(page, "window.showDirectoryPicker = undefined")   # 저장은 ZIP 내려받기로
+    toasts = lambda: P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)")
+    ALPHA = "(async d => { const bmp = await createImageBitmap(new Blob([new Uint8Array(d)])), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return [bmp.width, bmp.height, [...new Set(g.getImageData(0, 0, bmp.width, bmp.height).data.filter((v, i) => i % 4 === 3))].sort((a, b) => a - b)]; })"
+    look = lambda data: P(page, ALPHA + "(%s)" % list(data))
+    def run_zip(btn='.btn.primary >> text=처리해서 저장'):
+        with page.expect_download() as dl: page.click(btn)
+        z = zipfile.ZipFile(dl.value.path()); return z, z.namelist()
+    nais = [nai(os.path.join(D, 'nai', 'ep1', 'n%d.png' % i), 120 + i * 10, 160, (200, 90 + i * 30, 80)) for i in (1, 2, 3)]
+    with page.expect_file_chooser() as fc: page.click('[aria-label="폴더째 넣기"]')
+    fc.value.set_files(os.path.join(D, 'nai')); page.wait_for_function("__potato.state.project.media.length === 3")
+    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-row'); shot(page, '400-batch')
+    assert page.locator('.batch-row:has-text("파일 형식")').inner_text().find('지워져요') < 0   # '형식을 바꾸면 NAI 정보가 지워져요'라는 틀린 안내는 없어요
+
+    # 16) NAI 숨은 정보: WebP로 바꿔도, 따라 하기로 다시 그려도 투명도에 숨은 정보(254)까지 지워요. '남기기'면 그대로, PNG면 글자 칸도
+    page.select_option('select[aria-label="fmt"]', 'image/webp'); z, zn = run_zip()
+    assert zn == ['nai/ep1/n1.webp', 'nai/ep1/n2.webp', 'nai/ep1/n3.webp'], zn
+    assert all(look(z.read(n))[2] == [255] for n in zn)
+    page.select_option('select[aria-label="meta"]', 'keep'); z, zn = run_zip(); assert look(z.read(zn[0]))[2] == [254, 255]
+    page.select_option('select[aria-label="fmt"]', 'image/png'); z, zn = run_zip(); d0 = z.read(zn[0]); assert b'secret' in d0 and look(d0)[2] == [254, 255]   # 손대지 않으면 파일 그대로
+    page.dblclick('.media >> text="n1.png"'); page.wait_for_function("__potato.state.project.canvases.length === 1")   # 따라 하기: 그림판에서 흑백으로
+    P(page, "(() => { __potato.state.project.canvases[0].adj = { sat: -100 }; __potato.store.commit('흑백'); return 1; })()")
+    assert P(page, "__potato.settings.get('room')") == 'image'; page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-row')   # 일괄 처리에서 두 번 누르면 이미지 작업실에서 열려요
+    page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
+    z, zn = run_zip(); d0 = z.read(zn[0]); assert b'secret' in d0 and look(d0)[2] == [254, 255]   # 남기기: 다시 그린 PNG에 글자 칸을 옮겨 담아요
+    page.select_option('select[aria-label="meta"]', 'strip'); z, zn = run_zip(); d0 = z.read(zn[0]); assert b'secret' not in d0 and b'tEXt' not in d0 and look(d0)[2] == [255], look(d0)
+    page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
+
+    # 17) 폭 맞추기(작은 그림도 키우기) + 이름 규칙 {폴더}_{번호:03} + WebP 화질 → 보관함의 새 폴더에 원래 폴더 모양 그대로 (되돌리기 한 번에 빠져요)
+    page.select_option('select[aria-label="size"]', 'wide'); page.click('.batch-chips >> text=720'); page.click('label:has-text("더 작은 그림도 키워서 맞추기")')
+    page.select_option('select[aria-label="name"]', '{폴더}_{번호:03}'); page.select_option('select[aria-label="fmt"]', 'image/webp')
+    page.locator('input[aria-label="q"]').fill('80'); page.locator('input[aria-label="q"]').dispatch_event('change')
+    assert P(page, "document.querySelector('.batch-flow').textContent") == '폭 720 → WebP 화질 80 → NAI 정보 지우기 → 이름 {폴더}_{번호:03} → 파일로'
+    assert '예: ep1_001.webp' in page.locator('.batch-row:has-text("이름")').first.inner_text()
+    page.select_option('select[aria-label="out"]', 'bin'); m0 = P(page, "__potato.state.project.media.length")
+    page.keyboard.press('Control+Enter'); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 3))
+    got = P(page, "__potato.state.project.media.slice(%d).map(m => [__potato.store.folderPath(m.folder), m.name, m.w, m.meta])" % m0)
+    assert got == [['일괄 처리 결과/nai/ep1', 'ep1_00%d.webp' % i, 720, False] for i in (1, 2, 3)], got
+    assert P(page, "__potato.store.history.items.at(-1).label") == '일괄 처리 결과 3장 넣기' and "보관함의 '일괄 처리 결과' 폴더에 3장을 넣었어요." in toasts()[-1]
+    page.keyboard.press('Alt+1'); page.keyboard.press('Control+z'); page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-row')
+    assert P(page, "__potato.state.project.media.length") == m0
+    page.select_option('select[aria-label="out"]', 'file')
+    page.click('label:has-text("폴더 나누지 않고 한곳에 모으기")'); page.select_option('select[aria-label="name"]', '*')
+    page.fill('input[aria-label="namePattern"]', '컷'); page.locator('input[aria-label="namePattern"]').dispatch_event('change')
+    z, zn = run_zip(); assert zn == ['컷.webp', '컷 (2).webp', '컷 (3).webp'], zn   # 한곳에 모으면 같은 이름 뒤에 (2)
+    assert all(look(z.read(n))[0] == 720 for n in zn)
+
+    # 18) 도는 동안 단추는 '멈추기'(두 번 돌지 않아요). 멈추면 처리한 것만 저장할지 물어요
+    P(page, """(() => { const A = __potato.batch.AI; A.packs = async () => true; A.mask = async c => { await new Promise(r => setTimeout(r, 350)); const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; m.getContext('2d').fillRect(0, 0, c.width / 2, c.height); return m; }; return 1; })()""")
+    page.click('label:has-text("배경 지우기")'); page.click('.btn.primary >> text=처리해서 저장'); page.wait_for_selector('.batch-go .btn.danger >> text=멈추기')
+    P(page, "__potato.run('batch.run')"); page.wait_for_timeout(100)
+    assert P(page, "__potato.ai.jobs.filter(j => j.state === 'run').length") == 1 and '만드는 중' in P(page, "document.querySelector('.batch-prog').textContent")
+    page.wait_for_timeout(450); page.click('.batch-go .btn.danger'); page.wait_for_selector('.dlg >> text=일괄 처리를 멈췄어요')
+    assert '3장 가운데 2장을 처리했어요' in page.locator('.dlg .dlg-text').inner_text(); shot(page, '401-stop')
+    with page.expect_download() as dl: page.click('.dlg-foot >> text=2장만 저장')
+    assert len(zipfile.ZipFile(dl.value.path()).namelist()) == 2 and page.locator('.batch-go .btn.primary').count() == 1
+    page.click('.btn.primary >> text=처리해서 저장'); page.wait_for_selector('.batch-go .btn.danger'); page.wait_for_timeout(450); P(page, "__potato.run('batch.stop')")
+    page.wait_for_selector('.dlg >> text=일괄 처리를 멈췄어요'); page.click('.dlg-foot >> text=버리기'); page.wait_for_selector('.batch-go .btn.primary')
+    page.click('label:has-text("배경 지우기")'); page.click('label:has-text("폴더 나누지 않고 한곳에 모으기")'); page.select_option('select[aria-label="name"]', '')
+
+    # 19) 자동 흰칠은 저장 전에 한 장씩 확인: 못 찾은 그림 표시, 붓으로 칠하기, 모두 지우기·Ctrl+Z, 저장하지 않기
+    P(page, """(() => { __potato.batch.AI.cz = async c => { await new Promise(r => setTimeout(r, 60)); const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const miss = c.width === 140;
+      if (!miss) { const g = m.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(20, 20, 40, 40); } return { canvas: m, found: miss ? 0 : 1600 }; }; return 1; })()""")
+    page.select_option('select[aria-label="fmt"]', 'image/png'); page.select_option('select[aria-label="size"]', '')
+    page.click('label:has-text("자동 흰칠")'); assert page.locator('label:has-text("저장하기 전에 한 장씩 확인하기") input').is_checked()
+    page.select_option('select[aria-label="out"]', 'bin'); page.click('.btn.primary >> text=처리해서 보관함에 넣기')
+    page.wait_for_selector('.czr-dlg'); IDLE = "(n => document.querySelector('.czr-info').textContent.startsWith(n + ' /') && !document.querySelector('.czr-info').textContent.includes('불러오는'))"
+    page.wait_for_function(IDLE + "(1)"); shot(page, '402-review')
+    assert P(page, "[...document.querySelectorAll('.czr-tag')].map(e => e.textContent)") == ['가림', '못 찾음', '가림']
+    page.keyboard.press('ArrowRight'); page.wait_for_function(IDLE + "(2)")
+    bb = page.locator('.czr-canvas').bounding_box(); page.mouse.move(bb['x'] + bb['width'] * .3, bb['y'] + bb['height'] * .5); page.mouse.down(); page.mouse.move(bb['x'] + bb['width'] * .7, bb['y'] + bb['height'] * .5, steps=5); page.mouse.up()
+    page.keyboard.press('ArrowRight'); page.wait_for_function(IDLE + "(3)")
+    page.click('.czr-bar >> text=모두 지우기'); page.keyboard.press('Control+z'); page.click('.czr-bar >> text=모두 지우기')
+    page.click('.czr-item >> nth=0'); page.wait_for_function(IDLE + "(1)"); page.click('.czr-bar label:has-text("저장하지 않기")')
+    assert P(page, "[...document.querySelectorAll('.czr-tag')].map(e => e.textContent)") == ['저장 안 함', '고침', '고침']
+    m0 = P(page, "__potato.state.project.media.length"); page.click('.dlg-foot >> text=확인하고 저장'); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 2))
+    WHITE = "(async id => { const b = await __potato.store.mediaBlob(id), bmp = await createImageBitmap(b), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); const d = g.getImageData(0, 0, bmp.width, bmp.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] === 765) n++; return n; })"
+    w2, w3 = [P(page, WHITE + "('%s')" % i) for i in P(page, "__potato.state.project.media.slice(%d).map(m => m.id)" % m0)]
+    assert w2 > 200 and w3 == 0, (w2, w3)   # 칠한 그림은 흰칠, 모두 지운 그림은 그대로
+    assert '자동 흰칠은 1장에 들어갔어요' in toasts()[-1], toasts()
+    # 찾는 중에 멈추면 찾은 것만 확인할지 물어요. 확인 창은 Esc로 닫기 전에 한 번 더 물어요
+    P(page, """(() => { const f = __potato.batch.AI.cz; __potato.batch.AI.cz = async (c, j) => { if (c.width === 150) { for (let t = 0; t < 100 && !j.stop; t++) await new Promise(r => setTimeout(r, 50)); if (j.stop) throw new Error('stop'); } return f(c, j); }; return 1; })()""")
+    page.select_option('select[aria-label="from"]', label='폴더: nai')   # 결과 폴더는 빼고 처음 세 장만
+    page.keyboard.press('Control+Enter'); page.wait_for_function("__potato.ai.jobs[0].state === 'run' && __potato.ai.jobs[0].text.startsWith('3 / 3')")
+    page.click('.batch-go .btn.danger'); page.wait_for_selector('.dlg >> text=찾기를 멈췄어요'); assert '3장 가운데 2장을 찾았어요' in page.locator('.dlg .dlg-text').inner_text()
+    page.click('.dlg-foot >> text=2장만 확인하기'); page.wait_for_selector('.czr-dlg'); page.wait_for_function(IDLE + "(1)"); assert page.locator('.czr-item').count() == 2
+    page.keyboard.press('Escape'); page.click('.dlg-foot >> text=취소'); assert page.locator('.czr-dlg').count() == 1
+    page.keyboard.press('Escape'); page.click('.dlg-foot .btn.danger'); page.wait_for_selector('.batch-go .btn.primary')
+    assert page.locator('.czr-dlg').count() == 0 and '흰칠 확인을 그만뒀어요' in toasts()[-1] and P(page, "__potato.state.project.media.length") == m0 + 2
+    page.click('label:has-text("자동 흰칠")'); page.select_option('select[aria-label="out"]', 'file'); page.select_option('select[aria-label="from"]', 'all')
+
+    # 20) 내 방법: 따라 하기 그림판까지 담아 저장 → 그림판을 지워도, 정리를 해도 그대로 따라 해요. 바꾸면 '바꾼 설정', 다시 고르면 방법대로
+    sid = P(page, """(async () => { const c = document.createElement('canvas'); c.width = 20; c.height = 20; c.getContext('2d').fillRect(0, 0, 20, 20);
+      const b = await new Promise(r => c.toBlob(r, 'image/png')), m = await __potato.store.addMedia(new File([b], '그린 것.png', { type: 'image/png' }), null, { hidden: true });
+      const cv = __potato.state.project.canvases[0]; cv.w = 100; cv.h = 80; cv.layers.push({ id: 'lz1', name: '그린 것', mediaId: m.id, x: 0, y: 0, scale: 1, rot: 0, opacity: 1, visible: true, locked: false }); __potato.store.commit('손보기'); return m.id; })()""")
+    page.click('label:has-text("지금 그림판에서 한 일 따라 하기")'); assert '따라 하기 (보정·자르기 100×80·위 레이어 1개)' in P(page, "document.querySelector('.batch-flow').textContent")
+    page.click('.batch-recipe >> text=저장…'); page.fill('.dlg input', '웹툰 올리기'); page.keyboard.press('Enter')
+    page.wait_for_function("(__potato.settings.get('batchRecipes') || []).length === 1"); rc = P(page, "__potato.settings.get('batchRecipes')[0]")
+    assert rc['opts']['src'] == 'snap' and len(rc['opts']['snap']['c']['layers']) == 2 and rc['opts']['snap']['c']['layers'][0]['mediaId'] == ''
+    assert P(page, "document.querySelector('select[aria-label=recipe]').selectedOptions[0].textContent") == '웹툰 올리기'
+    P(page, "(() => { const p = __potato.state.project; p.canvases = []; p.activeCanvas = null; __potato.store.commit('그림판 지우기'); return 1; })()")
+    P(page, "__potato.tidy()"); P(page, "__potato.store.gcBlobs(['%s', 't:%s'], 0)" % (sid, sid))
+    assert P(page, "(async () => !!(await __potato.store.idb.get('blobs', '%s')))()" % sid)   # 방법이 쓰는 그림 파일은 남아요
+    z, zn = run_zip('.btn.primary >> text=처리해서 저장'); assert all(struct.unpack('>II', z.read(n)[16:24]) == (100, 80) for n in zn), zn
+    page.select_option('select[aria-label="fmt"]', 'image/jpeg'); assert P(page, "document.querySelector('select[aria-label=recipe]').selectedOptions[0].textContent") == "'웹툰 올리기'에서 바꾼 설정"
+    page.select_option('select[aria-label="recipe"]', rc['id']); assert P(page, "document.querySelector('select[aria-label=fmt]').value") == 'image/png'
+    page.click('.batch-row >> text=열어 보기'); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.settings.get('room') === 'image'")
+    cv = P(page, "__potato.state.project.canvases[0]"); assert (cv['w'], cv['h'], len(cv['layers']), cv['adj']) == (100, 80, 2, {'sat': -100}), cv
+    P(page, "__potato.run('batch.recipes')"); page.wait_for_selector('.rcp-row')
+    page.click('.rcp-row button >> text="이름 바꾸기"'); page.fill('.dlg input', '웹툰 800'); page.keyboard.press('Enter'); page.wait_for_function("__potato.settings.get('batchRecipes')[0].name === '웹툰 800'")
+    page.click('.rcp-row button >> text="지우기"'); page.click('.dlg-foot >> text="지우기"'); page.wait_for_function("__potato.settings.get('batchRecipes').length === 0")
+    page.keyboard.press('Escape')
+
+    # 21) 보관함 우클릭 '이 폴더 일괄 처리…' → 일괄 처리 작업실, 대상은 그 폴더
+    page.click('.fold >> text=ep1', button='right'); page.click('.menu >> text=이 폴더 일괄 처리…'); page.wait_for_selector('.batch-row')
+    fid = P(page, "__potato.state.project.folders.find(f => f.name === 'ep1').id")
+    assert P(page, "document.querySelector('select[aria-label=from]').value") == fid and '3장' in page.locator('.batch-go .btn.primary').inner_text()
+    assert all(P(page, "!!__potato.cmds().find(c => c.id === '%s')" % c) for c in ('batch.run', 'batch.stop', 'batch.save', 'batch.recipes', 'batch.openSnap'))
     assert not errs, errs
     br.close()
 print('통과')

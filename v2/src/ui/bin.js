@@ -92,6 +92,8 @@ async function removeAsk(ids, inBin = false) {
   }
   toast(`${ids.length > 1 ? `그림 ${ids.length}장을` : '그림을'} 보관함에서 뺐어요. 되돌리기(Ctrl + Z)로 다시 살릴 수 있어요.`);
 }
+// 일괄 처리 작업실에서 이 그림들(picked)·폴더·보관함 전체(all)를 대상으로 (일괄 처리가 설정을 따라가요)
+const batchOn = from => { settings.set('batch', { ...(settings.get('batch') || {}), from }); settings.set('room', 'batch'); };
 // 그림마다 새 그림판(탭)으로 열어요 (한 번에 12장까지)
 function openNew(ids) {
   const ms = ids.map(mediaOf).filter(Boolean).slice(0, 12); if (!ms.length) return 0;
@@ -210,6 +212,7 @@ function mediaEl(m, siblings) {
         '-',
         { label: 'NAI 정보 지우기', disabled: !list.some(x => x.meta), run: () => stripAsk(list, '고른') },
         { label: many ? '고른 그림 저장…' : '파일로 저장…', run: () => saveDialog(list, { title: '그림 저장', zipName: '감자 편집기 그림.zip' }) },
+        { label: many ? `고른 ${ids.length}장 일괄 처리…` : '이 그림 일괄 처리…', run: () => batchOn('picked') },
         '-',
         { label: '보관함에서 빼기', keys: 'Delete', run: () => removeAsk(ids, true) },
       ], e.clientX, e.clientY);
@@ -255,6 +258,7 @@ function folderEl(f, depth) {
         '-',
         { label: '이 폴더째 저장…', disabled: !list.length, run: () => saveDialog(list, { title: `'${f.name}' 폴더 저장`, root: f.id, zipName: f.name + '.zip' }) },
         { label: '이 폴더의 NAI 정보 지우기', disabled: !list.some(m => m.meta), run: () => stripAsk(list, `'${f.name}' 폴더의`) },
+        { label: '이 폴더 일괄 처리…', disabled: !list.length, run: () => batchOn(f.id) },
         '-',
         { label: '맨 위로 꺼내기', disabled: !f.parent, run: () => moveFolder(f.id, null) },
         { label: '폴더 지우기', keys: 'Delete', run: () => folderDelAsk(f) },
@@ -307,7 +311,7 @@ export const binPanel = {
       h('button.icon-btn', { title: '보관함 전체를 폴더째 저장', 'aria-label': '폴더째 저장', disabled: !all.length, onclick: () => run('bin.saveAll') }, icon('folderOut')));
     const tree = target(h('div.bin-tree', {
       tabindex: '-1', 'data-id': 'bin-tree',
-      oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '그림 넣기…', run: () => pick(false) }, { label: '폴더째 넣기…', run: () => pick(true) }, { label: '새 폴더…', run: () => run('bin.newFolder') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', disabled: !all.length, run: () => run('bin.pickAll') }, { label: '고르기 풀기', keys: 'Escape', disabled: !picked.size, run: () => run('bin.unpick') }, '-', ...sortItems().map(x => ({ ...x, label: '차례: ' + x.label, disabled: all.length < 2 })), '-', { label: '보관함 전체를 폴더째 저장…', disabled: !all.length, run: () => run('bin.saveAll') }, { label: '모든 그림의 NAI 정보 지우기', disabled: !all.some(m => m.meta), run: () => stripAsk(all, '보관함의 모든') }], e.clientX, e.clientY); },
+      oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '그림 넣기…', run: () => pick(false) }, { label: '폴더째 넣기…', run: () => pick(true) }, { label: '새 폴더…', run: () => run('bin.newFolder') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', disabled: !all.length, run: () => run('bin.pickAll') }, { label: '고르기 풀기', keys: 'Escape', disabled: !picked.size, run: () => run('bin.unpick') }, '-', ...sortItems().map(x => ({ ...x, label: '차례: ' + x.label, disabled: all.length < 2 })), '-', { label: '보관함 전체를 폴더째 저장…', disabled: !all.length, run: () => run('bin.saveAll') }, { label: '보관함 전체 일괄 처리…', disabled: !all.length, run: () => batchOn('all') }, { label: '모든 그림의 NAI 정보 지우기', disabled: !all.some(m => m.meta), run: () => stripAsk(all, '보관함의 모든') }], e.clientX, e.clientY); },
       onclick: e => { if (e.target === tree && picked.size) { picked.clear(); emit(); } },
     }), null);
     if (!all.length && !roots.length) tree.append(h('p.empty', null, '그림이나 폴더를 여기로 끌어다 놓으세요. 폴더째 넣으면 하위 폴더까지 그 모양 그대로 들어와요.'));

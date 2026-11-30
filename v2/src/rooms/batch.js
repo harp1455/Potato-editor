@@ -1,89 +1,458 @@
-// 일괄 처리 작업실: 보관함의 그림 여러 장에 같은 처리를 하고, 폴더 모양 그대로 저장해요. 보관함의 그림은 바뀌지 않아요.
+// 일괄 처리 작업실: 보관함의 그림 여러 장에 같은 처리를 하고, 폴더 모양 그대로 파일로 저장하거나 보관함의 새 폴더에 넣어요. 원래 그림은 바뀌지 않아요.
+// 자주 쓰는 설정은 '내 방법'으로 이름 붙여 두고 다음에도 써요 (따라 할 그림판까지 함께, 8.x의 '내 동작'처럼).
+// 자동 흰칠은 저장하기 전에 한 장씩 보고 고쳐요 (8.x의 '여러 장 한꺼번에 흰칠·저장' 창처럼).
 import { logErr } from '../core/errlog.js';
-import { h } from '../ui/dom.js';
-import { state, folders, folderPath, mediaBlob } from '../core/store.js';
+import { h, clamp, fmtKeys } from '../ui/dom.js';
+import { state, emit, commit, hold, uid, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs } from '../core/store.js';
 import { settings } from '../core/settings.js';
-import { mediaIn } from '../core/library.js';
-import { stripMeta, saveFiles } from '../core/files.js';
+import { addCmd, keyName, keysOf } from '../core/cmd.js';
+import { mediaIn, usedIds } from '../core/library.js';
+import { stripMeta, saveFiles, canvasBlob, hasMeta, pngText, withPngText } from '../core/files.js';
 import { runJob, charMask, upscale, check } from '../core/ai.js';
 import { ensurePacks, censorMask, censorCfg } from '../ui/aitools.js';
-import { picked } from '../ui/bin.js';
-import { toast } from '../ui/overlay.js';
+import { picked, shown } from '../ui/bin.js';
+import { toast, dialog, askText, confirmBox } from '../ui/overlay.js';
 
-const B = { from: 'all', follow: false, cz: false, bg: false, up: 0, fit: 0, strip: true, fmt: 'same', q: 92, ...(settings.get('batch') || {}) };
-const keep = () => settings.set('batch', { ...B });
+// AI 도구: 시험에서는 가짜로 바꿔 끼워요 (__potato.batch.AI)
+export const AI = { packs: ensurePacks, cz: (c, job) => censorMask(c, job), mask: charMask, up: upscale };
+
+// ---- 설정 ----
+// size: long 긴 쪽 / wide 폭 / high 높이 / pct 배율, sv = 그 값, grow = 작은 그림도 키우기
+// meta: strip 지우기 / keep 남기기, name: 이름 규칙 ('' = 원래 이름), out: file 파일로 / bin 보관함 새 폴더 / both 둘 다, flat: 폴더 나누지 않기
+// follow + src: live 지금 그림판 / snap 저장해 둔 그림판(snap), recipe: 불러온 '내 방법'
+const DEF = { from: 'all', follow: false, src: 'live', snap: null, cz: false, review: true, bg: false, up: 0, size: '', sv: 0, grow: false, fmt: 'same', q: 92, meta: '', name: '', custom: false, flat: false, out: 'file', recipe: '' };
+const OPT = ['follow', 'src', 'snap', 'cz', 'review', 'bg', 'up', 'size', 'sv', 'grow', 'fmt', 'q', 'meta', 'name', 'flat', 'out'];   // '내 방법'에 담는 것 (어떤 그림을은 그때그때 골라요)
+const B = {}; let mine = null;
+function load(v) {
+  const o = { ...DEF, ...(v || {}) };
+  if (o.fit && !o.size) { o.size = 'long'; o.sv = o.fit; }   // 옛 설정 (긴 쪽 줄이기, NAI 정보 지우기 체크)
+  if (!o.meta) o.meta = o.strip === false || settings.get('meta') === 'keep' ? 'keep' : 'strip';
+  delete o.fit; delete o.strip;
+  for (const k of Object.keys(B)) delete B[k];
+  Object.assign(B, o);
+}
+load(settings.get('batch'));
+const keep = () => { mine = { ...B }; settings.set('batch', mine); };
+settings.on((k, v) => { if (k === 'batch' && v !== mine) load(v); });   // 보관함 우클릭('이 폴더 일괄 처리') 같은 곳에서 바꾼 것도 따라가요
+const RK = 'batchRecipes', recipes = () => settings.get(RK) || [];
+pinRefs(() => JSON.stringify([B.snap, recipes()]));   // 담아 둔 그림판이 쓰는 그림 파일은 정리할 때 남겨요
+
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
-const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
+const toBlob = (c, type = 'image/png', q) => new Promise(r => c.toBlob(r, type, q));
+const clone = x => JSON.parse(JSON.stringify(x));
 
-function targets() {
-  if (B.from !== 'all' && B.from !== 'picked' && !(state.project.folders || []).some(f => f.id === B.from)) B.from = 'all';   // 다른 작업의 폴더나 지운 폴더를 가리키면 전체로
-  if (B.from === 'picked') return state.project.media.filter(m => picked.has(m.id) && !m.hidden);
-  if (B.from !== 'all') return mediaIn(B.from);
-  return mediaIn(null);
+function targets(o = B) {
+  const P = state.project;
+  if (o.from !== 'all' && o.from !== 'picked' && !folderById(o.from)) o.from = 'all';   // 다른 작업의 폴더나 지운 폴더를 가리키면 전체로
+  if (o.from === 'picked') return [...picked].map(id => P.media.find(m => m.id === id)).filter(m => m && !m.hidden);   // 고른 차례 (썸네일의 번호)
+  const fid = o.from === 'all' ? null : o.from, out = shown(fid), seen = new Set(out.map(m => m.id));   // 보관함에 보이는 차례
+  return out.concat(mediaIn(fid).filter(m => !seen.has(m.id)));
 }
-async function start() {
-  const list = targets();
-  if (!list.length) { toast('처리할 그림이 없어요.', 'err'); return; }
-  const need = [B.bg && 'isnet', B.up && 'sr6', ...(B.cz ? ['deep', 'deepn', censorCfg().model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'] : [])].filter(Boolean);
-  if (need.length && !await ensurePacks(need)) return;
-  // 따라 하기(8.x의 동작 기록): 지금 그림판의 맨 아래 그림 자리에 다른 그림을 끼워 넣고 똑같이 합쳐요.
-  // 보정·뒤집기·돌리기·그림판 자르기·전체 보정·위에 얹은 레이어·그린 것이 그대로 따라가요
-  const ref = B.follow ? (state.project.canvases.find(c => c.id === state.project.activeCanvas) || state.project.canvases[0]) : null, base = ref && ref.layers[0], baseM = base && state.project.media.find(m => m.id === base.mediaId);
-  if (B.follow && !baseM) { toast('따라 할 그림판이 없어요. 이미지 작업실에서 그림 한 장을 먼저 손봐 주세요.', 'err'); return; }
-  const followed = async m => { const k = base.scale * baseM.w / m.w, cy = base.y + baseM.h * base.scale / 2; const { flatten } = await import('./image.js'); return flatten({ ...ref, layers: ref.layers.map(l => (l === base ? { ...l, mediaId: m.id, scale: k, y: Math.round(cy - m.h * k / 2), maskId: undefined } : l)) }); };
-  const pixel = B.follow || B.cz || B.bg || B.up || B.fit, out = []; let hits = 0, fails = 0;
+
+// ---- 따라 하기 ----
+const activeCanvas = () => { const P = state.project; return (P.canvases || []).find(c => c.id === P.activeCanvas) || (P.canvases || [])[0] || null; };
+// 따라 할 그림판을 떼어 둬요: 맨 아래 레이어 자리는 비우고 그 그림의 크기만 기억해요. 다른 그림이 그 자리에 같은 폭으로 들어가요
+function snapOf(c) {
+  const b = c && c.layers[0]; if (!b) return null;
+  const m = state.project.media.find(x => x.id === b.mediaId), bm = state.bitmaps.get(b.mediaId), bw = m ? m.w : bm && bm.width, bh = m ? m.h : bm && bm.height; if (!bw) return null;
+  const s = clone(c); delete s.id; s.layers[0] = { ...s.layers[0], mediaId: '' }; delete s.layers[0].maskId;
+  return { c: s, bw, bh, name: c.name, at: Date.now() };
+}
+const refOf = o => !o.follow ? null : o.src === 'snap' && o.snap ? o.snap : snapOf(activeCanvas());
+const baseOf = (R, m) => { const b = R.c.layers[0], k = b.scale * R.bw / m.w, cy = b.y + R.bh * b.scale / 2; return { ...b, mediaId: m.id, scale: k, y: Math.round(cy - m.h * k / 2) }; };
+// 그림판에서 한 일을 글로: 보정·뒤집기·돌리기·자르기·위 레이어
+function snapText(R) {
+  const c = R.c, b = c.layers[0], out = [], adj = a => a && Object.values(a).some(v => v && (!Array.isArray(v) || v.some((x, i) => Math.abs(x - i / 4) > 1e-3)));
+  if (adj(b.adj) || adj(c.adj)) out.push('보정'); if (b.flipX || b.flipY) out.push('뒤집기'); if (b.rot) out.push('돌리기');
+  if (Math.abs(c.w - R.bw * b.scale) > 1 || Math.abs(c.h - R.bh * b.scale) > 1) out.push(`자르기 ${c.w}×${c.h}`);
+  if (c.layers.length > 1) out.push(`위 레이어 ${c.layers.length - 1}개`);
+  return out.join('·') || '그대로';
+}
+// 이번 일로만 읽어 둔 그림은 메모리에서 내려요 (수백 장이어도 쌓이지 않게)
+function drop(id, had) { if (had || usedIds().has(id)) return; const b = state.bitmaps.get(id); if (b) { if (b.close) b.close(); state.bitmaps.delete(id); } }
+// 처리할 바탕: 따라 하기면 그림판을 그대로 합친 것, 아니면 그림 그대로
+async function prep(R, m, blob) {
+  if (R) { const had = state.bitmaps.has(m.id), { flatten } = await import('./image.js'); try { return await flatten({ ...R.c, layers: R.c.layers.map((l, i) => (i ? l : baseOf(R, m))) }); } finally { drop(m.id, had); } }
+  const bmp = await createImageBitmap(blob), c = mk(bmp.width, bmp.height); c.getContext('2d').drawImage(bmp, 0, 0); bmp.close(); return c;
+}
+
+// ---- 크기와 이름 ----
+const SIZE = { long: ['긴 쪽 맞추기', [2048, 1536, 1280, 1024, 768], 2048], wide: ['폭 맞추기', [690, 720, 800, 1080], 800], high: ['높이 맞추기', [1280, 1600, 1920], 1280], pct: ['배율 (%)', [25, 50, 75, 150, 200], 50] };   // [이름, 자주 쓰는 값, 처음 값]
+const sized = o => !!SIZE[o.size] && +o.sv > 0;
+function sizeK(o, w, hh) {
+  if (!sized(o)) return 1; const v = +o.sv, k = o.size === 'long' ? v / Math.max(w, hh) : o.size === 'wide' ? v / w : o.size === 'high' ? v / hh : v / 100;
+  return o.size === 'pct' || o.grow ? k : Math.min(1, k);   // 작은 그림은 그대로 (키우기를 켜면 맞춰 키워요)
+}
+function resize(c, k) {
+  if (Math.abs(k - 1) < 1e-3) return c;
+  const W = Math.max(1, Math.round(c.width * k)), H = Math.max(1, Math.round(c.height * k));
+  while (c.width > W * 2 && c.height > H * 2) { const d = mk(Math.ceil(c.width / 2), Math.ceil(c.height / 2)), g = d.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, d.width, d.height); c = d; }   // 많이 줄일 때는 반씩 (선이 깨지지 않게)
+  const d = mk(W, H), g = d.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, W, H); return d;
+}
+const NAMES = [['', '원래 이름 그대로'], ['{폴더}_{번호:03}', '폴더 이름_001'], ['{이름}_{번호:03}', '원래 이름_001'], ['{번호:03}', '001, 002, 003 …']];
+// 이름 규칙: {이름} 원래 이름, {폴더} 그림이 든 폴더 이름(맨 위면 작업 이름), {번호} 폴더마다 1부터({번호:03} = 001)
+function nameOf(o, m, n) {
+  const base = m.name.replace(/\.[a-z0-9]+$/i, ''); if (!o.name) return base;
+  const f = m.folder && folderById(m.folder);
+  return o.name.replace(/\{(이름|폴더|번호)(?::(\d{1,2}))?\}/g, (_, k, p) => k === '이름' ? base : k === '폴더' ? (f ? f.name : state.project.name) : String(n).padStart(+p || 1, '0')).replace(/[\\/:*?"<>|]+/g, ' ').trim() || base;
+}
+
+// ---- 한 장 만들기 ----
+// 결과 = { blob, ext, found }. cover: 확인 창에서 본 흰칠(그림) / null(흰칠 안 함) / undefined(여기서 AI가 찾아요)
+async function makeOne(o, R, m, job, say, cover) {
+  const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
+  let type = o.fmt === 'same' ? (EXT[src.type] ? src.type : 'image/png') : o.fmt, found = 0;
+  const ext0 = (m.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
+  if (!(o.follow || o.cz || o.bg || o.up || sized(o) || type !== src.type)) {   // 손대지 않는 그림은 파일 그대로 (지우기면 정보만 빼요. PNG는 투명도에 숨은 정보까지)
+    const blob = o.meta === 'keep' ? src : src.type === 'image/png' || m.meta ? await stripMeta(src) : src;
+    return { blob, ext: ext0 || EXT[type], found };
+  }
+  let c = await prep(R, m, src);
+  if (o.cz) {
+    let M = cover;
+    if (M === undefined) { const r = await AI.cz(c, job); found = r.found; M = r.found ? r.canvas : null; }
+    if (M) { c.getContext('2d').drawImage(M, 0, 0, c.width, c.height); found = found || 1; }
+  }
+  check(job);
+  if (o.bg) { const mask = await AI.mask(c, job), g = c.getContext('2d'); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0); g.globalCompositeOperation = 'source-over'; if (type === 'image/jpeg') type = 'image/png'; }
+  if (o.up) c = await AI.up(c, o.up, 'sr6', job, (t, p) => say('화질 키우는 중', p));
+  c = resize(c, sizeK(o, c.width, c.height));
+  if (type === 'image/jpeg') { const d = mk(c.width, c.height), g = d.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); g.drawImage(c, 0, 0); c = d; }   // JPG는 투명이 없어서 흰 바탕
+  // NAI 정보: 지우기면 투명도 끝 비트에 숨은 정보까지 지워요. 남기기면 투명도는 그대로, PNG면 글자 칸도 옮겨 담아요
+  let blob = await canvasBlob(c, type, o.q / 100, o.meta === 'keep'); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)');
+  if (o.meta === 'keep' && type === 'image/png') blob = await withPngText(blob, await pngText(src));
+  return { blob, ext: EXT[type], found };
+}
+
+// ---- 돌리기 ----
+let RUN = null;   // 도는 일 { job, phase: find | review | make, at, of }
+const stopRun = () => { if (!RUN) return; RUN.stop = true; if (RUN.job && RUN.job.state === 'run') { RUN.job.stop = true; RUN.job.text = '멈추는 중'; } emit(); };   // AI 팩을 준비하는 중에 눌러도 멈춰요
+// 한 바퀴: 그림마다 fn. 한 장이 안 돼도 다음 그림으로. 결과 { got, fails, stopped } (전체가 안 되면 null)
+async function pass(title, list, fn) {
+  const got = []; let fails = 0, job = null;
   try {
-    await runJob(`일괄 처리 (${list.length}장)`, async (job, say) => {
+    await runJob(`${title} (${list.length}장)`, async (j, say) => {
+      job = RUN.job = j; RUN.of = list.length; if (RUN.stop) j.stop = true;
       for (let i = 0; i < list.length; i++) {
-        check(job); const m = list[i]; say(`${i + 1} / ${list.length}: ${m.name}`, i / list.length);
-        try {
-        let blob = await mediaBlob(m.id); if (!blob) continue;
-        let type = B.fmt === 'same' ? (EXT[blob.type] ? blob.type : 'image/png') : B.fmt, name = m.name;
-        if (pixel || (B.fmt !== 'same' && B.fmt !== blob.type)) {
-          let c; if (B.follow) c = await followed(m); else { const bmp = await createImageBitmap(blob); c = mk(bmp.width, bmp.height); c.getContext('2d').drawImage(bmp, 0, 0); bmp.close(); }
-          if (B.cz) { const r = await censorMask(c, job); if (r.found) { c.getContext('2d').drawImage(r.canvas, 0, 0, c.width, c.height); hits++; } }
-          if (B.bg) { const mask = await charMask(c, job); const g = c.getContext('2d'); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0); g.globalCompositeOperation = 'source-over'; if (type === 'image/jpeg') type = 'image/png'; }
-          if (B.up) c = await upscale(c, B.up, 'sr6', job, (t, p) => say(`${i + 1} / ${list.length}: ${m.name} (화질 키우는 중)`, (i + (p || 0)) / list.length));
-          if (B.fit && Math.max(c.width, c.height) > B.fit) { const k = B.fit / Math.max(c.width, c.height), d = mk(Math.round(c.width * k), Math.round(c.height * k)), g = d.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, d.width, d.height); c = d; }
-          if (type === 'image/jpeg') { const d = mk(c.width, c.height), g = d.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); g.drawImage(c, 0, 0); c = d; }   // JPG는 투명이 없어서 흰 바탕
-          blob = await new Promise(r => c.toBlob(r, type, B.q / 100));
-          name = name.replace(/\.[a-z0-9]+$/i, '') + '.' + EXT[type];
-        } else if (B.strip && m.meta) blob = await stripMeta(blob);
-        const dir = folderPath(m.folder); out.push({ name: (dir ? dir + '/' : '') + name, blob });
-        } catch (e) { if (job.stop || e.message === 'stop') throw e; fails++; logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }   // 한 장이 안 돼도 멈추지 않고 다음 그림으로
+        check(j); const m = list[i], line = `${i + 1} / ${list.length}: ${m.name}`; RUN.at = i; say(line, i / list.length);
+        try { const r = await fn(m, j, (t, p) => say(`${line} (${t})`, (i + (p || 0)) / list.length)); if (r) got.push(r); }
+        catch (e) { if (j.stop || e.message === 'stop') throw e; fails++; logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }
       }
-      say('저장하는 중', 1);
+      say('마무리하는 중', 1);
     });
-  } catch (e) { toast('일괄 처리를 끝내지 못했어요. ' + (e.message || ''), 'err'); return; }
-  if (!out.length) return;
-  const r = await saveFiles(out, state.project.name + ' 일괄 처리.zip');
-  if (r) toast((r === 'dir' ? `그림 ${out.length}장을 고른 폴더에 저장했어요.` : `그림 ${out.length}장을 ZIP으로 묶어 저장했어요.`) + (B.cz ? ` 자동 흰칠은 ${hits}장에 들어갔어요.` : '') + (fails ? ` ${fails}장은 하지 못해 오류 기록에 남겼어요.` : ''));
+  } catch (e) { toast('일괄 처리를 끝내지 못했어요. ' + (e.message || ''), 'err'); return null; }
+  return { got, fails, stopped: !!job && job.state === 'stop' };
 }
+// 멈췄을 때: 처리한 것만 이어서 할지 물어요
+const askPart = (title, text, ok) => new Promise(res => dialog({ title, body: h('p.dlg-text', null, text), onClose: v => res(!!v), buttons: [{ label: '버리기' }, { label: ok, primary: true, value: true }] }));
+const label = o => { const r = o.recipe && recipes().find(x => x.id === o.recipe); return r && !changed(r, o) ? r.name : ''; };
+const changed = (r, o = B) => OPT.some(k => JSON.stringify(r.opts[k] ?? DEF[k]) !== JSON.stringify(o[k] ?? DEF[k]));
+
+async function start() {
+  if (RUN) { toast('일괄 처리가 이미 돌고 있어요. 멈추려면 \'멈추기\'를 눌러요.'); return; }
+  const o = clone(B), all = targets(o), R = refOf(o), name = label(o);   // 도는 동안 설정을 바꿔도 이번 일은 처음 설정대로
+  if (!all.length) { toast('처리할 그림이 없어요.', 'err'); return; }
+  if (o.follow && !R) { toast('따라 할 그림판이 없어요. 이미지 작업실에서 그림 한 장을 먼저 손봐 주세요.', 'err'); return; }
+  const need = [o.bg && 'isnet', o.up && 'sr6', ...(o.cz ? ['deep', 'deepn', censorCfg().model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'] : [])].filter(Boolean);
+  const pid = state.project.id; let items = null;
+  RUN = { job: null, phase: 'prep', at: 0, of: all.length }; emit();
+  try {
+    if (need.length && !await AI.packs(need)) return;
+    if (RUN.stop) { toast('멈췄어요. 저장한 그림은 없어요.'); return; }
+    let list = all, covers = null;
+    if (o.cz && o.review) {   // 자동 흰칠을 먼저 모두 찾고, 확인 창에서 보고 고친 뒤 만들어요
+      RUN.phase = 'find';
+      const r = await pass('자동 흰칠 찾기', all, (m, job) => findOne(R, m, job)); if (!r) return;
+      items = r.got;
+      if (!items.length && !r.stopped) { toast('흰칠을 찾지 못했어요. 오류 기록을 봐 주세요.', 'err'); return; }
+      if (r.stopped && !(items.length && await askPart('찾기를 멈췄어요', `${all.length}장 가운데 ${items.length}장을 찾았어요. 찾은 ${items.length}장만 확인하고 저장할까요?`, `${items.length}장만 확인하기`))) { if (!items.length) toast('멈췄어요. 저장한 그림은 없어요.'); return; }
+      RUN.phase = 'review'; emit();
+      if (!await review(items, R)) { toast('흰칠 확인을 그만뒀어요. 저장한 그림은 없어요.'); return; }
+      list = items.filter(x => !x.skip).map(x => x.m); covers = new Map(items.map(x => [x.m.id, x]));
+      if (!list.length) { toast('저장할 그림이 없어요. 모두 저장에서 뺐어요.'); return; }
+    }
+    RUN.phase = 'make'; RUN.stop = false; emit();   // 찾기를 멈춘 뒤 이어서 하기로 했으면 여기서는 새로 돌아요
+    const count = new Map(), taken = new Set();
+    const r = await pass(name || '일괄 처리', list, async (m, job, say) => {
+      const it = covers && covers.get(m.id), cv = it ? (it.mask ? await createImageBitmap(it.mask) : null) : undefined;
+      let x; try { x = await makeOne(o, R, m, job, say, cv); } finally { if (cv) cv.close(); }
+      const dir = o.flat ? '' : folderPath(m.folder), n = (count.get(dir) || 0) + 1; count.set(dir, n);
+      const base = nameOf(o, m, n); let file = base + '.' + x.ext;
+      for (let k = 2; taken.has(dir + '/' + file.toLowerCase()); k++) file = `${base} (${k}).${x.ext}`;   // 같은 이름이면 (2), (3)
+      taken.add(dir + '/' + file.toLowerCase());
+      return { dir, name: file, blob: x.blob, found: x.found };
+    });
+    if (!r) return;
+    if (!r.got.length && !r.stopped) { toast(`하나도 처리하지 못했어요. 오류 기록을 봐 주세요.`, 'err'); return; }
+    if (r.stopped && !(r.got.length && await askPart('일괄 처리를 멈췄어요', `${list.length}장 가운데 ${r.got.length}장을 처리했어요. 처리한 ${r.got.length}장만 ${o.out === 'bin' ? '보관함에 넣을' : '저장할'}까요?`, `${r.got.length}장만 ${o.out === 'bin' ? '넣기' : '저장'}`))) { if (!r.got.length) toast('멈췄어요. 저장한 그림은 없어요.'); return; }
+    await deliver(o, r.got, { pid, name, fails: r.fails });
+  } finally { RUN = null; if (items) items.forEach(x => URL.revokeObjectURL(x.thumb)); emit(); }
+}
+// 결과를 내보내요: 파일로(ZIP·폴더) / 보관함의 새 폴더에(원래 폴더 모양 그대로) / 둘 다
+async function deliver(o, out, { pid, name, fails }) {
+  const n = out.length, hits = out.filter(x => x.found).length, msg = [];
+  let to = o.out;
+  if (to !== 'file' && state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서, 보관함 대신 파일로 저장해요.', 'err'); to = 'file'; }
+  if (to !== 'file') { const f = await toBin(out, name); msg.push(`보관함의 '${f}' 폴더에 ${n}장을 넣었어요.`); }
+  if (to !== 'bin') {
+    const r = await saveFiles(out.map(x => ({ name: (x.dir ? x.dir + '/' : '') + x.name, blob: x.blob })), `${state.project.name} ${name || '일괄 처리'}.zip`);
+    if (r) msg.push(r === 'dir' ? `그림 ${n}장을 고른 폴더에 저장했어요.` : `그림 ${n}장을 ZIP으로 묶어 저장했어요.`);
+  }
+  if (msg.length) toast(msg.join(' ') + (o.cz ? ` 자동 흰칠은 ${hits}장에 들어갔어요.` : '') + (fails ? ` ${fails}장은 하지 못해 오류 기록에 남겼어요.` : ''));
+}
+async function toBin(out, name) {
+  const base = (name || '일괄 처리') + ' 결과'; let fname = base;
+  for (let i = 2; folders().some(f => !f.parent && f.name === fname); i++) fname = `${base} ${i}`;
+  const root = ensureFolder(fname, null), free = hold(); let n = 0;   // 넣는 동안은 되돌리기를 쉬어요
+  try { for (const x of out) { try { await addMedia(new File([x.blob], x.name, { type: x.blob.type }), ensureFolder(x.dir, root), { meta: await hasMeta(x.blob) }); n++; } catch (e) { logErr('일괄 처리', `${x.name}: 보관함에 넣지 못했어요`, e.message || ''); } } }
+  finally { free(); commit(`일괄 처리 결과 ${n}장 넣기`); }
+  return fname;
+}
+
+// ---- 자동 흰칠 확인 ----
+// 찾기: 그림마다 가린 곳(그림)과 미리보기만 남겨요. 바탕은 확인 창과 만들 때 다시 만들어요 (수백 장이어도 메모리가 넘치지 않게)
+async function findOne(R, m, job) {
+  const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
+  const c = await prep(R, m, src), r = await AI.cz(c, job), mask = r.found ? await toBlob(r.canvas) : null;
+  return { m, found: r.found, mw: r.canvas.width, mh: r.canvas.height, mask, orig: mask, thumb: await thumbOf(c, mask && r.canvas), edited: false, skip: false };
+}
+async function thumbOf(c, M) {
+  const k = Math.min(1, 240 / Math.max(c.width, c.height)), t = mk(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k))), g = t.getContext('2d');
+  g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); if (M) g.drawImage(M, 0, 0, t.width, t.height);
+  return URL.createObjectURL(await toBlob(t, 'image/webp', 0.85));
+}
+// 확인 창: 왼쪽 목록에서 그림을 고르고, 붓으로 더 칠하거나(B) 지워요(E). ←/→로 넘기고, 다 보면 '확인하고 저장'. 결과: true(저장) / false(그만두기)
+function review(items, R) {
+  return new Promise(res => {
+    const col = censorCfg().color || '#ffffff';
+    let at = 0, tool = 'paint', size = 28, tint = true, cur = null, seq = 0, hover = null, done = false;
+    const list = h('div.czr-list', { role: 'listbox', 'aria-label': '흰칠한 그림' });
+    const view = h('canvas.czr-canvas'), box = h('div.czr-view', null, view), info = h('span.czr-info');
+    const tb = (id, t, k) => h('button.btn.small', { 'data-tool': id, title: `${t} (${k})`, onclick: () => setTool(id) }, t);
+    const sizeIn = h('input', { type: 'range', min: 4, max: 160, value: size, 'aria-label': '붓 굵기', title: '붓 굵기 ([ ])', oninput: e => { size = +e.target.value; } });
+    const skipIn = h('input', { type: 'checkbox', onchange: e => { items[at].skip = e.target.checked; drawList(); } });
+    const bar = h('div.czr-bar', null, tb('paint', '칠하기', 'B'), tb('erase', '지우기', 'E'), h('label.czr-size', null, '굵기', sizeIn), h('span.tool-vsep'),
+      h('button.btn.small', { title: '방금 칠한 것 되돌리기 (Ctrl+Z)', onclick: () => undoStep() }, '되돌리기'),
+      h('button.btn.small', { title: 'AI가 찾은 그대로', onclick: () => restore() }, '처음대로'),
+      h('button.btn.small', { title: '이 그림의 흰칠을 모두 지워요', onclick: () => clearAll() }, '모두 지우기'), h('span.tool-vsep'),
+      h('label.check', null, h('input', { type: 'checkbox', checked: tint, onchange: e => { tint = e.target.checked; draw(); } }), '가린 곳을 분홍으로 보기'),
+      h('label.check', null, skipIn, '이 그림은 저장하지 않기'));
+    const nav = h('div.czr-nav', null, h('button.btn.small', { title: '앞 그림 (←)', onclick: () => go(at - 1) }, '◀ 앞 그림'), info, h('button.btn.small', { title: '다음 그림 (→)', onclick: () => go(at + 1) }, '다음 그림 ▶'));
+    const d = dialog({ title: `자동 흰칠 확인 (${items.length}장)`, dismiss: false, body: h('div.czr', null, list, h('div.czr-main', null, bar, box, nav)),
+      buttons: [{ label: '그만두기', run: () => { cancel(); return false; } }, { label: '확인하고 저장', primary: true, run: () => { finish(); return false; } }] });
+    d.el.classList.add('czr-dlg');
+    const close = ok => { if (done) return; done = true; document.removeEventListener('keydown', onKey, true); ro.disconnect(); d.close(); res(ok); };
+    const finish = async () => { await flush(); const n = items.filter(x => !x.skip).length; if (!n) { toast('저장할 그림이 없어요. \'이 그림은 저장하지 않기\'를 풀어 주세요.', 'err'); return; } close(true); };
+    const cancel = async () => { if (await confirmBox('흰칠 확인 그만두기', '찾은 결과를 버리고 그만둘까요? 아무것도 저장하지 않아요.', '그만두기', true)) close(false); };
+    function setTool(t) { tool = t; bar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); draw(); }
+    function drawList() {
+      list.replaceChildren(...items.map((it, i) => h('button.czr-item' + (i === at ? '.on' : '') + (it.skip ? '.skip' : ''), { role: 'option', 'aria-selected': String(i === at), title: it.m.name, onclick: () => go(i) },
+        h('img', { src: it.thumb, alt: '' }), h('span.czr-name', null, it.m.name),
+        h('span.czr-tag' + (it.skip ? '.skip' : it.edited ? '.fix' : it.found ? '' : '.miss'), null, it.skip ? '저장 안 함' : it.edited ? '고침' : it.found ? '가림' : '못 찾음'))));
+      skipIn.checked = !!items[at].skip;
+      const on = list.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+      const miss = items.filter(x => !x.found && !x.edited).length;
+      info.textContent = `${at + 1} / ${items.length} · ${items[at].m.name}` + (miss ? ` · 못 찾은 그림 ${miss}장` : '');
+    }
+    // 화면: 바탕(화면 크기로 줄인 것) 위에 가린 곳. 분홍으로 보기면 반투명 분홍
+    function draw() {
+      if (!cur) return; const g = view.getContext('2d'), W = view.width, H = view.height;
+      g.clearRect(0, 0, W, H); g.drawImage(cur.bd, 0, 0);
+      if (tint) { const t = cur.tt || (cur.tt = mk(W, H)), tg = t.getContext('2d'); tg.globalCompositeOperation = 'copy'; tg.drawImage(cur.mk, 0, 0, W, H); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#ff3fa4'; tg.fillRect(0, 0, W, H); g.globalAlpha = 0.6; g.drawImage(t, 0, 0); g.globalAlpha = 1; }
+      else g.drawImage(cur.mk, 0, 0, W, H);
+      if (hover) { const k = W / cur.dw; g.beginPath(); g.arc(hover.x * k, hover.y * k, size * k / 2, 0, Math.PI * 2); g.strokeStyle = tool === 'erase' ? '#19c3d6' : '#ffd25a'; g.lineWidth = 1.5; g.stroke(); }
+    }
+    function fit() {
+      if (!cur) return; const r = box.getBoundingClientRect(), c = cur.c, k = Math.min((r.width - 12) / c.width, (r.height - 12) / c.height, 2), dpr = devicePixelRatio || 1;
+      cur.dw = Math.max(1, Math.round(c.width * k)); cur.dh = Math.max(1, Math.round(c.height * k));
+      view.width = Math.round(cur.dw * dpr); view.height = Math.round(cur.dh * dpr); view.style.width = cur.dw + 'px'; view.style.height = cur.dh + 'px';
+      cur.bd = mk(view.width, view.height); const g = cur.bd.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, view.width, view.height); cur.tt = null; draw();
+    }
+    // 고친 것을 담아 둬요 (가린 곳 그림과 목록의 미리보기)
+    async function flush() {
+      const c = cur; if (!c || !c.dirty) return; c.dirty = false;
+      const s = mk(48, 48), sg = s.getContext('2d'); sg.drawImage(c.mk, 0, 0, 48, 48);
+      const any = sg.getImageData(0, 0, 48, 48).data.some((v, i) => i % 4 === 3 && v > 0);
+      c.it.mask = any ? await toBlob(c.mk) : null; c.it.edited = true;
+      URL.revokeObjectURL(c.it.thumb); c.it.thumb = await thumbOf(c.bd, any && c.mk); drawList();
+    }
+    async function go(i) {
+      if (i < 0 || i >= items.length || done) return;
+      const tok = ++seq; await flush(); if (tok !== seq) return;
+      at = i; drawList(); info.textContent += ' · 불러오는 중';
+      const it = items[i], src = await mediaBlob(it.m.id); let c;
+      try { c = await prep(R, it.m, src); } catch (e) { cur = null; view.getContext('2d').clearRect(0, 0, view.width, view.height); toast(`${it.m.name} 그림을 열지 못했어요.`, 'err'); return; }
+      const M = mk(it.mw, it.mh); if (it.mask) { const b = await createImageBitmap(it.mask); M.getContext('2d').drawImage(b, 0, 0); b.close(); }
+      if (tok !== seq) return;
+      cur = { it, c, mk: M, undo: [], dirty: false }; fit(); drawList();
+    }
+    const mg = () => cur.mk.getContext('2d', { willReadFrequently: true });
+    const snap = () => { cur.undo.push(mg().getImageData(0, 0, cur.mk.width, cur.mk.height)); while (cur.undo.length > Math.max(2, Math.min(12, 160e6 / (cur.mk.width * cur.mk.height * 4)))) cur.undo.shift(); cur.dirty = true; };   // 큰 그림은 되돌리기 칸을 줄여요 (메모리)
+    function undoStep() { if (!cur || !cur.undo.length) return; mg().putImageData(cur.undo.pop(), 0, 0); cur.dirty = true; draw(); }
+    async function restore() { if (!cur) return; snap(); const g = mg(); g.clearRect(0, 0, cur.mk.width, cur.mk.height); if (cur.it.orig) { const b = await createImageBitmap(cur.it.orig); g.drawImage(b, 0, 0); b.close(); } draw(); await flush(); cur.it.edited = false; drawList(); }
+    function clearAll() { if (!cur) return; snap(); mg().clearRect(0, 0, cur.mk.width, cur.mk.height); draw(); }
+    // 붓: 화면 좌표 → 가린 곳 그림 좌표
+    const at2 = e => { const r = view.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    function dab(a, b) {
+      const g = mg(), k = cur.mk.width / cur.dw; g.save(); g.globalCompositeOperation = tool === 'erase' ? 'destination-out' : 'source-over'; g.fillStyle = g.strokeStyle = col; g.lineCap = g.lineJoin = 'round'; g.lineWidth = size * k;
+      g.beginPath(); g.arc(b.x * k, b.y * k, size * k / 2, 0, Math.PI * 2); g.fill();
+      if (a) { g.beginPath(); g.moveTo(a.x * k, a.y * k); g.lineTo(b.x * k, b.y * k); g.stroke(); }
+      g.restore();
+    }
+    view.addEventListener('pointerdown', e => {
+      if (!cur || e.button !== 0) return; e.preventDefault(); view.setPointerCapture(e.pointerId); snap();
+      let last = at2(e); dab(null, last); hover = last; draw();
+      const mv = ev => { const p = at2(ev); dab(last, p); last = hover = p; draw(); };
+      const up = () => { view.removeEventListener('pointermove', mv); view.removeEventListener('pointerup', up); view.removeEventListener('pointercancel', up); };
+      view.addEventListener('pointermove', mv); view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+    });
+    view.addEventListener('pointermove', e => { if (e.buttons) return; hover = at2(e); draw(); });
+    view.addEventListener('pointerleave', () => { hover = null; draw(); });
+    view.addEventListener('wheel', e => { e.preventDefault(); size = clamp(Math.round(size * (e.deltaY < 0 ? 1.15 : 0.87)), 4, 160); sizeIn.value = size; draw(); }, { passive: false });
+    const onKey = e => {
+      if ([...document.querySelectorAll('.dlg-back')].at(-1) !== d.el.parentNode) return;   // 위에 다른 창(그만두기 확인)이 떠 있으면 그 창 차례
+      const k = keyName(e), act = { Escape: cancel, ArrowRight: () => go(at + 1), PageDown: () => go(at + 1), ArrowLeft: () => go(at - 1), PageUp: () => go(at - 1), B: () => setTool('paint'), E: () => setTool('erase'),
+        '[': () => { size = Math.max(4, size - 4); sizeIn.value = size; draw(); }, ']': () => { size = Math.min(160, size + 4); sizeIn.value = size; draw(); }, 'Ctrl+Z': undoStep, 'Ctrl+Enter': finish }[k];
+      if (!act) return; e.preventDefault(); e.stopPropagation(); act();
+    };
+    document.addEventListener('keydown', onKey, true);
+    const ro = new ResizeObserver(() => fit()); ro.observe(box);
+    setTool('paint'); drawList(); go(0);
+  });
+}
+
+// ---- 내 방법 ----
+async function saveRecipe() {
+  const old = B.recipe && recipes().find(x => x.id === B.recipe);
+  const name = await askText('지금 설정을 내 방법으로 저장', old ? old.name : `내 방법 ${recipes().length + 1}`, '저장'); if (!name) return;
+  const o = clone(B);
+  if (o.follow) {   // 따라 하기는 그림판을 떼어 담아 둬요. 그림판을 지워도, 다른 작업에서도 그대로 따라 해요
+    const R = refOf(o); if (!R) { toast('따라 할 그림판이 없어요. 이미지 작업실에서 그림 한 장을 먼저 손봐 주세요.', 'err'); return; }
+    o.snap = R; o.src = 'snap';
+  }
+  const all = recipes(), same = all.find(x => x.name === name);
+  if (same && same.id !== B.recipe && !await confirmBox('내 방법 덮어쓰기', `'${name}' 방법이 이미 있어요. 지금 설정으로 바꿀까요?`, '바꾸기')) return;
+  const r = { id: same ? same.id : uid('r'), name, at: Date.now(), opts: Object.fromEntries(OPT.map(k => [k, o[k]])) };
+  settings.set(RK, same ? all.map(x => (x.id === same.id ? r : x)) : [...all, r]);
+  Object.assign(B, { snap: o.snap, src: o.src, recipe: r.id }); keep();
+  toast(`'${name}' 방법을 저장했어요. 다음에는 일괄 처리 작업실 위쪽의 '내 방법'에서 골라요.`);
+}
+function useRecipe(id) {
+  const r = recipes().find(x => x.id === id); if (!r) return;
+  Object.assign(B, DEF, { from: B.from, meta: B.meta }, clone(r.opts), { recipe: r.id }); keep();
+}
+function recipesDialog() {
+  const body = h('div.vid-form');
+  const draw = () => {
+    const all = recipes();
+    body.replaceChildren(all.length ? h('div.rcp-list', null, all.map(r => h('div.rcp-row' + (r.id === B.recipe ? '.on' : ''), null,
+      h('span', null, h('b', null, r.name), h('small', null, flowText({ ...DEF, ...r.opts }))),
+      h('button.btn.small', { onclick: () => { useRecipe(r.id); d.close(); toast(`'${r.name}' 방법을 불러왔어요.`); } }, '불러오기'),
+      h('button.btn.small', { onclick: async () => { const n = await askText('방법 이름 바꾸기', r.name, '바꾸기'); if (n) { settings.set(RK, recipes().map(x => (x.id === r.id ? { ...x, name: n } : x))); draw(); } } }, '이름 바꾸기'),
+      h('button.btn.small', { onclick: async () => { if (await confirmBox('내 방법 지우기', `'${r.name}' 방법을 지울까요?`, '지우기', true)) { settings.set(RK, recipes().filter(x => x.id !== r.id)); if (B.recipe === r.id) { B.recipe = ''; keep(); } draw(); } } }, '지우기'))))
+      : h('p.dlg-text', null, '저장한 방법이 없어요. 일괄 처리 작업실에서 설정을 맞춘 뒤 \'저장…\'을 눌러요.'),
+    h('p.dlg-text', null, '방법에는 할 일과 저장 설정이 들어가요. 따라 하기를 켠 방법은 그 그림판도 함께 담아 두어서, 그림판을 지우거나 다른 작업에서도 그대로 따라 해요. 이 컴퓨터에만 남아요.'));
+  };
+  const d = dialog({ title: '내 방법', wide: true, body, buttons: [{ label: '닫기', primary: true }] }); draw();
+}
+// 담아 둔 그림판을 이미지 작업실에서 열어 보고 고쳐요 (맨 아래에는 처리할 첫 그림을 넣어요). 고친 뒤 '저장…'하면 방법이 바뀌어요
+function openSnap() {
+  const R = B.snap, m = targets()[0] || state.project.media.find(x => !x.hidden); if (!R) return;
+  if (!m) { toast('보관함에 그림이 있어야 열어 볼 수 있어요.', 'err'); return; }
+  const c = clone(R.c); c.id = uid('c'); c.name = (R.name || '따라 할 그림판') + ' (따라 하기)';
+  c.layers = c.layers.map((l, i) => ({ ...(i ? l : baseOf(R, m)), id: uid('l') }));
+  const P = state.project; P.canvases.push(c); P.activeCanvas = c.id; P.sel = c.layers[0].id; commit('따라 할 그림판 열기');
+  B.src = 'live'; keep(); settings.set('room', 'image');
+  toast('이미지 작업실에서 열었어요. 고친 뒤 일괄 처리에서 \'저장…\'을 누르면 방법에도 들어가요.');
+}
+
+// ---- 화면 ----
+const FMT = [['same', '원래대로'], ['image/png', 'PNG'], ['image/jpeg', 'JPG'], ['image/webp', 'WebP']];
+const OUT = [['file', '파일로 저장 (ZIP이나 폴더)'], ['bin', '보관함의 새 폴더에 넣기'], ['both', '파일로 저장하고 보관함에도 넣기']];
+// 할 일을 차례대로 한 줄로
+function flowText(o) {
+  const R = o.follow && (o.src === 'snap' && o.snap ? o.snap : o === B ? refOf(o) : null), out = [];
+  if (o.follow) out.push(R ? `따라 하기 (${snapText(R)})` : '따라 하기');
+  if (o.cz) out.push(o.review ? '자동 흰칠 (한 장씩 확인)' : '자동 흰칠'); if (o.bg) out.push('배경 지우기'); if (o.up) out.push(`화질 ${o.up}배`);
+  if (sized(o)) out.push(o.size === 'pct' ? `크기 ${o.sv}%` : `${SIZE[o.size][0].replace(' 맞추기', '')} ${o.sv}`);
+  out.push((FMT.find(x => x[0] === o.fmt) || FMT[0])[1] + (o.fmt === 'image/jpeg' || o.fmt === 'image/webp' ? ` 화질 ${o.q}` : ''));
+  out.push(o.meta === 'keep' ? 'NAI 정보 남기기' : 'NAI 정보 지우기'); if (o.name) out.push(`이름 ${o.name}`);
+  out.push(o.out === 'bin' ? '보관함 새 폴더로' : o.out === 'both' ? '파일·보관함으로' : '파일로');
+  return out.join(' → ');
+}
+const progText = () => !RUN ? '' : RUN.phase === 'prep' ? 'AI 팩을 준비하는 중이에요.' : RUN.phase === 'review' ? '자동 흰칠 확인 창에서 보는 중이에요.' : `${RUN.phase === 'find' ? '자동 흰칠을 찾는 중' : '만드는 중'}: ${RUN.at + 1} / ${RUN.of}장. AI 작업 패널에서도 보고 멈출 수 있어요.`;
 
 export const batchRoom = {
   id: 'batch', title: '일괄 처리', icon: 'batch',
   mount(el) {
-    const box = h('div.char-room'); el.append(box);
-    const update = () => {
-      const n = targets().length, chk = (k, label, note) => h('label.batch-row', null, h('input', { type: 'checkbox', checked: !!B[k], onchange: e => { B[k] = e.target.checked; keep(); update(); } }), h('span', null, h('b', null, label), h('small', null, note)));
-      const pick = (k, list, num) => h('select.text', { 'aria-label': k, onchange: e => { B[k] = num ? +e.target.value : e.target.value; keep(); update(); } }, list.map(([v, t]) => h('option', { value: v, selected: String(B[k]) === String(v) }, t)));
+    const box = h('div.char-room.batch-room'); el.append(box);
+    let last = '', prog = null;
+    const set = (k, v) => { B[k] = v; keep(); update(); };
+    const chk = (k, label, note, extra) => h('label.batch-row', null, h('input', { type: 'checkbox', checked: !!B[k], onchange: e => set(k, e.target.checked) }), h('span', null, h('b', null, label), h('small', null, note)), extra || h('span'));
+    const pick = (k, list, num) => h('select.text', { 'aria-label': k, onchange: e => set(k, num ? +e.target.value : e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(B[k]) === String(v) }, t)));
+    const row = (label, note, ...ctl) => h('div.batch-row', null, h('span'), h('span', null, h('b', null, label), note && h('small', null, note)), h('span.batch-ctl', null, ...ctl));
+    const render = () => {
+      const list = targets(), n = list.length, rs = recipes(), cur = B.recipe && rs.find(x => x.id === B.recipe), live = activeCanvas();
+      const ex = list[0], exName = ex ? nameOf(B, ex, 1) + '.' + (B.fmt === 'same' ? ((ex.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'png') : EXT[B.fmt]) : '';
+      const custom = B.custom || !NAMES.some(x => x[0] === B.name);
+      const sizeCtl = [h('select.text', { 'aria-label': 'size', onchange: e => { const v = e.target.value; B.sv = SIZE[v] ? (v === B.size ? B.sv : SIZE[v][2]) : 0; set('size', v); } }, [['', '그대로'], ...Object.entries(SIZE).map(([v, [t]]) => [v, t])].map(([v, t]) => h('option', { value: v, selected: B.size === v }, t))),
+        SIZE[B.size] && h('input.num.batch-num', { type: 'number', min: 1, max: B.size === 'pct' ? 400 : 16384, value: B.sv || '', 'aria-label': 'sv', oninput: e => { B.sv = Math.max(0, Math.round(+e.target.value || 0)); }, onchange: () => { keep(); update(); } })];
+      const doneTo = B.out === 'bin' ? '보관함에 넣기' : B.out === 'both' ? '저장하고 보관함에 넣기' : '저장';
       box.replaceChildren(
         h('h2', null, '일괄 처리'),
-        h('p.lead', null, '보관함의 그림 여러 장에 같은 처리를 하고, 폴더 모양 그대로 새 파일로 저장해요. 보관함에 든 그림은 바뀌지 않아요.'),
+        h('p.lead', null, '보관함의 그림 여러 장에 같은 처리를 해요. 결과는 폴더 모양 그대로 파일로 저장하거나 보관함의 새 폴더에 넣어요. 원래 그림은 바뀌지 않아요.'),
+        h('div.batch-recipe', null, h('b', null, '내 방법'),
+          h('select.text', { 'aria-label': 'recipe', onchange: e => { if (e.target.value) useRecipe(e.target.value); else { B.recipe = ''; keep(); } update(); } },
+            h('option', { value: '' }, cur ? `'${cur.name}'에서 바꾼 설정` : '저장하지 않은 설정'), rs.map(r => h('option', { value: r.id, selected: !!cur && r.id === cur.id && !changed(cur) }, r.name))),
+          h('button.btn.small', { title: '지금 설정을 이름 붙여 저장해요. 같은 이름이면 바꿔 써요.', onclick: saveRecipe }, '저장…'),
+          h('button.btn.small', { title: '저장한 방법 불러오기·이름 바꾸기·지우기', onclick: recipesDialog }, '관리…'),
+          h('p.batch-flow', null, flowText(B))),
+        h('h3.batch-h', null, '어떤 그림을'),
+        h('div.char-steps', null, row('대상', `지금 고른 대상은 ${n}장이에요.` + (B.from === 'picked' ? ' 보관함에서 고른 차례대로 해요.' : ''), pick('from', [['all', '보관함 전체'], ['picked', `보관함에서 고른 그림 (${picked.size}장)`], ...folders().map(f => [f.id, '폴더: ' + folderPath(f.id, ' › ')])]))),
+        h('h3.batch-h', null, '할 일'),
         h('div.char-steps', null,
-          h('div.batch-row', null, h('span'), h('span', null, h('b', null, '어떤 그림을'), h('small', null, `지금 고른 대상은 ${n}장이에요.`)), pick('from', [['all', '보관함 전체'], ['picked', `보관함에서 고른 그림 (${picked.size}장)`], ...folders().map(f => [f.id, '폴더: ' + folderPath(f.id, ' › ')])])),
           chk('follow', '지금 그림판에서 한 일 따라 하기', '이미지 작업실에서 한 장을 손본 뒤 켜면, 그 그림판의 보정·뒤집기·자르기·위에 얹은 레이어·그린 것을 다른 그림에도 똑같이 해요. 맨 아래 레이어 자리에 그림이 하나씩 들어가요.'),
-          chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 메뉴의 자동 흰칠 설정을 따라요. 저장 전에 결과를 꼭 확인해 주세요.'),
+          B.follow && row('따라 할 그림판', B.src === 'snap' && B.snap ? `저장해 둔 그림판이에요: ${snapText(B.snap)}` : live ? `'${live.name}' 그림판: ${(R => (R ? snapText(R) : '맨 아래 레이어가 없어요'))(snapOf(live))}` : '이미지 작업실에 그림판이 없어요.',
+            pick('src', [['live', live ? `지금 그림판 '${live.name}'` : '지금 그림판 (없음)'], ...(B.snap ? [['snap', `저장해 둔 그림판 '${B.snap.name || ''}'`]] : [])]),
+            B.src === 'snap' && B.snap && h('button.btn.small', { title: '이미지 작업실에서 열어 보고 고쳐요', onclick: openSnap }, '열어 보기')),
+          chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 메뉴의 자동 흰칠 설정을 따라요.'),
+          B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 바로 저장해요.'),
           chk('bg', '배경 지우기', 'AI가 인물만 남기고 배경을 투명하게 해요. JPG는 PNG로 바뀌어요.'),
-          h('div.batch-row', null, h('span'), h('span', null, h('b', null, '화질 키우기'), h('small', null, 'AI로 그림을 키워요. 장수가 많으면 오래 걸려요.')), pick('up', [[0, '안 함'], [2, '2배'], [4, '4배']], true)),
-          h('div.batch-row', null, h('span'), h('span', null, h('b', null, '크기 줄이기'), h('small', null, '긴 쪽이 이 크기보다 크면 줄여요.')), pick('fit', [[0, '안 함'], [2048, '긴 쪽 2048'], [1536, '긴 쪽 1536'], [1024, '긴 쪽 1024'], [768, '긴 쪽 768']], true)),
-          h('div.batch-row', null, h('span'), h('span', null, h('b', null, '파일 형식'), h('small', null, '형식을 바꾸거나 위의 처리를 하면 NAI 정보는 함께 지워져요.')), pick('fmt', [['same', '원래대로'], ['image/png', 'PNG'], ['image/jpeg', 'JPG'], ['image/webp', 'WebP']])),
-          chk('strip', 'NAI 정보 지우기', '아무 처리도 안 하는 그림에서도 프롬프트·설정 정보를 지워요.')),
-        h('div.btn-row', null, h('button.btn.primary', { disabled: !n, onclick: start }, `${n}장 처리해서 저장`)),
-        h('p.lead', null, '진행 상황은 AI 작업 패널에서 보고 멈출 수 있어요.'));
+          row('화질 키우기', 'AI로 그림을 키워요. 장수가 많으면 오래 걸려요.', pick('up', [[0, '안 함'], [2, '2배'], [4, '4배']], true)),
+          row('크기', B.size === 'wide' ? '폭을 이 값에 맞춰요. 웹툰 올리는 곳의 폭(690, 720, 800)에 맞출 때 써요.' : B.size === 'high' ? '높이를 이 값에 맞춰요.' : B.size === 'pct' ? '모든 그림을 이 배율로 바꿔요.' : B.size === 'long' ? '긴 쪽을 이 값에 맞춰요.' : '크기를 바꾸지 않아요.', ...sizeCtl),
+          SIZE[B.size] && h('div.batch-row', null, h('span'), h('span.batch-chips', null, SIZE[B.size][1].map(v => h('button.btn.small' + (+B.sv === v ? '.on' : ''), { onclick: () => set('sv', v) }, B.size === 'pct' ? v + '%' : String(v)))),
+            B.size !== 'pct' ? h('label.check', null, h('input', { type: 'checkbox', checked: !!B.grow, onchange: e => set('grow', e.target.checked) }), '더 작은 그림도 키워서 맞추기') : h('span'))),
+        h('h3.batch-h', null, '저장'),
+        h('div.char-steps', null,
+          row('파일 형식', 'WebP는 같은 화질이면 JPG보다 훨씬 작아요.', pick('fmt', FMT)),
+          row('화질', B.fmt === 'image/png' ? 'PNG는 화질과 상관없이 그대로 저장돼요.' : 'JPG·WebP에 써요. 낮출수록 파일이 작아져요.',
+            h('input.batch-q', { type: 'range', min: 50, max: 100, value: B.q, 'aria-label': 'q', disabled: B.fmt === 'image/png', oninput: e => { B.q = +e.target.value; e.target.nextSibling.textContent = B.q; }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, String(B.q))),
+          row('NAI 정보', B.meta === 'keep' ? '프롬프트·설정 정보를 남겨요. 글자 칸은 PNG로 저장할 때만 남고, 투명도에 숨은 정보는 크기를 바꾸면 깨져요.' : '프롬프트·설정 정보를 지워요. 투명도에 숨은 정보까지 지워서, 올려도 프롬프트가 남지 않아요.', pick('meta', [['strip', '지우기'], ['keep', '남기기']])),
+          row('이름', ex ? `예: ${exName}` + (B.name ? ' · 번호는 폴더마다 1부터' + (B.flat ? '(한곳에 모으면 처음부터 끝까지)' : '') : '') : '',
+            h('select.text', { 'aria-label': 'name', onchange: e => { if (e.target.value === '*') { B.name = B.name || '{폴더}_{번호:03}'; B.custom = true; } else { B.name = e.target.value; B.custom = false; } keep(); update(); } },
+              NAMES.map(([v, t]) => h('option', { value: v, selected: !custom && B.name === v }, t)), h('option', { value: '*', selected: custom }, '직접 정하기…'))),
+          custom && row('이름 규칙', '{이름} 원래 이름, {폴더} 폴더 이름, {번호} 번호({번호:03}은 001처럼 세 자리)를 써요.',
+            h('input.text.batch-name', { type: 'text', value: B.name, spellcheck: 'false', 'aria-label': 'namePattern', oninput: e => { B.name = e.target.value; }, onchange: () => { keep(); update(); } })),
+          row('받을 곳', B.out === 'file' ? '보관함은 그대로예요.' : `보관함 맨 위에 '${(label(B) || '일괄 처리')} 결과' 폴더를 새로 만들어 원래 폴더 모양 그대로 넣어요. 되돌리기로 뺄 수 있어요.`, pick('out', OUT)),
+          chk('flat', '폴더 나누지 않고 한곳에 모으기', '하위 폴더 없이 한 폴더에 모아요. 이름이 같으면 뒤에 (2)가 붙어요.')),
+        h('div.btn-row.batch-go', null, RUN ? h('button.btn.danger', { onclick: stopRun, disabled: RUN.phase === 'review' }, '멈추기') : h('button.btn.primary', { disabled: !n, title: `일괄 처리 시작 (${fmtKeys(keysOf('batch.run'))})`, onclick: start }, `${n}장 처리해서 ${doneTo}`),
+          prog = h('span.batch-prog', { role: 'status' }, progText())),
+        h('p.lead', null, '진행 상황은 AI 작업 패널에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'));
     };
+    const keyOf = () => JSON.stringify([settings.get('batch') || B, targets().length, picked.size, folders(), (state.project.canvases || []).map(c => [c.id, c.name, c.w, c.h, c.layers.length]), state.project.activeCanvas, recipes().map(r => [r.id, r.name]), RUN && RUN.phase, state.project.media.length]);
+    const update = () => { const k = keyOf(); if (k !== last) { last = k; render(); } else if (prog) prog.textContent = progText(); };
     update();
     return { update };
   },
-  hint: () => '보관함의 그림 여러 장에 같은 처리를 하고 새 파일로 저장해요.',
+  hint: () => '보관함의 그림 여러 장에 같은 처리를 하고, 파일로 저장하거나 보관함의 새 폴더에 넣어요.' + (keysOf('batch.run') ? ` 시작은 ${fmtKeys(keysOf('batch.run'))}.` : ''),
 };
+
+export function registerBatchCmds() {
+  const go = () => { if (settings.get('room') !== 'batch') settings.set('room', 'batch'); start(); };
+  addCmd({ id: 'batch.run', title: '일괄 처리 시작', menu: '파일', group: 'batch', room: 'batch', keys: 'Ctrl+Enter', words: '여러 장 한꺼번에 변환 저장 흰칠 크기', enabled: () => !RUN && targets().length > 0, run: go });
+  addCmd({ id: 'batch.stop', title: '일괄 처리 멈추기', menu: '파일', group: 'batch', room: 'batch', words: '그만 취소', enabled: () => !!RUN && RUN.phase !== 'review', run: stopRun });
+  addCmd({ id: 'batch.save', title: '일괄 처리 설정을 내 방법으로 저장…', menu: null, words: '동작 기록 레시피 내 동작', run: saveRecipe });
+  addCmd({ id: 'batch.recipes', title: '일괄 처리 내 방법…', menu: null, words: '동작 기록 레시피 내 동작 불러오기 지우기', run: recipesDialog });
+  addCmd({ id: 'batch.openSnap', title: '따라 할 그림판 열어 보기', menu: null, words: '일괄 처리 내 방법 그림판 고치기', enabled: () => !!B.snap, run: openSnap });
+}

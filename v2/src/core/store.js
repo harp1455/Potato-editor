@@ -227,7 +227,7 @@ export async function copyProject(id, name) {
 // 돌려주는 값 = { n(지운 장 수), bytes }
 export async function tidyMedia() {
   const p = state.project; if (!p) return { n: 0, bytes: 0 };
-  const strip = q => JSON.stringify({ ...q, media: [] }), used = strip(p) + hist.items.map(x => strip(x.snap)).join('');
+  const strip = q => JSON.stringify({ ...q, media: [] }), used = strip(p) + hist.items.map(x => strip(x.snap)).join('') + pinned();
   const dead = p.media.filter(m => m.hidden && !used.includes('"' + m.id + '"')); if (!dead.length) return { n: 0, bytes: 0 };
   const ids = new Set(dead.map(m => m.id)); let bytes = 0;
   p.media = p.media.filter(m => !ids.has(m.id)); for (const x of hist.items) x.snap.media = x.snap.media.filter(m => !ids.has(m.id));
@@ -255,7 +255,10 @@ export async function deleteProject(id) {
 // 조각(그림·미리보기·소리·클립·영상·글꼴)을 여기서 지워요. AI 팩·연결 폴더 같은 다른 조각은 건드리지 않아요.
 // 방금(2분 안) 만든 조각은 아직 작업에 붙기 전일 수 있어서 남겨요. now = 나이와 상관없이 살펴볼 키들(지운 작업의 조각). 돌려주는 값 = { n, bytes }
 const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|font):([a-z][0-9a-z]{9,13})$/;
-const liveIds = () => { const out = quoted(JSON.stringify(state.project)); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
+// 작업 밖에서 그림 파일을 가리키는 것(일괄 처리의 '내 방법'에 담아 둔 그림판 등): pinRefs(() => 글자)로 알려 주면 정리할 때 남겨요
+const pins = []; export const pinRefs = f => { pins.push(f); };
+const pinned = () => pins.map(f => { try { return f() || ''; } catch (_) { return ''; } }).join('');
+const liveIds = () => { const out = quoted(JSON.stringify(state.project) + pinned()); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
 let gcRun = null; const asks = new Map();   // 물어본 것마다 따로 모아요 (정리 둘이 겹쳐도 대답이 섞이지 않게)
 const askTabs = () => new Promise(res => { if (!chan) return res([]); const q = Math.random(), got = []; asks.set(q, got); say({ type: 'gc?', q }); setTimeout(() => { asks.delete(q); res(got); }, 400); });
 export function gcBlobs(now = [], age = 120000) {
