@@ -1,6 +1,6 @@
 # 보관함·작업 관리 시험 2: 숫자 차례로 넣기, 보관함의 키는 보관함 것만(레이어·컷·장면을 지우지 않음), 작업실에 맞는 두 번 누르기·우클릭,
 # 고른 차례 번호와 자동 배치의 '어떤 그림을', 쓰는 그림 빼기(보관함에서만 / 쓰는 곳에서도), 백업, 저장 공간 정리, 다시 그리지 않기,
-# 새 작업 창(이름·작업실·페이지 크기·끌어 놓기·빈 작업 다시 쓰기), 작업 바꾸기(Ctrl+Tab, 최근 작업, 되돌리기 이어짐), 작업 목록(미리보기·이름 바꾸기·복제·저장 공간),
+# 새 작업 창(이름·작업실·페이지 크기·끌어 놓기·빈 작업 다시 쓰기), 작업 바꾸기(Ctrl+`·설치판 Ctrl+Tab, 최근 작업, 되돌리기 이어짐), 작업 목록(미리보기·이름 바꾸기·복제·저장 공간),
 # 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP·8.x 작업 파일 끌어 놓기, 자리 접기·그림만 크게,
 # 일괄 처리(NAI 숨은 정보 지우기·남기기, 폭 맞추기·이름 규칙·보관함 새 폴더, 멈추기·처리한 것만 저장, 자동 흰칠 확인 창, 내 방법)  (python3 -I tests/shell2.py)
 import base64, io, json, os, struct, sys, tempfile, zipfile, zlib
@@ -230,12 +230,12 @@ with sync_playwright() as pw:
     assert P(page, "__potato.settings.get('room')") == 'image'
     hB = P(page, HL); assert hB == ['새 작업', '그림 2장 넣기', '새 그림판으로 열기'], hB
 
-    # 11) 작업 바꾸기: Ctrl+Tab은 바로 전 작업으로, 그 작업에서 쓰던 작업실로. 되돌리기 기록이 이어져요
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
+    # 11) 작업 바꾸기: Ctrl+`(HTML판, 설치판은 Ctrl+Tab)는 바로 전 작업으로, 그 작업에서 쓰던 작업실로. 되돌리기 기록이 이어져요
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
     assert P(page, HL) == hA and P(page, "__potato.store.history.at") == 2 and P(page, "__potato.settings.get('room')") == 'cut'
     page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert P(page, "__potato.state.project.pages[0].els.length") == 0
     page.keyboard.press('Control+Shift+z'); page.wait_for_timeout(100); assert P(page, "__potato.state.project.pages[0].els.length") == 2
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % B['id'])
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % B['id'])
     assert P(page, HL) == hB and P(page, "__potato.settings.get('room')") == 'image'
     # 파일 메뉴와 이름 옆 단추의 최근 작업
     page.click('.mb-item >> text=파일'); menu = page.locator('.menu').inner_text(); assert '최근 작업' in menu and '시험 웹툰' in menu and '바로 전 작업으로' in menu, menu
@@ -244,7 +244,7 @@ with sync_playwright() as pw:
     # 손대지 않은 빈 작업은 다른 작업으로 떠나면 남지 않아요 (같은 이름의 빈 작업이 쌓이지 않게)
     page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실'); page.click('.dlg-foot >> text=만들기'); page.wait_for_timeout(300)
     blank = P(page, "__potato.state.project.id"); assert blank not in (id0, B['id'])
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
     assert [p['name'] for p in P(page, "__potato.store.listProjects()")] == ['시험 웹툰', '시험 그림'] or sorted(p['name'] for p in P(page, "__potato.store.listProjects()")) == ['시험 그림', '시험 웹툰']
     assert P(page, HL) == hA   # 빈 작업을 거쳐 와도 기록 그대로
 
@@ -341,12 +341,12 @@ with sync_playwright() as pw:
     assert len(P(page, "__potato.store.listProjects()")) == n2 and P(page, "__potato.state.project.name") == '둘째 작품'
     # 백업 ZIP을 창에 놓으면 들여오기
     drop('.viewport-wrap', [['backup1.zip', b64(bz), 'application/zip']]); page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=취소')
-    # Ctrl+Tab을 떼었다 빨리 두 번 → 제자리. Ctrl을 누른 채 Tab 두 번 → 세 번째 최근 작업, 거쳐 간 작업은 최근 차례를 바꾸지 않아요 (윈도우의 Alt+Tab처럼)
+    # Ctrl+`(설치판은 Ctrl+Tab)를 떼었다 빨리 두 번 → 제자리. Ctrl을 누른 채 ` 두 번 → 세 번째 최근 작업, 거쳐 간 작업은 최근 차례를 바꾸지 않아요 (윈도우의 Alt+Tab처럼)
     id9 = P(page, "__potato.state.project.id"); id8b = next(p['id'] for p in P(page, "__potato.store.listProjects()") if p['name'] == '옛 작품' and p['id'] != id8a)
-    page.keyboard.press('Control+Tab'); page.keyboard.press('Control+Tab'); page.wait_for_timeout(1500); assert P(page, "__potato.state.project.id") == id9
-    page.keyboard.down('Control'); page.keyboard.press('Tab'); page.keyboard.press('Tab'); page.keyboard.up('Control')
+    page.keyboard.press('Control+Backquote'); page.keyboard.press('Control+Backquote'); page.wait_for_timeout(1500); assert P(page, "__potato.state.project.id") == id9
+    page.keyboard.down('Control'); page.keyboard.press('Backquote'); page.keyboard.press('Backquote'); page.keyboard.up('Control')
     page.wait_for_function("__potato.state.project.id === '%s'" % id8a); page.wait_for_timeout(500)
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id9)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % id9)
 
     # 15) 자리 접기: 그림만 크게(Ctrl+\) → 가장자리의 패널 이름으로 잠깐 펼쳐 보기 → 다시 Ctrl+\로 처음 모양. 작업실마다 따로 기억
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); w0 = P(page, "document.querySelector('.viewport-wrap').clientWidth")
@@ -563,14 +563,14 @@ with sync_playwright() as pw:
     P(page, "__potato.run('file.new')"); page.click('.dlg-foot >> text=만들기'); page.wait_for_timeout(500)
     assert P(page, "__potato.state.project.id") == pid2 and P(page, "__potato.state.project.media.length") == 1
     P(page, "__potato.store.idb.put = window.__put; 1")
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pid)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pid)
     assert P(page, "__potato.store.idb.get('projects', '%s').then(p => p.name)" % pid2) == '저장 못 한 이름'
 
     # 26) 백업을 들여오는 동안 저장 공간 정리(켤 때·다른 탭·작업 지우기)가 돌아도, 막 넣은 그림 파일을 지우지 않아요
     with page.expect_download() as dl: P(page, "__potato.run('file.backup')")
     bz2 = os.path.join(D, 'backup-gc.zip'); dl.value.save_as(bz2)
     mine = P(page, "__potato.state.project.media.map(m => m.id)")
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pid2)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pid2)
     P(page, "__potato.store.deleteProject('%s')" % pid); assert not set(mine) & set(P(page, BLOBS))
     P(page, "window.__gc = true; void (async () => { while (window.__gc) { await __potato.store.gcBlobs([], 0); await new Promise(r => setTimeout(r, 5)); } })()")   # 오래된 그림처럼 (나이와 상관없이) 계속 정리
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")

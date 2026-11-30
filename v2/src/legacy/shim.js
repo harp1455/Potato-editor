@@ -10,6 +10,7 @@ import { toast as say, dialog } from '../ui/overlay.js';
 import { settings } from '../core/settings.js';
 import { infillCanvas, naiPrompt } from '../ui/naipanel.js';
 import { h } from '../ui/dom.js';
+import { baseKey } from '../core/cmd.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -68,7 +69,7 @@ function load() {
     czProgress, czErrText,
     idb: { get: k => store.get('blobs', 'kv:' + k), set: async (k, v) => { await store.put('blobs', 'kv:' + k, v); return true; } },
     safeName: s => String(s).replace(/[\\/:*?"<>|]/g, '_').trim() || '그림',
-    saveFiles, naiFill,
+    saveFiles, naiFill, keyBase: baseKey,   // 단축키는 한글 자판이어도 글쇠 자리로 읽어요
   });
   return rig;
 }

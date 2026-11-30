@@ -81,10 +81,12 @@ export function commit(label, mark) {
 }
 // 오래 걸리는 일(AI 작업, 내보내기)이 도는 동안에는 되돌리기를 쉬어요.
 // 되돌리면 작업 전체가 새것으로 바뀌어서, 끝난 결과가 사라진 레이어에 들어가 버리거든요.
-const holds = new Set(); let onHeld = () => {};
+// label = 하는 일 이름(되돌리기를 쉬는 까닭으로 보여 줘요). 잊고 풀지 않아도 15분 뒤에 저절로 풀리는데, alive()가 참이면(아주 긴 AI 일이 아직 나아가는 중) 15분을 더 기다려요
+const holds = new Map(); let onHeld = () => {};
 export const setHeldHandler = f => { onHeld = f; };
-export function hold() { const k = {}; holds.add(k); const t = setTimeout(() => holds.delete(k), 15 * 60000); return () => { clearTimeout(t); holds.delete(k); }; }
+export function hold(label = '', alive = null) { const k = {}; holds.set(k, label); queueMicrotask(tick); let t = 0; const arm = () => { t = setTimeout(() => { if (alive && alive()) arm(); else { holds.delete(k); tick(); } }, 15 * 60000); }; arm(); return () => { clearTimeout(t); if (holds.delete(k)) queueMicrotask(tick); }; }   // 상태 줄도 바로 새로
 export const held = () => holds.size > 0;   // 오래 걸리는 일이 도는 중인지 (그동안은 다른 작업으로 바꾸지 않아요)
+export const heldWhat = () => [...holds.values()];   // 되돌리기를 쉬게 하는 일들의 이름 (이름 없이 잡은 것은 '')
 export function jump(i) {
   if (i < 0 || i >= hist.items.length || i === hist.at) return;
   if (holds.size) { onHeld(); return; }

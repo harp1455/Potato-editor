@@ -188,8 +188,9 @@ export async function runJob(title, fn, opts = {}) {
   job.signal = job.ctl.signal;
   jobs.unshift(job); for (let i = jobs.length - 1; jobs.length > 12 && i >= 0; i--) if (jobs[i].state !== 'run') jobs.splice(i, 1);   // 도는 것은 남겨요
   emit();
-  const free = opts.hold === false ? () => {} : hold();
-  const say = (text, p) => { if (job.state !== 'run') return; if (text != null && !job.stop) job.text = text; if (p != null) job.p = p; emit(); };
+  job.seen = Date.now();   // 마지막으로 나아간 때: 아주 긴 일(큰 그림 4배, 장이 많은 AI 중간 장면)도 나아가는 동안은 되돌리기를 계속 쉬어요 (끝난 결과가 거절되지 않게)
+  const free = opts.hold === false ? () => {} : hold(title, () => job.state === 'run' && !job.stop && Date.now() - job.seen < 15 * 60000);
+  const say = (text, p) => { if (job.state !== 'run') return; job.seen = Date.now(); if (text != null && !job.stop) job.text = text; if (p != null) job.p = p; emit(); };
   try {
     const r = await fn(job, say);
     if (job.stop) { job.state = 'done'; job.text = '멈추기 전에 끝났어요'; job.p = 1; emit(); return r; }

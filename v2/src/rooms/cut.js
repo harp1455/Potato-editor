@@ -5,7 +5,7 @@ import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
 import { picked, sourcePick } from '../ui/bin.js';
 import { settings } from '../core/settings.js';
-import { addCmd, run } from '../core/cmd.js';
+import { addCmd, run, keysOf, baseKey } from '../core/cmd.js';
 import { saveFiles, download, canvasBlob } from '../core/files.js';
 import { generate } from '../api/gemini.js';
 import { dialog, toast, busy, showMenu, askText, confirmBox } from '../ui/overlay.js';
@@ -1220,7 +1220,7 @@ export const cutRoom = {
         tb('글자', '화면 가운데에 글자를 넣고 바로 적어요.', () => addAtCenter('text'), 'text'),
         tb('효과음', '효과음 글자를 견본에서 골라 넣어요. 그림으로 된 효과음은 왼쪽 효과음 탭에 있어요.', ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14)),
         tb('도형·틀', '도형, 집중선, 카메라 틀을 넣어요.', ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14), 'shape'),
-        tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: 'Ctrl+Shift+W', run: () => censorPanels(false) }, { label: '고른 컷만', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
+        tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: keysOf('cut.censor'), run: () => censorPanels(false) }, { label: '고른 컷만', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
         h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
         h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: V.fitHow === 'width' ? '눌러서 페이지 전체 보기 (Ctrl+0)' : '화면에 맞추기 (Ctrl+0). 긴 페이지는 폭에 맞춰요', onclick: refit }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
@@ -1497,8 +1497,8 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.exportDlg', title: '내보내기… (파일 종류·크기·잘라 저장)', menu: '컷', group: 'out', keys: 'Ctrl+E', words: 'jpg webp 2배 슬라이스 웹툰 저장', enabled: on, run: exportDialog });
   // 그림 파일 열기(Ctrl+O): 고른 그림 파일을 보관함에 넣고 곧바로 이 페이지에 컷으로 놓아요. 페이지가 없으면 하나 만들어요
   addCmd({ id: 'cut.open', title: '그림 파일 열어 페이지에 놓기…', menu: '컷', group: 'el', keys: 'Ctrl+O', words: '불러오기 가져오기 import 그림 열기', enabled: () => !!cv, run: at => { const i = h('input', { type: 'file', accept: 'image/*', multiple: true }); i.onchange = () => { if (!i.files.length) return; if (!pageOf()) { const pg = newPage(800, 1280, '1'); pg.els = []; fit(); commit('새 페이지'); } placeFiles(i.files, at && typeof at.x === 'number' ? at : null); }; i.click(); } });
-  // 자동 흰칠(Ctrl+Shift+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 모두 가려요 (고른 컷만은 위쪽 자동 흰칠 메뉴에서)
-  addCmd({ id: 'cut.censor', title: '자동 흰칠 (이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Ctrl+Shift+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(false) });
+  // 자동 흰칠(Alt+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 모두 가려요 (고른 컷만은 위쪽 자동 흰칠 메뉴에서)
+  addCmd({ id: 'cut.censor', title: '자동 흰칠 (이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Alt+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(false) });
   addCmd({ id: 'cut.censorAll', title: '자동 흰칠 (모든 페이지의 컷)', menu: '컷', group: 'ai', words: '가리기 모자이크 검열 성기 전체', enabled: on, run: () => censorPanels(false, true) });
   // 자동 흰칠을 흰칠·모자이크·흐리게로: 고른 컷의 것(고른 컷이 없으면 이 페이지의 것)을 바꾸고, 다음 자동 흰칠도 그렇게 해요
   for (const [k, , as] of CZ_KINDS) addCmd({ id: 'cut.cz.' + k, title: `자동 흰칠을 ${as} 가리기`, menu: '컷', group: 'ai', words: '자동 흰칠 가리는 법 모자이크 블러 흐림 검열', enabled: on, checked: () => ((settings.get('cutCz') || {}).kind || 'white') === k,
@@ -1564,18 +1564,19 @@ export function registerCutCmds() {
   addEventListener('keydown', e => {
     if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.code === 'Space' && !typing) { V.space = true; e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-'].includes(e.key)) { zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
+    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-', '_'].includes(e.key)) { zoomBy(e.key === '-' || e.key === '_' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
     if (pend && !typing && !/^(Arrow|Shift|Control|Alt|Meta)/.test(e.key)) flush();   // 다른 일(되돌리기·지우기 등)을 하기 전에, 방금 화살표로 옮긴 것부터 기록해요
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     // 긴 페이지 넘기기: PageUp·PageDown은 한 화면씩, Home·End는 맨 위·맨 아래로
     if (pageOf() && wrap && ['PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { const H = wrap.clientHeight, pg = pageOf(); if (e.key === 'Home') V.oy = 24; else if (e.key === 'End') V.oy = H - 24 - pg.h * V.zoom; else V.oy += (e.key === 'PageUp' ? 1 : -1) * H * 0.9; draw(); tick(); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.key === 'Escape' && V.pan) { V.pan = null; emit(); e.preventDefault(); return; }
     if (e.key === 'Escape' && (V.sel || V.tool !== 'pick')) { V.sel = null; V.more = null; V.tool = 'pick'; V.erase = false; emit(); e.preventDefault(); return; }
-    // 가리기 붓 (8.x처럼): E는 지우개, 가리기 도구에서 B는 다시 칠하기. [ ]는 펜·붓·지우개 크기
-    if (pageOf() && (e.key === '[' || e.key === ']') && brushSize()) { const pen = V.tool === 'pen', key = pen ? 'cutPen' : 'cutCover', c = settings.get(key) || {}, v = clamp(Math.round(brushSize() * (e.key === ']' ? 1.2 : 1 / 1.2)), pen ? 1 : 4, pen ? 200 : 600); settings.set(key, { ...c, size: v === brushSize() ? v + (e.key === ']' ? 1 : -1) : v }); emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (pageOf() && (e.key === 'e' || e.key === 'E')) { V.tool = 'cover'; V.erase = true; V.sel = null; V.more = null; emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (pageOf() && (e.key === 'b' || e.key === 'B') && V.tool === 'cover' && V.erase) { V.erase = false; emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
-    const t = TOOLS.find(x => x[2] === e.key.toUpperCase()); if (t) { V.tool = t[0]; V.erase = false; emit(); e.preventDefault(); e.stopImmediatePropagation(); }
+    // 가리기 붓 (8.x처럼): E는 지우개, 가리기 도구에서 B는 다시 칠하기. [ ]는 펜·붓·지우개 크기. 글쇠는 한글 자판이어도 자리로 읽어요 (ㄷ → E)
+    const bk = baseKey(e);
+    if (pageOf() && (bk === '[' || bk === ']') && brushSize()) { const pen = V.tool === 'pen', key = pen ? 'cutPen' : 'cutCover', c = settings.get(key) || {}, v = clamp(Math.round(brushSize() * (bk === ']' ? 1.2 : 1 / 1.2)), pen ? 1 : 4, pen ? 200 : 600); settings.set(key, { ...c, size: v === brushSize() ? v + (bk === ']' ? 1 : -1) : v }); emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (pageOf() && bk === 'E') { V.tool = 'cover'; V.erase = true; V.sel = null; V.more = null; emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (pageOf() && bk === 'B' && V.tool === 'cover' && V.erase) { V.erase = false; emit(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    const t = TOOLS.find(x => x[2] === bk); if (t) { V.tool = t[0]; V.erase = false; emit(); e.preventDefault(); e.stopImmediatePropagation(); }
     else if ((e.key === 'Delete' || e.key === 'Backspace') && elOf()) { run('cut.delete'); e.preventDefault(); e.stopImmediatePropagation(); }
     else if (e.key === 'F2' && elOf()) { renameEl(elOf()); e.preventDefault(); e.stopImmediatePropagation(); }
     else if (e.key === 'Enter' && (e.target === cv || e.target === document.body) && elOf() && elOf().type !== 'panel') { editInPlace(); e.preventDefault(); e.stopImmediatePropagation(); }

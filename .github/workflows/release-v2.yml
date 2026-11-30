@@ -30,6 +30,7 @@ jobs:
     needs: check
     if: needs.check.outputs.skip != '1'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,7 +41,14 @@ jobs:
           node-version: 22
       - run: npm --prefix v2 ci && node v2/build.mjs
       - run: pip install playwright && python -m playwright install --with-deps chrome
-      - run: cd v2 && python tests/smoke.py && python tests/bin.py && python tests/edit.py && python tests/gemini.py && python tests/encode.py && python tests/video.py && python tests/cut.py && python tests/cut8.py && python tests/cut9.py && python tests/bubble.py && python tests/link.py
+      # 시험 목록은 v2/package.json의 "test"와 같아요. 새 시험을 만들면 두 곳에 함께 넣어 주세요
+      - name: 기본 시험
+        timeout-minutes: 20
+        run: cd v2 && python tests/smoke.py && python tests/bin.py && python tests/edit.py && python tests/gemini.py && python tests/encode.py && python tests/video.py && python tests/cut.py && python tests/cut8.py && python tests/cut9.py && python tests/bubble.py && python tests/link.py
+      # 8.x 편의 되살리기 검수 시험 (작업실마다): 컷, 영상, 보관함·작업, 이미지, AI(팩 없이 약 1분), 단축키·도움말
+      - name: 검수 시험
+        timeout-minutes: 25
+        run: cd v2 && python tests/cut10.py && python tests/video2.py && python tests/shell2.py && python tests/image2.py && python tests/ai3.py && python tests/keys2.py
   windows:
     needs: [check, test]
     runs-on: windows-latest
