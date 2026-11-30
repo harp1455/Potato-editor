@@ -1,6 +1,7 @@
 // NovelAI 디렉터 도구: 고른 레이어를 보내서 선화·스케치·색·표정·군더더기 지우기 결과를 새 레이어로 받아요
 // 그림 정보: 그림에 든 NAI 프롬프트·설정 보기·복사·패널 채우기, 프롬프트로 보관함 그림 찾기. 상태 줄의 NAIS3 잇기·이번 달 API 금액 칸
 import { h } from './dom.js';
+import { imgOnly } from './aicut.js';
 import { state, commit, emit, canvasOf, layerOf, ensureBitmap, addMedia, ensureFolder, mediaBlob } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
@@ -181,9 +182,9 @@ export function registerNaiTools() {
   addCmd({ id: 'nai.find', title: '프롬프트로 보관함 그림 찾기…', menu: 'AI', group: 'naiinfo', words: '찾기 검색 태그 search 보관함 프롬프트 nai', enabled: () => state.project.media.length > 0, run: findDialog });
   addCmd({ id: 'app.apiBudget', title: 'API 금액과 한 달 예산…', menu: '도움말', words: '예산 비용 요금 금액 budget 제미나이 anlas', run: budgetDialog });
   const ok = () => !!layerOf() && !!settings.get('naiToken');
-  addCmd({ id: 'nai.up2', title: 'NovelAI: 화질 2배로 키우기…', menu: 'AI', group: 'nai', words: '업스케일 해상도 선명 upscale 노벨 nai', enabled: () => ok() && !layerOf().locked, run: up2 });
+  addCmd(imgOnly({ id: 'nai.up2', title: 'NovelAI: 화질 2배로 키우기…', menu: 'AI', group: 'nai', words: '업스케일 해상도 선명 upscale 노벨 nai', enabled: () => ok() && !layerOf().locked, run: up2 }));   // 그림판의 레이어에 해요 (다른 작업실에서는 꺼요)
   for (const [tool, label] of NAI_TOOLS) {
     const form = tool === 'colorize' || tool === 'emotion';
-    addCmd({ id: 'nai.' + tool, title: `NovelAI: ${label}${form ? '…' : ''}`, menu: 'AI', group: 'nai', words: '디렉터 director 노벨 nai', enabled: ok, run: () => (form ? ask(tool) : send(tool)) });
+    addCmd(imgOnly({ id: 'nai.' + tool, title: `NovelAI: ${label}${form ? '…' : ''}`, menu: 'AI', group: 'nai', words: '디렉터 director 노벨 nai', enabled: ok, run: () => (form ? ask(tool) : send(tool)) }));
   }
 }

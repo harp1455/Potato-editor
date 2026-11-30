@@ -1,5 +1,6 @@
 // 제미나이로 하는 일: 더빙(대사 → 목소리), AI 영상(그림 → 움직이는 영상). 요청은 모두 api/gemini.js의 통로를 지나요.
 import { h, icon } from './dom.js';
+import { imgOnly } from './aicut.js';
 import { state, idb, uid, canvasOf, layerOf, emit, commit } from '../core/store.js';
 import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
@@ -332,7 +333,7 @@ export const videoFrom = from => videoDialog(from);   // 영상 작업실 장면
 export function registerGeminiCmds() {
   addCmd({ id: 'ai.dub', title: 'AI 더빙… (제미나이)', menu: 'AI', group: 'gemini', words: '목소리 대사 읽기 tts 성우 소리 dub', run: () => dubOpen() });
   addCmd({ id: 'ai.dubPick', title: '고른 말풍선·글자를 AI 더빙으로', menu: 'AI', group: 'gemini', words: '대사 목소리 tts 말풍선', enabled: () => settings.get('room') === 'cut' && pickedLines().length > 0, run: () => dubOpen({ add: pickedLines() }) });
-  addCmd({ id: 'ai.editByText', title: '말로 그림 고치기… (제미나이)', menu: 'AI', group: 'gemini', words: '나노 바나나 편집 수정 edit', enabled: () => !!canvasOf(), run: editDialog });
+  addCmd(imgOnly({ id: 'ai.editByText', title: '말로 그림 고치기… (제미나이)', menu: 'AI', group: 'gemini', words: '나노 바나나 편집 수정 edit', enabled: () => !!canvasOf(), run: editDialog }));   // 그림판을 고쳐요 (컷 그림은 '이미지 작업실에서 고치기'로)
   addCmd({ id: 'ai.video', title: 'AI 영상 만들기… (제미나이)', menu: 'AI', group: 'gemini', words: '움직이는 영상 omni 만든 영상 보기 저장', run: videoDialog });
 }
 

@@ -228,8 +228,9 @@ export async function paintDown(e, c, p, tool, api) {
     return drag(e, ev => { let q = at(ev); if (ev.shiftKey) { const dx = q.x - p.x, dy = q.y - p.y; if (o.shape === 'line' || o.shape === 'arrow') { const an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, L = Math.hypot(dx, dy); q = { x: p.x + Math.cos(an) * L, y: p.y + Math.sin(an) * L }; } else { const m = Math.max(Math.abs(dx), Math.abs(dy)); q = { x: p.x + Math.sign(dx || 1) * m, y: p.y + Math.sign(dy || 1) * m }; } } view.draft.b = q; moved = true; draw(); },
       () => { const d = view.draft; view.draft = null; if (!moved || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 2) { draw(); return; } return pendRec((async () => { const S = await begin(c); drawShape(S.g, d.shape, S.toLayer(d.a), S.toLayer(d.b), o, S.k); await S.done('도형 그리기'); })()); });
   }
-  let eraseOn = null;
-  if (tool === 'eraser' && !(layerOf() && layerOf().paint)) {
+  let eraseOn = null; const sl = layerOf();
+  if (tool === 'eraser' && sl && sl.paint && sl.visible && !sl.locked) eraseOn = sl;   // 고른 그리기·흰칠 레이어에서 바로 지워요 (돌리거나 줄인 자동 흰칠 레이어에서도 새 빈 레이어가 생기지 않게)
+  else if (tool === 'eraser' && !(sl && sl.paint)) {
     const cur = layerOf(), above = cur && c.layers[c.layers.indexOf(cur) + 1], ok = l => l && l.paint && l.visible && !l.locked;
     eraseOn = ok(above) ? above : [...c.layers].reverse().find(ok) || null;   // 고른 그림 바로 위의 그리기 레이어부터
     if (!eraseOn) { const { toast } = await import('../ui/overlay.js'); toast('지울 것이 없어요. 지우개는 가리기 붓과 자동 흰칠로 가린 곳, 붓으로 그린 곳을 지워요. 원래 그림을 지우려면 가리기 붓의 지우기를 써 주세요.'); return; }

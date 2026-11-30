@@ -1325,6 +1325,7 @@ export const cutRoom = {
               h('div.btn-row', null, h('button.btn.small', { disabled: !e.mediaId || !picked.size, title: '보관함에서 고른 그림을 이 컷 위에 겹쳐요. 그림을 Shift를 누른 채 컷에 끌어다 놓아도 돼요.', onclick: () => { let n = 0; for (const id of [...picked].slice(0, 9)) if (addLayer(e, id)) n++; if (n) commit('그림 겹치기'); } }, '고른 그림 겹치기')),
             ].filter(Boolean); })(),
           h('div.btn-row', null, h('button.btn.small' + (V.pan === e.id ? '.primary' : ''), { disabled: !e.mediaId, title: '켜 두면 컷 안의 그림을 끌어 옮기고 휠로 키워요. 컷을 두 번 눌러도 돼요.', onclick: () => { V.pan = V.pan === e.id ? null : e.id; emit(); } }, V.pan === e.id ? '그림 옮기기 끝내기' : '그림 옮기기'), h('button.btn.small', { disabled: !e.mediaId, onclick: () => { dropCz(pg, e); e.mediaId = null; commit('그림 빼기'); } }, '그림 빼기')),
+          ...aiSec(e),   // AI (컷 속 그림에: 배경 지우기·화질·선화·자동 흰칠·이미지 작업실에서 고치기)
           ...(() => { const zs = pg.els.filter(o => o.cz === e.id); if (!zs.length) return []; const bad = zs.some(o => o.zb && czStale(e, o));   // 이 컷의 자동 흰칠
             return [h('p.panel-note', bad ? { style: 'color:#e8862a' } : null, bad ? '자동 흰칠 뒤에 컷 안에 새로 보이게 된 곳이 있어요 (주황 점선). 자동 흰칠을 다시 해 주세요.' : zs.some(o => !o.zb) ? '예전에 얹은 자동 흰칠이에요. 컷 밖으로는 안 나가지만 그림을 옮기면 따라가지 않아요. 다시 하면 따라가요.' : '자동 흰칠이 얹혀 있어요. 컷 안 그림을 옮기거나 키워도 따라가요.'),
               h('div.btn-row', null, h('button.btn.small' + (bad ? '.primary' : ''), { title: '이 컷만 가릴 곳을 다시 찾아요', onclick: () => censorPanels([e]) }, '자동 흰칠 다시 하기'), h('button.btn.small', { onclick: () => { pg.els = pg.els.filter(o => o.cz !== e.id); commit('자동 흰칠 빼기'); } }, '자동 흰칠 빼기')),
@@ -1485,6 +1486,38 @@ export const fitView = how => { fit(how); tick(); emit(); };   // 'page' = 페�
 export const selected = () => group().map(e => e.id);
 export const exportFiles = (O, all) => pageFiles(all ? pages() : [pageOf()], { fmt: 'png', k: 1, cut: 0, cover: 'cover', ...O });   // 시험용: 내보낼 파일들을 저장하지 않고 받아요
 export const czStaleIds = () => czBad(pageOf()).map(P => P.id);   // 자동 흰칠 뒤에 새로 보이게 된 곳이 있는 컷들 (주황 점선)
+// ---- AI 도구가 컷 속 그림을 다루는 곳 (8.x의 속성 칸 AI처럼). AI 메뉴의 명령은 컷 작업실에서 고른 컷의 그림에 해요 (ui/aicut.js) ----
+// 고른 컷과 그 안에서 다루는 그림 (위 '컷 안의 그림'에서 겹친 그림을 골랐으면 그것): { pg, e, T, m } 또는 null
+export function aiPanel() { const pg = pageOf(), e = elOf(); if (!pg || !e || e.type !== 'panel' || !e.mediaId) return null; const T = imgOf(e), m = mediaOf(T.mediaId); return m ? { pg, e, T, m } : null; }
+export const aiAlive = t => !!t && pages().includes(t.pg) && t.pg.els.includes(t.e) && (t.T === t.e || (t.e.layers || []).includes(t.T));
+// 자동 흰칠이 지금 그림 자리를 계속 가리고 있는지: 같은 자리의 그림만 바뀌면(화질·겹친 그림 더하기) 흰칠 기록을 새 그림에 맞춰 둬요 (다시 하라는 주황 점선이 괜히 뜨지 않게)
+function czKeep(pg, e, f) { const zs = pg.els.filter(o => o.cz === e.id && o.zb && !czStale(e, o)), m0 = mediaOf(e.mediaId), k0 = m0 && imgK(e, m0), L0 = laySig(e); f(); const m1 = mediaOf(e.mediaId); for (const o of zs) { if (k0 && m1 && o.zb.m !== e.mediaId) o.zb = { ...o.zb, m: e.mediaId, k: o.zb.k * imgK(e, m1) / k0 }; if (o.zb.L === L0) o.zb.L = laySig(e); } }
+// 결과 그림(mid)을 같은 컷의 겹친 그림으로 올려요: T와 같은 자리·크기·돌리기·뒤집기 (T 바로 위). 그 그림을 골라 둬요
+export function aiLayer(t, mid) {
+  const { pg, e, T } = t; if ((e.layers || []).length >= 9) { toast('한 컷에는 그림을 열 장까지 겹칠 수 있어요. 겹친 그림을 하나 빼고 다시 해 주세요.', 'err'); return null; }
+  const L = { id: uid('y'), mediaId: mid, ix: T.ix || 0, iy: T.iy || 0, is: T.is || 1, ...(T.ir ? { ir: T.ir } : {}), ...(T.ifx ? { ifx: true } : {}), ...(T.io != null && T.io !== 1 ? { io: T.io } : {}) };
+  czKeep(pg, e, () => { const a = e.layers || (e.layers = []); a.splice(T === e ? 0 : a.indexOf(T) + 1, 0, L); }); V.lay = L.id; ensureBitmap(mid); return L;
+}
+// T의 그림을 바꿔요 (화질 키우기·이미지 작업실에서 고친 그림). 비율이 같으면 보이는 자리 그대로, 다르면 가운데를 맞춰 컷을 채워요. 비율이 같았는지 돌려줘요
+export function aiSwap(t, mid) {
+  const { pg, e, T, m } = t, n = mediaOf(mid), same = !!n && Math.abs(n.w / n.h - m.w / m.h) < 0.01;
+  if (same) czKeep(pg, e, () => { T.mediaId = mid; }); else { if (T === e) dropCz(pg, e); Object.assign(T, { mediaId: mid, ix: 0, iy: 0, is: 1 }); }   // 모양이 달라졌으면 예전 자동 흰칠은 맞지 않아요
+  ensureBitmap(mid); return same;
+}
+export const aiCensor = only => censorPanels(only);   // only: [컷] / true = 고른 컷 / false = 이 페이지
+export const aiPics = sel => { const pg = pageOf(); return !!pg && (sel ? group() : pg.els).some(o => o.type === 'panel' && o.mediaId && !o.hide); };   // 그림이 든 컷이 있는지 (sel = 고른 것 가운데)
+export const aiCover = () => { V.tool = 'cover'; V.erase = false; emit(); };
+// 이미지 작업실에서 고친 그림을 돌려보낼 컷: 그림판의 c.from = { page, el, lay(겹친 그림 id), mid(열 때의 그림) }
+export function aiFrom(f) { const pg = f && pages().find(p => p.id === f.page), e = pg && pg.els.find(o => o.id === f.el && o.type === 'panel'), T = e && (f.lay ? (e.layers || []).find(l => l.id === f.lay) : e.mediaId && e), m = T && mediaOf(T.mediaId); return m ? { pg, e, T, m } : null; }
+export function aiShow(t) { state.project.activePage = t.pg.id; V.sel = t.e.id; V.more = null; V.lay = t.T === t.e ? null : t.T.id; if (settings.get('room') !== 'cut') settings.set('room', 'cut'); emit(); }
+// 속성 칸의 AI: 그림이 든 컷 하나를 골랐을 때
+function aiSec(e) {
+  if (!e.mediaId) return [];
+  const T = imgOf(e), lay = T !== e, b = (label, id, tip, f) => h('button.btn.small', { title: tip, onclick: f || (() => run(id)) }, label);
+  return [h('h3.sec', null, 'AI'), h('p.panel-note', null, (lay ? '위에서 고른 겹친 그림에 해요.' : '바탕 그림에 해요. 겹친 그림에 하려면 위 목록에서 그 그림을 눌러요.') + ' 그림은 이 컴퓨터 안에서만 처리해요.'),
+    h('div.btn-row', null, b('배경 지우기', 'ai.bgCut', '인물만 남긴 그림을 같은 컷에 겹친 그림으로 올려요 (같은 자리·크기). 아래 바탕 그림의 진하기를 0으로 하거나 다른 그림으로 바꾸면 인물만 남아요'), b('화질 2배', 'ai.up2', '그림을 2배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('화질 4배', 'ai.up4', '그림을 4배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('선화…', 'ai.line', '선만 딴 그림을 미리 보고, 겹친 그림으로 올리거나 그림을 선화로 바꿔요')),
+    h('div.btn-row', null, b('자동 흰칠', '', '이 컷만 가릴 곳을 찾아요', () => censorPanels([e])), b('이미지 작업실에서 고치기', 'ai.cutEdit', '이 그림을 이미지 작업실의 그림판으로 열어요. 가리기 붓·NovelAI 고른 곳 다시 그리기 같은 것으로 고친 뒤 \'컷으로 돌려보내기\'를 누르면 이 컷에 들어가요'))];
+}
 export const addCz = (id, mid) => { const pg = pageOf(), e = pg && pg.els.find(o => o.id === id); if (!e) return null; if (!e.gid) e.gid = uid('g'); const z = czEl(e, mid); pg.els.splice(pg.els.indexOf(e) + 1, 0, z); ensureBitmap(mid); return z.id; };   // 시험용: AI 없이 그 컷에 자동 흰칠 그림을 얹어요
 export function registerCutCmds() {
   const on = () => !!cv && !!pageOf(), has = () => on() && !!elOf();

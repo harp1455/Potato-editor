@@ -80,7 +80,7 @@ function registerCmds() {
   addCmd({ id: 'help.plan', title: '2.0에서 달라지는 것', menu: '도움말', run: planDialog });
   addCmd({ id: 'help.update', title: '새 판 확인', menu: '도움말', run: () => checkUpdate(false) });
   addCmd({ id: 'link.watch', title: 'NAIS3 저장 폴더 지켜보기 (켜기·끄기)', menu: 'AI', group: 'link', words: '연동 nais 폴더 자동 가져오기', checked: () => linkState().on, run: () => (linkState().on ? stopWatch() : startWatch(!linkState().name)) });
-  addCmd({ id: 'link.send', title: '지금 그림을 NAIS3로 보내기 (폴더에 저장)', menu: 'AI', group: 'link', keys: 'Ctrl+Shift+E', words: '연동 nais 내보내기', enabled: () => !!canvasOf(), run: () => sendOut(!linkState().out) });
+  addCmd({ id: 'link.send', title: '지금 그림을 NAIS3로 보내기 (폴더에 저장)', menu: 'AI', group: 'link', keys: 'Ctrl+Shift+E', words: '연동 nais 내보내기', enabled: () => !!canvasOf() && settings.get('room') === 'image', run: () => sendOut(!linkState().out) });
   addCmd({ id: 'tool.swatches', title: '색 견본…', menu: '도구', group: 'color', words: '팔레트 색상 스포이드 palette', run: swatchDialog });
   addCmd({ id: 'help.usage', title: 'API 사용 기록', menu: '도움말', run: usageDialog });
   addCmd({ id: 'help.keys', title: '단축키 보기·바꾸기', menu: '도움말', run: () => settingsDialog('keys') });
