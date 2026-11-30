@@ -6,7 +6,7 @@ import { state, commit, emit, onChange, canvasOf, addMedia, ensureBitmap, newCan
 import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
 import { runJob, check, charMask, upscale, aiErrText, takeAiNote, jobs } from '../core/ai.js';
-import { toast, confirmBox } from './overlay.js';
+import { toast, confirmBox, dialog } from './overlay.js';
 import { flatten, showCanvas } from '../rooms/image.js';
 import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow } from '../rooms/cut.js';
 import { ensurePacks, showJobs, lineDialog, cut as maskCut } from './aitools.js';
@@ -31,14 +31,18 @@ export function cutToo(c, cutRun, ok = () => !!aiPanel(), cutTitle) {
 
 // ---- 고른 컷의 그림에 하는 AI 일 ----
 // 팩 확인 → AI 작업 줄에서 돌리기. 결과를 넣기 전에 그 사이 컷이나 컷 속 그림이 바뀌었으면 넣지 않아요 (t.check)
+// 같은 컷 그림에 같은 일은 한 번만: 팩을 받는 사이나 단추를 두 번 눌러도 두 번 돌지 않게 (겹친 그림이 둘 생기지 않게)
+const waiting = new Set();
 export async function cutJob(title, packs, fn) {
   const t = aiPanel(); if (!t) { toast('그림이 든 컷을 하나 골라 주세요.'); return; }
   const key = title + ':' + t.e.id + ':' + (t.T === t.e ? '' : t.T.id), mid0 = t.T.mediaId;
-  if (jobs.some(o => o.state === 'run' && o.key === key)) { toast(`'${title}' 작업이 벌써 돌고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.`); showJobs(); return; }
-  if (packs && !await ensurePacks(packs)) return;
-  t.check = j => { check(j); if (!aiAlive(t) || t.T.mediaId !== mid0) throw new Error('그 사이 컷이나 컷 속 그림이 바뀌어서 결과를 넣지 않았어요. 다시 해 주세요.'); };
-  try { await runJob(title, (j, say) => fn(j, say, t), { key, ai: !!packs }); const n = takeAiNote(); if (n) toast(n); }
-  catch (e) { toast(`${title}: ${e.message || aiErrText(e) || '실패했어요'}`, 'err'); }
+  if (waiting.has(key) || jobs.some(o => o.state === 'run' && o.key === key)) { toast(`'${title}' 작업이 벌써 돌고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.`); showJobs(); return; }
+  waiting.add(key);
+  try {
+    if (packs && !await ensurePacks(packs)) return;
+    t.check = j => { check(j); if (!aiAlive(t) || t.T.mediaId !== mid0) throw new Error('그 사이 컷이나 컷 속 그림이 바뀌어서 결과를 넣지 않았어요. 다시 해 주세요.'); };
+    await runJob(title, (j, say) => fn(j, say, t), { key, ai: !!packs }); const n = takeAiNote(); if (n) toast(n);
+  } catch (e) { toast(`${title}: ${e.message || aiErrText(e) || '실패했어요'}`, 'err'); } finally { waiting.delete(key); }
 }
 const newPic = async (t, canvas, tag, hidden) => { const m = await addMedia(new File([await png(canvas)], `${base(t.m.name)} ${tag}.png`, { type: 'image/png' }), t.m.folder || null, hidden ? { hidden: true } : {}); await ensureBitmap(m.id); return m; };
 // 배경 지우기: 인물만 남긴 그림을 같은 컷의 겹친 그림으로 (같은 자리·크기·돌리기·뒤집기). 원래 그림은 그 아래 그대로예요
@@ -71,11 +75,18 @@ export function lineCut() {
 }
 
 // ---- 이미지 작업실에서 고치기 → 컷으로 돌려보내기 ----
-// 컷 속 그림(겹친 그림을 골랐으면 그것)을 그림 크기 그대로 새 그림판으로 열어요. 이미 연 그림판이 있으면 그리로 가요
-export function cutEdit() {
+// 컷 속 그림(겹친 그림을 골랐으면 그것)을 그림 크기 그대로 새 그림판으로 열어요. 이미 연 그림판이 있으면 그리로 가요.
+// 그 그림판을 연 뒤에 컷 속 그림이 바뀌었으면(화질 키우기 등) 물어요: 예전 그림판으로 돌려보내면 바뀐 그림을 예전 그림으로 덮어쓰거든요
+export async function cutEdit() {
   const t = aiPanel(); if (!t) { toast('그림이 든 컷을 하나 골라 주세요.'); return; }
-  const P = state.project, f = { page: t.pg.id, el: t.e.id, lay: t.T === t.e ? null : t.T.id };
-  let c = P.canvases.find(x => x.from && x.from.page === f.page && x.from.el === f.el && (x.from.lay || null) === f.lay);
+  const P = state.project, f = { page: t.pg.id, el: t.e.id, lay: t.T === t.e ? null : t.T.id }, of = x => x.from && x.from.page === f.page && x.from.el === f.el && (x.from.lay || null) === f.lay;
+  let c = P.canvases.find(x => of(x) && x.from.mid === t.T.mediaId);
+  const old = !c && P.canvases.find(of);
+  if (old) {
+    const v = await new Promise(res => dialog({ title: '이미지 작업실에서 고치기', onClose: res, body: h('p.dlg-text', null, `이 컷 그림으로 연 그림판 '${old.name}'이 있지만, 그 뒤에 컷 속 그림이 바뀌었어요 (화질 키우기 등). 지금 컷 그림으로 새로 열까요?`),
+      buttons: [{ label: '취소' }, { label: '예전 그림판 보기', value: 'old' }, { label: '지금 그림으로 새로 열기', primary: true, value: 'new' }] }));
+    if (!v || !aiAlive(t) || !state.project.canvases.includes(old)) return; if (v === 'old') c = old;
+  }
   if (c) showCanvas(c.id);
   else { c = newCanvas(`${base(t.m.name)} (${t.pg.name} 컷)`, t.m.w, t.m.h); c.src = t.m.id; addLayer(c, t.m); c.from = { ...f, mid: t.T.mediaId }; commit('컷 그림을 그림판으로 열기'); }
   settings.set('room', 'image');
@@ -117,8 +128,9 @@ export function registerCutAi(cmdOf) {
   cutToo(g('ai.line'), lineCut);
   cutToo(g('ai.censor'), () => aiCensor(aiPics(true)), () => aiPics(false), '자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)');
   cutToo(g('ai.censorManual'), aiCover, () => true, '수동 흰칠 (컷의 가리기 도구)');
-  for (const id of ['ai.bgSelect', 'ai.erase', 'ai.people', 'ai.peopleAuto', 'ai.bgSplit', 'ai.iopaint', 'ai.parts', 'ai.parallax', 'ai.dof', 'ai.dof30', 'ai.dof60', 'ai.dof95', 'layer.aiLink', 'link.sendLayer']) { const c = g(id); if (c) imgOnly(c); }
+  for (const id of ['ai.bgSelect', 'ai.erase', 'ai.people', 'ai.peopleAuto', 'ai.bgSplit', 'ai.iopaint', 'ai.parts', 'ai.parallax', 'ai.dof', 'ai.dof30', 'ai.dof60', 'ai.dof95', 'layer.aiLink', 'link.sendLayer',
+    'ai.censorAll', 'ai.censorFolder', 'ai.censorClear', 'ai.czReview', 'ai.czClear']) { const c = g(id); if (c) imgOnly(c); }   // 여러 그림판 자동 흰칠과 검토도 그림판(탭)에 해요
   addCmd({ id: 'ai.cutEdit', title: '컷 그림을 이미지 작업실에서 고치기', menu: 'AI', group: 'cut', room: 'cut', keys: 'Ctrl+Shift+Enter', words: '컷 그림 고치기 그림판 열기 가리기 nai 다시 그리기', enabled: () => room() === 'cut' && !!aiPanel(), run: cutEdit });
-  addCmd({ id: 'ai.toCut', title: '컷으로 돌려보내기', menu: 'AI', group: 'cut', room: 'image', keys: 'Ctrl+Shift+Enter', words: '컷 그림 바꾸기 돌려놓기 넣기', enabled: () => room() === 'image' && !!(canvasOf() && canvasOf().from), run: toCut });
+  addCmd(imgOnly({ id: 'ai.toCut', title: '컷으로 돌려보내기', menu: 'AI', group: 'cut', room: 'image', keys: 'Ctrl+Shift+Enter', words: '컷 그림 바꾸기 돌려놓기 넣기', enabled: () => room() === 'image' && !!(canvasOf() && canvasOf().from), run: toCut }));
   onChange(renderStrip); settings.on(k => { if (k === 'room' || k === 'layoutMode') setTimeout(renderStrip); });
 }

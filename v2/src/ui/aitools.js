@@ -151,11 +151,11 @@ const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => 
 // 결과를 원래 레이어 위에 같은 자리로 올려요 (원본은 그대로라 끄고 켜며 견줄 수 있어요). 같은 일(kind)의 예전 결과가 있으면 그 레이어를 새 결과로 바꿔요 (8.x처럼 겹겹이 쌓이지 않게)
 // n.link = { of: 원래 레이어 id, kind, me: 결과 레이어 자기 id(복제한 레이어는 달라서 이어짐이 풀려요), at: 원래 레이어의 마지막 자리, free: 따로 움직이기 }
 // o: keep(예전 결과를 두고 새로 쌓기), link(false면 함께 움직이지 않기), baked(뒤집기를 이미 입힌 그림), look(원래 레이어의 보정·투명도·섞는 법도 따르기: 원래 그림을 대신하는 결과),
-//    hidden(보관함 목록에서 숨기기, 기본 true), folder, w(pic이 파일일 때 가로)
+//    hidden(보관함 목록에서 숨기기, 기본 true), folder, w(pic이 파일일 때 가로), fresh(예전 결과가 따로 움직였어도 원래 레이어 자리에 놓고 다시 함께 움직이기: 자동 흰칠)
 export async function overlay(c, l, pic, name, kind, o = {}) {
   const blob = pic instanceof Blob ? pic : await png(pic), w = o.w || pic.width, hidden = o.hidden !== false;
   let n = !o.keep && c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === kind && x.link.me === x.id);
-  const was = n && n.link.free && { x: n.x, y: n.y, rot: n.rot, flipX: n.flipX, flipY: n.flipY, wd: mediaOf(n).w * n.scale };
+  const was = !o.fresh && n && n.link.free && { x: n.x, y: n.y, rot: n.rot, flipX: n.flipX, flipY: n.flipY, wd: mediaOf(n).w * n.scale };
   if (n) { const m = await addMedia(new File([blob], name + '.png', { type: 'image/png' }), o.folder || null, hidden ? { hidden: true } : {}); await ensureBitmap(m.id); n.mediaId = m.id; n.name = name; n.visible = true; }
   else {
     const s0 = state.project.sel; n = await layerFromBlob(c, blob, name, { hidden, folder: o.folder || null }); c.layers.splice(c.layers.indexOf(n), 1);

@@ -539,7 +539,7 @@ function translateDialog() {
     h('label.field', null, h('span.field-name.w', null, '말투'), h('input.text', { type: 'text', value: T.tone, placeholder: '비워 두면 원문 그대로. 예: 반말, 거친 말투', 'aria-label': '말투', onchange: e => { T.tone = e.target.value.trim(); const p = box.querySelector('.api-est'); if (p) p.textContent = trEst(T, pg); } })),
     h('label.check', null, h('input', { type: 'checkbox', checked: T.all, onchange: e => { T.all = e.target.checked; drawBox(); } }), `모든 페이지 (${pages().length}쪽)`),
     h('label.check', null, h('input', { type: 'checkbox', checked: !!T.img, onchange: e => { T.img = e.target.checked; drawBox(); } }), '그림 속에 그려진 글자도 찾아서 번역 (그 자리를 덮고 번역을 올려요)'),
-    T.img ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : null,
+    T.img ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : '',   // replaceChildren은 null을 'null' 글자로 넣어요
     memoFold(),
     h('p.set-note', null, `번역할 대사는 ${count(T.all)}줄이에요.`), h('p.panel-note.api-est', null, trEst(T, pg)), overBtns(pg) || '');
   drawBox();
@@ -1533,7 +1533,7 @@ export function aiShow(t) { state.project.activePage = t.pg.id; V.sel = t.e.id; 
 function aiSec(e) {
   if (!e.mediaId) return [];
   const T = imgOf(e), lay = T !== e, b = (label, id, tip, f) => h('button.btn.small', { title: tip, onclick: f || (() => run(id)) }, label);
-  return [h('h3.sec', null, 'AI'), h('p.panel-note', null, (lay ? '위에서 고른 겹친 그림에 해요.' : '바탕 그림에 해요. 겹친 그림에 하려면 위 목록에서 그 그림을 눌러요.') + ' 그림은 이 컴퓨터 안에서만 처리해요.'),
+  return [h('h3.sec', null, 'AI'), h('p.panel-note', null, (lay ? '위에서 고른 겹친 그림에 해요.' : (e.layers || []).length ? '바탕 그림에 해요. 겹친 그림에 하려면 위 목록에서 그 그림을 눌러요.' : '이 컷의 그림에 해요.') + ' 그림은 이 컴퓨터 안에서만 처리해요.'),
     h('div.btn-row', null, b('배경 지우기', 'ai.bgCut', '인물만 남긴 그림을 같은 컷에 겹친 그림으로 올려요 (같은 자리·크기). 아래 바탕 그림의 진하기를 0으로 하거나 다른 그림으로 바꾸면 인물만 남아요'), b('화질 2배', 'ai.up2', '그림을 2배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('화질 4배', 'ai.up4', '그림을 4배로 키워 바꿔요. 컷에 보이는 자리는 그대로예요'), b('선화…', 'ai.line', '선만 딴 그림을 미리 보고, 겹친 그림으로 올리거나 그림을 선화로 바꿔요')),
     h('div.btn-row', null, b('자동 흰칠', '', '이 컷만 가릴 곳을 찾아요', () => censorPanels([e])), b('이미지 작업실에서 고치기', 'ai.cutEdit', '이 그림을 이미지 작업실의 그림판으로 열어요. 가리기 붓·NovelAI 고른 곳 다시 그리기 같은 것으로 고친 뒤 \'컷으로 돌려보내기\'를 누르면 이 컷에 들어가요'))];
 }

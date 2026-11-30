@@ -11,7 +11,7 @@ import { mediaIn, usedIds } from '../core/library.js';
 import { stripMeta, saveFiles, canvasBlob, hasMeta, pngText, withPngText } from '../core/files.js';
 import { runJob, charMask, upscale, check } from '../core/ai.js';
 import { ensurePacks, censorMask, censorCfg, lineArt, lineDialog } from '../ui/aitools.js';
-import { censorTabs, czFinish, isAuto, RV } from '../ui/czreview.js';
+import { censorTabs, czFinish, isAuto, RV, czBusy, czRunning } from '../ui/czreview.js';
 import { picked, shown } from '../ui/bin.js';
 import { toast, dialog, askText, confirmBox } from '../ui/overlay.js';
 
@@ -135,7 +135,9 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   c = resize(c, sizeK(o, c.width, c.height));
   if (M) {   // 흰칠 얹기: 다 된 그림 크기에 맞춰서
     let cv = M; if (mask) { cv = mk(c.width, c.height); const g = cv.getContext('2d'); g.drawImage(M, 0, 0, c.width, c.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.width, c.height); }
-    const g = c.getContext('2d'); g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(cv, 0, 0, c.width, c.height); g.restore(); found = found || 1;   // 앞 단계가 남긴 그리기 방식과 상관없이 위에
+    const g = c.getContext('2d'); g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(cv, 0, 0, c.width, c.height);   // 앞 단계가 남긴 그리기 방식과 상관없이 위에
+    if (mask) { g.globalCompositeOperation = 'source-atop'; g.drawImage(M, 0, 0, c.width, c.height); }   // 인물 가장자리처럼 반쯤 비치는 곳도 흰칠 색으로 (자른 흰칠만 얹으면 그 아래 그림이 비쳐 보여요)
+    g.restore(); found = found || 1;
   }
   if (type === 'image/jpeg') { const d = mk(c.width, c.height), g = d.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); g.drawImage(c, 0, 0); c = d; }   // JPG는 투명이 없어서 흰 바탕
   // NAI 정보: 지우기면 투명도 끝 비트에 숨은 정보까지 지워요. 남기기면 투명도는 그대로, PNG면 글자 칸도 옮겨 담아요
@@ -227,6 +229,7 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
 let PARK = null;
 const MAX_OPEN = 30;   // 이미지 작업실이 한 번에 여는 그림판 수와 같아요 (메모리)
 async function startTabs(o, all, R, name, pid) {
+  if (czRunning()) { toast('이미지 작업실에서 열린 그림판 모두 자동 흰칠이 돌고 있어요. 끝난 뒤에 다시 시작해 주세요.', 'err'); return; }   // 그림판만 열리고 흰칠 없이 남지 않게
   let list = all;
   if (list.length > MAX_OPEN && !await confirmBox('그림판으로 열어서 검토하기', `그림판은 한 번에 ${MAX_OPEN}개까지 열어요. 앞의 ${MAX_OPEN}장만 열어서 검토할까요? 나머지 ${list.length - MAX_OPEN}장은 다음에 하거나, '확인 창에서'로 한꺼번에 볼 수 있어요.`, `${MAX_OPEN}장 열기`)) return;
   list = list.slice(0, MAX_OPEN);
@@ -241,7 +244,11 @@ async function startTabs(o, all, R, name, pid) {
   P.activeCanvas = made[0].cid; P.sel = null; commit(`일괄 처리: 그림 ${made.length}장을 그림판으로 열기`);
   PARK = { o, R, name, pid, items: made }; park(); settings.set('room', 'image');
   const r = await censorTabs(made.map(x => x.cid), { src: 'view', mask: (c, j, say) => AI.cz(c, j, say), title: `자동 흰칠 (일괄 처리 ${made.length}장)` });
-  if (!r) toast('흰칠을 찾지 않았어요. 열어 둔 그림판에서 AI 메뉴의 \'열린 그림판 모두 자동 흰칠\'로 다시 하거나, 가리기 붓으로 직접 가린 뒤 \'일괄 처리 마저 하기\'를 눌러요.');
+  if (!r) {   // 찾지 못했으면 연 그림판을 '아직 찾지 않음'으로 남겨요: 검토 줄에 나오고, 마저 하기 전에 물어봐요 (흰칠 없이 그냥 저장되지 않게)
+    const P1 = state.project, cs = made.map(x => P1.canvases.find(c => c.id === x.cid)).filter(c => c && !c.czr); cs.forEach(c => { c.czr = { ok: false, hit: false, none: true }; });
+    if (cs.length && P1 === P) { RV.on = true; commit('일괄 처리: 흰칠을 찾지 않은 그림판 표시'); }
+    toast('흰칠을 찾지 않았어요. 열어 둔 그림판에서 AI 메뉴의 \'열린 그림판 모두 자동 흰칠\'로 다시 하거나, 가리기 붓으로 직접 가린 뒤 \'일괄 처리 마저 하기\'를 눌러요.');
+  }
 }
 // 검토 줄의 마지막 단추를 '일괄 처리 마저 하기'로 (기다리는 일이 없으면 보통 내보내기로 돌아가요)
 function park() { Object.assign(czFinish, PARK ? { label: '일괄 처리 마저 하기', ids: new Set(PARK.items.map(x => x.cid)), run: finishTabs } : { label: '', ids: null, run: null }); emit(); }
@@ -251,6 +258,7 @@ async function finishTabs() {
   if (!PARK) return; if (RUN) { toast('일괄 처리가 이미 돌고 있어요.'); return; }
   if (state.project.id !== PARK.pid) { toast('검토하던 작업이 아니에요. 그 작업을 열고 다시 눌러 주세요.', 'err'); return; }
   const its = parkTabs(); if (!its.length) { toast('검토하던 그림판이 없어요. 모두 지웠나요?', 'err'); PARK = null; park(); return; }
+  if (czBusy(its.map(x => x.c)).length) { toast('아직 자동 흰칠을 찾는 중이에요. 다 찾은 뒤에 검토 줄에서 확인하고 눌러 주세요.'); return; }   // 흰칠 없이 저장되지 않게
   const { exportGuard } = await import('./image.js'); if (exportGuard.ask && !await exportGuard.ask(its.map(x => x.c))) return;   // 확인하지 않은 그림판이 있으면 물어요
   const { o, name, pid } = PARK, o2 = { ...o, cz: false, follow: false };
   const need = [o2.bg && 'isnet', o2.line && 'line' + o2.lineM, o2.up && 'sr6'].filter(Boolean); if (need.length && !await AI.packs(need)) return;
@@ -459,7 +467,7 @@ function parkRow() {
   const its = parkTabs(); if (!its.length) return null;
   const ok = its.filter(x => x.c.czr && x.c.czr.ok).length;
   return h('div.batch-row', { role: 'status' }, h('span'), h('span', null, h('b', null, `그림판 ${its.length}개에서 자동 흰칠을 검토하는 중이에요 (확인 끝 ${ok}개)`), h('small', null, '이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 다 보면 \'일괄 처리 마저 하기\'를 눌러요. 확인하지 않은 그림판이 있으면 한 번 더 물어봐요.')),
-    h('span.batch-ctl', null, h('button.btn.small', { onclick: () => { RV.on = true; settings.set('room', 'image'); } }, '그림판으로 가기'), h('button.btn.small' + (ok === its.length ? '.primary' : ''), { disabled: !!RUN, onclick: finishTabs }, '일괄 처리 마저 하기'), h('button.btn.small', { title: '기다리는 일만 그만둬요. 열어 둔 그림판과 흰칠은 그대로 남아요.', onclick: () => { PARK = null; park(); toast('그림판에서 검토하던 일괄 처리를 그만뒀어요. 열어 둔 그림판은 그대로예요.'); } }, '그만두기')));
+    h('span.batch-ctl', null, h('button.btn.small', { onclick: () => { RV.on = true; settings.set('room', 'image'); } }, '그림판으로 가기'), h('button.btn.small' + (ok === its.length ? '.primary' : ''), { disabled: !!RUN || czBusy(its.map(x => x.c)).length > 0, title: czBusy(its.map(x => x.c)).length ? '아직 자동 흰칠을 찾는 중이에요' : '검토한 그림판으로 나머지 일을 해서 저장해요', onclick: finishTabs }, '일괄 처리 마저 하기'), h('button.btn.small', { title: '기다리는 일만 그만둬요. 열어 둔 그림판과 흰칠은 그대로 남아요.', onclick: () => { PARK = null; park(); toast('그림판에서 검토하던 일괄 처리를 그만뒀어요. 열어 둔 그림판은 그대로예요.'); } }, '그만두기')));
 }
 const FMT = [['same', '원래대로'], ['image/png', 'PNG'], ['image/jpeg', 'JPG'], ['image/webp', 'WebP']];
 const OUT = [['file', '파일로 저장 (ZIP이나 폴더)'], ['bin', '보관함의 새 폴더에 넣기'], ['both', '파일로 저장하고 보관함에도 넣기']];
@@ -539,7 +547,7 @@ export const batchRoom = {
           prog = h('span.batch-prog', { role: 'status' }, progText())),
         h('p.lead', null, '진행 상황은 AI 작업 패널에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'));
     };
-    const keyOf = () => JSON.stringify([parkTabs().map(x => [x.c.id, x.c.name, x.c.czr && x.c.czr.ok]), settings.get('batch') || B, targets().length, picked.size, folders(), (state.project.canvases || []).map(c => [c.id, c.name, c.w, c.h, c.layers.length]), state.project.activeCanvas, recipes().map(r => [r.id, r.name]), RUN && RUN.phase, state.project.media.length]);
+    const keyOf = () => JSON.stringify([parkTabs().map(x => [x.c.id, x.c.name, x.c.czr && x.c.czr.ok, czBusy([x.c]).length]), settings.get('batch') || B, targets().length, picked.size, folders(), (state.project.canvases || []).map(c => [c.id, c.name, c.w, c.h, c.layers.length]), state.project.activeCanvas, recipes().map(r => [r.id, r.name]), RUN && RUN.phase, state.project.media.length]);
     const update = () => { const k = keyOf(); if (k !== last) { last = k; render(); } else if (prog) prog.textContent = progText(); };
     update();
     return { update };
@@ -553,7 +561,7 @@ export function registerBatchCmds() {
   addCmd({ id: 'batch.stop', title: '일괄 처리 멈추기', menu: '파일', group: 'batch', room: 'batch', words: '그만 취소', enabled: () => !!RUN && RUN.phase !== 'review', run: stopRun });
   addCmd({ id: 'batch.save', title: '일괄 처리 설정을 내 방법으로 저장…', menu: null, words: '동작 기록 레시피 내 동작', run: saveRecipe });
   addCmd({ id: 'batch.recipes', title: '일괄 처리 내 방법…', menu: null, words: '동작 기록 레시피 내 동작 불러오기 지우기', run: recipesDialog });
-  addCmd({ id: 'batch.finishTabs', title: '일괄 처리 마저 하기 (그림판에서 검토한 것)', menu: '파일', group: 'batch', words: '자동 흰칠 검토 저장 이어서', enabled: () => !RUN && parkTabs().length > 0, run: finishTabs });
+  addCmd({ id: 'batch.finishTabs', title: '일괄 처리 마저 하기 (그림판에서 검토한 것)', menu: '파일', group: 'batch', words: '자동 흰칠 검토 저장 이어서', enabled: () => !RUN && parkTabs().length > 0 && !czBusy(parkTabs().map(x => x.c)).length, run: finishTabs });
   addCmd({ id: 'batch.linePreview', title: '일괄 처리 선화 미리 보기…', menu: null, words: '선화 라인 스케치 lineart 진하기 가는 선 굵은 선', enabled: () => !RUN && targets().length > 0, run: () => { if (settings.get('room') !== 'batch') settings.set('room', 'batch'); linePreview(); } });
   addCmd({ id: 'batch.openSnap', title: '따라 할 그림판 열어 보기', menu: null, words: '일괄 처리 내 방법 그림판 고치기', enabled: () => !!B.snap, run: openSnap });
 }

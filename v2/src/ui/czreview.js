@@ -74,10 +74,13 @@ export async function putCz(c, l, r) {
   const keep = base && olds.find(x => x.link && x.link.of === base.id);   // 같은 그림에 이어진 예전 것은 그 자리(레이어 차례·이름)를 그대로 써요
   c.layers = c.layers.filter(x => !olds.includes(x) || x === keep);
   let n;
-  if (base) { n = await overlay(c, base, pic, base.name + ' 흰칠', 'censor'); delete n.cz; }
+  if (base) { n = await overlay(c, base, pic, base.name + ' 흰칠', 'censor', { fresh: true }); delete n.cz; }   // fresh: 따로 움직이던 예전 흰칠이어도 새 흰칠은 원래 그림 자리에 (예전 자리에 두면 찾은 곳이 드러나요)
   else { const s0 = state.project.sel; n = await layerFromBlob(c, await png(r.canvas), c.name + ' 흰칠', { hidden: true, scale: c.w / r.canvas.width }); n.cz = n.id; state.project.sel = state.project.activeCanvas === c.id ? n.id : s0; }
-  n.paint = true; return n;   // 지우개와 가리기 붓으로 고칠 수 있게
+  n.paint = true; n.czAi = n.mediaId; return n;   // 지우개와 가리기 붓으로 고칠 수 있게. czAi = AI가 얹은 그대로의 그림 (손으로 고쳤는지 알려고)
 }
+// 이 그림판의 자동 흰칠을 손으로 고쳤는지 (검토 줄의 칠하기·지우기, 가리기 붓): 다시 찾으면 고친 것이 새 결과로 바뀌어서 알려 줘요
+const handEdited = c => autoIn(c).some(x => x.czAi && x.mediaId !== x.czAi);
+const EDITED = '예전 흰칠에 손으로 고친 곳이 있었는데 새 결과에는 들어 있지 않아요. 모자란 곳이 없는지 꼭 봐 주세요.';
 const srcText = l => (l ? `'${l.name}' 레이어에서` : '보이는 그대로(모든 레이어를 합친 그림)에서');
 // 자동 흰칠 하나 (AI 메뉴, Ctrl+Shift+W): 설정의 '찾을 그림'에 따라 보이는 그대로 또는 고른 레이어에서 찾아요
 export function censorHere() {
@@ -91,40 +94,53 @@ export function censorHere() {
       return;
     }
     if (r.retried) toast('처음에는 못 찾아서 더 꼼꼼히 찾았어요. 가린 자리가 맞는지 확인해 주세요.');
-    const n = await putCz(c, one ? l : null, r); if (rv) c.czr = { ok: false, hit: true };
-    commit('자동 흰칠'); toast(had ? '예전 자동 흰칠 레이어를 새 결과로 바꿨어요. 예전 것이 나으면 Ctrl+Z로 되돌려요.' : `${srcText(one && l)} 찾아 '${n.name}' 레이어로 가렸어요. ${n.link ? '원래 그림을 옮기거나 뒤집으면 흰칠도 함께 따라가요.' : ''}`);
+    const ed = handEdited(c), n = await putCz(c, one ? l : null, r); if (rv) c.czr = { ok: false, hit: true };
+    commit('자동 흰칠'); toast(had ? `예전 자동 흰칠 레이어를 새 결과로 바꿨어요.${ed ? ' ' + EDITED : ''} 예전 것이 나으면 Ctrl+Z로 되돌려요.` : `${srcText(one && l)} 찾아 '${n.name}' 레이어로 가렸어요. ${n.link ? '원래 그림을 옮기거나 뒤집으면 흰칠도 함께 따라가요.' : ''}`);
   });
 }
 
 // ---- 열린 그림판 모두 ----
 const RUNKEY = 'czTabs';
+// 열린 그림판 모두 자동 흰칠이 아직 찾지 않은 그림판 id: 그동안은 내보내지 않아요 (흰칠 없이 나가지 않게). 일괄 처리의 '마저 하기'도 기다려요
+const czWait = new Set();
+export const czBusy = list => list.filter(c => c && czWait.has(c.id));
 // ids의 그림판마다 찾아서 얹어요. 그림판 하나가 끝날 때마다 기록해서, 멈춰도 그때까지 한 것은 남아요 (그 그림판에서 Ctrl+Z로 하나씩 뺄 수 있어요).
+// 찾을 그림판은 처음에 모두 '아직 찾지 않음'(czr.none)으로 표시해 둬요: 멈추거나 실패해서 못 찾은 그림판은 검토 목록에 남고, 내보낼 때 물어봐요
 // o.src = 'view' | 'layer' (없으면 설정), o.mask = 찾는 일 (일괄 처리가 자기 것을 넘겨요), o.title = 작업 이름
 export async function censorTabs(ids, o = {}) {
   if (jobs.some(x => x.state === 'run' && x.key === RUNKEY)) { toast('열린 그림판 자동 흰칠이 벌써 돌고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.'); showJobs(); return null; }
   const k = censorCfg(), one = (o.src || k.src) === 'layer', P0 = state.project, act = P0.activeCanvas, l0 = one ? picLayer() : null;
   if (!ids.length) { toast('흰칠할 그림판이 없어요.'); return null; }
   if (!await ensurePacks(czPacks(k))) return null;
+  if (jobs.some(x => x.state === 'run' && x.key === RUNKEY)) { toast('열린 그림판 자동 흰칠이 벌써 돌고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.'); showJobs(); return null; }   // 팩을 받는 사이 또 눌렀으면
+  let marked = false;
+  for (const id of ids) { const c = P0.canvases.find(x => x.id === id); if (!c) continue; czWait.add(id); if (!c.czr) { c.czr = { ok: false, hit: false, none: true }; marked = true; } }
   RV.on = true; emit();   // 먼저 끝난 그림판부터 넘겨 보며 확인할 수 있게 검토 줄을 바로 띄워요
-  const hit = [], miss = [], kept = []; let J = null, err = null;
-  const r = await runJob(o.title || `자동 흰칠 (그림판 ${ids.length}개)`, async (j, say) => {
-    J = j;
-    for (const [i, id] of ids.entries()) {
-      check(j); const c = P0.canvases.find(x => x.id === id); if (!c) continue;   // 도는 사이 지운 그림판
-      const l = one ? (id === act && l0 && c.layers.includes(l0) ? l0 : basePic(c)) : null, line = `${i + 1} / ${ids.length}: ${c.name}`;
-      if (one && !l) { miss.push(c.name); c.czr = { ok: false, hit: false }; commit('자동 흰칠 · ' + c.name); continue; }
-      say(line, i / ids.length);
-      const f = await findCz(c, l, j, (t, p) => say(`${line} (${String(t || '').replace('…', '')})`, (i + Math.min(0.95, p || 0.5)) / ids.length), o.mask);
-      check(j); if (!P0.canvases.includes(c) || (l && !c.layers.includes(l))) continue;
-      if (f.found) { await putCz(c, l, f); hit.push(c.name); } else { (autoIn(c).length ? kept : miss).push(c.name); }
-      c.czr = { ok: false, hit: !!f.found }; commit('자동 흰칠 · ' + c.name);
-    }
-  }, { key: RUNKEY, ai: true }).catch(e => { err = e; return null; });
+  const hit = [], miss = [], kept = [], eds = []; let J = null, err = null, r = null;
+  try {
+    r = await runJob(o.title || `자동 흰칠 (그림판 ${ids.length}개)`, async (j, say) => {
+      J = j;
+      for (const [i, id] of ids.entries()) {
+        check(j); const c = P0.canvases.find(x => x.id === id); if (!c) continue;   // 도는 사이 지운 그림판
+        const l = one ? (id === act && l0 && c.layers.includes(l0) ? l0 : basePic(c)) : null, line = `${i + 1} / ${ids.length}: ${c.name}`;
+        if (one && !l) { miss.push(c.name); c.czr = { ok: false, hit: false }; czWait.delete(id); commit('자동 흰칠 · ' + c.name); continue; }
+        say(line, i / ids.length);
+        const f = await findCz(c, l, j, (t, p) => say(`${line} (${String(t || '').replace('…', '')})`, (i + Math.min(0.95, p || 0.5)) / ids.length), o.mask);
+        check(j); if (!P0.canvases.includes(c) || (l && !c.layers.includes(l))) continue;
+        if (f.found) { if (handEdited(c)) eds.push(c.name); await putCz(c, l, f); hit.push(c.name); } else { (autoIn(c).length ? kept : miss).push(c.name); }
+        c.czr = { ok: false, hit: !!f.found }; czWait.delete(id); commit('자동 흰칠 · ' + c.name);
+      }
+    }, { key: RUNKEY, ai: true });
+  } catch (e) { err = e; } finally { ids.forEach(id => czWait.delete(id)); }
   const done = hit.length + miss.length + kept.length, names = a => a.slice(0, 6).join(', ') + (a.length > 6 ? ` 외 ${a.length - 6}개` : '');
-  const tail = (miss.length ? ` 못 찾은 그림판 ${miss.length}개(${names(miss)})는 꼭 직접 봐 주세요.` : '') + (kept.length ? ` ${kept.length}개는 이번에 못 찾아서 예전 흰칠을 그대로 두었어요.` : '');
-  if (J) { J.text = (J.state === 'stop' ? '멈췄어요. ' : J.state === 'err' ? J.text + ' ' : '끝났어요. ') + `흰칠 ${hit.length}개` + (miss.length ? ` · 못 찾음: ${names(miss)}` : ''); emit(); }   // AI 작업 패널에도 남겨요
-  if (err) toast(`자동 흰칠을 끝내지 못했어요. ${err.message || ''}${done ? ` 그 전까지 그림판 ${done}개는 했어요.` + tail : ''}`, 'err');
-  else if (!r && J && J.state === 'stop') toast(`멈췄어요. ${done ? `그림판 ${done}개까지 했고 ${hit.length}개에 흰칠을 얹었어요.${tail} 그 그림판에서 Ctrl+Z로 뺄 수 있어요.` : '얹은 흰칠은 없어요.'}`);
+  if (marked && !done && state.project === P0) commit('자동 흰칠 · 찾기 전에 멈춤');   // 아직 찾지 않은 표시도 기록에 남겨요 (다시 열어도 내보낼 때 물어보게)
+  const tail = (miss.length ? ` 못 찾은 그림판 ${miss.length}개(${names(miss)})는 꼭 직접 봐 주세요.` : '') + (kept.length ? ` ${kept.length}개는 이번에 못 찾아서 예전 흰칠을 그대로 두었어요.` : '')
+    + (eds.length ? ` ${names(eds)}: 손으로 고친 예전 흰칠이 새 결과로 바뀌었어요. 모자란 곳이 없는지 꼭 봐 주세요.` : '');
+  const left = ids.map(id => P0.canvases.find(c => c.id === id)).filter(c => c && c.czr && c.czr.none).map(c => c.name);   // 멈추거나 실패해서 찾지 못한 그림판
+  if (J) { J.text = (J.state === 'stop' ? '멈췄어요. ' : J.state === 'err' ? J.text + ' ' : '끝났어요. ') + `흰칠 ${hit.length}개` + (miss.length ? ` · 못 찾음: ${names(miss)}` : '') + (left.length ? ` · 안 찾음: ${names(left)}` : ''); emit(); }   // AI 작업 패널에도 남겨요
+  const rest = left.length ? ` 찾지 못한 그림판 ${left.length}개는 탭에 !로 남겨 두었어요. 내보내기 전에 다시 찾거나 직접 가려 주세요.` : '';
+  if (err) toast(`자동 흰칠을 끝내지 못했어요. ${err.message || ''}${done ? ` 그 전까지 그림판 ${done}개는 했어요.` + tail : ''}${rest}`, 'err');
+  else if (!r && J && J.state === 'stop') toast(`멈췄어요. ${done ? `그림판 ${done}개까지 했고 ${hit.length}개에 흰칠을 얹었어요.${tail} 그 그림판에서 Ctrl+Z로 뺄 수 있어요.` : '얹은 흰칠은 없어요.'}${rest}`);
   else toast(`그림판 ${done}개 가운데 ${hit.length}개에 흰칠을 얹었어요.${tail} 위쪽 검토 줄에서 ←/→로 넘기며 보고, 맞으면 Enter(확인 끝)를 눌러요.`);
   const cur = canvasOf(), first = ids.map(id => P0.canvases.find(c => c.id === id)).find(c => c && c.czr && !c.czr.ok);
   if (done && inImg() && first && !(cur && cur.czr && !cur.czr.ok)) goTo(first);   // 벌써 확인할 그림판을 보고 있으면 그대로 둬요
@@ -154,6 +170,7 @@ const sameFold = () => { const c = canvasOf(), f = c && foldOf(c); if (!f) retur
 // 이 그림판의 자동 흰칠 지우기 (8.x의 '이 그림 흰칠 지우기'): 손으로 칠한 그리기 레이어는 그대로예요
 function clearHere() { const c = canvasOf(), a = autoIn(c); if (!a.length) { toast('이 그림판에 자동 흰칠이 없어요.'); return; } c.layers = c.layers.filter(l => !a.includes(l)); if (c.czr) c.czr = { ok: false, hit: false }; if (a.some(l => l.id === state.project.sel)) state.project.sel = null; commit('자동 흰칠 지우기'); toast(`자동 흰칠 레이어 ${a.length}개를 지웠어요. Ctrl+Z로 되돌려요.`); }
 const running = () => jobs.find(x => x.state === 'run' && x.key === RUNKEY);
+export const czRunning = () => !!running();   // 열린 그림판 모두 자동 흰칠이 도는 중인지 (일괄 처리가 그림판을 열기 전에 봐요)
 // 그림판으로 가서 그 그림판의 자동 흰칠 레이어를 골라 둬요 (B·E로 바로 고치게)
 function goTo(c) { peek(false); showCanvas(c.id); const a = autoIn(c)[0]; if (a) state.project.sel = a.id; emit(); }
 function step(d) {
@@ -167,6 +184,7 @@ const nextTodo = c => { const L = revTabs(), i = L.indexOf(c); return [...L.slic
 async function okHere() {
   while (recording()) await new Promise(r => setTimeout(r, 30));   // 방금 그은 붓질이 먼저 기록되게 (되돌리기 차례가 거꾸로 되지 않게)
   const c = canvasOf(); if (!c || !c.czr) return;
+  if (czWait.has(c.id)) { toast('이 그림판은 아직 가릴 곳을 찾는 중이에요. 다 찾은 뒤에 확인해 주세요.'); return; }
   if (c.czr.ok) { const n = nextTodo(c); if (n) goTo(n); else toast('모두 확인했어요. 위 줄의 마지막 단추로 저장해요.'); return; }
   c.czr = { ...c.czr, ok: true }; commit('확인 끝 · ' + c.name);
   const n = nextTodo(c); if (n) goTo(n); else toast(`그림판 ${revTabs().length}개를 모두 확인했어요. 위 줄의 '${finLabel()}'로 저장해요.`);
@@ -204,10 +222,18 @@ function reviewToggle(on = !RV.on) {
 function clearMarks() { const L = revTabs(); if (!L.length) return; L.forEach(c => { delete c.czr; }); RV.on = false; peek(false); commit('자동 흰칠 검토 표시 지우기'); toast(`그림판 ${L.length}개의 검토 표시를 지웠어요.`); }
 // 내보낼 때: 확인하지 않은 그림판이 있으면 물어요. true면 내보내요
 async function askExport(list) {
+  const nm = a => a.slice(0, 5).map(c => c.name).join(', ') + (a.length > 5 ? ` 외 ${a.length - 5}개` : '');
+  const wait = czBusy(list);   // 아직 찾는 중: 흰칠 없이 나가지 않게 내보내지 않아요
+  if (wait.length) {
+    const v = await new Promise(res => dialog({ title: '자동 흰칠을 찾는 중이에요', onClose: res, body: h('p.dlg-text', null, `내보낼 그림판 가운데 ${wait.length}개(${nm(wait)})는 아직 자동 흰칠을 찾고 있어요. 다 찾은 뒤에 검토 줄에서 확인하고 내보내 주세요.`),
+      buttons: [{ label: '진행 보기', value: 'jobs' }, { label: '닫기', primary: true }] }));
+    if (v === 'jobs') showJobs();
+    return false;
+  }
   const left = list.filter(c => c.czr && !c.czr.ok); if (!left.length) return true;
-  const miss = left.filter(c => !c.czr.hit).length, names = left.slice(0, 5).map(c => c.name).join(', ') + (left.length > 5 ? ` 외 ${left.length - 5}개` : '');
+  const none = left.filter(c => c.czr.none).length, miss = left.filter(c => !c.czr.hit).length - none;
   const v = await new Promise(res => dialog({ title: '확인하지 않은 그림판이 있어요', onClose: res,
-    body: h('p.dlg-text', null, `자동 흰칠을 아직 확인하지 않은 그림판이 ${left.length}개 있어요 (${names}).${miss ? ` 그 가운데 ${miss}개는 가릴 곳을 못 찾은 그림판이에요.` : ''} 놓친 곳이 그대로 나갈 수 있어요.`),
+    body: h('p.dlg-text', null, `자동 흰칠을 아직 확인하지 않은 그림판이 ${left.length}개 있어요 (${nm(left)}).${miss ? ` 그 가운데 ${miss}개는 가릴 곳을 못 찾은 그림판이에요.` : ''}${none ? ` ${none}개는 찾기 전에 멈춰서 흰칠이 없어요.` : ''} 놓친 곳이 그대로 나갈 수 있어요.`),
     buttons: [{ label: '검토하러 가기', value: 'go' }, { label: '취소' }, { label: '그래도 내보내기', primary: true, value: 'ok' }] }));
   if (v === 'go') { RV.on = true; if (settings.get('room') !== 'image') settings.set('room', 'image'); goTo(left[0]); }
   return v === 'ok';
@@ -219,12 +245,12 @@ const BTN = 'white-space:nowrap';
 function renderBar(force) {
   const host = document.querySelector('main.center[data-room="image"] .doc'), L = revTabs();
   if (!RV.on || !inImg() || !host || !L.length) { if (bar) { bar.remove(); bar = null; barKey = ''; } return; }
-  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel()]);
+  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit, !!x.czr.none, czWait.has(x.id)]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel()]);
   if (!force && bar && bar.isConnected && bar.parentNode === host && key === barKey) return;
   barKey = key;
-  const i = L.indexOf(c), n = L.length, ok = L.filter(x => x.czr.ok).length, cur = c && c.czr, miss = L.filter(x => !x.czr.ok && !x.czr.hit), all = ok === n;
+  const i = L.indexOf(c), n = L.length, ok = L.filter(x => x.czr.ok).length, cur = c && c.czr, miss = L.filter(x => !x.czr.ok && !x.czr.hit && !czWait.has(x.id)), all = ok === n, nn = miss.filter(x => x.czr.none).length;
   const b = (label, title, f, o = {}) => h('button.btn.small' + (o.primary ? '.primary' : '') + (o.on ? '.on' : ''), { title, style: BTN, disabled: !!o.off, onclick: f, ...(o.ev || {}) }, label);
-  const status = !cur ? ['이 그림판은 검토 목록에 없어요', 'var(--dim)'] : cur.ok ? ['확인 끝', 'var(--potato)'] : !cur.hit ? [autoIn(c).length ? '이번에 못 찾아서 예전 흰칠이에요. 꼭 직접 봐 주세요' : '가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요', '#e8862a'] : ['확인 전', 'var(--text)'];
+  const status = !cur ? ['이 그림판은 검토 목록에 없어요', 'var(--dim)'] : cur.ok ? ['확인 끝', 'var(--potato)'] : czWait.has(c.id) ? ['가릴 곳을 찾는 중이에요', 'var(--dim)'] : cur.none ? ['찾기 전에 멈췄어요. 다시 찾기를 누르거나 직접 가려 주세요', '#e8862a'] : !cur.hit ? [autoIn(c).length ? '이번에 못 찾아서 예전 흰칠이에요. 꼭 직접 봐 주세요' : '가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요', '#e8862a'] : ['확인 전', 'var(--text)'];
   const listMenu = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `검토할 그림판 ${n}개 (확인 끝 ${ok}개)` }, ...L.map((x, k) => ({ label: `${k + 1}. ${x.czr.ok ? '✓ ' : x.czr.hit ? '' : '! '}${x.name}`, checked: x === c, run: () => goTo(x) }))], r.left, r.bottom + 2); };
   const nb = h('div.czr-strip', { role: 'toolbar', 'aria-label': '자동 흰칠 검토', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-height:34px;padding:3px 8px 3px 12px;background:var(--sel2);border-bottom:1px solid var(--line);flex:none;min-width:0' },   // 좁은 창에서는 두 줄로
     h('button.icon-btn.small', { title: '검토 줄 닫기 (확인 표시는 남아요. AI 메뉴의 자동 흰칠 검토로 다시 열어요)', 'aria-label': '검토 줄 닫기', onclick: () => reviewToggle(false) }, icon('close', 12)),
@@ -233,7 +259,7 @@ function renderBar(force) {
     b(`${ok} / ${n} 확인`, '검토할 그림판 목록 (눌러서 바로 가기)', listMenu, { ev: { 'aria-label': `그림판 ${n}개 가운데 ${ok}개 확인 끝. 눌러서 목록 보기` } }),
     b(icon('chevron', 12), '다음 그림판 (→)', () => step(1), { off: i >= n - 1, ev: { 'aria-label': '다음 그림판' } }),
     h('span', { role: 'status', style: `font-size:12px;color:${status[1]};${BTN}` }, status[0]),
-    miss.length ? b(`못 찾음 ${miss.length}개`, '가릴 곳을 못 찾은 그림판으로 가요. 손에 가렸거나 작게 그려진 것은 AI가 놓칠 수 있어요', () => goTo(miss.find(x => L.indexOf(x) > i) || miss[0])) : null,
+    miss.length ? b(nn ? `못 찾음·안 찾음 ${miss.length}개` : `못 찾음 ${miss.length}개`, '가릴 곳을 못 찾았거나 찾기 전에 멈춘 그림판으로 가요. 손에 가렸거나 작게 그려진 것은 AI가 놓칠 수 있어요', () => goTo(miss.find(x => L.indexOf(x) > i) || miss[0])) : null,
     job0 ? h('span', { style: `font-size:12px;color:var(--dim);${BTN}` }, `찾는 중 ${Math.round(job0.p * 100)}%`) : null,
     h('span.tool-vsep'),
     b('칠하기', '흰칠을 더 칠해요: 가리기 붓의 흰칠 (B)', paintMore, { off: !cur, on: view.tool === 'cover' }),
@@ -253,7 +279,7 @@ export function registerCzCmds() {
   const many = () => state.project.canvases.length;
   const here = () => RV.on && inImg() && !!canvasOf() && !!canvasOf().czr;
   addCmd({ id: 'ai.censorAll', get title() { return `열린 그림판 모두 자동 흰칠${many() > 1 ? ` (${many()}개)` : ''}`; }, menu: 'AI', group: 'cz', room: 'image', keys: 'Ctrl+Alt+W', words: '가리기 모자이크 검열 성기 여러 장 모든 그림 탭 일괄 검토', enabled: () => inImg() && many() > 0, run: censorAll });
-  addCmd({ id: 'ai.censorFolder', get title() { const c = canvasOf(), f = c && folderById(foldOf(c)); return `'${f ? f.name : '이 폴더'}' 폴더 그림판 자동 흰칠 (${sameFold().length}개)`; }, menu: 'AI', group: 'cz', room: 'image', words: '가리기 검열 성기 폴더 여러 장', enabled: () => inImg() && sameFold().length > 1 && sameFold().length < many(), run: () => censorAll(sameFold()) });
+  addCmd({ id: 'ai.censorFolder', get title() { const c = canvasOf(), f = c && folderById(foldOf(c)); return f ? `'${f.name}' 폴더 그림판 자동 흰칠 (${sameFold().length}개)` : '같은 폴더 그림판 자동 흰칠'; }, menu: 'AI', group: 'cz', room: 'image', words: '가리기 검열 성기 폴더 여러 장', enabled: () => inImg() && sameFold().length > 1 && sameFold().length < many(), run: () => censorAll(sameFold()) });
   addCmd({ id: 'ai.censorClear', title: '이 그림판의 자동 흰칠 지우기', menu: 'AI', group: 'cz', room: 'image', words: '가리기 흰칠 없애기 빼기', enabled: () => inImg() && autoIn(canvasOf()).length > 0, run: clearHere });
   addCmd({ id: 'ai.czReview', get title() { return RV.on ? '자동 흰칠 검토 줄 닫기' : '자동 흰칠 검토 (그림판 넘기며 확인)'; }, menu: 'AI', group: 'cz', room: 'image', keys: 'Alt+W', words: '흰칠 확인 검토 넘기기 확인 끝 내보내기', checked: () => RV.on, enabled: () => inImg() && many() > 0, run: () => reviewToggle() });
   addCmd({ id: 'ai.czOk', title: '자동 흰칠 검토: 이 그림판 확인 끝 (Enter)', menu: null, room: 'image', words: '흰칠 확인', enabled: here, run: okHere });
@@ -268,9 +294,11 @@ export function registerCzCmds() {
   // 검토 줄의 키: 이미지 작업실에서 검토 줄이 떠 있을 때만, 다른 단축키보다 먼저 받아요 (8.x 흰칠 화면처럼 ←/→·V·B·E·Enter)
   addEventListener('keydown', e => {
     if (!RV.on || !inImg() || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || document.querySelector('.dlg-back, .menu') || !revTabs().length) return;
+    if (e.target.closest && e.target.closest('.zone-body')) return;   // 옆 패널(레이어·보관함·속성 등)에 초점이 있으면 그 패널의 ←/→·Enter예요
     const k = e.key, onC = !!(canvasOf() && canvasOf().czr), btn = e.target.closest && e.target.closest('button') && !e.target.closest('.czr-strip, .doc-tabs');
     const act = k === 'ArrowLeft' && !e.shiftKey ? () => step(-1) : k === 'ArrowRight' && !e.shiftKey ? () => step(1) : !onC ? null
-      : e.code === 'KeyV' && !e.shiftKey ? () => { if (!e.repeat) peek(true); } : e.code === 'KeyB' && !e.shiftKey ? paintMore : e.code === 'KeyE' && !e.shiftKey ? eraseMore : k === 'Enter' && !e.shiftKey && !btn ? okHere : null;   // 글쇠 자리로 봐요 (한글 입력 상태에서도)
+      : e.code === 'KeyV' && !e.shiftKey ? () => { if (!e.repeat) peek(true); } : e.code === 'KeyB' && !e.shiftKey ? paintMore : e.code === 'KeyE' && !e.shiftKey ? eraseMore
+      : k === 'Enter' && !e.shiftKey && !btn && view.tool !== 'crop' ? okHere : null;   // 글쇠 자리로 봐요 (한글 입력 상태에서도). 자르기 도구의 Enter는 자르기예요
     if (!act) return; e.preventDefault(); e.stopImmediatePropagation(); act();
   }, true);
   addEventListener('keyup', e => { if (RV.peek && e.code === 'KeyV') peek(false); }, true);
@@ -278,5 +306,5 @@ export function registerCzCmds() {
   let pid = null;   // 작업을 열면(다시 켜도) 확인하지 않은 그림판이 있을 때 검토 줄을 다시 띄워요
   onChange(() => { if (state.project.id !== pid) { pid = state.project.id; RV.on = revTabs().some(c => !c.czr.ok); if (RV.peek) peek(false); } renderBar(); });
   settings.on(k => { if (k === 'room' || k === 'layoutMode') { if (k === 'room' && !inImg()) peek(false); setTimeout(() => renderBar(true)); } });   // 작업실을 다시 붙인 뒤에
-  return { CZ, RV, czFinish, censorTabs, isAuto, autoIn, basePic, putCz, findCz, peek, askExport, renderBar };
+  return { CZ, RV, czFinish, censorTabs, isAuto, autoIn, basePic, putCz, findCz, peek, askExport, renderBar, czBusy };
 }
