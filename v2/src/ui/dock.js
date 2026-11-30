@@ -14,6 +14,7 @@ const BASE = {
   single: { left: ['media', 'history'], right: ['layers', 'props', 'nai', 'dub', 'jobs'], bottom: [] },
 };
 const SIZE = { left: 232, right: 272, bottom: 180 };
+const LATE = { dub: ['room:video', 'room:cut'] };   // 패널 → 나중에 기본 배치에 들어간 작업실
 
 const keyOf = () => settings.get('layoutMode') === 'single' ? 'single' : 'room:' + settings.get('room');
 function fresh() {
@@ -28,6 +29,9 @@ export function layout() {
     // 새 버전에서 생긴 패널은 제자리에 한 번 넣어 줘요 (그 뒤로 사용자가 빼면 다시 넣지 않아요)
     const F = fresh(), known = L.known || ['media', 'layers', 'props', 'history', 'jobs'];
     ZONES.forEach(z => F[z].tabs.forEach(id => { if (!known.includes(id) && !ZONES.some(y => L[y].tabs.includes(id))) L[z].tabs.push(id); }));
+    // 원래 있던 패널이 나중에 이 작업실 기본 배치에 들어간 것도 예전 배치에 한 번만 넣어 줘요 (더빙 탭이 영상·컷 작업실에 들어갔어요). 그 뒤로 빼면 다시 넣지 않아요
+    const late = L.late || (L.late = []);
+    for (const [id, keys] of Object.entries(LATE)) if (keys.includes(keyOf()) && !late.includes(id)) { late.push(id); const z = ZONES.find(y => F[y].tabs.includes(id)); if (z && !ZONES.some(y => L[y].tabs.includes(id))) L[z].tabs.push(id); }
     L.known = Object.keys(PANELS);
     return L;
   }

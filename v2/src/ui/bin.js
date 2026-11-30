@@ -100,13 +100,13 @@ async function removeAsk(ids, inBin = false) {
 const batchOn = from => { settings.set('batch', { ...(settings.get('batch') || {}), from }); settings.set('room', 'batch'); };
 // 그림마다 새 그림판(탭)으로 열고 이미지 작업실로 가요 (한 번에 열 수 있는 수는 이미지 작업실이 정해요)
 function openNew(ids) { const ms = ids.map(mediaOf).filter(Boolean); if (ms.length) openMedias(ms.map(m => m.id)); return ms.length; }
-// 지금 작업실에 놓기: 이미지·캐릭터 → 지금 그림판에 레이어로, 컷 → 페이지에(고른 컷이 있으면 그 컷에), 영상 → 장면으로(맨 끝에 붙이고 그 장면으로 가요),
+// 지금 작업실에 놓기: 이미지·캐릭터 → 지금 그림판에 레이어로, 컷 → 페이지에(고른 컷이 있으면 그 컷에), 영상 → 장면으로(고른 장면 뒤나 재생 막대 자리에),
 // 일괄 처리 → 이미지 작업실에서 새 그림판으로
 export async function place(ids) {
   ids = [].concat(ids).filter(mediaOf); if (!ids.length) return;
   const r = room(); await rooms();
   if (r === 'cut') return CUT.placeInCut(ids);
-  if (r === 'video') { const s = VID.seqOf(), at = s ? s.scenes.reduce((a, x) => a + x.dur, 0) : 0, n = VID.addScenes(ids); if (n) { VID.seek(at); if (n > 1) toast(`장면 ${n}개를 맨 끝에 넣었어요.`); } return; }
+  if (r === 'video') return VID.placeScenes(ids);   // 고른 장면 뒤나 재생 막대 자리에 끼우고 그 장면으로 가요
   if (r === 'batch') { if (openNew(ids) === 1) toast('이미지 작업실에서 열었어요.'); return; }   // 여러 장이면 이미지 작업실이 '그림판 N개를 열었어요'라고 알려 줘요
   placeMedias(ids);   // 한 번에 12장까지는 이미지 작업실이 정하고, 남은 장수도 알려 줘요
 }

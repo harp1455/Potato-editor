@@ -946,7 +946,7 @@ export const imageRoom = {
     cv.addEventListener('contextmenu', e => {
       e.preventDefault(); if (!canvasOf()) return;
       if (!sel.any && (view.tool === 'move' || view.tool === 'text')) { const r = cv.getBoundingClientRect(), l = hit(canvasOf(), toDoc(e.clientX - r.left, e.clientY - r.top)); if (l && !picked().includes(l)) pickLayer(l.id, 'one'); }   // 누른 자리의 레이어를 골라서
-      const ids = view.tool === 'crop' ? ['crop.apply', 'crop.all', 'crop.quit', '-', 'view.fit'] : sel.any ? ['sel.toLayer', 'layer.copy', 'layer.cut', 'sel.erase', 'sel.crop', 'sel.invert', 'sel.none', '-', 'view.fit', 'file.export'] : layerOf() ? [...layerMenuIds(), '-', 'sel.all', 'view.fit', 'file.export'] : ['layer.paste', 'layer.showAll', '-', 'sel.all', 'view.fit', 'file.export'];
+      const ids = view.tool === 'crop' ? ['crop.apply', 'crop.all', 'crop.quit', '-', 'view.fit'] : sel.any ? ['sel.toLayer', 'layer.copy', 'layer.cut', 'sel.erase', 'sel.crop', 'sel.invert', 'sel.none', '-', 'view.fit', 'file.export'] : layerOf() ? [...layerMenuIds(), '-', 'sel.all', 'view.fit', 'file.export', 'video.sendImage'] : ['layer.paste', 'layer.showAll', '-', 'sel.all', 'view.fit', 'file.export', 'video.sendImage'];
       showMenu(ids.map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY);
     });
     // 탭 줄에 놓으면 언제나 새 그림판으로

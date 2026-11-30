@@ -167,7 +167,7 @@ with sync_playwright() as pw:
         n0 = P(page, SQ + ".scenes.length"); fps0 = P(page, SQ + ".fps")
         with page.expect_file_chooser() as fc: page.click('.vid-bar >> text=영상 불러오기')
         fc.value.set_files(VAR); page.wait_for_function(SQ + ".scenes.length === %d" % (n0 + 3))
-        assert P(page, SQ + ".scenes.slice(-3).map(x => x.dur)") == [0.1, 0.1, 1] and P(page, SQ + ".fps") == fps0
+        assert P(page, "(() => { const v = __potato.video.view(); return %s.scenes.filter(x => v.sel.includes(x.id)).map(x => x.dur); })()" % SQ) == [0.1, 0.1, 1] and P(page, SQ + ".fps") == fps0   # 고른 장면 뒤에 들어가요 (넣은 장면을 골라 둬요)
         assert P(page, "__potato.video.fitFps([0.1, 0.1, 1])") == 30 and P(page, "__potato.video.fitFps([0.04, 0.04])") == 25 and P(page, "__potato.video.fitFps([0.05, 0.05, 0.05])") == 60
         P(page, "__potato.run('file.new')"); page.check('.dlg input[name=npRoom][value=video]'); page.click('.dlg-foot >> text=만들기')   # 새 작업 창에서 영상 작업실로 시작해요
         page.wait_for_function("!(__potato.state.project.sequences || []).length")
@@ -309,6 +309,7 @@ with sync_playwright() as pw:
     fc.value.set_files(PICS[:2]); page.wait_for_function("__potato.state.project.media.length === 2")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
     page.click('.media >> nth=0'); page.click('.media >> nth=1', modifiers=['Shift']); page.click('.vid-bar >> text=고른 그림 넣기'); page.wait_for_function("__potato.state.bitmaps.size >= 2")
+    page.keyboard.press('Escape')   # 넣은 장면은 골라 둬요. 고르기를 풀면 오른쪽 칸이 영상 설정이에요
     VW = lambda: P(page, "__potato.video.view()"); size = lambda: P(page, "[%s.w, %s.h]" % (SQ, SQ)); toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
     SIZE = '.vid-side select[aria-label="영상 크기"]'
     # 20. 영상 크기: 세로 4:5, 첫 장면 비율(긴 쪽 N, 한 번 바꿔도 돌아갈 수 있어요), 직접 넣기(짝수로)
@@ -446,7 +447,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); page.click('.vid-side button[aria-label="새 장면 넘김"]'); page.wait_for_selector('.dlg >> text=새 장면 넘김 고르기')
     page.click('.vid-trt >> text=바로 넘기기'); page.click('.dlg-foot >> text=닫기'); assert P(page, SQ + ".ntr") == {'k': 'none', 'd': 0.4}
     with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
-    fc.value.set_files([PICS[2]]); page.wait_for_function(SQ + ".scenes.length === 3"); assert not P(page, SQ + ".scenes[2].fade")
+    fc.value.set_files([PICS[2]]); page.wait_for_function(SQ + ".scenes.length === 3"); assert not P(page, "%s.scenes.find(x => x.id === __potato.video.view().sel[0]).fade" % SQ)   # 넣은 장면(골라 둬요)
     P(page, "(() => { %s.scenes[1].fade = 0.5; delete %s.scenes[1].trans; __potato.emit(); })()" % (SQ, SQ)); page.locator('.vid-scene').nth(1).click()
     page.click('.vid-side >> text=모든 장면 사이에 같게'); assert P(page, SQ + ".scenes.slice(1).map(x => [x.fade, x.trans || ''])") == [[0.5, ''], [0.5, '']] and P(page, SQ + ".ntr") == {'k': '', 'd': 0.5}
     page.keyboard.press('Control+z')
@@ -498,10 +499,10 @@ with sync_playwright() as pw:
     page.click('.mb-item >> text=컷'); assert '영상 작업실로 보내기' in page.locator('.menu').inner_text(); page.keyboard.press('Escape')
     page.click('.vid-side >> text=컷 페이지를 장면으로…'); page.wait_for_selector('.dlg >> text=컷 작업실 페이지를 장면으로')
     page.click('.dlg >> text=컷마다 장면 하나 (2컷, 말풍선 포함)'); page.fill('.dlg input[aria-label="한 장면 길이 (초)"]', '1.5'); page.click('.dlg-foot >> text=장면으로 넣기')
-    page.wait_for_function(SQ + ".scenes.length === 6"); cs = P(page, SQ + ".scenes.slice(4).map(x => { const m = __potato.state.project.media.find(q => q.id === x.mediaId); return [x.dur, m.name, m.w, m.h, !!m.hidden]; })")
+    page.wait_for_function(SQ + ".scenes.length === 6"); cs = P(page, SQ + ".scenes.filter(x => __potato.video.view().sel.includes(x.id)).map(x => { const m = __potato.state.project.media.find(q => q.id === x.mediaId); return [x.dur, m.name, m.w, m.h, !!m.hidden]; })")
     assert cs == [[1.5, '1화 1.png', 1560, 1080, True], [1.5, '1화 2.png', 1520, 1200, True]], cs   # 컷 밖으로 나간 글자까지 넣어요 (첫 컷은 글자 아래 끝까지, 페이지 안에서 넓어져요)
     P(page, "(() => { const S = __potato.store, m = __potato.state.project.media.find(m => !m.hidden); S.addLayer(S.newCanvas('표지', m.w, m.h), m); S.commit('그림판'); })()")
-    page.click('.vid-side >> text=그림판을 장면으로'); page.wait_for_function(SQ + ".scenes.length === 7"); assert P(page, "__potato.state.project.media.find(m => m.id === %s.scenes[6].mediaId).name" % SQ) == '표지.png'
+    page.click('.vid-side >> text=그림판을 장면으로'); page.wait_for_function(SQ + ".scenes.length === 7"); assert P(page, "__potato.state.project.media.find(m => m.id === %s.scenes.find(x => x.id === __potato.video.view().sel[0]).mediaId).name" % SQ) == '표지.png'
     # 31. 컴퓨터 파일을 장면 줄에 끌어 놓으면 놓은 자리(가까운 장면 경계)에 들어가요
     dt = page.evaluate_handle("(async () => { const dt = new DataTransfer(); const c = document.createElement('canvas'); c.width = 30; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20); dt.items.add(new File([await new Promise(r => c.toBlob(r, 'image/png'))], '끌어온.png', { type: 'image/png' })); return dt; })()")
     sb = page.locator('.vid-scene').nth(1).bounding_box(); page.dispatch_event('.vid-scene >> nth=1', 'drop', { 'dataTransfer': dt, 'clientX': sb['x'] + 4, 'clientY': sb['y'] + 10 })
