@@ -3,7 +3,7 @@ import { PAINT_TOOLS, SHAPES, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paint
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -1263,7 +1263,7 @@ function cvStack(id) {
     const it = H.items[i]; if (!it.cv || !it.cv.includes(id)) continue;
     if (it.cu === id) { const e = undo.pop(); if (e) redo.push({ i: e.i, s: it.s }); }
     else if (it.cr === id) { const e = redo.pop(); if (e) undo.push({ i: e.i, s: it.s }); }
-    else { undo.push({ i, s: it.s }); redo.length = 0; }
+    else { undo.push({ i, s: Math.max(it.s, it.rs || 0) }); redo.length = 0; }   // rs = 다시 하기로 살린 때 (그때가 그 일의 '한 때'예요)
   }
   return { undo, redo };
 }
@@ -1293,13 +1293,18 @@ function roomUndo(dir) {
   if (dir < 0) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일
     const plain = H.at > 0 && !top.cu && !top.cr, gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
-    const whole = plain && (gone.length || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? top.s : 0;
+    const whole = plain && (gone.length || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;
     let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && e.i !== H.at) e = null;   // 이 그림판을 연 일은 바로 앞에 한 일일 때만 되돌려요
     const sAt = selUndoAt(), best = Math.max(sAt, whole, e ? e.s : 0);
     if (!best) { toast('이 그림판에서는 더 되돌릴 게 없어요. 다른 탭에서 한 일은 그 탭에서 되돌려요.'); return true; }
     if (best === sAt) { selUndo(); return true; }
-    if (best === whole) { wholeJump(H.at - 1, gone.length === 1 ? gone[0].id : null); return true; }   // 지운 탭 하나면 그 탭을, 여럿이면(다른 그림판 모두 지우기) 보던 탭 그대로
-    if (e.i === H.at && (plainOf(top, c.id) || !snapCv(e.i - 1, c.id))) { wholeJump(H.at - 1); return true; }   // 마지막 기록이 이 그림판 것: 기록에서 한 칸 뒤로
+    if (best === whole) { top.u = stamp(); wholeJump(H.at - 1, gone.length === 1 ? gone[0].id : null); return true; }   // u = 한 칸 뒤로 되돌린 때 (다시 하기 차례를 맞춰요)   // 지운 탭 하나면 그 탭을, 여럿이면(다른 그림판 모두 지우기) 보던 탭 그대로
+    if (e.i === H.at && (plainOf(top, c.id) || !snapCv(e.i - 1, c.id))) {
+      const opened = snapCv(e.i - 1, c.id) ? 0 : top.snap.canvases.filter(x => !H.items[H.at - 1].snap.canvases.some(y => y.id === x.id)).length;
+      top.u = stamp(); wholeJump(H.at - 1);
+      if (opened > 1) toast(`그림판 ${opened}개를 연 것을 되돌렸어요. 다시 하기(Ctrl+Shift+Z)로 다시 열려요.`);   // 여러 탭이 한꺼번에 닫혀 놀라지 않게
+      return true;
+    }   // 마지막 기록이 이 그림판 것: 기록에서 한 칸 뒤로
     // 앞서 한 칸씩 뒤로 간 이 그림판의 일이 있으면, 잘려 나가지 않게 '되돌리기' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게)
     // (기록이 가득 차면 맨 앞 기록이 빠지며 번호가 밀리니, 번호 대신 기록 자체를 잡아 둬요)
     const fut = H.items.slice(H.at + 1), to = H.items[e.i - 1].snap, lab = H.items[e.i].label;
@@ -1309,12 +1314,15 @@ function roomUndo(dir) {
     }
     putCanvas(to, c.id); commit('되돌리기 · ' + lab, { cu: c.id }); return true;
   }
-  const r = S.redo[S.redo.length - 1], last = H.items[H.items.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;   // 고른 곳 다시 하기는 그 뒤로 기록이 없을 때만
-  if (sAt && sAt > (r ? r.s : 0)) { selRedo(); return true; }
-  if (r) { putCanvas(H.items[r.i].snap, c.id); commit('다시 하기 · ' + H.items[r.i].label, { cr: c.id }); return true; }
-  if (H.at < H.items.length - 1) {   // 한 칸씩 뒤로 간 기록 (기록 패널이나 다른 작업실에서 되돌린 것도)
-    const next = H.items[H.at + 1], other = next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
-    wholeJump(H.at + 1, other); if (other) toast(`'${canvasOf().name}' 그림판에서 다시 했어요: ${next.label}`);
+  // 고른 곳 다시 하기는 그 뒤로 새로 한 일이 없을 때만 ('되돌리기 · …'·'다시 하기 · …' 기록은 새로 한 일이 아니에요)
+  const last = H.items.findLast(it => !it.cu && !it.cr) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
+  // 한 칸씩 뒤로 간 기록에 이 그림판 일이 있으면 그것이 먼저예요: 그 일은 '되돌리기 · …' 기록보다 나중에 한 일이라, 그걸 두고 앞의 것을 다시 하면 방금 되돌린 일이 사라져요
+  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, mine = !!(next && next.cv && (next.cv.includes(c.id) || !next.cv.length)), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저
+  if (sAt && sAt > (rr ? rr.s : 0) && sAt > (next && next.u || 0)) { selRedo(); return true; }   // 되돌린 차례의 거꾸로: 고른 곳을 기록보다 나중에 되돌렸을 때만 고른 곳부터 (u = 그 기록을 되돌린 때)
+  if (rr) { putCanvas(H.items[rr.i].snap, c.id); commit('다시 하기 · ' + H.items[rr.i].label, { cr: c.id }); return true; }
+  if (next) {   // 한 칸씩 뒤로 간 기록 (기록 패널이나 다른 작업실에서 되돌린 것도)
+    const other = next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
+    next.rs = stamp(); wholeJump(H.at + 1, other); if (other) toast(`'${canvasOf().name}' 그림판에서 다시 했어요: ${next.label}`);
     return true;
   }
   toast('이 그림판에서는 다시 할 게 없어요.'); return true;

@@ -644,6 +644,25 @@ with sync_playwright() as pw:
     P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.locator('.viewport').focus(); page.keyboard.press('ArrowRight'); P(page, "__potato.run('layer.flipX')")
     page.wait_for_timeout(600); assert labels()[-1] == '좌우로 뒤집기' and P(page, AC + ".layers[0].x") == 1, labels()[-3:]
     key('Control+z'); assert P(page, AC + ".layers[0].x") == 0 and not P(page, AC + ".layers[0].flipX")
+    # 다시 하기는 되돌린 차례의 거꾸로: 붓 → 고르기 → 고르기 되돌림 → 붓 되돌림 → 다시 하기는 붓이 먼저, 그다음 고른 곳
+    tab('나'); key('p'); stroke((20, 20), (120, 30)); key('m'); drag((150, 100), (250, 180)); assert near(P(page, BOUNDS), [150, 100, 100, 80], 2)
+    key('Control+z'); assert P(page, BOUNDS) is None
+    key('Control+z'); assert P(page, FLAT + "(70, 25)")[2] > 200   # 파란 그림: 붓 자리가 다시 파래요
+    key('Control+Shift+z'); assert P(page, FLAT + "(70, 25)")[2] < 40 and P(page, BOUNDS) is None
+    key('Control+Shift+z'); assert near(P(page, BOUNDS), [150, 100, 100, 80], 2)
+    key('Escape')
+    # 다른 탭 일 너머로 이 그림판만 되돌린 뒤 새로 한 일을 되돌리고 다시 하면 그 새 일이 살아나요 (앞서 되돌린 붓이 대신 살아나며 새 일을 지우지 않게)
+    key('p'); stroke((20, 120), (120, 130)); tab('다'); stroke((5, 5), (30, 10)); tab('나')
+    key('Control+z'); assert label() == '되돌리기 · 붓' and P(page, FLAT + "(70, 125)")[2] > 200
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); n4 = len(names()); P(page, "__potato.run('layer.dup')"); assert len(names()) == n4 + 1; key('Control+z'); assert len(names()) == n4
+    key('Control+Shift+z'); assert len(names()) == n4 + 1 and P(page, FLAT + "(70, 125)")[2] > 200, (names(), labels()[-4:])
+    # 여러 그림판을 함께 바꾼 일 뒤에 고르기: 고르기·그 일을 되돌리고 다시 하기 두 번이면 고른 곳까지 돌아와요 ('다시 하기 · …' 기록이 고른 곳 다시 하기를 막지 않게)
+    P(page, "(() => { const cs = %s; for (const n of ['나', '다']) cs.find(c => c.name === n).layers[0].x += 3; __potato.store.commit('둘 다 옮기기'); })()" % CV)
+    P(page, "__potato.sel.selRect('new', 30, 30, 60, 40)"); x0 = P(page, AC + ".layers[0].x")
+    key('Control+z'); assert P(page, BOUNDS) is None
+    key('Control+z'); assert P(page, AC + ".layers[0].x") == x0 - 3 and label() == '되돌리기 · 둘 다 옮기기'
+    key('Control+Shift+z'); assert P(page, AC + ".layers[0].x") == x0
+    key('Control+Shift+z'); assert near(P(page, BOUNDS), [30, 30, 60, 40], 1); key('Escape')
     # 잠긴 레이어가 있으면 '보이는 레이어 모두 합치기'도 하지 않아요
     P(page, "(() => { %s.layers[0].locked = true; __potato.store.commit('잠그기'); })()" % AC); n3 = P(page, "__potato.store.history.items.length")
     P(page, "__potato.run('layer.mergeVisible')"); page.wait_for_selector('.toast >> text=잠긴 레이어는 합칠 수 없어요'); assert P(page, "__potato.store.history.items.length") == n3
