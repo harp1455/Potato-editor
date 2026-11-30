@@ -1028,6 +1028,7 @@ export const videoRoom = {
       const s = seqOf(); if (!s || !s.scenes.length || e.button !== 0) return;
       if (V.playing) play(false);
       const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return; e.preventDefault();
+      const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();   // 막은 누르기 때문에 초점이 보관함 등에 남지 않게 (그 뒤 Delete는 여기서 고른 것 몫이에요)
       if (H.k === 'scene') { if (V.focus || !V.sel.has(H.o.id)) { V.focus = null; if (!V.sel.has(H.o.id)) V.sel = new Set([H.o.id]); emit(); } }
       else if (!V.focus || V.focus.id !== H.o.id) focusItem(H.k, H.o.id, false);
       const w = cv.width, hh = cv.height, d0 = Math.max(1, Math.hypot(px - H.cx, py - H.cy)), a0 = Math.atan2(py - H.cy, px - H.cx), far = ev => { const [qx, qy] = viewAt(ev); return Math.hypot(qx - px, qy - py) >= 3 * u; };
@@ -1230,7 +1231,7 @@ export const videoRoom = {
           tk !== 'letterbox' && tk !== 'film' ? paint('글자색', f.color || '#ffffff', v => { f.color = v; commit('효과 색'); }) : null,
           ['rec', 'cctv', 'vhs', 'film'].includes(tk) ? txt('이름', f.txt, v => { f.txt = v; commit('카메라 이름'); }, 'REC') : null,
           ['vf', 'rec', 'cctv', 'vhs', 'phone'].includes(tk) ? txt('시작 시간', f.time, v => { f.time = /^\d{1,2}:\d{2}(:\d{2})?$/.test(v.trim()) ? v.trim() : '00:00:00'; commit('카메라 시간'); }, '00:00:00') : null,
-          ['rec', 'cctv', 'vhs'].includes(tk) ? h('div.field-row', null, txt('날짜', f.date, v => { f.date = v; commit('카메라 날짜'); }, '2026.11.30'), btn('오늘', () => { f.date = today(); commit('카메라 날짜'); }, '오늘 날짜로 바꿔요')) : null,
+          ['rec', 'cctv', 'vhs'].includes(tk) ? h('div.field-row', { style: 'grid-template-columns: minmax(0, 1fr) auto' }, txt('날짜', f.date, v => { f.date = v; commit('카메라 날짜'); }, '2026.11.30'), btn('오늘', () => { f.date = today(); commit('카메라 날짜'); }, '오늘 날짜로 바꿔요')) : null,
           tk === 'vf' ? tick('3분할 격자', f.grid, v => { f.grid = v; commit('뷰파인더 격자'); }) : null,
           pickOne('레터박스', String(f.lb ?? '0'), LB, v => { f.lb = v; commit('레터박스'); }),
           tk !== 'letterbox' ? num('시간 빠르기', Math.round((f.speed ?? 1) * 100), 10, 10, v => { f.speed = clamp(v, 10, 1000) / 100; commit('효과 빠르기'); }, '%') : null,

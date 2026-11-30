@@ -542,6 +542,11 @@ with sync_playwright() as pw:
     assert P(page, SQ + ".scenes.length") == n0 and P(page, "__potato.state.project.media.length") < m0, (P(page, SQ + ".scenes.length"), n0)
     page.keyboard.press('Control+z'); page.wait_for_function("__potato.state.project.media.length === %d" % m0)
     page.locator('.vid-scene').nth(0).click(); page.keyboard.press('Delete'); assert P(page, SQ + ".scenes.length") == n0 - 1; page.keyboard.press('Control+z'); assert P(page, SQ + ".scenes.length") == n0
+    # 보관함 그림을 누른 뒤 미리보기를 눌러 고르면, Delete는 미리보기에서 고른 것을 지워요 (보관함 그림은 그대로)
+    CNT = "(() => { const s = %s; return s.scenes.length + (s.overs || []).length + (s.caps || []).length; })()" % SQ; c0 = P(page, CNT)
+    page.locator('.media').first.click(); vb = page.locator('.vid-view').bounding_box(); page.mouse.click(vb['x'] + vb['width'] * 0.2, vb['y'] + vb['height'] * 0.2)
+    page.keyboard.press('Delete'); page.wait_for_timeout(200); assert P(page, CNT) == c0 - 1 and P(page, "__potato.state.project.media.length") == m0, (P(page, CNT), c0)
+    page.keyboard.press('Control+z'); assert P(page, CNT) == c0
     # 36. 장면 사이 ◇는 키보드(Enter)로도 넘김 고르기 창을 열어요
     page.locator('.vid-trm').first.focus(); page.keyboard.press('Enter'); page.wait_for_selector('.dlg >> text=장면 넘김 고르기'); page.click('.dlg-foot >> text=닫기')
     # 37. 장을 넣는 사이 다른 작업을 열면, 반쯤 만든 장면을 새 작업에 넣지 않아요 (그림이 옛 작업에 들어가 빈 장면이 되지 않게)
