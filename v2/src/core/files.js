@@ -104,14 +104,18 @@ export function stealthSig(d, w, h, W = w) {
   }
   return null;
 }
-// 그림 파일에 끝 비트 정보가 숨어 있는지: 그림을 풀어 왼쪽 몇 줄만 읽어요 (값을 그대로 읽게 미리 곱하지 않고, 색 공간도 바꾸지 않아요)
-export async function hasStealth(blob) {
-  let bmp; try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (_) { return false; }
+// 이미 푼 그림(ImageBitmap)의 왼쪽 몇 줄에서 끝 비트 서명을 찾아요 (보관함에 넣을 때 미리보기를 만들려고 푼 그림을 그대로 써서 두 번 풀지 않게)
+export function stealthIn(bmp) {
   try {
     const W = bmp.width, H = bmp.height, w = Math.min(W, stealthCols(H, 152, 0)); if (W * H < 152) return false;
     const c = document.createElement('canvas'); c.width = w; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
     return !!stealthSig(g.getImageData(0, 0, w, H).data, w, H, W);
-  } catch (_) { return false; } finally { bmp.close(); }
+  } catch (_) { return false; }
+}
+// 그림 파일에 끝 비트 정보가 숨어 있는지: 그림을 풀어 왼쪽 몇 줄만 읽어요 (값을 그대로 읽게 미리 곱하지 않고, 색 공간도 바꾸지 않아요)
+export async function hasStealth(blob) {
+  let bmp; try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (_) { return false; }
+  try { return stealthIn(bmp); } finally { bmp.close(); }
 }
 // 투명도 없는 손실 WebP('VP8 '): 끝 비트가 남지 않고 정보 칸도 없어요
 const webpPlain = u => String.fromCharCode(...u.subarray(12, 16)) === 'VP8 ';
@@ -135,6 +139,8 @@ function metaHead(u) {
 }
 // NAI 정보가 들었는지: 글자 칸(EXIF)과 투명도 끝 비트(stealth)를 모두 봐요. 글자 칸이 지워져도 끝 비트에 남은 그림이 많아요
 export async function hasMeta(blob) { const r = metaHead(await head(blob)); return r === null ? hasStealth(blob) : r; }
+// 파일 머리만 보고 빨리: true | false | null(그림을 풀어 투명도 끝 비트를 봐야 알아요. 보관함에 넣을 때는 addMedia가 미리보기를 만들며 함께 봐요)
+export const metaQuick = async blob => metaHead(await head(blob));
 
 // NAI가 투명도 끝 비트에 숨긴 정보(stealth pnginfo) 지우기: 거의 불투명한 곳(250~254)을 완전히 불투명하게.
 // 그래도 서명이 읽히면(반투명한 곳이나 빨강·초록·파랑 끝 비트에 숨긴 것) 그 끝 비트를 모두 고르게 해요 (색이 1만큼 바뀌어 눈에는 안 띄어요).

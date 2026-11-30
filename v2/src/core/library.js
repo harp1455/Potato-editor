@@ -1,14 +1,22 @@
 // 보관함에서 하는 일: 넣기, 폴더 옮기기, 지우기, 폴더째 꺼내기, NAI 정보 지우기
 import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
-import { hasMeta, stripMeta, sortItems, byName, extFor } from './files.js';
+import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor } from './files.js';
 import { settings } from './settings.js';
 import { naiPrompt } from '../api/nai.js';
 
-// 넣을 때 알아 두는 것: NAI 정보가 들었는지(meta), 들었으면 보관함 찾기용으로 줄인 프롬프트(prompt: 태그만, 1500글자까지)
+// 넣을 때 알아 두는 것: NAI 정보가 들었는지(meta), 들었으면 보관함 찾기용으로 줄인 프롬프트(prompt: 태그만, 1500글자까지). addMedia에 바로 넘겨요:
+// 파일 머리(글자 칸·EXIF)만으로 모르면 meta는 null이고, addMedia가 미리보기를 만들려고 그림을 풀 때 투명도 끝 비트를 함께 봐요 (그림을 두 번 풀지 않아 수천 장도 빨리).
+// 그렇게 알게 된 그림의 프롬프트는 쉬는 틈에 읽어 적어요
 export async function fileInfo(file) {
-  const meta = await hasMeta(file).catch(() => false), o = { meta };
+  const meta = await metaQuick(file).catch(() => null), o = { meta };
   if (meta) { const t = await naiPrompt(file).catch(() => null); if (t != null) o.prompt = t; }   // 못 읽었으면 나중에 쉬는 틈에 다시 읽어요
   return o;
+}
+// 파일 하나를 보관함에 넣어요 (extra = 더 적어 둘 것). 투명도 끝 비트에서 NAI 정보를 알게 된 그림도 프롬프트를 바로 적어요 (넣자마자 찾을 수 있게)
+export async function addFile(file, folder, extra = {}) {
+  const m = await addMedia(file, folder, { ...await fileInfo(file), ...extra });
+  if (m.meta && m.prompt == null) { const t = await naiPrompt(file).catch(() => null); if (t != null) m.prompt = t; }
+  return m;
 }
 // items = [{ file, dir }] → 폴더 모양 그대로 보관함에. onStep(끝난 수, 전체)
 // 고른 차례와 상관없이 이름의 숫자 차례로 넣어요 (1, 2, 10). 자동 배치·장면 차례가 이 차례를 따라가요
@@ -16,7 +24,7 @@ export async function importItems(items, base = null, onStep) {
   const made = [], failed = []; items = sortItems(items);
   for (let i = 0; i < items.length; i++) {
     const { file, dir } = items[i];
-    try { made.push(await addMedia(file, ensureFolder(dir, base), await fileInfo(file))); }
+    try { made.push(await addFile(file, ensureFolder(dir, base))); }
     catch (_) { failed.push(file.name); }
     if (onStep) onStep(i + 1, items.length);
   }
@@ -60,13 +68,16 @@ function eachUse(f) {
 // 어디에든 쓰이는 그림 id들 (보관함의 '사용 중' 표시, '안 쓰는 그림' 거르기)
 export function usedIds() { const s = new Set(); eachUse(id => id && s.add(id)); return s; }
 // 작업 밖에서 그림을 가리키는 것 (일괄 처리의 '내 방법', NovelAI 패널의 분위기 참고 그림): f(그림 id Set) → { 칸: 수 }
+// keep() = 보관함에서만 빼도 감춰서 남겨 둘 그림 id들 (분위기 참고 그림처럼 이 작업의 그림 목록에서 찾아 쓰는 것)
 const outside = [];
-export const useOutside = f => { outside.push(f); };
+export const useOutside = (f, keep) => { outside.push({ f, keep }); };
 // 일괄 처리의 '내 방법'과 담아 둔 그림판: 위 레이어로 올린 그림(로고 등). 보관함에서 빼도 그 방법에서는 계속 써요 (그림 파일을 지우지 않고 남겨 둬요)
-const has = (o, set) => { if (!o) return false; const t = JSON.stringify(o); for (const id of set) if (t.includes('"' + id + '"')) return true; return false; };
+// 글로 바꾼 방법 안의 따옴표 글자를 한 번 훑어서 찾아요 (그림 수천 장을 한꺼번에 빼도 방법마다 한 번만)
+const has = (o, set) => { if (!o || !set.size) return false; for (const x of JSON.stringify(o).matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"/g)) if (set.has(x[1])) return true; return false; };
 useOutside(set => ({ recipes: (settings.get('batchRecipes') || []).filter(r => has(r, set)).length, snap: has((settings.get('batch') || {}).snap, set) ? 1 : 0 }));
 const KEYS = ['layers', 'cuts', 'pics', 'scenes', 'overs', 'rigs'];
-const outUses = set => { const u = {}; for (const f of outside) { try { for (const [k, v] of Object.entries(f(set) || {})) u[k] = (u[k] || 0) + (+v || 0); } catch (_) { /* 세지 못한 곳은 빼요 */ } } return u; };
+const outUses = set => { const u = {}; for (const { f } of outside) { try { for (const [k, v] of Object.entries(f(set) || {})) u[k] = (u[k] || 0) + (+v || 0); } catch (_) { /* 세지 못한 곳은 빼요 */ } } return u; };
+const outKeep = () => { const s = new Set(); for (const { keep } of outside) { try { for (const id of (keep && keep()) || []) s.add(id); } catch (_) { /* 못 읽은 곳은 빼요 */ } } return s; };
 // 고른 그림들이 쓰이는 곳의 수 { layers, cuts, pics, scenes(움직임 장면 포함), frames(그 가운데 움직임 장면), overs, rigs, recipes, snap, vibe, n(모두), inside(이 작업 안) }.
 // 컷·장면 하나에 여러 번 쓰여도 하나로 세요
 export function mediaUses(ids) {
@@ -89,14 +100,16 @@ export function useHow(u) {
   return [out.length && `쓰는 곳에서도 지우면 ${[...out.slice(0, -1).map(x => x[0]), out.at(-1)[1]].join(', ')}.`, ...keep.map(t => t + '.')].filter(Boolean).join(' ');
 }
 export const layersUsing = ids => mediaUses(ids).layers;
-// 보관함 목록에서만 감춰도 남겨 둬야 하는 그림: 이 작업에서 쓰는 것과 NovelAI 분위기 참고 그림 (ids = 빼려는 그림)
-const keptIds = ids => { const s = usedIds(); for (const id of ids) if (!s.has(id) && outUses(new Set([id])).vibe) s.add(id); return s; };
+// 보관함 목록에서만 감춰도 남겨 둬야 하는 그림: 이 작업에서 쓰는 것과 NovelAI 분위기 참고 그림
+const keptIds = () => { const s = usedIds(); outKeep().forEach(id => s.add(id)); return s; };
+// ids 가운데 이 작업에서 쓰거나 분위기 참고로 쓰는 그림 (빼기 창의 'N장 가운데 K장'. 한 번에 세어서 수천 장이어도 빨라요)
+export const usedAmong = ids => { const s = keptIds(); return ids.filter(id => s.has(id)); };
 // 움직임 장면의 장 길이 목록과 전체 길이
 const seqDurs = x => (Array.isArray(x.sd) ? x.sd : x.seq.map(() => x.sd || 0.1)), seqLen = x => seqDurs(x).reduce((a, d) => a + d, 0);
 // 보관함에서 빼기. how = 'all': 쓰는 곳에서도 지워요(레이어·스티커·장면·얹은 그림은 빠지고, 움직임 장면은 그 장만 빠지고, 컷은 빈 컷으로 남아요)
 // how = 'keep': 쓰는 곳은 그대로 두고 보관함 목록에서만 감춰요(안 쓰게 되면 '안 쓰는 그림 정리'가 지워요)
 export function removeMedia(ids, how = 'all') {
-  const p = state.project, set = new Set(ids), used = how === 'keep' ? keptIds(ids) : null;
+  const p = state.project, set = new Set(ids), used = how === 'keep' ? keptIds() : null;
   if (used) { p.media.forEach(m => { if (set.has(m.id) && used.has(m.id)) m.hidden = true; }); p.media = p.media.filter(m => !set.has(m.id) || used.has(m.id)); }
   else {
     p.media = p.media.filter(m => !set.has(m.id));
@@ -151,36 +164,44 @@ export async function collectFiles(list, { strip = true, root = null, onStep } =
 // ---- 'NAI 정보 있음' 다시 살펴보기 ----
 // 예전 판은 PNG 글자 칸만 보고 표시해서, 글자 칸 없이 투명도 끝 비트에만 정보가 숨은 그림(다른 프로그램을 거친 NAI 그림)을 놓쳤어요.
 // 그런 작업(metaV가 2가 아닌 작업)을 열면 쉬는 틈에 조금씩 다시 살펴서 표시를 고쳐요. 표시는 되돌리기 기록에도 함께 고쳐져서 사라지지 않아요
-const seen = new Set();   // 이번에 켠 동안 다시 살펴본 그림 id
+// 살펴본 결과는 그림 id마다 기억해요 (복제한 작업도 같은 파일을 쓰니 그 작업을 열 때 다시 풀지 않고 결과를 그대로 써요).
+// 찾은 표시는 몇십 장씩 모아 한 번에 고쳐요 (그림이 수천 장이어도 한 장마다 보관함을 다시 그리지 않게)
+const seen = new Map();   // 그림 id → NAI 정보가 들었는지 (이번에 켠 동안)
+const metaOf = async id => { if (!seen.has(id)) { const b = await mediaBlob(id).catch(() => null); seen.set(id, !!(b && await hasMeta(b).catch(() => false))); } return seen.get(id); };
 export const metaChecked = () => state.project.metaV === 2;
+// 보관함에 보이는 그림을 모두 살펴봤는지 (숨긴 그림은 보관함에서 꺼내 저장하지 않아요. 내보낼 때는 늘 지워요)
+const allSeen = () => state.project.media.every(m => m.meta || m.hidden || seen.has(m.id));
+const idle = ms => new Promise(r => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: ms }) : setTimeout(r, 30)));
 // list 가운데 아직 살펴보지 않은 그림을 지금 살펴요 (저장 창·NAI 정보 지우기 앞에서). onStep(끝난 수, 전체). 결과: 새로 찾은 장 수
 export async function checkMeta(list, onStep) {
   if (metaChecked()) return 0;
-  const todo = list.filter(m => !m.meta && !seen.has(m.id)); let n = 0;
+  const pid = state.project.id, todo = list.filter(m => !m.meta), got = new Map();
   for (let i = 0; i < todo.length; i++) {
-    const m = todo[i]; seen.add(m.id);
-    const b = await mediaBlob(m.id).catch(() => null);
-    if (b && await hasMeta(b).catch(() => false)) { patchMedia(m.id, { meta: true }); n++; }
+    if (await metaOf(todo[i].id)) got.set(todo[i].id, { meta: true });
     if (onStep) onStep(i + 1, todo.length);
   }
-  if (state.project.media.every(m => m.meta || m.hidden || seen.has(m.id))) patchMedia(null, { metaV: 2 });
-  return n;
+  if (state.project.id !== pid) return 0;   // 그사이 다른 작업을 열었으면 그 작업은 열 때 따로 살펴요
+  if (got.size) patchMedia(got);
+  if (!metaChecked() && allSeen()) patchMedia(null, { metaV: 2 });
+  return got.size;
 }
-// 작업을 열면(옛 작업만) 뒤에서 한 장씩 살펴요. 다른 작업으로 바꾸면 그만두고, 돌아오면 이어서 해요
+// 작업을 열면(옛 작업만) 쉬는 틈에 한 장씩 살펴요. 다른 작업으로 바꾸면 그만두고, 돌아오면 이어서 해요
 let scanning = null;
 onChange(() => {
   const p = state.project; if (!p || metaChecked() || scanning === p.id || !p.media.length) return;
-  const id = scanning = p.id;
+  const id = scanning = p.id, got = new Map(); let t = Date.now();
+  const flush = () => { if (got.size && state.project.id === id) patchMedia(new Map(got)); got.clear(); t = Date.now(); };
   (async () => {
-    for (const m of [...p.media]) {
+    for (const mid of p.media.filter(m => !m.hidden && !m.meta).map(m => m.id)) {
       if (state.project.id !== id || metaChecked()) break;
-      if (m.hidden || m.meta || seen.has(m.id)) continue;
-      await new Promise(r => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 400 }) : setTimeout(r, 30)));
-      if (state.project.id === id) await checkMeta([state.project.media.find(x => x.id === m.id) || m]);
+      if (!seen.has(mid)) await idle(400);
+      const m = state.project.id === id && state.project.media.find(x => x.id === mid); if (!m || m.meta) continue;
+      if (await metaOf(mid)) got.set(mid, { meta: true });
+      if (got.size >= 40 || (got.size && Date.now() - t > 1500)) flush();
     }
-    if (state.project.id === id) await checkMeta([]);   // 다 봤으면 이 작업은 다 살펴본 것으로
-    if (scanning === id) scanning = null;
-  })().catch(() => { scanning = null; });
+    flush();
+    if (state.project.id === id && !metaChecked() && allSeen()) patchMedia(null, { metaV: 2 });   // 다 봤으면 이 작업은 다 살펴본 것으로
+  })().catch(() => {}).finally(() => { if (scanning === id) scanning = null; });
 });
 
 // 보관함에 든 파일 자체에서 NAI 정보를 지워요 (되돌리기로는 돌아오지 않아요)
@@ -189,16 +210,16 @@ export async function sharedIds(ids) { const want = new Set(ids), out = new Set(
 // 파일이 바뀌는 일이라 되돌리기 기록에도 'NAI 정보 없음'과 새 크기를 함께 고쳐요 (되돌려도 다시 '있음'으로 보이지 않게).
 // 찾기용으로 적어 둔 프롬프트도 지워요: 이 작업, 되돌리기 기록, 그 그림을 함께 쓰는 다른 작업까지 (지운 뒤에 작업 파일에 프롬프트가 남지 않게)
 export async function stripMedia(list, onStep) {
-  let n = 0; const got = new Map(), flush = () => { patchMedia(new Map(got)); got.clear(); };   // 20장마다 한 번에 고쳐요 (수천 장이어도 빨리)
+  let n = 0; const got = new Map(), fixed = new Map(), flush = () => { patchMedia(new Map(got)); got.clear(); };   // 20장마다 한 번에 고쳐요 (수천 장이어도 빨리). fixed = 파일을 바꾼 그림 (같은 파일을 쓰는 다른 작업에도 알려요)
   try {
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
-      if (m.meta) { const b = await mediaBlob(m.id); if (b) { const nb = await stripMeta(b); await replaceMediaBlob(m.id, nb); got.set(m.id, { meta: false, prompt: undefined, size: nb.size, ...(nb.type !== b.type ? { name: extFor(m.name, nb.type) } : {}) }); n++; } }
+      if (m.meta) { const b = await mediaBlob(m.id); if (b) { const nb = await stripMeta(b); await replaceMediaBlob(m.id, nb); seen.set(m.id, false); fixed.set(m.id, { size: nb.size }); got.set(m.id, { meta: false, prompt: undefined, size: nb.size, ...(nb.type !== b.type ? { name: extFor(m.name, nb.type) } : {}) }); n++; } }
       else if (m.prompt != null) got.set(m.id, { prompt: undefined });
       if (got.size >= 20) flush();
       if (onStep) onStep(i + 1, list.length);
     }
-  } finally { flush(); await forgetPrompts(list.map(m => m.id)).catch(() => {}); }
+  } finally { flush(); await forgetPrompts(list.map(m => m.id), fixed).catch(() => {}); }
   return n;
 }
 

@@ -18,7 +18,7 @@ let saveT = 0;
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(() => settings.set('nai', { ...F }), 400); };
 const job = { on: false, text: '', j: null, pid: '', pname: '', told: false, last: '', asked: '' };   // j = AI 작업 줄의 일 (상태 줄에서도 멈춰요)
 // 분위기 참고 그림도 그 그림을 쓰는 곳이에요: 보관함에서 뺄 때 세어 알려 주고, '안 쓰는 그림 정리'에서도 남겨요
-useOutside(set => ({ vibe: F.vibe && set.has(F.vibe.id) ? 1 : 0 })); pinRefs(() => (F.vibe ? `"${F.vibe.id}"` : ''));
+useOutside(set => ({ vibe: F.vibe && set.has(F.vibe.id) ? 1 : 0 }), () => (F.vibe ? [F.vibe.id] : [])); pinRefs(() => (F.vibe ? `"${F.vibe.id}"` : ''));
 const recent = [];   // 방금 만든 그림 { id(보관함 그림), seed } (이번에 켠 동안, 새것이 앞)
 naiNow.ping = () => emit();   // 쓴 Anlas를 확인하면 패널을 다시 그려요
 
@@ -102,11 +102,11 @@ async function fillFromPicture() {
 // 다른 작업으로 바꿔도 돼요: Anlas를 이미 쓴 그림이라 버리지 않고, 시작한 작업에 넣어요 (그림판은 id로 다시 찾고, 그 작업이 닫혀 있으면 그 작업의 보관함 NovelAI 폴더에)
 const TITLE = { new: 'NovelAI 그림 만들기', redo: 'NovelAI 전체 다시 그리기', fill: 'NovelAI 고른 곳 다시 그리기' };
 async function go(kind) {
-  if (job.on) return;
+  if (job.on) { toast('NovelAI가 벌써 그리는 중이에요. 다 그린 뒤에 해 주세요.'); return; }   // AI 작업 패널의 '다시 하기'를 눌렀을 때 아무 일 없이 사라지지 않게
   if (!settings.get('adult')) { toast('성인 확인을 마친 뒤에 쓸 수 있어요.', 'err'); return run('app.settings'); }
   if (!settings.get('naiToken').trim()) { toast('NovelAI 토큰이 없어요. 설정 > AI와 API에 넣어 주세요.', 'err'); return run('app.settings'); }
   if (!F.prompt.trim()) { toast('무엇을 그릴지 프롬프트를 적어 주세요.', 'err'); return; }
-  const c = canvasOf(), cid = c && c.id, o = opts(); if (kind !== 'new' && !c) return;
+  const c = canvasOf(), cid = c && c.id, o = opts(); if (kind !== 'new' && !c) { toast('다시 그릴 그림판이 없어요. 그림판을 연 뒤에 해 주세요.', 'err'); return; }   // AI 작업 패널의 '다시 하기'로 왔을 때
   const drawing = kind === 'new' && o.n > 1 ? `NovelAI가 그림 ${o.n}장을 그리는 중이에요.` : 'NovelAI가 그리는 중이에요.', title = kind === 'new' && o.n > 1 ? `NovelAI 그림 ${o.n}장 만들기` : TITLE[kind];
   Object.assign(job, { on: true, j: null, text: drawing, pid: state.project.id, pname: state.project.name, told: false }); emit();
   const free = hold({ keep: true, title });   // 이 작업의 되돌리기만 쉬어요 (되돌리면 결과가 사라진 그림판에 들어가요). 작업 바꾸기는 막지 않아요

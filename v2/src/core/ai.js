@@ -184,7 +184,7 @@ export function aiErrText(e) {
 //       ai(기본 true, false면 AI 일꾼을 안 쓰는 일: 팩 받기·옮기기), stop(기본 true, false면 멈추기 단추를 안 보여요: 팩 옮기기처럼 중간에 끊으면 안 되는 일)
 export const jobs = [];
 export async function runJob(title, fn, opts = {}) {
-  const job = { id: Date.now() + Math.random(), title, text: '준비하는 중', p: 0, stop: false, state: 'run', t0: Date.now(), key: opts.key || '', retry: opts.retry || null, ai: opts.ai !== false, canStop: opts.stop !== false, ctl: new AbortController() };
+  const job = { id: Date.now() + Math.random(), title, text: '준비하는 중', p: 0, stop: false, state: 'run', t0: Date.now(), key: opts.key || '', retry: opts.retry || null, ai: opts.ai !== false, canStop: opts.stop !== false, holds: opts.hold !== false, ctl: new AbortController() };   // holds: 작업 바꾸기를 막는 일인지
   job.signal = job.ctl.signal;
   jobs.unshift(job); for (let i = jobs.length - 1; jobs.length > 12 && i >= 0; i--) if (jobs[i].state !== 'run') jobs.splice(i, 1);   // 도는 것은 남겨요
   emit();

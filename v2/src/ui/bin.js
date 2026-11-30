@@ -5,7 +5,7 @@ import { state, emit, onChange, folders, folderById, folderPath, commit } from '
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName, keysOf } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
-import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, useText, useHow, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked, promptsLeft, freshIds, seenFresh } from '../core/library.js';
+import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, usedAmong, useText, useHow, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked, promptsLeft, freshIds, seenFresh } from '../core/library.js';
 import { placeMedias, openMedias } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
@@ -100,7 +100,7 @@ async function removeAsk(ids, inBin = false) {
   let how = 'all';
   // 이 작업 안에서 쓰거나(그림판·컷·스티커·영상 장면·움직임 장면·얹은 그림) NovelAI 분위기 참고 그림이면 물어요. 일괄 처리 '내 방법'에만 든 그림은 빼도 그 방법이 그대로 써서 묻지 않아요
   if (u.inside || u.vibe) {
-    const k = ids.length < 2 ? 1 : ids.filter(id => (x => x.inside || x.vibe)(mediaUses([id]))).length;
+    const k = ids.length < 2 ? 1 : usedAmong(ids).length;
     how = await new Promise(res => dialog({ title: '보관함에서 빼기', onClose: v => res(v || null),
       body: h('div', null, h('p.dlg-text', null, `${ids.length < 2 ? '이 그림을' : k < ids.length ? `고른 그림 ${ids.length}장 가운데 ${k}장을` : `고른 그림 ${k}장을`} ${useText(u)}에서 쓰고 있어요.`),
         h('p.dlg-text', null, `보관함에서만 빼면 놓아 둔 그림은 그대로 남아요. ${useHow(u)} 어느 쪽이든 되돌리기로 다시 살릴 수 있어요.`)),
@@ -321,6 +321,7 @@ let findT = 0, findQ = '';
 function refind(now) { clearTimeout(findT); if (now) refind0(); else findT = setTimeout(refind0, 140); }
 function refind0() {
   const el = document.querySelector('.bin-panel'), tree = el && el.querySelector('.bin-tree'), at = el && el.querySelector('.bin-find'); if (!tree || !at) return;
+  const inp = at.querySelector('input'); if (inp && inp.value !== Q.text) inp.value = Q.text;   // 적는 사이 작업을 바꾸면 찾기가 풀리니 칸도 비워요
   [...picked].forEach(id => { if (!state.project.media.some(m => m.id === id && !m.hidden)) picked.delete(id); });
   USED = usedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
   const all = mediaIn(null), foot = el.querySelector('.bin-foot');
@@ -524,6 +525,7 @@ export function registerBinCmds() {
   addCmd({ id: 'bin.remove', title: '보관함에서 고른 그림 빼기…', menu: null, words: '지우기 삭제', enabled: any, run: () => removeAsk([...picked]) });
   addCmd({ id: 'bin.sortName', title: '보관함을 이름 차례로 (1, 2, 10)', menu: '파일', group: 'binSort', words: '정렬 숫자 순서', enabled: sortOk, run: () => { if (sortMedia('name') === false) toast('이미 이름 차례예요.'); } });
   addCmd({ id: 'bin.sortTime', title: '보관함을 넣은 차례로', menu: '파일', group: 'binSort', words: '정렬 순서 시간', enabled: sortOk, run: () => { if (sortMedia('time') === false) toast('이미 넣은 차례예요.'); } });
+  addCmd({ id: 'bin.sortSize', title: '보관함을 큰 그림부터', menu: '파일', group: 'binSort', words: '정렬 순서 크기', enabled: sortOk, run: () => { if (sortMedia('size') === false) toast('이미 큰 그림부터예요.'); } });
   // 찾기·거르기: Ctrl+F는 어느 작업실에서든 보관함 찾기 칸으로 (작업실마다 쓰는 Ctrl+F는 없어요)
   addCmd({ id: 'bin.find', title: '보관함에서 찾기 (이름·폴더·프롬프트)', menu: '파일', group: 'bin', keys: 'Ctrl+F', words: '검색 찾기 search 프롬프트 태그 거르기 필터 filter', run: focusFind });
   const flt = (id, title, words, on, flip) => addCmd({ id, title, menu: null, words: '보관함 거르기 필터 filter ' + words, checked: on, enabled: () => mediaIn(null).length > 0 || on(), run: () => setQ(flip()) });
@@ -535,5 +537,4 @@ export function registerBinCmds() {
   // NAIS3에서 새로 온 그림(NEW): 모두 고르기, 모두 봤어요(표시 지우기)
   addCmd({ id: 'bin.pickNew', title: '새로 온 그림(NEW) 모두 고르기', menu: null, words: 'nais3 새 그림 new 고르기 선택', enabled: () => freshIds().length > 0, run: () => { const ids = freshIds(); picked.clear(); ids.forEach(id => picked.add(id)); anchor = ids[0] || null; emit(); showNew(ids, true); } });
   addCmd({ id: 'bin.seenAll', title: '새로 온 그림 모두 봤어요 (NEW 표시 지우기)', menu: 'AI', group: 'link', words: 'nais3 새 그림 new 표시 지우기 확인', enabled: () => freshIds().length > 0, run: () => { const n = seenFresh(); if (Q.fresh) setQ({ fresh: false }); toast(`새로 온 그림 ${n}장의 NEW 표시를 지웠어요.`); } });
-  addCmd({ id: 'bin.sortSize', title: '보관함을 큰 그림부터', menu: '파일', group: 'binSort', words: '정렬 순서 크기', enabled: sortOk, run: () => { if (sortMedia('size') === false) toast('이미 큰 그림부터예요.'); } });
 }

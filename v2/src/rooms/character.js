@@ -8,7 +8,7 @@ import { addCmd } from '../core/cmd.js';
 import { flatten, layerFromBlob, view } from './image.js';
 import { openRig, rigSaved } from '../legacy/shim.js';
 import { dialog, toast, busy } from '../ui/overlay.js';
-import { download } from '../core/files.js';
+import { download, clearStealth } from '../core/files.js';
 import { sel } from '../core/select.js';
 import { encodeFrames, canMp4 } from '../core/encode.js';
 import { addMotion } from './video.js';
@@ -44,6 +44,7 @@ function framesDialog(frames, fps, name, rig) {
   const save = () => { (async () => {
     const b = busy('파일을 만드는 중이에요.');
     try {
+      if (F.fmt !== 'mp4') for (const f of frames) if (f && f.getContext) clearStealth(f);   // 가만히 있는 장면은 그림 화소가 그대로 옮겨져서, 투명도 끝 비트에 숨은 NAI 정보가 남지 않게
       const blob = F.fmt === 'webm' ? await toWebm(frames, fps) : await encodeFrames(frames, F.fmt, { fps, size: F.size || 0, loop: F.loop, quality: 90 }, p => b.set(`파일을 만드는 중이에요. ${Math.round(p * 100)}%`));
       download(blob, `${name} 움직임.${F.fmt}`); b.done(`'${name} 움직임.${F.fmt}'로 저장했어요.`);
     } catch (e) { b.done(String(e && e.message) === 'nomp4' ? '이 컴퓨터에서는 MP4를 만들 수 없어요. WebP나 GIF로 저장해 주세요.' : '파일을 만들지 못했어요. ' + ((e && e.message) || ''), 'err'); }

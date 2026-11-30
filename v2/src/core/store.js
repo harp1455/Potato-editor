@@ -2,6 +2,8 @@
 // 8.x처럼 '컷 작업 / 이미지 작업 / 영상 작업'으로 미리 가르지 않아요.
 // 되돌리기도 여기 하나뿐이라, 어느 작업실에서 고쳤든 같은 기록에 쌓여요.
 
+import { stealthIn } from './files.js';
+
 const DB = 'potato2';
 let dbp = null;
 function db() {
@@ -99,8 +101,16 @@ export function patchMedia(id, patch) {
   state.saved = false; scheduleSave(); emit();
 }
 // 그림에서 NAI 정보를 지우면 찾기용 프롬프트도 지워요: 그 그림 파일을 함께 쓰는 다른 작업(복제한 작업)과 맡겨 둔 되돌리기 기록에서도 (지금 작업은 patchMedia로)
-export async function forgetPrompts(ids) {
-  const set = new Set(ids), drop = p => { let n = 0; for (const m of (p && p.media) || []) if (set.has(m.id) && m.prompt != null) { delete m.prompt; n++; } return n; };
+// fixed = 파일을 바꾼 그림 id → { size }: 같은 파일을 쓰는 다른 작업에서도 'NAI 정보 있음' 표시를 끄고 크기를 맞춰요
+export async function forgetPrompts(ids, fixed = new Map()) {
+  const set = new Set(ids), drop = p => {
+    let n = 0;
+    for (const m of (p && p.media) || []) {
+      if (set.has(m.id) && m.prompt != null) { delete m.prompt; n++; }
+      const x = fixed.get(m.id); if (x && (m.meta || (x.size && m.size !== x.size))) { m.meta = false; if (x.size) m.size = x.size; n++; }
+    }
+    return n;
+  };
   if (!set.size) return;
   for (const s of stash.values()) for (const x of s.hist.items) drop(x.snap);
   for (const p of await idb.all('projects')) if (p.id !== state.project.id && drop(p)) { await idb.put('projects', p.id, p); const s = stash.get(p.id); if (s) s.sig = sig(p); announce(p.id); }
@@ -380,8 +390,10 @@ async function makeThumb(bmp, m) {
   if (m) try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; m.alpha = n * 200 > d.length / 4; } catch (_) { /* 모르면 보통 그림 */ }   // 배경이 투명한 그림(누끼): 컷 위에 놓으면 겹쳐져요
   return new Promise(r => c.toBlob(r, 'image/webp', 0.8));
 }
+// info.meta가 null이면(파일 머리만으로는 모름) 미리보기를 만들려고 푼 그림에서 투명도 끝 비트에 숨은 NAI 정보를 함께 봐요 (두 번 풀지 않게)
 export async function addMedia(file, folder = null, info = {}) {
   const bmp = await createImageBitmap(file);
+  if (info.meta === null) info = { ...info, meta: stealthIn(bmp) };
   const m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder, ...info };
   const thumb = await makeThumb(bmp, m); bmp.close();
   await idb.put('blobs', m.id, file);
