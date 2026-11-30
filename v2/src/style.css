@@ -170,6 +170,7 @@ body[data-mode="single"] .rail { display: none; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--potato); color: var(--potato-ink); outline: 0; }
 .menu-item:hover:not(:disabled) .menu-keys, .menu-item:focus-visible .menu-keys { color: inherit; }
 .menu-check { text-align: center; } .menu-keys { color: var(--faint); padding-left: 18px; font-size: 11px; }
+.menu-more .menu-keys { font-size: 13px; color: var(--dim); } .menu-more[aria-expanded="true"]:not(:hover):not(:focus-visible) { background: var(--hover); }   /* 옆으로 펼치는 작은 메뉴 (▸), 펼친 줄은 옅게 */
 .menu-sep { height: 1px; margin: 4px 0; background: var(--edge); }
 .menu-head { padding: 4px 10px; color: var(--faint); }
 

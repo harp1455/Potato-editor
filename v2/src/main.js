@@ -118,7 +118,10 @@ function build() {
 }
 function openMenu(b, name) {
   const items = []; let g;
-  cmds().filter(c => c.menu === name).forEach(c => { if (items.length && c.group !== g) items.push('-'); g = c.group; items.push(cmdItem(c)); if (c.id === 'file.projects') items.push(...recentItems(5)); });
+  cmds().filter(c => c.menu === name).forEach(c => {
+    const sub = c.sub && items.find(x => x.subOf === c.sub);   // 같은 c.sub 이름의 명령은 옆으로 펼치는 작은 메뉴 하나에 모아요 (처음 나온 자리에, 묶음이 바뀌면 줄을 그어요)
+    if (sub) { if (sub.g !== c.group) sub.sub.push('-'); sub.g = c.group; sub.sub.push(cmdItem(c)); return; }
+    if (items.length && c.group !== g) items.push('-'); g = c.group; items.push(c.sub ? { label: c.sub, subOf: c.sub, g: c.group, sub: [cmdItem(c)] } : cmdItem(c)); if (c.id === 'file.projects') items.push(...recentItems(5)); });
   const r = b.getBoundingClientRect();
   showMenu(items, r.left, r.bottom + 2, b);
   b.classList.add('on');

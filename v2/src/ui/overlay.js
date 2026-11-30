@@ -7,26 +7,53 @@ import { hold } from '../core/store.js';
 let openMenu = null;
 export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; document.querySelectorAll('.mb-item.on').forEach(b => b.classList.remove('on')); } }
 
-// items: [{ label, keys, run, disabled, checked } | '-' | { head }]
-export function showMenu(items, x, y, owner) {
-  closeMenu();
-  const m = h('div.menu', { role: 'menu' });
+// items: [{ label, keys, run, disabled, checked } | '-' | { head } | { label, sub: [items] }]. sub = 옆으로 펼치는 작은 메뉴 (▸)
+function fillMenu(m, items) {
   items.forEach(it => {
     if (it === '-') return m.append(h('div.menu-sep'));
     if (it.head) return m.append(h('div.menu-head', null, it.head));
-    const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, onclick: () => { closeMenu(); it.run(); } },
+    if (it.sub) {   // 마우스를 올리거나 누르면 펼쳐져요. 키보드는 → 나 Enter로 열고 ← 로 닫아요
+      const b = h('button.menu-item.menu-more', { role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false', disabled: !it.sub.some(x => x.run && !x.disabled), onclick: () => subMenu(m, b, it.sub, true), onpointerenter: () => subMenu(m, b, it.sub) },
+        h('span.menu-check'), h('span.menu-label', null, it.label), h('span.menu-keys', null, '▸'));
+      return m.append(b);
+    }
+    const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, onclick: () => { closeMenu(); it.run(); }, onpointerenter: () => subLater(m) },
       h('span.menu-check', null, it.checked ? '✓' : ''), h('span.menu-label', null, it.label), h('span.menu-keys', null, it.keys ? fmtKeys(it.keys) : ''));
     m.append(b);
   });
+}
+const subOf = m => m.querySelector(':scope > .menu');
+function subClose(m) { const s = subOf(m); if (s) { s.owner.setAttribute('aria-expanded', 'false'); s.remove(); } }
+// 다른 줄로 옮겨 가면 조금 기다렸다 닫아요 (펼친 메뉴로 비스듬히 옮겨 가는 동안 닫히지 않게)
+function subLater(m) { clearTimeout(m.subT); m.subT = setTimeout(() => { const s = subOf(m); if (s && !s.matches(':hover') && !s.owner.matches(':hover')) subClose(m); }, 250); }
+function subMenu(m, b, items, focus) {
+  if (b.disabled) return; let s = subOf(m);
+  if (!s || s.owner !== b) {
+    subClose(m); s = h('div.menu.menu-sub', { role: 'menu' }); s.owner = b; fillMenu(s, items); m.append(s); b.setAttribute('aria-expanded', 'true');
+    const r = b.getBoundingClientRect(), w = s.getBoundingClientRect();
+    s.style.left = (r.right + w.width + 2 <= innerWidth ? r.right + 2 : Math.max(4, r.left - w.width - 2)) + 'px';
+    s.style.top = Math.max(4, Math.min(r.top - 5, innerHeight - w.height - 4)) + 'px';
+  }
+  if (focus) { const first = s.querySelector(':scope > .menu-item:not(:disabled)'); if (first) first.focus({ preventScroll: true }); }
+}
+export function showMenu(items, x, y, owner) {
+  closeMenu();
+  const m = h('div.menu', { role: 'menu' });
+  fillMenu(m, items);
   document.body.append(m);
   if (owner || lastKeyboard) { const first = m.querySelector('.menu-item:not(:disabled)'); if (first) first.focus({ preventScroll: true }); }
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
   m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
   m.addEventListener('keydown', e => {
-    const bs = [...m.querySelectorAll('.menu-item:not(:disabled)')], i = bs.indexOf(document.activeElement);
+    const box = e.target.closest('.menu') || m, a = document.activeElement, bs = [...box.querySelectorAll(':scope > .menu-item:not(:disabled)')], i = bs.indexOf(a);   // 펼친 작은 메뉴 안에서는 그 안에서만 오르내려요
+    if (/^(Arrow|Enter$|Home$|End$)/.test(e.key)) e.stopPropagation();   // 메뉴를 고르는 키가 작업실 단축키(영상의 ← → ↑ ↓·Home·End 등)로 가서 메뉴를 닫지 않게
+    if (/^Arrow(Down|Up)$/.test(e.key) && box === m) subClose(m);   // 키보드로 다른 줄로 가면 펼친 작은 메뉴는 닫아요
     if (e.key === 'ArrowDown') { e.preventDefault(); (bs[i + 1] || bs[0]).focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); (bs[i - 1] || bs[bs.length - 1]).focus(); }
+    else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); const t = e.key === 'Home' ? bs[0] : bs[bs.length - 1]; if (t) t.focus(); }
+    else if (e.key === 'ArrowRight' && a && a.classList.contains('menu-more')) { e.preventDefault(); a.click(); }
+    else if (e.key === 'ArrowLeft' && box !== m) { e.preventDefault(); const o = box.owner; subClose(m); o.focus(); }
     else if (e.key === 'Escape') { closeMenu(); if (owner) owner.focus(); }
   });
   openMenu = m;
@@ -35,7 +62,7 @@ export function showMenu(items, x, y, owner) {
 export const cmdItem = c => ({ label: c.title, keys: keysOf(c.id), run: () => run(c.id), disabled: !canRun(c), checked: c.checked && c.checked() });
 // 메뉴는 어디에 초점이 있든 Esc로 닫혀요. 키보드로 열었으면 첫 줄을 붙잡아 화살표로 고를 수 있어요
 let lastKeyboard = false;
-addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); closeMenu(); } }, true);
+addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); const s = document.activeElement && document.activeElement.closest('.menu-sub'); if (s && openMenu.contains(s)) { subClose(openMenu); s.owner.focus(); } else closeMenu(); } }, true);   // 펼친 작은 메뉴 안이면 그것만 닫아요
 addEventListener('pointerdown', () => { lastKeyboard = false; }, true);
 document.addEventListener('pointerdown', e => { if (openMenu && !openMenu.contains(e.target) && !e.target.closest('.mb-item')) closeMenu(); }, true);
 addEventListener('blur', closeMenu);
