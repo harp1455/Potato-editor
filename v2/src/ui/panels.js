@@ -2,7 +2,7 @@
 import { h, icon } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
 import { run, canRun } from '../core/cmd.js';
-import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks } from '../rooms/image.js';
+import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn } from '../rooms/image.js';
 import { isText, retext, presetPatch, textScale } from '../rooms/paint.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
@@ -91,7 +91,12 @@ export const PANELS = {
         return el.append(h('h3.sec', null, '그림판'),
           h('label.field', null, h('span.field-name', null, '이름'), h('input.text', { type: 'text', value: c.name, 'aria-label': '그림판 이름', onchange: e => { c.name = e.target.value.trim() || c.name; commit('그림판 이름 바꾸기'); } })),
           h('div.field-row', null, num('가로', c.w, 1, v => { c.w = Math.max(1, Math.round(v)); commit('그림판 크기'); }, 'px'), num('세로', c.h, 1, v => { c.h = Math.max(1, Math.round(v)); commit('그림판 크기'); }, 'px')),
+          h('div.btn-row', null, h('button.btn.small', { title: '그림과 레이어를 같이 키우거나 줄여요 (절반·2배·긴 쪽 1080 등)', onclick: () => run('canvas.size') }, '그림 크기…'), h('button.btn.small', { title: '기준 자리를 정해 여백을 붙이거나 잘라요 (1:1·4:5 여백 맞추기)', onclick: () => run('canvas.extend') }, '캔버스 크기…'), h('button.btn.small', { title: '남길 곳을 끌어서 잘라요 (C)', onclick: () => run('tool.crop') }, '자르기')),
+          h('label.field', { title: '그림 뒤에 깔리는 색이에요. 여백을 붙이거나 투명한 곳이 있을 때 보여요.' }, h('span.field-name', null, '바탕색'),
+            h('input', { type: 'checkbox', checked: bgOn(c), 'aria-label': '바탕색 깔기', onchange: e => { c.bg = e.target.checked ? settings.get('padColor') || '#ffffff' : 'transparent'; commit(e.target.checked ? '바탕색 깔기' : '바탕색 없애기'); } }),
+            bgOn(c) ? h('input', { type: 'color', value: c.bg, 'aria-label': '바탕색', onchange: e => { c.bg = e.target.value; settings.set('padColor', e.target.value); commit('바탕색'); } }) : h('span.field-unit', null, '투명')),
           h('h3.sec', null, '전체 보정'),
+          ...adjTools(c),
           ...[...ADJ.filter(a => a[0] !== 'blur'), ...TONE].map(([k, label, min, max]) => {
             const v = (c.adj && c.adj[k]) || 0, out = h('span.field-unit', null, String(v));
             return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': '전체 ' + label,
@@ -114,6 +119,7 @@ export const PANELS = {
         h('label.field', null, h('span.field-name', null, '불투명도'), op, opv),
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))),
         h('h3.sec', null, '보정'),
+        ...adjTools(l),
         ...[...ADJ, ...TONE].map(([k, label, min, max]) => {
           const v = (l.adj && l.adj[k]) || 0, out = h('span.field-unit', null, String(v));
           return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': label,
@@ -181,6 +187,24 @@ function textSec(c, l) {
     h('h3.sec', null, '내 모양 (컷 작업실과 같이 써요)'),
     mine.length ? h('div.bub-grid.txt-grid', { role: 'group', 'aria-label': '내 글자 모양' }, mine.map((st, i) => h('button.bub-pre', { title: st.name, 'aria-label': st.name + ' 글자 모양', onclick: () => set(presetPatch(c, st), '글자 모양') }, thumb(st, 'my' + i)))) : null,
     h('div.btn-row', null, h('button.btn.small', { title: '지금 글자의 글꼴·색·테두리·꾸밈을 이름 붙여 저장해요. 컷 작업실의 글자에도 쓸 수 있어요.', onclick: async () => { const name = await askText('내 모양 이름', '기본 글자', '저장'); if (!name) return; const props = {}; [...LOOK_KEYS, 'rot'].forEach(k => { if (e[k] !== undefined) props[k] = e[k]; }); settings.set('cutStyles', [...(settings.get('cutStyles') || []).filter(x => !(x.type === 'text' && x.name === name)), { name, type: 'text', props }]); emit(); toast(`'${name}' 모양을 저장했어요.`); } }, '지금 모양 저장'))];
+}
+
+// 보정 도우미 줄 (8.x 고급 보정처럼): 자동 보정·누르고 원본 보기, 보정 복사·붙여넣기·다른 그림판에도, 프리셋 견본
+function adjTools(t) {
+  const looksOpen = settings.get('adjLooksOpen') !== false;   // 접어 두면 다음에도 접힌 채로
+  const btn = (label, id, title) => h('button.btn.small', { title, disabled: !canRun(cmd(id)), onclick: () => run(id) }, label);
+  const off = () => bareView(false);
+  const hold = h('button.btn.small', { title: '누르고 있는 동안 보정 전 그림을 보여 줘요 (\\ 글쇠를 누르고 있어도 돼요)', onpointerdown: e => { e.preventDefault(); bareView(true); addEventListener('pointerup', off, { once: true }); addEventListener('pointercancel', off, { once: true }); }, onpointerleave: off }, '누르고 원본 보기');
+  const many = state.project.canvases.length > 1;
+  const grid = h('div.bub-grid', { role: 'group', 'aria-label': '보정 프리셋', style: 'grid-template-columns:repeat(3,1fr)' }), mine = myAdjLooks(), all = [...ADJ_LOOKS.map(([n, a]) => ({ n, a })), ...mine.map((x, i) => ({ n: x.name, a: x.v, i }))];
+  const cvs = all.map(L => { const c = h('canvas', { width: 120, height: 80 }); grid.append(h('button.bub-pre', { style: 'background:var(--well);color:var(--dim)', title: L.i == null ? `'${L.n}' 보정을 넣어요` : `'${L.n}' (내 프리셋). 오른쪽 단추로 지워요`, 'aria-label': L.n + ' 보정 프리셋', onclick: () => applyLook(L.a, L.n), oncontextmenu: L.i == null ? null : e => { e.preventDefault(); showMenu([{ label: `'${L.n}' 프리셋 지우기`, run: () => dropLook(L.i) }], e.clientX, e.clientY); } }, c, h('span', { style: 'display:block;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, L.n))); return c; });
+  let filled = false; const fill = () => { if (filled) return; filled = true; adjThumbSrc(t).then(src => { if (src) all.forEach((L, i) => adjThumb(cvs[i], src, L.a)); }).catch(() => {}); };
+  const box = h('details.sec-fold', { open: looksOpen, ontoggle: e => { if (e.target.open !== looksOpen) settings.set('adjLooksOpen', e.target.open); if (e.target.open) fill(); } }, h('summary', null, '보정 프리셋'), grid,
+    h('div.btn-row', null, btn('지금 보정을 프리셋으로 저장', 'layer.adjSave', '지금 보정 값을 이름 붙여 저장해요. 다른 그림판·다른 작업에서도 써요.')));
+  if (looksOpen) fill();
+  return [h('div.btn-row', null, btn('자동 보정', 'layer.autoAdj', '가장 어두운 곳과 밝은 곳을 찾아 고르게 맞춰요'), hold),
+    h('div.btn-row', null, btn('보정 복사', 'layer.copyAdj', '이 보정 값을 복사해요'), btn('붙여넣기', 'layer.pasteAdj', '복사한 보정 값을 고른 것에 넣어요'), many ? btn('다른 그림판 모두에', 'layer.adjToAll', '같은 보정을 열린 그림판 모두에 넣어요 (같은 캐릭터 여러 장의 색감 맞추기)') : null),
+    box];
 }
 
 function rename(span, l) {

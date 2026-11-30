@@ -97,7 +97,7 @@ with sync_playwright() as pw:
     assert page.locator('input[aria-label="노출"]').count() == 1 and page.locator('input[aria-label="선명하게"]').count() == 1
     P(page, "(() => { const l = __potato.state.project.canvases[0].layers[0]; l.adj = { bright: -60, black: 80, temp: 60 }; __potato.emit(); })()")
     # 곡선: 가운데 점을 위로 끌면 중간 밝기가 밝아져요. 두 번 누르면 처음으로
-    cb = page.locator('canvas.curve').bounding_box(); pxa = P(page, FLAT)
+    page.locator('canvas.curve').scroll_into_view_if_needed(); cb = page.locator('canvas.curve').bounding_box(); pxa = P(page, FLAT)   # 보정 프리셋이 위에 생겨서 곡선이 조금 아래에 있어요
     page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] / 2); page.mouse.down(); page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] * 0.2, steps=3); page.mouse.up()
     cu = P(page, "__potato.state.project.canvases[0].layers[0].adj.curve"); pxb = P(page, FLAT); assert len(cu) == 5 and cu[2] > 0.7 and cu[0] == 0 and pxb[:3] != pxa[:3], (cu, pxa, pxb)
     shot(page, '32b-curve'); page.dblclick('canvas.curve'); assert P(page, "__potato.state.project.canvases[0].layers[0].adj.curve") is None

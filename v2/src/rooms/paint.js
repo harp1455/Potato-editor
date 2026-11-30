@@ -188,18 +188,19 @@ export async function addText(c, e, x, y) {
 }
 // 글자 레이어를 새 값으로 다시 구워요. 가운데 자리·돌리기·보이는 배율은 그대로예요.
 // fold = 모서리로 키운 배율을 글자 크기에 넣어서 또렷하게 다시 구워요. 차례로 하나씩 (빨리 여러 번 바꿔도 앞의 것이 지워지지 않게)
+// quiet = 기록하지 않아요 (여러 글자를 한 번에 고친 뒤 부른 쪽에서 한 번에 기록할 때)
 let textQ = Promise.resolve();
-export const retext = (id, patch, label, fold = false) => (textQ = textQ.then(() => retext0(id, patch, label, fold)).catch(e => { console.error(e); }));
-async function retext0(id, patch, label, fold) {
+export const retext = (id, patch, label, fold = false, quiet = false) => (textQ = textQ.then(() => retext0(id, patch, label, fold, quiet)).catch(e => { console.error(e); }));
+async function retext0(id, patch, label, fold, quiet) {
   const c = state.project.canvases.find(c => c.layers.some(l => l.id === id)), l = c && c.layers.find(l => l.id === id); if (!isText(l)) return null;
   const old = l.text, m0 = state.project.media.find(m => m.id === l.mediaId), e = { ...old, ...patch }; let f = textScale(l);
   if (fold && f !== 1) { const s = Math.max(4, Math.min(1200, Math.round(e.size * f))), q = s / e.size; e.size = s; for (const k of ['sw', 'sw2']) if (e[k]) e[k] = Math.round(e[k] * q * 10) / 10; f = f / q; if (Math.abs(f - 1) < 0.005) f = 1; }
-  if (JSON.stringify(e) === JSON.stringify(old)) { if (fold) commit(label); return l; }   // 다시 구울 것이 없으면 (옮긴 것만 기록)
+  if (JSON.stringify(e) === JSON.stringify(old)) { if (fold && !quiet) commit(label); return l; }   // 다시 구울 것이 없으면 (옮긴 것만 기록)
   const cx = l.x + (m0 ? m0.w : 0) * l.scale / 2, cy = l.y + (m0 ? m0.h : 0) * l.scale / 2, { m, k } = await bakeText(e);
   const l2 = c.layers.find(x => x.id === id); if (!state.project.canvases.includes(c) || l2 !== l) return null;   // 그사이 되돌렸으면 그만둬요
   if (l.name === textName(old.text)) l.name = textName(e.text);
   l.text = e; l.mediaId = m.id; l.scale = f / k; l.x = Math.round(cx - m.w * l.scale / 2); l.y = Math.round(cy - m.h * l.scale / 2);
-  commit(label); if (m0) dropBitmap(m0.id); if (++strokes % 20 === 0) tidyMedia();
+  if (!quiet) commit(label); if (m0) dropBitmap(m0.id); if (++strokes % 20 === 0) tidyMedia();
   if (LOOK_KEYS.some(k => patch[k] !== undefined) || fold) settings.set('imgText', lookOf(e));   // 다음 글자도 이 모양으로
   return l;
 }

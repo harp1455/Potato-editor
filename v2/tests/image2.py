@@ -1,7 +1,8 @@
 # 이미지 작업실 시험 2: 그림판마다 따로 되돌리기, 고른 곳 되돌리기·Delete·경계 흐림, 비친 곳을 지나 고르기,
 # 그리기 레이어 넓히기, 붓질 뒤에도 그림이 골라진 채로, 가리기 옵션 줄, 화살표·복사·붙여넣기·Ctrl+Y·Esc,
 # 여러 장 열고 넘기기(탭 줄·PageUp/PageDown·탭 메뉴), 다른 그림판에도 넣기, 내보내기(범위·형식·크기·NAI 정보), 작업실 전용 키,
-# 글자 레이어 그 자리에서 고치기, 레이어 패널(여러 개·끌어서 순서·합치기·맞추기), 붓 크기 원·[ ]·스포이트  (python3 -I tests/image2.py)
+# 글자 레이어 그 자리에서 고치기, 레이어 패널(여러 개·끌어서 순서·합치기·맞추기), 붓 크기 원·[ ]·스포이트,
+# 자르기 도구(비율·손잡이·Enter·모두 자르기), 그림판 크기(그림 크기·캔버스 크기·바탕색), 보정 도우미(프리셋·원본 보기·복사·자동), 뒤틀기(한 번 되돌리기·원래 그림·돌리기)  (python3 -I tests/image2.py)
 import base64, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
 
@@ -33,6 +34,7 @@ tmp = tempfile.mkdtemp(); A = os.path.join(tmp, '가.png'); B = os.path.join(tmp
 open(A, 'wb').write(png_bytes(400, 300, lambda x, y: (210, 60, 50, 255) if 80 <= x < 240 and 60 <= y < 220 else (250, 250, 250, 255)))
 open(B, 'wb').write(png_bytes(300, 200, lambda x, y: (40, 90, 220, 255)))
 open(C2, 'wb').write(png_bytes(40, 30, lambda x, y: (20, 200, 60, 255)))
+D4 = os.path.join(tmp, '라.png'); open(D4, 'wb').write(png_bytes(200, 300, lambda x, y: (240, 200, 40, 255) if y < 150 else (60, 60, 60, 255)))
 P = lambda page, js: page.evaluate(js)
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
 AC = "__potato.state.project.canvases.find(c => c.id === __potato.state.project.activeCanvas)"
@@ -187,7 +189,7 @@ with sync_playwright() as pw:
     # 그림 위 오른쪽 단추 메뉴에도 복사·붙여넣기가 있어요
     page.mouse.click(*S(150, 150), button='right'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item >> text=붙여넣기').count() == 1; page.keyboard.press('Escape')
     # 메뉴(레이어)에도 있어요
-    page.click('.mb-item >> text=레이어'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item >> text=붙여넣기').count() == 1; page.keyboard.press('Escape')
+    page.click('.mb-item >> text=레이어'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item .menu-label >> text="붙여넣기"').count() == 1; page.keyboard.press('Escape')   # '보정 붙여넣기'와 헷갈리지 않게 딱 맞는 이름으로
     shot(page, '61-done')
     assert not errs, errs
 
@@ -458,6 +460,141 @@ with sync_playwright() as pw:
     P(page, "delete window.EyeDropper"); page.click('.optbar button[aria-label="스포이트"]'); page.wait_for_selector('.toast >> text=그림판에서 색을 뽑을 곳을 눌러 주세요')
     n0 = P(page, HN); page.mouse.click(*S(150, 120)); page.wait_for_timeout(200); assert P(page, "__potato.settings.get('paint').color") == '#d23c32' and P(page, HN) == n0
     shot(page, '70-text-layers')
+    assert not errs, errs
+
+    # ==== 자르기 도구 (8.x처럼 비율·손잡이·Enter), 그림판 크기, 보정 도우미 (프리셋·원본 보기·복사·자동), 뒤틀기 (한 번 되돌리기·원래 그림·돌리기) ====
+    page = br.new_context(viewport={'width': 1280, 'height': 800}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files([A, B, D4]); page.wait_for_function("__potato.state.project.canvases.length === 3 && __potato.state.bitmaps.size === 3"); page.wait_for_timeout(300)
+    box = page.locator('.viewport').bounding_box(); page.locator('.viewport').focus()
+    CV = "__potato.state.project.canvases"; sizes = lambda: P(page, CV + ".map(c => [c.w, c.h])"); wh = lambda: P(page, "[%s.w, %s.h]" % (AC, AC))
+    cin = lambda: [int(page.locator('.optbar input[aria-label="자를 가로"]').input_value()), int(page.locator('.optbar input[aria-label="자를 세로"]').input_value())]
+    # 자르기 도구 (C): 위쪽 줄에 비율 단추. 1:1을 누르면 그림판 안에서 가장 큰 정사각형이 가운데에
+    key('c'); assert P(page, "__potato.image.view.tool") == 'crop' and page.locator('.optbar .opt-name').inner_text() == '자르기'
+    page.click('.optbar button:has-text("1:1")'); assert cin() == [300, 300], cin()
+    # 오른쪽 아래 모서리를 끌면 비율 그대로 줄고, 안쪽을 끌면 옮겨지고, 화살표로 1px씩
+    drag((350, 300), (300, 250)); assert cin() == [250, 250], cin()
+    drag((150, 100), (170, 130)); key('ArrowLeft')
+    assert P(page, "__potato.image.view.tool") == 'crop' and P(page, AC + ".layers[0].x") == 0   # 화살표는 레이어가 아니라 남길 곳을 옮겨요
+    key('Enter'); assert wh() == [250, 250] and label() == '자르기' and P(page, "[%s.layers[0].x, %s.layers[0].y]" % (AC, AC)) == [-69, -30]
+    assert near(P(page, FLAT + "(100, 100)"), [210, 60, 50, 255], 3) and near(P(page, FLAT + "(5, 5)"), [250, 250, 250, 255], 3)   # 남긴 곳 그대로
+    key('Control+z'); assert wh() == [400, 300]
+    # 자유 비율: 상자 밖에서 끌면 새로 골라요. 그냥 누르기는 그대로. 너무 작으면 알려요
+    page.click('.optbar button:has-text("자유")'); drag((5, 5), (45, 100)); assert cin() == [40, 95], cin()
+    page.mouse.click(*S(390, 290)); page.wait_for_timeout(80); assert cin() == [40, 95]
+    key('Enter'); assert wh() == [40, 95]; key('Control+z')
+    # 4:5로 '모두 자르기': 그림판마다 크기가 달라도 같은 비율, 같은 자리로. 되돌리기는 그 그림판에서만
+    page.click('.optbar button:has-text("4:5")'); assert cin() == [240, 300], cin()
+    page.click('.optbar button:has-text("모두 자르기")'); waitLabel('그림판 3개 자르기')
+    assert sizes() == [[240, 300], [160, 200], [200, 250]], sizes()
+    key('Control+z'); assert sizes() == [[400, 300], [160, 200], [200, 250]]
+    key('PageDown'); key('Control+z'); assert sizes() == [[400, 300], [300, 200], [200, 250]]; key('PageUp')
+    # Esc는 자르기를 그만두고 앞 도구로. 비율은 기억해요
+    key('Escape'); assert P(page, "__potato.image.view.tool") == 'move' and P(page, "__potato.settings.get('crop').ratio") == '4:5'
+    # 고른 곳이 있으면: 위쪽 줄과 오른쪽 단추 메뉴에 '자르기', 자르기 도구는 고른 네모에서 시작해요
+    P(page, "__potato.settings.set('crop', { ratio: '0' })"); key('m'); drag((20, 20), (120, 100))
+    page.mouse.click(*S(60, 60), button='right'); assert page.locator('.menu-item >> text=고른 곳으로 그림판 자르기').count() == 1; page.keyboard.press('Escape')
+    key('c'); assert cin() == [100, 80], cin()
+    key('Escape'); assert P(page, "__potato.image.view.tool") == 'rect'
+    page.click('.optbar button:has-text("자르기")'); assert wh() == [100, 80] and label() == '고른 곳으로 자르기'; key('Control+z'); assert wh() == [400, 300]
+    page.click('.mb-item >> text=도구'); assert page.locator('.menu-item:has-text("자르기 도구") .menu-keys').inner_text() == 'C'; page.keyboard.press('Escape')
+    shot(page, '80-crop')
+
+    # 그림 크기 (Ctrl+Alt+I): 절반 → 그림판과 레이어가 같이. 숫자를 적으면 비율 그대로
+    key('v'); key('Control+Alt+i'); page.wait_for_selector('.dlg >> text=그림판 크기'); page.click('.dlg button:has-text("절반")')
+    assert page.locator('.dlg input[aria-label="가로"]').input_value() == '200' and page.locator('.dlg input[aria-label="세로"]').input_value() == '150'
+    page.click('.dlg button:has-text("바꾸기")'); waitLabel('그림 크기 바꾸기'); assert wh() == [200, 150] and P(page, AC + ".layers[0].scale") == 0.5
+    assert near(P(page, FLAT + "(80, 70)"), [210, 60, 50, 255], 3); key('Control+z')
+    key('Control+Alt+i'); page.locator('.dlg input[aria-label="가로"]').fill('800'); assert page.locator('.dlg input[aria-label="세로"]').input_value() == '600'
+    page.click('.dlg button:has-text("바꾸기")'); waitLabel('그림 크기 바꾸기'); assert wh() == [800, 600] and P(page, AC + ".layers[0].scale") == 2; key('Control+z')
+    # 범위 '열린 그림판 모두' + 긴 쪽 1080: 그림판마다 따로 계산해요
+    key('Control+Alt+i'); page.click('.dlg button:has-text("긴 쪽 1080")'); page.select_option('.dlg select[aria-label="범위"]', 'all'); page.click('.dlg button:has-text("바꾸기")')
+    waitLabel('그림판 3개 그림 크기 바꾸기'); assert sizes() == [[1080, 810], [1080, 720], [864, 1080]], sizes()   # 라는 앞에서 4:5로 잘린 채예요
+    key('Control+z'); assert sizes() == [[400, 300], [1080, 720], [864, 1080]]
+    P(page, "(() => { for (const id of ['나', '라']) { const c = %s.find(c => c.name === id); c.layers[0].scale = 1; c.layers[0].x = c.layers[0].y = 0; c.w = c.name === '나' ? 300 : 200; c.h = c.name === '나' ? 200 : 300; } __potato.store.commit('되돌려 두기'); })()" % CV)
+    # 캔버스 크기 (Ctrl+Alt+C): 1:1 여백 맞추기 + 바탕색. 그림은 가운데, 여백은 고른 색
+    key('Control+Alt+c'); page.wait_for_selector('.dlg >> text=그림판 크기'); page.click('.dlg button:has-text("1:1")')
+    assert page.locator('.dlg input[aria-label="가로"]').input_value() == '400' and page.locator('.dlg input[aria-label="세로"]').input_value() == '400'
+    page.select_option('.dlg select[aria-label="늘어난 곳"]', 'color'); page.locator('.dlg input[aria-label="바탕색"]').fill('#00ff00')
+    page.click('.dlg button:has-text("바꾸기")'); waitLabel('그림판 크기 바꾸기')
+    assert wh() == [400, 400] and P(page, AC + ".layers[0].y") == 50 and P(page, AC + ".bg") == '#00ff00'
+    assert near(P(page, FLAT + "(200, 10)"), [0, 255, 0, 255], 2) and near(P(page, FLAT + "(150, 150)"), [210, 60, 50, 255], 3)
+    key('Control+z'); assert wh() == [400, 300] and not P(page, "__potato.image.bgOn(%s)" % AC)
+    # 기준 자리 '왼쪽 위' + 투명하게: 오른쪽과 아래로만 넓어지고 늘어난 곳은 투명
+    key('Control+Alt+c'); page.select_option('.dlg select[aria-label="늘어난 곳"]', 'none'); page.click('.dlg button[aria-label="왼쪽 위"]')
+    page.locator('.dlg input[aria-label="가로"]').fill('500'); page.locator('.dlg input[aria-label="세로"]').fill('320'); page.click('.dlg button:has-text("바꾸기")'); waitLabel('그림판 크기 바꾸기')
+    assert wh() == [500, 320] and P(page, "[%s.layers[0].x, %s.layers[0].y]" % (AC, AC)) == [0, 0] and P(page, FLAT + "(450, 10)")[3] == 0; key('Control+z')
+    # 속성 칸 (아무것도 안 골랐을 때): 그림 크기·캔버스 크기·자르기 단추와 바탕색
+    key('Escape'); page.click('.zone-tab[data-panel="props"]'); page.wait_for_timeout(150)
+    for t in ['그림 크기…', '캔버스 크기…', '자르기']: assert page.locator('.zone-body button:has-text("%s")' % t).count() >= 1, t
+    page.check('input[aria-label="바탕색 깔기"]'); waitLabel('바탕색 깔기'); assert P(page, "__potato.image.bgOn(%s)" % AC); key('Control+z')
+    # 키운 글자는 그 크기로 다시 구워 또렷하게, 기록은 하나로
+    key('t'); page.mouse.click(*S(300, 60)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('크게'); page.keyboard.press('Escape'); waitLabel('글자 넣기')
+    TX = AC + ".layers.find(l => l.text)"; ts0 = P(page, TX + ".text.size"); hn = P(page, "__potato.store.history.items.length")
+    key('v'); key('Control+Alt+i'); page.click('.dlg button:has-text("2배")'); page.click('.dlg button:has-text("바꾸기")'); waitLabel('그림 크기 바꾸기')
+    assert P(page, TX + ".text.size") == ts0 * 2 and P(page, "__potato.store.history.items.length") == hn + 1 and wh() == [800, 600]
+    key('Control+z'); assert wh() == [400, 300] and P(page, TX + ".text.size") == ts0
+    P(page, "(() => { const c = %s; c.layers = c.layers.filter(l => !l.text); __potato.store.commit('글자 빼기'); })()" % AC)
+    shot(page, '81-size')
+
+    # 보정 프리셋: 견본 그림을 누르면 그 보정이 한 번에. 누르고 있는 동안(또는 \\) 원본 보기
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('button[aria-label="흑백 진하게 보정 프리셋"]')
+    assert page.locator('.zone-body button.bub-pre[aria-label$="보정 프리셋"]').count() == 12
+    page.click('button[aria-label="흑백 진하게 보정 프리셋"]'); waitLabel('보정 프리셋: 흑백 진하게'); assert P(page, AC + ".layers[0].adj.sat") == -100
+    gray = P(page, FLAT + "(160, 140)"); assert abs(gray[0] - gray[1]) < 4 and abs(gray[1] - gray[2]) < 4, gray
+    SCR = "(() => { const c = document.querySelector('.viewport'), v = __potato.image.view, d = devicePixelRatio; return [...c.getContext('2d').getImageData((v.ox + 160 * v.zoom) * d | 0, (v.oy + 140 * v.zoom) * d | 0, 1, 1).data]; })()"
+    g0 = P(page, SCR); bb = page.locator('button:has-text("누르고 원본 보기")').first.bounding_box()
+    page.mouse.move(bb['x'] + 8, bb['y'] + 8); page.mouse.down(); page.wait_for_timeout(100); red = P(page, SCR); page.mouse.up(); page.wait_for_timeout(100)
+    assert red[0] > red[1] + 100 and P(page, SCR) == g0 and not P(page, "__potato.image.view.bare"), (g0, red)
+    page.locator('.viewport').focus(); page.keyboard.down('\\'); page.wait_for_timeout(80); assert P(page, "__potato.image.view.bare") and P(page, SCR)[0] > 150
+    page.keyboard.up('\\'); page.wait_for_timeout(80); assert not P(page, "__potato.image.view.bare")
+    assert near(P(page, FLAT + "(160, 140)"), gray, 1)   # 내보내기·AI가 보는 그림은 언제나 보정 그대로
+    # 보정 복사 → 다른 그림판(아무것도 안 골랐으면 전체 보정)에 붙여넣기. 레이어 오른쪽 단추에도 있어요
+    page.click('.zone-body button:has-text("보정 복사")'); page.mouse.click(*S(160, 140), button='right')
+    assert page.locator('.menu-item >> text=보정 복사').count() == 1 and page.locator('.menu-item >> text=보정 붙여넣기').count() == 1; page.keyboard.press('Escape')
+    key('PageDown'); page.wait_for_timeout(150); page.click('.zone-body button:has-text("붙여넣기")'); waitLabel('보정 붙여넣기')
+    assert P(page, AC + ".adj.sat") == -100 and P(page, AC + ".layers[0].adj") is None; key('Control+z'); assert P(page, AC + ".adj") is None; key('PageUp')
+    # 다른 그림판 모두에: 그림판마다 바탕 그림에. 되돌리기는 그 그림판에서만
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.wait_for_timeout(100)
+    page.click('.zone-body button:has-text("다른 그림판 모두에")'); waitLabel('보정을 그림판 2개에 넣기')
+    assert P(page, CV + ".map(c => c.layers[0].adj && c.layers[0].adj.sat)") == [-100, -100, -100]
+    key('PageDown'); key('Control+z'); assert P(page, CV + ".map(c => c.layers[0].adj && c.layers[0].adj.sat)") == [-100, None, -100]; key('PageUp')
+    # 내 프리셋 저장 → 견본이 생기고, 오른쪽 단추로 지워요
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.wait_for_timeout(100)
+    page.click('.zone-body button:has-text("지금 보정을 프리셋으로 저장")'); page.wait_for_selector('.dlg input'); page.locator('.dlg input').fill('내 흑백'); page.click('.dlg button:has-text("저장")')
+    page.wait_for_selector('button[aria-label="내 흑백 보정 프리셋"]'); assert P(page, "__potato.settings.get('adjLooks')[0].v.sat") == -100
+    page.click('button[aria-label="필름 보정 프리셋"]'); waitLabel('보정 프리셋: 필름'); page.click('button[aria-label="내 흑백 보정 프리셋"]'); waitLabel('보정 프리셋: 내 흑백')
+    page.click('button[aria-label="내 흑백 보정 프리셋"]', button='right'); page.click('.menu-item >> text=프리셋 지우기'); page.wait_for_timeout(100)
+    assert page.locator('button[aria-label="내 흑백 보정 프리셋"]').count() == 0 and P(page, "__potato.settings.get('adjLooks')") == []
+    # 자동 보정: 어두운 끝·밝은 끝·중간 밝기를 맞춰요. 명령 찾기의 '보정 프리셋…'은 메뉴로
+    run = lambda i: P(page, "__potato.run('%s')" % i)
+    run('layer.resetAdj'); run('layer.autoAdj'); waitLabel('자동 보정'); a = P(page, AC + ".layers[0].adj"); assert all(k in a for k in ['black', 'white', 'gamma']) and a['vib'] == 8, a
+    run('layer.adjLooks'); page.click('.menu-item >> text=따뜻하게'); waitLabel('보정 프리셋: 따뜻하게'); assert P(page, AC + ".layers[0].adj.temp") == 30
+    shot(page, '82-adjust')
+
+    # 뒤틀기 (Ctrl+Shift+X): 아무것도 안 골랐어도 그림이 하나면 그 그림을. 창 안의 글쇠는 창에서만 (C는 자르기 도구가 아니라 돌리기)
+    key('Escape'); key('Escape'); assert P(page, "__potato.state.project.sel") is None
+    page.locator('.viewport').focus(); key('Control+Shift+x'); page.wait_for_selector('canvas.liq-view')
+    LV = "(() => { const c = document.querySelector('canvas.liq-view'); return [...c.getContext('2d').getImageData(c.width * %s | 0, c.height * %s | 0, 1, 1).data]; })()"
+    vb = page.locator('canvas.liq-view').bounding_box(); at = lambda fx, fy: (vb['x'] + vb['width'] * fx, vb['y'] + vb['height'] * fy)
+    on = lambda: page.locator('.liq .seg button[aria-checked="true"]').inner_text()
+    key('c'); assert on() == '돌리기' and page.locator('.dlg label:has-text("돌리기를 반대 방향으로")').is_visible() and P(page, "__potato.image.view.tool") == 'move'
+    key('w'); assert on() == '밀기' and not page.locator('.dlg label:has-text("돌리기를 반대 방향으로")').is_visible()
+    q = LV % (0.63, 0.5); p0 = P(page, q)   # 빨간 네모의 오른쪽 바로 밖 (밀면 빨강이 넘어와요); assert page.locator('.dlg button:has-text("한 번 되돌리기")').is_disabled()
+    page.mouse.move(*at(0.5, 0.5)); page.mouse.down(); page.mouse.move(*at(0.75, 0.5), steps=6); page.mouse.up(); page.wait_for_timeout(120); p1 = P(page, q)
+    assert p1 != p0 and not page.locator('.dlg button:has-text("한 번 되돌리기")').is_disabled(), (p0, p1)
+    key('c'); page.mouse.move(*at(0.4, 0.4)); page.mouse.down(); page.wait_for_timeout(300); page.mouse.up(); page.wait_for_timeout(120); p2 = P(page, LV % (0.4, 0.3))
+    key('Control+z'); assert P(page, q) == p1; key('Control+z'); assert P(page, q) == p0   # 한 획씩 되돌려요
+    key('Control+Shift+z'); assert P(page, q) == p1
+    bb = page.locator('.dlg button:has-text("원래 그림 보기")').bounding_box(); page.mouse.move(bb['x'] + 6, bb['y'] + 6); page.mouse.down(); page.wait_for_timeout(80)
+    assert P(page, q) == p0; page.mouse.up(); page.wait_for_timeout(80); assert P(page, q) == p1
+    page.click('.dlg button:has-text("모두 되돌리기")'); page.wait_for_timeout(80); assert P(page, q) == p0; key('Control+z'); assert P(page, q) == p1
+    s0 = int(page.locator('.dlg input[aria-label="붓 크기"]').input_value()); key(']'); assert int(page.locator('.dlg input[aria-label="붓 크기"]').input_value()) > s0
+    mid0 = P(page, AC + ".layers[0].mediaId"); page.click('.dlg button:has-text("이대로 바꾸기")'); waitLabel('뒤틀기')
+    assert P(page, AC + ".layers[0].mediaId") != mid0; key('Control+z'); assert P(page, AC + ".layers[0].mediaId") == mid0
+    assert P(page, "__potato.cmds().find(c => c.id === 'layer.liquify').keys") == 'Ctrl+Shift+X'
+    shot(page, '83-liquify')
     assert not errs, errs
     br.close()
 print('통과')
