@@ -180,7 +180,9 @@ async function leave() {
   if (!hist.items.length) return;   // 켜는 중 (아직 연 작업이 없음)
   const p = state.project;
   if (isBlank(p) && plainName(p.name)) { stash.delete(p.id); touchRecent(p.id, true); await idb.del('projects', p.id).catch(() => {}); return; }
-  await saveNow(); stashHist();
+  // 저장하지 못했으면 떠나지 않아요 (떠나면 저장 못 한 내용이 사라져요)
+  if (!await saveNow()) throw new Error('지금 작업을 저장하지 못해서 다른 작업으로 바꾸지 않았어요. 저장 공간을 비우거나 파일 메뉴의 \'이 작업 백업\'으로 먼저 파일로 남겨 두세요.');
+  stashHist();
 }
 // 새 작업. 지금 작업이 비어 있으면 새로 만들지 않고 그 자리를 써요. init(p)으로 처음 모양(페이지 크기 등)을 정해요. 결과: { reused }
 export async function newProject(name, init) {
@@ -234,8 +236,8 @@ export async function tidyMedia() {
   state.saved = false; scheduleSave();
   // 복제한 작업·다른 탭·맡겨 둔 되돌리기가 함께 쓰는 그림 파일은 남겨요
   const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) quoted(JSON.stringify(q), keep);
-  for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), keep); for (const id of await askTabs()) keep.add(id);
-  for (const m of dead) { const b = state.bitmaps.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (keep.has(m.id)) continue; bytes += m.size || 0; await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
+  for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
+  for (const m of dead) { const b = state.bitmaps.get(m.id), u = state.thumbs.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(m.id); } if (keep.has(m.id)) continue; bytes += m.size || 0; await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
   return { n: dead.length, bytes };
 }
 // 작업 하나에 딸린 저장 조각들: 그림과 미리보기, 영상 작업실의 소리·클립, 영상
@@ -258,7 +260,10 @@ const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|font):([a-z][0-9a-z]{
 // 작업 밖에서 그림 파일을 가리키는 것(일괄 처리의 '내 방법'에 담아 둔 그림판 등): pinRefs(() => 글자)로 알려 주면 정리할 때 남겨요
 const pins = []; export const pinRefs = f => { pins.push(f); };
 const pinned = () => pins.map(f => { try { return f() || ''; } catch (_) { return ''; } }).join('');
-const liveIds = () => { const out = quoted(JSON.stringify(state.project) + pinned()); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
+// 들여오는 중(백업)이라 아직 작업에 붙지 않은 조각들: 그동안은 정리에서 빼요 (다른 탭의 정리가 물어 와도 같이 지켜요). 결과 = 다 들여온 뒤 부르는 풀기
+const guards = new Set();
+export function guardRefs(obj) { const s = quoted(JSON.stringify(obj)); guards.add(s); return () => { guards.delete(s); }; }
+const liveIds = () => { const out = quoted(JSON.stringify(state.project) + pinned()); for (const g of guards) for (const id of g) out.add(id); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
 let gcRun = null; const asks = new Map();   // 물어본 것마다 따로 모아요 (정리 둘이 겹쳐도 대답이 섞이지 않게)
 const askTabs = () => new Promise(res => { if (!chan) return res([]); const q = Math.random(), got = []; asks.set(q, got); say({ type: 'gc?', q }); setTimeout(() => { asks.delete(q); res(got); }, 400); });
 export function gcBlobs(now = [], age = 120000) {
@@ -267,7 +272,7 @@ export function gcBlobs(now = [], age = 120000) {
     const keep = liveIds(); for (const p of await idb.all('projects')) quoted(JSON.stringify(p), keep); for (const id of await askTabs()) keep.add(id);
     const force = new Set(now), old = Date.now() - age; let n = 0, bytes = 0;
     for (const k of mine) {
-      const [, mid, other] = k.match(OWNED), id = mid || other; if (keep.has(id) || (!force.has(k) && !(born(id) < old))) continue;
+      const [, mid, other] = k.match(OWNED), id = mid || other; if (keep.has(id) || [...guards].some(g => g.has(id)) || (!force.has(k) && !(born(id) < old))) continue;   // 정리하는 사이에 들여오기가 시작됐어도 지켜요
       try { const b = await idb.get('blobs', k); bytes += (b && b.size) || 0; await idb.del('blobs', k); n++; } catch (_) { /* 다음 정리 때 다시 해요 */ }
       if (mid && !keep.has(mid)) { const u = state.thumbs.get(mid); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(mid); } const b = state.bitmaps.get(mid); if (b) { if (b.close) b.close(); state.bitmaps.delete(mid); } }
     }

@@ -1,6 +1,6 @@
 // 백업: 작업(설정, 레이어, 페이지, 영상)과 그 안의 그림·소리를 ZIP 하나로 내보내고, 다시 들여와요.
 // 그림이 수천 장이어도 파일 내용을 한꺼번에 메모리에 올리지 않아요 (4GB가 넘으면 ZIP64로 만들고, 들여올 때도 필요한 조각만 읽어요)
-import { idb, state, saveNow, blobKeys, uid, announce } from './store.js';
+import { idb, state, saveNow, blobKeys, uid, announce, guardRefs } from './store.js';
 import { makeZip, zipList, sniff } from './files.js';
 
 // ids가 없으면 모든 작업. onStep(끝난 수, 전체, 무엇을)
@@ -32,7 +32,8 @@ export async function readBackup(file) {
 export async function restoreBackup(info, how = 'skip', onStep) {
   const keys = new Set(await idb.keys('blobs')), r = { added: 0, copied: 0, replaced: 0, skipped: 0, ids: [] }, day = info.at ? new Date(info.at) : new Date();
   const type = async (k, e) => { const t = k.startsWith('t:') ? 'image/webp' : k.startsWith('font:') ? 'font/ttf' : ''; if (t) return t; try { return sniff(new Uint8Array(await (await e.blob()).slice(0, 16).arrayBuffer()), k.startsWith('aud:') ? 'audio/mpeg' : k.startsWith('vid:') || k.startsWith('clip:') ? 'video/mp4' : 'image/png'); } catch (_) { return ''; } };
-  let i = 0;
+  let i = 0; const free = guardRefs(info.projects.map(x => x.p));   // 들여오는 동안 저장 공간 정리가 막 넣은 그림 파일을 지우지 않게 (작업이 아직 저장되기 전이에요)
+  try {
   for (const { p, exists } of info.projects) {
     if (onStep) onStep(++i, info.projects.length);
     if (exists && how === 'skip') { r.skipped++; continue; }
@@ -43,8 +44,11 @@ export async function restoreBackup(info, how = 'skip', onStep) {
     }
     const q = exists && how === 'copy' ? { ...p, id: uid('p'), name: `${p.name} (백업 ${day.getMonth() + 1}월 ${day.getDate()}일)`, at: Date.now() } : p;
     await idb.put('projects', q.id, q); r.ids.push(q.id);
+    const now = new Set(await idb.keys('blobs'));   // 그사이 다른 탭의 정리가 지운 조각이 있으면 한 번 더 넣어요 (이제는 작업이 가리켜서 남아요)
+    for (const k of blobKeys(p)) { const e = info.entries.get(k); if (e && !now.has(k)) await idb.put('blobs', k, await e.blob(await type(k, e))); }
     if (over) { r.replaced++; announce(q.id); } else if (q !== p) r.copied++; else r.added++;
   }
+  } finally { free(); }
   r.now = state.project.id;
   return r;
 }

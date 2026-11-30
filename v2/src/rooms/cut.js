@@ -383,7 +383,7 @@ export function placeSticker(id, at, look = {}) {
 }
 // 컴퓨터의 그림 파일을 보관함에 넣고 곧바로 페이지에 놓아요 (끌어다 놓기·붙여넣기)
 export async function placeFiles(files, at) {
-  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta } = await import('../core/files.js'), made = [];
+  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta, byName } = await import('../core/files.js'), made = []; fs.sort((a, b) => byName(a.name, b.name));   // 끌어 놓은 차례가 아니라 이름의 숫자 차례로 (1, 2, 10)
   for (const [i, f] of fs.slice(0, 20).entries()) { try { const m = await addMedia(f, null, { meta: await hasMeta(f) }), c = at || viewCenter(), n = newImagePanel(pg, m.id, { x: c.x + i * 24, y: c.y + i * 24 }); if (n) made.push(n.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
   if (made.length) { setSel(made); commit('그림으로 컷 만들기'); } else toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err');
   return made.length;

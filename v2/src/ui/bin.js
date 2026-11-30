@@ -1,7 +1,7 @@
 // 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기
 // 두 번 누르기·Enter·우클릭은 지금 작업실에 맞게 해요 (이미지: 레이어로, 컷: 컷으로, 영상: 장면으로)
 import { h, icon } from './dom.js';
-import { state, emit, folders, folderById, folderPath, newCanvas, addLayer, commit } from '../core/store.js';
+import { state, emit, onChange, folders, folderById, folderPath, newCanvas, addLayer, commit } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
@@ -12,6 +12,9 @@ import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js
 const closed = new Set();
 export const picked = new Set();   // 고른 그림들 (넣은 차례가 곧 놓는 차례예요. 2장 넘으면 썸네일에 번호가 붙어요)
 let anchor = null, lastClick = { id: null, t: 0 }, lastFold = null;   // lastFold: 마지막으로 누른 그림·폴더가 있는 폴더
+// 다른 작업으로 바꾸면 고른 것을 풀어요 (앞 작업의 그림이 '장면 위에 얹기'·'스티커로 넣기' 같은 명령에 섞여 들어가지 않게. 보관함이 접혀 있어도)
+let pidNow = null;
+onChange(() => { const id = state.project && state.project.id; if (id !== pidNow) { pidNow = id; picked.clear(); anchor = null; lastFold = null; } });
 const MEDIA = 'application/x-potato-media', MEDIAS = 'application/x-potato-medias', FOLDER = 'application/x-potato-folder';
 const mediaOf = id => state.project.media.find(m => m.id === id) || null;
 const room = () => settings.get('room');
@@ -358,7 +361,8 @@ function binKey(e) {
   const panel = t.closest('.bin-panel'); if (!panel || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
   const k = keyName(e), tree = t.closest('.bin-tree'), mEl = t.closest('.media'), fEl = t.closest('.fold'), id = mEl && mEl.dataset.id, f = fEl && folderById(fEl.dataset.fold);
   const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); }, sel = () => (picked.has(id) ? [...picked] : [id]);
-  if (k === 'Delete' || k === 'Backspace') { stop(); if (id) removeAsk(sel(), true); else if (f) folderDelAsk(f, true); else if (tree && picked.size) removeAsk([...picked], true); return; }   // 보관함 안의 Delete는 늘 보관함 것만
+  // 보관함 안의 Delete는 늘 보관함 것만. Shift·Ctrl·Alt를 함께 눌러도 컷·장면을 지우지 않아요 (컷·영상 작업실은 Shift+Delete도 지우기라서)
+  if (e.key === 'Delete' || e.key === 'Backspace') { stop(); if (id) removeAsk(sel(), true); else if (f) folderDelAsk(f, true); else if (tree && picked.size) removeAsk([...picked], true); return; }
   if (!tree) return;   // 위쪽 단추 줄에서는 나머지 키를 그대로 둬요
   if (k === 'Enter' || (k === 'Space' && f)) { stop(); if (id) place(sel()); else if (f) { closed.has(f.id) ? closed.delete(f.id) : closed.add(f.id); emit(); } }
   else if (k === 'F2') { stop(); if (id) renameAsk(id); else if (f) folderRenameAsk(f); }

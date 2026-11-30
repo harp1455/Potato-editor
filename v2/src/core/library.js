@@ -76,7 +76,8 @@ export function removeMedia(ids, how = 'all') {
 // 그림 이름 바꾸기: 확장자를 안 적으면 원래 것을 붙여요
 export function renameMedia(id, name) {
   const m = state.project.media.find(x => x.id === id), n = String(name || '').replace(/[\\/]/g, ' ').trim(); if (!m || !n || n === m.name) return false;
-  const ext = (m.name.match(/\.[a-z0-9]+$/i) || [''])[0]; m.name = /\.[a-z0-9]{2,4}$/i.test(n) ? n : n + ext; commit('그림 이름 바꾸기'); return true;
+  // 그림 확장자(.png 등)를 적었을 때만 그대로 둬요. 'ep1.25'처럼 점 뒤가 숫자인 이름에도 원래 확장자를 붙여요
+  const ext = (m.name.match(/\.[a-z0-9]+$/i) || [''])[0]; m.name = /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(n) ? n : n + ext; commit('그림 이름 바꾸기'); return true;
 }
 // 보관함 차례 바꾸기: name 이름(숫자 차례), time 넣은 차례, size 큰 그림부터
 const bornOf = id => parseInt(String(id).slice(1, 9), 36) || 0;   // 그림 id 앞부분이 넣은 때예요

@@ -280,15 +280,35 @@ export async function unzipFirst(buf) {
 }
 
 // ZIP 속 파일을 모두 풀어요 → [{ name, data(Uint8Array) }]
+// ZIP 속 이름 읽기: UTF-8 표시(0x800)가 있으면 UTF-8. 없으면 ZIP 하나를 통째로 보고 정해요. UTF-8로 안 읽히는 이름이 하나라도 있거나
+// CP949로 읽어야 한글이 되는 이름이면 한국어 윈도우의 CP949로 읽어요 (윈도우 탐색기·알집·반디집 옛 설정으로 묶은 '1화/표정' 같은 이름이 깨지지 않게)
+const U8 = new TextDecoder('utf-8', { fatal: true }); let KR = null;
+const HAN = s => (s.match(/[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]/g) || []).length;
+const strictU8 = b => { try { return U8.decode(b); } catch (_) { return null; } };
+function nameReader(view, at, count) {   // view·at = 중앙 목록이 시작하는 곳, count = 파일 수
+  let cp = false;
+  for (let c = at, i = 0; i < count && c + 46 <= view.byteLength && view.getUint32(c, true) === 0x02014b50; i++) {
+    const nl = view.getUint16(c + 28, true);
+    if (!(view.getUint16(c + 8, true) & 0x800) && strictU8(new Uint8Array(view.buffer, view.byteOffset + c + 46, nl)) === null) { cp = true; break; }
+    c += 46 + nl + view.getUint16(c + 30, true) + view.getUint16(c + 32, true);
+  }
+  return (b, flag) => {
+    if (flag & 0x800) return new TextDecoder().decode(b);
+    const u = strictU8(b); if (u !== null && !/[^\x00-\x7f]/.test(u)) return u;
+    const k = (KR || (KR = new TextDecoder('euc-kr'))).decode(b), ok = !k.includes('\ufffd');
+    if (u === null) return ok ? k : new TextDecoder().decode(b);
+    return ok && (cp || HAN(k) > HAN(u)) ? k : u;
+  };
+}
 export async function unzipAll(buf) {
-  const u = new Uint8Array(buf), dv = new DataView(u.buffer, u.byteOffset, u.byteLength), dec = new TextDecoder();
+  const u = new Uint8Array(buf), dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
   let e = u.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw new Error('ZIP이 아니에요');
-  const n = dv.getUint16(e + 10, true), out = []; let c = dv.getUint32(e + 16, true);
+  const n = dv.getUint16(e + 10, true), out = []; let c = dv.getUint32(e + 16, true); const nameOf = nameReader(dv, c, n);
   for (let i = 0; i < n; i++) {
     if (dv.getUint32(c, true) !== 0x02014b50) break;
     const method = dv.getUint16(c + 10, true), size = dv.getUint32(c + 20, true), nl = dv.getUint16(c + 28, true), xl = dv.getUint16(c + 30, true), cl = dv.getUint16(c + 32, true), local = dv.getUint32(c + 42, true);
-    const name = dec.decode(u.subarray(c + 46, c + 46 + nl)), start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), raw = u.subarray(start, start + size);
+    const name = nameOf(u.subarray(c + 46, c + 46 + nl), dv.getUint16(c + 8, true)), start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), raw = u.subarray(start, start + size);
     if (!name.endsWith('/')) out.push({ name, data: method === 0 ? raw.slice() : new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) });
     c += 46 + nl + xl + cl;
   }
@@ -306,7 +326,7 @@ export async function zipList(file) {
     const at = Number(dv.getBigUint64(e - 12, true)), r = new DataView((await part(file, at, at + 56)).buffer);
     if (r.getUint32(0, true) === 0x06064b50) { count = Number(r.getBigUint64(32, true)); cdSize = Number(r.getBigUint64(40, true)); cdOff = Number(r.getBigUint64(48, true)); }
   }
-  const cd = await part(file, cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), dec = new TextDecoder(), out = [];
+  const cd = await part(file, cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), out = [], nameOf = nameReader(cv, 0, count);
   for (let c = 0, i = 0; i < count && c + 46 <= cd.length && cv.getUint32(c, true) === 0x02014b50; i++) {
     const method = cv.getUint16(c + 10, true), nl = cv.getUint16(c + 28, true), xl = cv.getUint16(c + 30, true), cl = cv.getUint16(c + 32, true);
     let csize = cv.getUint32(c + 20, true), size = cv.getUint32(c + 24, true), local = cv.getUint32(c + 42, true);
@@ -316,7 +336,7 @@ export async function zipList(file) {
       if (csize === 0xffffffff) { csize = Number(cv.getBigUint64(q, true)); q += 8; }
       if (local === 0xffffffff) local = Number(cv.getBigUint64(q, true));
     }
-    const name = dec.decode(cd.subarray(c + 46, c + 46 + nl));
+    const name = nameOf(cd.subarray(c + 46, c + 46 + nl), cv.getUint16(c + 8, true));
     if (!name.endsWith('/')) out.push({ name, size, blob: async (type = '') => {
       const lh = new DataView((await part(file, local, local + 30)).buffer), s = local + 30 + lh.getUint16(26, true) + lh.getUint16(28, true), raw = file.slice(s, s + csize);
       if (method === 0) return new Blob([raw], { type });

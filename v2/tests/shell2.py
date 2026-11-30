@@ -490,5 +490,97 @@ with sync_playwright() as pw:
     assert P(page, "document.querySelector('select[aria-label=from]').value") == fid and '3장' in page.locator('.batch-go .btn.primary').inner_text()
     assert all(P(page, "!!__potato.cmds().find(c => c.id === '%s')" % c) for c in ('batch.run', 'batch.stop', 'batch.save', 'batch.recipes', 'batch.openSnap'))
     assert not errs, errs
+
+    # ===== 검수 (새 브라우저 저장 공간에서) =====
+    ctx4 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
+    page = ctx4.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.cut && __potato.picked")
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(picks); page.wait_for_function("__potato.state.project.media.length === 5")
+
+    # 22) 보관함에서 Shift·Ctrl·Alt와 함께 누른 Delete도 보관함 그림만 빼요 (컷·영상 작업실은 Shift+Delete도 지우기라서 컷·장면이 지워졌어요)
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    page.dblclick(M('1.png')); page.wait_for_timeout(150); page.dblclick(M('2.png')); page.wait_for_timeout(150)
+    for k in ('Shift+Delete', 'Control+Delete', 'Alt+Backspace'):
+        page.click('.vid-scene >> nth=0'); page.wait_for_timeout(500); page.click(M('11.png')); n0 = len(names(page))
+        page.keyboard.press(k); page.wait_for_timeout(150)
+        assert len(P(page, SC)) == 2 and len(names(page)) == n0 - 1, (k, len(P(page, SC)), names(page))
+        page.keyboard.press('Control+z'); page.wait_for_timeout(150); assert '11.png' in names(page)
+    page.keyboard.press('Alt+2'); page.click('.empty-room >> text=위아래 2컷'); page.wait_for_timeout(200)
+    P(page, "__potato.cut.pick(%s[0].id)" % ELS); page.click(M('11.png'))
+    page.keyboard.press('Shift+Delete'); page.wait_for_timeout(150)
+    assert P(page, ELS + ".length") == 2 and '11.png' not in names(page)
+    page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    # 탐색기에서 컷 페이지에 끌어 놓은 그림도 이름의 숫자 차례로 컷이 돼요 (놓은 차례 10, 2, 1이 아니라 1, 2, 10)
+    P(page, "__potato.cut.pick(null)"); e0 = P(page, ELS + ".length")
+    page.evaluate("""(async () => { const dt = new DataTransfer(); for (const n of ['10.png', '2.png', '1.png']) { const c = document.createElement('canvas'); c.width = 20; c.height = 20; const b = await new Promise(r => c.toBlob(r, 'image/png')); dt.items.add(new File([b], '놓음' + n, { type: 'image/png' })); }
+      const el = document.querySelector('.viewport-wrap'), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })()""")
+    page.wait_for_function(ELS + ".length === %d" % (e0 + 3))
+    assert [P(page, "__potato.state.project.media.find(m => m.id === '%s').name" % e['mediaId']) for e in P(page, ELS)[e0:]] == ['놓음1.png', '놓음2.png', '놓음10.png']
+    # 그림 이름 바꾸기: 'ep1.25'처럼 점 뒤가 숫자여도 확장자를 지켜요
+    page.click(M('1.png')); page.keyboard.press('F2'); page.wait_for_selector('.dlg input'); page.fill('.dlg input', 'ep1.25'); page.keyboard.press('Enter'); page.wait_for_timeout(100)
+    assert 'ep1.25.png' in names(page), names(page)
+
+    # 23) 한국어 윈도우에서 묶은 ZIP(CP949, UTF-8 표시 없음)도 폴더·파일 이름이 깨지지 않아요. 맥처럼 UTF-8인데 표시가 없는 것, 표시가 있는 것도 그대로
+    def rawzip(entries, flag=0):
+        out = b''; cd = b''
+        for nb, data in entries:
+            crc = zlib.crc32(data); off = len(out)
+            out += struct.pack('<IHHHHHIIIHH', 0x04034b50, 20, flag, 0, 0, 0, crc, len(data), len(data), len(nb), 0) + nb + data
+            cd += struct.pack('<IHHHHHHIIIHHHHHII', 0x02014b50, 20, 20, flag, 0, 0, 0, crc, len(data), len(data), len(nb), 0, 0, 0, 0, 0, off) + nb
+        return out + cd + struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, len(entries), len(entries), len(cd), len(out), 0)
+    px = open(picks[0], 'rb').read()
+    ZN = """(async ([b, all]) => { const bin = atob(b), u = Uint8Array.from(bin, c => c.charCodeAt(0)), F = __potato.files;
+      return all ? (await F.unzipAll(u.buffer)).map(e => e.name) : (await F.zipList(new File([u], 'a.zip'))).map(e => e.name); })"""
+    zn = lambda z, all=False: P(page, ZN + "(%s)" % json.dumps([base64.b64encode(z).decode(), all]))
+    assert zn(rawzip([('1화/표정/01.png'.encode('cp949'), px), ('1화/02.png'.encode('cp949'), px)])) == ['1화/표정/01.png', '1화/02.png']
+    assert zn(rawzip([('1화/02.png'.encode('cp949'), px)])) == ['1화/02.png']   # 한 장뿐이어도 (CP949 '1화'는 우연히 UTF-8로도 읽혀요)
+    assert zn(rawzip([('1화/02.png'.encode('cp949'), px)]), True) == ['1화/02.png']   # 효과음 팩 풀기도 같아요
+    assert zn(rawzip([('그림/01.png'.encode('utf-8'), px), ('ep1/a.png'.encode(), px)])) == ['그림/01.png', 'ep1/a.png']
+    assert zn(rawzip([('그림/01.png'.encode('utf-8'), px)], 0x800)) == ['그림/01.png']
+    drop = lambda sel, files: page.evaluate("""(async ([sel, files]) => { const dt = new DataTransfer(); for (const [name, b, type] of files) { const bin = atob(b), u = Uint8Array.from(bin, c => c.charCodeAt(0)); dt.items.add(new File([u], name, { type })); }
+      const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })""", [sel, files])
+    m0 = len(names(page)); drop('.bin-tree', [['묶음.zip', base64.b64encode(rawzip([('1화/표정/01.png'.encode('cp949'), px)])).decode(), 'application/zip']])
+    page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === %d" % (m0 + 1))
+    assert {'묶음', '1화', '표정'} <= set(P(page, "__potato.state.project.folders.map(f => f.name)"))
+
+    # 24) 작업을 바꾸면 보관함에서 고른 것은 풀려요 (앞 작업의 그림이 '장면 위에 얹기' 같은 명령에 섞이지 않게)
+    page.keyboard.press('Alt+1'); page.click(M('2.png')); assert P(page, "__potato.picked.size") == 1
+    pid = P(page, "__potato.state.project.id")
+    page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실'); page.fill('.dlg input[aria-label="작업 이름"]', '둘째'); page.click('.dlg-foot >> text=만들기')
+    page.wait_for_function("__potato.state.project.name === '둘째'"); assert P(page, "__potato.picked.size") == 0
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(picks[:1]); page.wait_for_function("__potato.state.project.media.length === 1")
+    pid2 = P(page, "__potato.state.project.id")
+
+    # 25) 지금 작업을 저장하지 못하면(저장 공간이 꽉 참 등) 다른 작업으로 바꾸지도, 새 작업을 만들지도 않아요 (바꾸면 저장 못 한 내용이 사라져요)
+    P(page, "window.__put = __potato.store.idb.put; __potato.store.idb.put = (s, k, v) => s === 'projects' ? Promise.reject(new Error('공간이 모자라요')) : window.__put(s, k, v); 1")
+    P(page, "__potato.state.project.name = '저장 못 한 이름'; __potato.store.commit('이름 바꾸기')")
+    P(page, "__potato.run('file.nextProject')"); page.wait_for_selector('.toast.err >> text=저장하지 못해서 다른 작업으로 바꾸지 않았어요')
+    assert P(page, "__potato.state.project.id") == pid2 and P(page, "__potato.state.project.name") == '저장 못 한 이름'
+    P(page, "__potato.run('file.new')"); page.click('.dlg-foot >> text=만들기'); page.wait_for_timeout(500)
+    assert P(page, "__potato.state.project.id") == pid2 and P(page, "__potato.state.project.media.length") == 1
+    P(page, "__potato.store.idb.put = window.__put; 1")
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pid)
+    assert P(page, "__potato.store.idb.get('projects', '%s').then(p => p.name)" % pid2) == '저장 못 한 이름'
+
+    # 26) 백업을 들여오는 동안 저장 공간 정리(켤 때·다른 탭·작업 지우기)가 돌아도, 막 넣은 그림 파일을 지우지 않아요
+    with page.expect_download() as dl: P(page, "__potato.run('file.backup')")
+    bz2 = os.path.join(D, 'backup-gc.zip'); dl.value.save_as(bz2)
+    mine = P(page, "__potato.state.project.media.map(m => m.id)")
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pid2)
+    P(page, "__potato.store.deleteProject('%s')" % pid); assert not set(mine) & set(P(page, BLOBS))
+    P(page, "window.__gc = true; void (async () => { while (window.__gc) { await __potato.store.gcBlobs([], 0); await new Promise(r => setTimeout(r, 5)); } })()")   # 오래된 그림처럼 (나이와 상관없이) 계속 정리
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
+    fc.value.set_files(bz2); page.wait_for_selector('.toast >> text=작업 1개를 들여왔어요', timeout=60000)
+    P(page, "window.__gc = false"); page.wait_for_timeout(300)
+    left = set(P(page, BLOBS)); assert all(i in left and 't:' + i in left for i in mine), [i for i in mine if i not in left]
+    # 들여오는 동안 지켜 둔 조각은 정리가 남기고, 다 들여온 뒤(풀기)에는 어디서도 안 쓰면 지워요
+    g = P(page, """(async () => { const S = __potato.store, id = 'm' + (Date.now() - 864e5).toString(36) + 'zzzzz'; await S.idb.put('blobs', id, new Blob(['x']));
+      const free = S.guardRefs({ media: [{ id }] }); await S.gcBlobs([], 0); const kept = (await S.idb.keys('blobs')).includes(id);
+      free(); await S.gcBlobs([], 0); return [kept, (await S.idb.keys('blobs')).includes(id)]; })()""")
+    assert g == [True, False], g
+    assert not errs, errs
     br.close()
 print('통과')
