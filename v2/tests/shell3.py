@@ -185,7 +185,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([F_PLAIN]); page.wait_for_function("__potato.state.project.media.length === 1")
     pb = P(page, "__potato.state.project.id")
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)   # 그림판이 없는 작업에서는 Ctrl+Tab이 작업을 바꿔요
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)   # HTML판의 작업 바꾸기는 Ctrl+` (Ctrl+Tab은 브라우저가 가져가요)
     nm = P(page, "__potato.state.project.media.length"); hl = P(page, "__potato.store.history.items.length")
     page.click('.zone-tab >> text=NovelAI'); page.select_option('select[aria-label="넣을 곳"]', 'new')
     P(page, "NAI.delay = 2500"); page.locator('.nai-go').click(); page.wait_for_selector('.nai-busy')
@@ -200,7 +200,7 @@ with sync_playwright() as pw:
     got = P(page, "(async id => (await __potato.store.idb.get('projects', id)).media.filter(m => m.name.startsWith('nai ')).filter(m => !m.name.includes('다시')).map(m => [m.meta, m.w]))('%s')" % pa)
     assert got == [[True, 64]], got
     shot(page, '20-nai-away')
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
     assert P(page, "__potato.state.project.media.length") == nm + 1 and P(page, "__potato.store.history.items.length") == hl + 1   # 맡겨 둔 되돌리기에 한 칸 더해져 이어져요
     assert P(page, "__potato.store.history.items.at(-1).label") == 'NovelAI 그림 받기' and P(page, "__potato.store.folderPath(__potato.state.project.media.at(-1).folder)") == 'NovelAI'
     P(page, "__potato.store.undo()"); page.wait_for_function("__potato.state.project.media.length === %d" % nm); P(page, "__potato.store.redo()"); page.wait_for_function("__potato.state.project.media.length === %d" % (nm + 1))
@@ -208,7 +208,7 @@ with sync_playwright() as pw:
     P(page, "NAI.delay = 4000; __potato.state.project.activeCanvas = __potato.state.project.canvases[0].id; __potato.emit()"); n2 = P(page, L0 + ".length")
     page.click('.zone-tab >> text=NovelAI'); page.click('.zone-body button >> text=전체 다시 그리기'); page.wait_for_selector('.nai-busy')
     go_to(page, pb); page.wait_for_function("__potato.state.project.id === '%s'" % pb)
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
     page.wait_for_function("!document.querySelector('.nai-busy')", timeout=10000)
     assert P(page, L0 + ".length") == n2 + 1 and P(page, L0 + ".at(-1).name") == '다시 그림' and P(page, "__potato.store.history.items.at(-1).label") == 'NovelAI로 다시 그리기'
     assert not errs, errs
@@ -235,7 +235,7 @@ with sync_playwright() as pw:
     page.wait_for_function("__potato.state.project.id === '%s'" % pb, timeout=15000)
     assert P(page, "__potato.ai.jobs[0].state") == 'stop'
     # 새 작업 창도 같아요: 기다리기를 고르면 만들지 않아요
-    P(page, "F.hang = 3000"); page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
+    P(page, "F.hang = 3000"); page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
     P(page, "__potato.state.project.sel = __potato.state.project.canvases[0].layers[0].id; __potato.run('ai.up2f')"); page.wait_for_selector('.status .st-job')
     P(page, "__potato.run('file.new')"); page.wait_for_selector('.dlg[aria-label="새 작업"]'); page.click('.dlg-foot >> text=만들기')
     page.wait_for_selector('.dlg >> text=AI 작업 1개가 도는 중이에요'); page.click('.dlg-foot >> text=기다리기')
@@ -252,7 +252,7 @@ with sync_playwright() as pw:
     wait_toast(page, "'작업 가' 작업의 AI 영상 목록에 넣었어요", 40000)
     assert P(page, "(__potato.state.project.videos || []).length") == 0
     assert P(page, "(async id => ((await __potato.store.idb.get('projects', id)).videos || []).map(v => v.prompt))('%s')" % pa)[:1] == ['gentle wind']
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pa)
     assert P(page, "__potato.state.project.videos.length") == nv + 1 and P(page, "__potato.store.history.items.at(-1).label") == 'AI 영상 만들기'
     assert not errs, errs
 
@@ -549,7 +549,7 @@ with sync_playwright() as pw:
     # 적는 사이 작업을 바꾸면 찾기가 풀리니 찾기 칸도 비어요 (칸에 초점이 있어 보관함 틀이 다시 그려지지 않아도)
     page.click('[aria-label="보관함에서 찾기"]'); page.keyboard.type('h01'); page.wait_for_timeout(260)
     assert P(page, "document.querySelectorAll('.bin-tree .media').length") == 1
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pc); page.wait_for_timeout(300)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pc); page.wait_for_timeout(300)
     assert P(page, "document.querySelector('.bin-find input').value") == '' and P(page, "document.querySelectorAll('.bin-tree .media').length") == 14 and not P(page, "!!document.querySelector('.bin-hits')")
     # 파일 메뉴: 차례 바꾸기 셋이 한데 모이고, 찾기는 그 뒤에
     page.click('.mb-item >> text=파일'); items = P(page, "[...document.querySelectorAll('.menu .menu-item, .menu button')].map(e => e.textContent)"); page.keyboard.press('Escape')
@@ -572,7 +572,7 @@ with sync_playwright() as pw:
     assert not P(page, "__potato.state.project.folders.some(f => f.name === 'NovelAI')")
     got = P(page, "(async id => { const p = await __potato.store.idb.get('projects', id), f = p.folders.find(f => f.name === 'NovelAI'); return p.media.filter(m => f && m.folder === f.id).map(m => m.name); })('%s')" % pc)
     assert got == ['h01 선화로 바꾸기.png'], got
-    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % pc)
+    page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pc)
     assert P(page, "__potato.state.project.media.length") == mc + 1 and P(page, "__potato.store.history.items.length") == hc + 1 and P(page, "__potato.store.history.items.at(-1).label") == 'NovelAI 그림 받기'
     # 그리는 사이 다른 그림판(탭)으로 가도 시작한 그림판에 레이어로 올리고, 보던 그림판의 고르기는 그대로
     cid = P(page, "__potato.state.project.canvases[0].id")

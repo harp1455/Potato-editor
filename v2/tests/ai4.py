@@ -165,9 +165,9 @@ with sync_playwright() as pw:
 
     # ---- 9) 검토 줄 닫기·다시 열기, 표시 지우기 ----
     page.locator('.czr-strip button[aria-label="검토 줄 닫기"]').click(); assert page.locator('.czr-strip').count() == 0
-    focus(page); page.keyboard.press('Alt+w'); page.wait_for_selector('.czr-strip')
+    focus(page); page.keyboard.press('Alt+Shift+KeyW'); page.wait_for_selector('.czr-strip')
     P(page, "__potato.run('ai.czClear')"); assert page.locator('.czr-strip').count() == 0 and P(page, CVS + ".every(c => !c.czr)")
-    page.keyboard.press('Alt+w'); page.wait_for_selector('.czr-strip'); assert P(page, CVS + ".map(c => c.czr.hit)") == [True, False, True]   # 아직 안 했으면 열린 그림판을 모두 검토해요
+    page.keyboard.press('Alt+Shift+KeyW'); page.wait_for_selector('.czr-strip'); assert P(page, CVS + ".map(c => c.czr.hit)") == [True, False, True]   # 아직 안 했으면 열린 그림판을 모두 검토해요
     P(page, "__potato.run('ai.czClear')")
 
     # ---- 10) 일괄 처리: 그림판으로 열어서 검토하기 → 일괄 처리 마저 하기 ----

@@ -137,7 +137,7 @@ with sync_playwright() as pw:
     assert P(page, "[...document.querySelectorAll('.dlg [data-row=\"sel.erase\"] .key-btn')].map(b => b.textContent)") == ['Backspace', 'Delete']
     # 찾기 칸
     page.fill('.dlg input[aria-label="단축키 찾기"]', 'Alt + W'); page.wait_for_timeout(80)
-    rows = P(page, "[...document.querySelectorAll('.dlg .key-row')].map(r => r.dataset.row)"); assert sorted(rows) == ['ai.censor', 'cut.censor'], rows
+    rows = P(page, "[...document.querySelectorAll('.dlg .key-row')].map(r => r.dataset.row)"); assert sorted(rows) == ['ai.censor', 'ai.censorAll', 'cut.censor'], rows   # Ctrl + Alt + W(열린 그림판 모두)도 'Alt + W'를 품어요
     page.fill('.dlg input[aria-label="단축키 찾기"]', '아무것도없는말'); page.wait_for_timeout(80); assert page.locator('.dlg .keys >> text=그런 명령이 없어요').count() == 1
     # a) 같은 작업실끼리 겹치면 그쪽 키를 비우고, 작업실 이름과 함께 알려요. 다른 작업실의 같은 키는 그대로
     bind(page, 'video.split', 'Control+e')
@@ -242,7 +242,7 @@ with sync_playwright() as pw:
     page.fill('.dlg input[aria-label="단축키 찾기"]', '레이어 지우기'); page.wait_for_timeout(60); page.click('.dlg [data-row="layer.delete"] .key-reset'); page.wait_for_timeout(100)
     assert KEYS(page, 'layer.delete') == 'Delete' and KEYS(page, 'sel.eraseKey') == 'Delete', (KEYS(page, 'layer.delete'), KEYS(page, 'sel.eraseKey'))
     bind(page, 'video.dup', 'Control+Shift+d'); bind(page, 'video.dup', 'Control+d'); assert KEYS(page, 'video.dup') == 'Ctrl+D' and KEYS(page, 'video.dupItem') == 'Ctrl+D'
-    bind(page, 'ai.censor', 'Control+Alt+w'); bind(page, 'ai.censor', 'Alt+w'); assert KEYS(page, 'ai.censor') == 'Alt+W' and KEYS(page, 'cut.censor') == 'Alt+W'
+    bind(page, 'ai.censor', 'Control+Alt+q'); bind(page, 'ai.censor', 'Alt+w'); assert KEYS(page, 'ai.censor') == 'Alt+W' and KEYS(page, 'cut.censor') == 'Alt+W'
     assert not any('비웠어요' in t or '에서도 써요' in t for t in toasts(page)[n0:]), toasts(page)[n0:]
     P(page, "__potato.settings.set('keys', {})")
     # 키를 바꿔도 긴 목록이 맨 위로 튀지 않아요
@@ -298,10 +298,10 @@ with sync_playwright() as pw:
     P(page, DPV + "(%s)" % json.dumps({'key': '_', 'code': 'Minus', 'ctrlKey': True, 'shiftKey': True})); z3 = zm()
     assert z1 > z0 and z2 > z1 and z3 < z2, (z0, z1, z2, z3)
     P(page, "__potato.run('view.fit')")
-    # 지금은 못 하는 명령의 Ctrl 키(고른 곳이 없을 때의 Ctrl+D)는 브라우저 즐겨찾기 창으로 새지 않아요. Ctrl+F·Ctrl+A처럼 명령이 없거나 브라우저 몫인 키는 그대로
+    # 지금은 못 하는 명령의 Ctrl 키(고른 곳이 없을 때의 Ctrl+D)는 브라우저 즐겨찾기 창으로 새지 않아요. Ctrl+P처럼 명령이 없는 키는 그대로
     P(page, "__potato.run('sel.none')"); P(page, HOOK % json.dumps(['sel.none']))
     assert P(page, DPV + "(%s)" % json.dumps({'key': 'd', 'code': 'KeyD', 'ctrlKey': True})) is True and P(page, "HIT") == []
-    assert P(page, DPV + "(%s)" % json.dumps({'key': 'f', 'code': 'KeyF', 'ctrlKey': True})) is False
+    assert P(page, DPV + "(%s)" % json.dumps({'key': 'f', 'code': 'KeyF', 'ctrlKey': True})) is True   # Ctrl+F는 이제 보관함 찾기 칸(bin.find)이라 브라우저 찾기로 새지 않아요
     assert P(page, DPV + "(%s)" % json.dumps({'key': 'p', 'code': 'KeyP', 'ctrlKey': True})) is False
     assert P(page, "(() => { const i = document.querySelector('.proj-name'), e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'd', code: 'KeyD', ctrlKey: true }); i.dispatchEvent(e); return e.defaultPrevented; })()") is False   # 글자 칸에서는 막지 않아요
     P(page, UNHOOK)
