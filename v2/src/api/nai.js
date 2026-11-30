@@ -2,7 +2,7 @@
 // NovelAI 서버는 브라우저에서 바로 부르는 것을 허용해서(CORS *), 설치판과 HTML판 모두에서 돼요.
 // 요청 모양은 공개된 구현들(DNT-LAB/NAIA_novel_ai_entrypoint, sunho/SDStudio — MIT)과 NAIS3·NAIA2.0의 설명을 참고해 새로 썼어요.
 import { settings } from '../core/settings.js';
-import { unzipFirst, unzipAll } from '../core/files.js';
+import { unzipFirst, unzipAll, stealthBit, stealthBytes, stealthCols, stealthSig } from '../core/files.js';
 import { ApiError, logUse } from './gemini.js';
 
 const HOST = 'https://image.novelai.net';
@@ -189,26 +189,19 @@ export async function pngTexts(u) {
   return out;
 }
 // 투명도(또는 빨강·초록·파랑) 끝 비트에 숨긴 정보: 왼쪽 세로줄부터 위에서 아래로 읽어요. 'stealth_pngcomp'면 gzip으로 묶여 있어요
-const SIGS = ['stealth_pnginfo', 'stealth_pngcomp', 'stealth_rgbinfo', 'stealth_rgbcomp'];
+// 끝 비트를 읽는 법은 files.js와 같이 써요 (보관함에 넣을 때 'NAI 정보 있음'을 알아보는 것과 똑같이 읽게)
 async function stealthTexts(blob) {
   let bmp; try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (_) { return null; }
   try {
     const W = bmp.width, H = bmp.height; let w = 0, d = null;
     const grab = cols => { cols = Math.min(W, cols); if (cols <= w) return; const c = document.createElement('canvas'); c.width = cols; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); d = g.getImageData(0, 0, cols, H).data; w = cols; };
-    const bit = (rgb, i) => { if (rgb) { const j = (i / 3) | 0; return d[((j % H) * w + ((j / H) | 0)) * 4 + i % 3] & 1; } return d[((i % H) * w + ((i / H) | 0)) * 4 + 3] & 1; };
-    const cols = (rgb, n) => Math.ceil((rgb ? Math.ceil(n / 3) : n) / H) + 1, room = rgb => W * H * (rgb ? 3 : 1);
-    const bytes = (rgb, from, n) => { const o = new Uint8Array(n); for (let k = 0; k < n; k++) { let v = 0; for (let b = 0; b < 8; b++) v = (v << 1) | bit(rgb, from + k * 8 + b); o[k] = v; } return o; };
-    for (const rgb of [0, 1]) {
-      if (room(rgb) < 152) continue;
-      grab(cols(rgb, 152)); const sig = String.fromCharCode(...bytes(rgb, 0, 15));
-      if (!SIGS.includes(sig) || !!rgb !== sig.includes('rgb')) continue;
-      let len = 0; for (let b = 0; b < 32; b++) len = len * 2 + bit(rgb, 120 + b);
-      if (!len || 152 + len > room(rgb)) return null;
-      grab(cols(rgb, 152 + len)); let u = bytes(rgb, 152, len >> 3);
-      if (sig.endsWith('comp')) u = await inflate(u, 'gzip');
-      return JSON.parse(utf8.decode(u));
-    }
-    return null;
+    const room = rgb => W * H * (rgb ? 3 : 1);
+    grab(stealthCols(H, 152, 0)); const s = stealthSig(d, w, H, W); if (!s) return null;
+    const rgb = s.rgb; let len = 0; for (let b = 0; b < 32; b++) len = len * 2 + stealthBit(d, w, H, rgb, 120 + b);
+    if (!len || 152 + len > room(rgb)) return null;
+    grab(stealthCols(H, 152 + len, rgb)); let u = stealthBytes(d, w, H, rgb, 152, len >> 3);
+    if (s.sig.endsWith('comp')) u = await inflate(u, 'gzip');
+    return JSON.parse(utf8.decode(u));
   } catch (_) { return null; } finally { bmp.close(); }
 }
 const modelOfSource = s => { s = String(s || ''); const k = /curated/i.test(s) ? 'curated' : 'full'; return /V5\b/i.test(s) ? 'nai-diffusion-5-' + k : /V4\.5/i.test(s) ? 'nai-diffusion-4-5-' + k : /V4\b/i.test(s) ? 'nai-diffusion-4-full' : ''; };

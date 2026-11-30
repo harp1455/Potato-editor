@@ -1,6 +1,6 @@
 // 보관함에서 하는 일: 넣기, 폴더 옮기기, 지우기, 폴더째 꺼내기, NAI 정보 지우기
-import { state, commit, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
-import { hasMeta, stripMeta, sortItems, byName } from './files.js';
+import { state, commit, onChange, patchMedia, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
+import { hasMeta, stripMeta, sortItems, byName, extFor } from './files.js';
 
 // items = [{ file, dir }] → 폴더 모양 그대로 보관함에. onStep(끝난 수, 전체)
 // 고른 차례와 상관없이 이름의 숫자 차례로 넣어요 (1, 2, 10). 자동 배치·장면 차례가 이 차례를 따라가요
@@ -88,28 +88,65 @@ export function sortMedia(how) {
 }
 
 // 꺼낼 파일 목록: 폴더 모양을 이름에 담아요 ('캐릭터A/표정/01.png'). fid가 있으면 그 폴더를 맨 위로.
+// strip(지우고 저장)이면 'NAI 정보 있음' 표시와 상관없이 모든 그림을 살펴 지워요 (표시가 늦거나 빠진 그림도 프롬프트가 새지 않게)
 export async function collectFiles(list, { strip = true, root = null, onStep } = {}) {
   const out = [], rootPath = root ? folderPath(folderById(root).parent) : '';
   for (let i = 0; i < list.length; i++) {
-    const m = list[i]; let blob = await mediaBlob(m.id); if (!blob) continue;
-    if (strip && m.meta) blob = await stripMeta(blob);
+    const m = list[i]; let blob = await mediaBlob(m.id), name = m.name; if (!blob) continue;
+    if (strip) { blob = await stripMeta(blob); name = extFor(name, blob.type); }
     let dir = folderPath(m.folder);
     if (rootPath && dir.startsWith(rootPath + '/')) dir = dir.slice(rootPath.length + 1);
-    out.push({ name: (dir ? dir + '/' : '') + m.name, blob });
+    out.push({ name: (dir ? dir + '/' : '') + name, blob });
     if (onStep) onStep(i + 1, list.length);
   }
   return out;
 }
+
+// ---- 'NAI 정보 있음' 다시 살펴보기 ----
+// 예전 판은 PNG 글자 칸만 보고 표시해서, 글자 칸 없이 투명도 끝 비트에만 정보가 숨은 그림(다른 프로그램을 거친 NAI 그림)을 놓쳤어요.
+// 그런 작업(metaV가 2가 아닌 작업)을 열면 쉬는 틈에 조금씩 다시 살펴서 표시를 고쳐요. 표시는 되돌리기 기록에도 함께 고쳐져서 사라지지 않아요
+const seen = new Set();   // 이번에 켠 동안 다시 살펴본 그림 id
+export const metaChecked = () => state.project.metaV === 2;
+// list 가운데 아직 살펴보지 않은 그림을 지금 살펴요 (저장 창·NAI 정보 지우기 앞에서). onStep(끝난 수, 전체). 결과: 새로 찾은 장 수
+export async function checkMeta(list, onStep) {
+  if (metaChecked()) return 0;
+  const todo = list.filter(m => !m.meta && !seen.has(m.id)); let n = 0;
+  for (let i = 0; i < todo.length; i++) {
+    const m = todo[i]; seen.add(m.id);
+    const b = await mediaBlob(m.id).catch(() => null);
+    if (b && await hasMeta(b).catch(() => false)) { patchMedia(m.id, { meta: true }); n++; }
+    if (onStep) onStep(i + 1, todo.length);
+  }
+  if (state.project.media.every(m => m.meta || m.hidden || seen.has(m.id))) patchMedia(null, { metaV: 2 });
+  return n;
+}
+// 작업을 열면(옛 작업만) 뒤에서 한 장씩 살펴요. 다른 작업으로 바꾸면 그만두고, 돌아오면 이어서 해요
+let scanning = null;
+onChange(() => {
+  const p = state.project; if (!p || metaChecked() || scanning === p.id || !p.media.length) return;
+  const id = scanning = p.id;
+  (async () => {
+    for (const m of [...p.media]) {
+      if (state.project.id !== id || metaChecked()) break;
+      if (m.hidden || m.meta || seen.has(m.id)) continue;
+      await new Promise(r => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 400 }) : setTimeout(r, 30)));
+      if (state.project.id === id) await checkMeta([state.project.media.find(x => x.id === m.id) || m]);
+    }
+    if (state.project.id === id) await checkMeta([]);   // 다 봤으면 이 작업은 다 살펴본 것으로
+    if (scanning === id) scanning = null;
+  })().catch(() => { scanning = null; });
+});
+
 // 보관함에 든 파일 자체에서 NAI 정보를 지워요 (되돌리기로는 돌아오지 않아요)
 // 다른 작업(복제한 작업 등)도 함께 쓰는 그림 id: 그 파일을 바꾸면 그 작업의 그림도 같이 바뀌어요
 export async function sharedIds(ids) { const want = new Set(ids), out = new Set(); if (!want.size) return out; for (const p of await idb.all('projects')) if (p.id !== state.project.id) for (const m of p.media || []) if (want.has(m.id)) out.add(m.id); return out; }
+// 파일이 바뀌는 일이라 되돌리기 기록에도 'NAI 정보 없음'과 새 크기를 함께 고쳐요 (되돌려도 다시 '있음'으로 보이지 않게)
 export async function stripMedia(list, onStep) {
   let n = 0;
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
-    if (m.meta) { const b = await mediaBlob(m.id); if (b) { await replaceMediaBlob(m.id, await stripMeta(b)); m.meta = false; n++; } }
+    if (m.meta) { const b = await mediaBlob(m.id); if (b) { const nb = await stripMeta(b); await replaceMediaBlob(m.id, nb); patchMedia(m.id, { meta: false, size: nb.size, ...(nb.type !== b.type ? { name: extFor(m.name, nb.type) } : {}) }); n++; } }
     if (onStep) onStep(i + 1, list.length);
   }
-  if (n) commit(`NAI 정보 지우기 (${n}장)`);
   return n;
 }

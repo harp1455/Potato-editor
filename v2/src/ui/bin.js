@@ -5,7 +5,7 @@ import { state, emit, onChange, folders, folderById, folderPath, commit } from '
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
-import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, useText, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds } from '../core/library.js';
+import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, useText, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked } from '../core/library.js';
 import { placeMedias, openMedias } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
@@ -41,9 +41,19 @@ function pick(dir) {
   i.click();
 }
 
+// 'NAI 정보 있음'을 아직 다 살펴보지 않은 옛 작업이면, 창을 띄우기 전에 그 그림들을 살펴요 (투명도 끝 비트에만 정보가 숨은 그림도 세게)
+async function metaReady(list) {
+  if (metaChecked()) return;
+  const b = list.length > 8 ? busy(`그림에 숨은 NAI 정보를 살펴보는 중이에요. 0 / ${list.length}`) : null;
+  try { await checkMeta(list, (i, n) => b && b.set(`그림에 숨은 NAI 정보를 살펴보는 중이에요. ${i} / ${n}`)); } finally { if (b) b.done(''); }
+}
+// 메뉴의 'NAI 정보 지우기'를 켤지: 정보가 든 그림이 있거나, 아직 다 살펴보지 않았으면 (눌렀을 때 살펴요)
+const mayMeta = list => list.some(m => m.meta) || (!metaChecked() && list.length > 0);
 // 저장 창: 무엇을(전체·폴더·고른 것), NAI 정보를 지울지
-export function saveDialog(list, { title, root = null, zipName }) {
+// '지우고 저장'은 'NAI 정보 있음' 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도 끝 비트에 숨은 정보를 모두 지워요
+export async function saveDialog(list, { title, root = null, zipName }) {
   if (!list.length) { toast('저장할 그림이 없어요.', 'err'); return; }
+  await metaReady(list);
   let strip = settings.get('meta') !== 'keep';
   const withMeta = list.filter(m => m.meta).length;
   const opt = (v, t, d) => h('label.choice-item' + (strip === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'meta', checked: strip === v, onchange: () => { strip = v; draw(); } }), h('span', null, h('b', null, t), h('small', null, d)));
@@ -52,7 +62,7 @@ export function saveDialog(list, { title, root = null, zipName }) {
     h('p.dlg-text', null, `그림 ${list.length}장을 원래 이름과 폴더 모양 그대로 저장해요. ` + (window.showDirectoryPicker ? '저장할 폴더를 고르면 그 안에 바로 만들어요.' : '이 브라우저에서는 ZIP 파일 하나로 묶어 드려요.')),
     h('p.dlg-text', null, h('b', null, '보관함에 넣은 원래 그림 파일이에요. '), "그림판에서 고친 그림은 파일 메뉴의 '그림판 내보내기…'로 저장해요."),
     h('h3.dlg-sub', null, 'NAI 정보'),
-    h('div.choice', { role: 'radiogroup' }, opt(true, '지우고 저장', withMeta ? `${withMeta}장에 든 프롬프트·설정 정보를 지워요. 보관함의 그림은 그대로 둬요.` : '정보가 든 그림이 없어서 그대로 저장돼요.'), opt(false, '남기고 저장', '원래 파일 그대로 저장해요.')));
+    h('div.choice', { role: 'radiogroup' }, opt(true, '지우고 저장', (withMeta ? `${withMeta}장에 든 프롬프트·설정 정보를 지워요.` : '정보가 든 그림은 못 찾았지만, 저장하면서 그림마다 한 번 더 살펴 숨은 정보가 있으면 지워요.') + ' 보관함의 그림은 그대로 둬요.'), opt(false, '남기고 저장', withMeta ? `원래 파일 그대로 저장해요. ${withMeta}장에는 프롬프트가 그대로 남아요.` : '원래 파일 그대로 저장해요.')));
   draw();
   dialog({ title, body: box, buttons: [{ label: '취소' }, { label: '저장', primary: true, run: () => {
     settings.set('meta', strip ? 'strip' : 'keep');
@@ -61,17 +71,18 @@ export function saveDialog(list, { title, root = null, zipName }) {
       try {
         const files = await collectFiles(list, { strip, root, onStep: (i, n) => b.set(`저장할 파일을 준비하는 중이에요. ${i} / ${n}`) });
         b.set('저장하는 중이에요.');
-        const r = await saveFiles(files, zipName);
-        b.done(r === 'dir' ? `그림 ${files.length}장을 고른 폴더에 저장했어요.` : r === 'zip' ? `그림 ${files.length}장을 '${zipName}'으로 묶어 저장했어요.` : '');
+        const r = await saveFiles(files, zipName), tail = strip ? ' NAI 정보는 지웠어요.' : withMeta ? ' NAI 정보는 남겼어요.' : '';
+        b.done(r === 'dir' ? `그림 ${files.length}장을 고른 폴더에 저장했어요.${tail}` : r === 'zip' ? `그림 ${files.length}장을 '${zipName}'으로 묶어 저장했어요.${tail}` : '');
       } catch (e) { b.done('저장하지 못했어요. ' + (e.message || ''), 'err'); }
     })();
   } }] });
 }
 async function stripAsk(list, what) {
+  await metaReady(list);
   const n = list.filter(m => m.meta).length;
-  if (!n) { toast('NAI 정보가 든 그림이 없어요.'); return; }
+  if (!n) { toast('NAI 정보가 든 그림이 없어요. 글자 칸과 투명도에 숨은 정보까지 살펴봤어요.'); return; }
   const sh = (await sharedIds(list.filter(m => m.meta).map(m => m.id)).catch(() => new Set())).size;   // 복제한 작업과 함께 쓰는 그림
-  if (!await confirmBox('NAI 정보 지우기', `${what} 그림 ${n}장에서 프롬프트·설정 정보를 지워요. 그림의 모습은 그대로예요. 보관함에 든 파일 자체를 바꾸기 때문에 되돌리기로 돌아오지 않아요.` + (sh ? ` 이 가운데 ${sh}장은 복제한 다른 작업도 함께 쓰는 그림이라, 그 작업에서도 정보가 지워져요. 원본 정보를 남기려면 '폴더째 저장'의 '지우고 저장'을 쓰세요.` : ''), '지우기')) return;
+  if (!await confirmBox('NAI 정보 지우기', `${what} 그림 ${n}장에서 프롬프트·설정 정보를 지워요. 글자 칸과 투명도에 숨은 정보를 모두 지우고, 그림의 모습은 그대로예요. 보관함에 든 파일 자체를 바꾸기 때문에 되돌리기로 돌아오지 않아요.` + (sh ? ` 이 가운데 ${sh}장은 복제한 다른 작업도 함께 쓰는 그림이라, 그 작업에서도 정보가 지워져요. 원본 정보를 남기려면 '폴더째 저장'의 '지우고 저장'을 쓰세요.` : ''), '지우기')) return;
   const b = busy(`NAI 정보를 지우는 중이에요. 0 / ${list.length}`);
   try { const done = await stripMedia(list, (i, t) => b.set(`NAI 정보를 지우는 중이에요. ${i} / ${t}`)); b.done(`그림 ${done}장에서 NAI 정보를 지웠어요.`); }
   catch (e) { b.done('NAI 정보를 지우다가 멈췄어요. ' + (e.message || ''), 'err'); }
@@ -211,7 +222,7 @@ function mediaEl(m, siblings) {
         { label: '다른 폴더로…', run: () => moveAsk(ids) },
         { label: '폴더에서 빼기', disabled: !list.some(x => x.folder), run: () => moveMedia(ids, null) },
         '-',
-        { label: 'NAI 정보 지우기', disabled: !list.some(x => x.meta), run: () => stripAsk(list, '고른') },
+        { label: 'NAI 정보 지우기', disabled: !mayMeta(list), run: () => stripAsk(list, '고른') },
         { label: '그림 정보 (NAI 프롬프트)…', disabled: many, run: () => run('nai.info', m.id) }, { label: 'NovelAI 패널에 채우기', disabled: many, run: () => run('nai.fill', m.id) },
         { label: many ? '고른 그림 저장…' : '파일로 저장…', run: () => saveDialog(list, { title: '그림 저장', zipName: '감자 편집기 그림.zip' }) },
         { label: many ? `고른 ${ids.length}장 일괄 처리…` : '이 그림 일괄 처리…', run: () => batchOn('picked') },
@@ -259,7 +270,7 @@ function folderEl(f, depth) {
         { label: '이름 바꾸기…', keys: 'F2', run: () => folderRenameAsk(f) },
         '-',
         { label: '이 폴더째 저장…', disabled: !list.length, run: () => saveDialog(list, { title: `'${f.name}' 폴더 저장`, root: f.id, zipName: f.name + '.zip' }) },
-        { label: '이 폴더의 NAI 정보 지우기', disabled: !list.some(m => m.meta), run: () => stripAsk(list, `'${f.name}' 폴더의`) },
+        { label: '이 폴더의 NAI 정보 지우기', disabled: !mayMeta(list), run: () => stripAsk(list, `'${f.name}' 폴더의`) },
         { label: '이 폴더 일괄 처리…', disabled: !list.length, run: () => batchOn(f.id) },
         '-',
         { label: '맨 위로 꺼내기', disabled: !f.parent, run: () => moveFolder(f.id, null) },
@@ -313,7 +324,7 @@ export const binPanel = {
       h('button.icon-btn', { title: '보관함 전체를 폴더째 저장', 'aria-label': '폴더째 저장', disabled: !all.length, onclick: () => run('bin.saveAll') }, icon('folderOut')));
     const tree = target(h('div.bin-tree', {
       tabindex: '-1', 'data-id': 'bin-tree',
-      oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '그림 넣기…', run: () => pick(false) }, { label: '폴더째 넣기…', run: () => pick(true) }, { label: '새 폴더…', run: () => run('bin.newFolder') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', disabled: !all.length, run: () => run('bin.pickAll') }, { label: '고르기 풀기', keys: 'Escape', disabled: !picked.size, run: () => run('bin.unpick') }, '-', ...sortItems().map(x => ({ ...x, label: '차례: ' + x.label, disabled: all.length < 2 })), '-', { label: '보관함 전체를 폴더째 저장…', disabled: !all.length, run: () => run('bin.saveAll') }, { label: '보관함 전체 일괄 처리…', disabled: !all.length, run: () => batchOn('all') }, { label: '모든 그림의 NAI 정보 지우기', disabled: !all.some(m => m.meta), run: () => stripAsk(all, '보관함의 모든') }], e.clientX, e.clientY); },
+      oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '그림 넣기…', run: () => pick(false) }, { label: '폴더째 넣기…', run: () => pick(true) }, { label: '새 폴더…', run: () => run('bin.newFolder') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', disabled: !all.length, run: () => run('bin.pickAll') }, { label: '고르기 풀기', keys: 'Escape', disabled: !picked.size, run: () => run('bin.unpick') }, '-', ...sortItems().map(x => ({ ...x, label: '차례: ' + x.label, disabled: all.length < 2 })), '-', { label: '보관함 전체를 폴더째 저장…', disabled: !all.length, run: () => run('bin.saveAll') }, { label: '보관함 전체 일괄 처리…', disabled: !all.length, run: () => batchOn('all') }, { label: '모든 그림의 NAI 정보 지우기', disabled: !mayMeta(all), run: () => stripAsk(all, '보관함의 모든') }], e.clientX, e.clientY); },
       onclick: e => { if (e.target === tree && picked.size) { picked.clear(); emit(); } },
     }), null);
     if (!all.length && !roots.length) tree.append(h('p.empty', null, '그림이나 폴더를 여기로 끌어다 놓으세요. 폴더째 넣으면 하위 폴더까지 그 모양 그대로 들어와요.'));
@@ -376,7 +387,7 @@ export function registerBinCmds() {
   addCmd({ id: 'file.openFolder', title: '폴더째 넣기…', menu: '파일', keys: 'Ctrl+Shift+I', words: '폴더 불러오기 import', run: () => pick(true) });
   addCmd({ id: 'bin.newFolder', title: '보관함에 새 폴더…', menu: '파일', group: 'bin', run: async () => { const n = await askText('새 폴더 이름', '새 폴더', '만들기'); if (n) newFolder(n); } });
   addCmd({ id: 'bin.saveAll', title: '보관함 전체를 폴더째 저장…', menu: '파일', group: 'bin', keys: 'Ctrl+Shift+S', words: '내보내기 export zip', enabled: () => mediaIn(null).length > 0, run: () => saveDialog(mediaIn(null), { title: '보관함 전체 저장', zipName: state.project.name + '.zip' }) });
-  addCmd({ id: 'bin.strip', title: '모든 그림의 NAI 정보 지우기', menu: '파일', group: 'bin', words: '메타데이터 프롬프트 metadata', enabled: () => mediaIn(null).some(m => m.meta), run: () => stripAsk(mediaIn(null), '보관함의 모든') });
+  addCmd({ id: 'bin.strip', title: '모든 그림의 NAI 정보 지우기', menu: '파일', group: 'bin', words: '메타데이터 프롬프트 metadata', enabled: () => mayMeta(mediaIn(null)), run: () => stripAsk(mediaIn(null), '보관함의 모든') });
   // 보관함 고르기·놓기·빼기: 우클릭과 보관함 안의 키(Enter·Delete·F2·Ctrl+A·Esc)로도 해요
   const any = () => picked.size > 0, sortOk = () => mediaIn(null).length > 1;
   addCmd({ id: 'bin.place', title: '보관함에서 고른 그림을 지금 작업실에 놓기', menu: null, words: '레이어 컷 장면 넣기 올리기', enabled: any, run: () => place([...picked]) });

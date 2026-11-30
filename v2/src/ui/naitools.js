@@ -14,6 +14,7 @@ import { linkState, startWatch, stopWatch, resumeWatch, resumeClick, sendFileOut
 import { usageLog } from '../api/gemini.js';
 import { monthOf, budget, krw } from '../core/cost.js';
 import { picked } from './bin.js';
+import { hasMeta } from '../core/files.js';
 
 const MAX = 1536 * 1024;   // 이보다 크면 줄여서 보내요 (Anlas가 크기에 따라 들어요)
 const b64 = async c => { const b = await new Promise(r => c.toBlob(r, 'image/png')), u = new Uint8Array(await b.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
@@ -29,7 +30,9 @@ function send(tool, extra = {}) {
     const t = document.createElement('canvas'); t.width = w; t.height = hh; t.getContext('2d').drawImage(bmp, 0, 0, w, hh);
     const blob = await naiAugment({ tool, image: await b64(t), width: w, height: hh, ...extra }, j.signal), out = await createImageBitmap(blob), ow = out.width; out.close();
     // 멈추기를 누르기 전에 이미 받았거나, 그 사이 그림판이나 레이어가 없어졌으면: Anlas를 쓴 그림이라 버리지 않고 보관함의 NovelAI 폴더에 넣어 둬요
-    if (j.stop || !state.project.canvases.includes(c) || !c.layers.includes(l)) { await addMedia(new File([blob], `${l.name} ${label}.png`, { type: 'image/png' }), ensureFolder('NovelAI')); commit('NovelAI 그림 받기'); toast(`${label}: ${j.stop ? '멈추기 전에 이미 그림이 와서' : '그 사이 레이어가 바뀌어서'}, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.`); return; }
+    // 그림판과 레이어는 id로 다시 찾아요 (시작할 때 잡아 둔 것이 낡았어도 지금 작업의 것에 넣게)
+    const lname = l.name; c = state.project.canvases.find(x => x.id === c.id) || null; l = (c && c.layers.find(x => x.id === l.id)) || null;
+    if (j.stop || !c || !l) { await addMedia(new File([blob], `${lname} ${label}.png`, { type: 'image/png' }), ensureFolder('NovelAI'), { meta: await hasMeta(blob) }); commit('NovelAI 그림 받기'); toast(`${label}: ${j.stop ? '멈추기 전에 이미 그림이 와서' : '그 사이 레이어가 바뀌어서'}, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.`); return; }
     const nl = await overlay(c, l, blob, `${l.name} ${label}`, 'nai.' + tool, { keep: true, hidden: false, w: ow });
     state.project.sel = nl.id; commit('NovelAI ' + label);
     toast(k < 1 ? `${label}: 새 레이어로 올렸어요. 그림이 커서 줄여 보냈어요.` : `${label}: 새 레이어로 올렸어요.`);
@@ -60,9 +63,10 @@ async function up2() {
     const m = state.project.media.find(x => x.id === l.mediaId) || { name: l.name, folder: null };   // 받는 사이 다른 작업을 열어도 이름·폴더를 알게 미리
     const bmp = await layerPic(l), t = document.createElement('canvas'); t.width = bmp.width; t.height = bmp.height; t.getContext('2d').drawImage(bmp, 0, 0);
     const blob = await naiUpscale(await b64(t), bmp.width, bmp.height, j.signal);
-    const live = state.project.canvases.includes(c), nm = await addMedia(new File([blob], `${m.name.replace(/\.[a-z0-9]+$/i, '')} NAI 2배.png`, { type: 'image/png' }), live ? m.folder || null : ensureFolder('NovelAI')), nb = await ensureBitmap(nm.id);
+    c = state.project.canvases.find(x => x.id === c.id) || null; l = (c && c.layers.find(x => x.id === l.id)) || l;   // 낡은 것 대신 지금 작업의 그림판·레이어를 id로
+    const live = !!c, nm = await addMedia(new File([blob], `${m.name.replace(/\.[a-z0-9]+$/i, '')} NAI 2배.png`, { type: 'image/png' }), live ? m.folder || null : ensureFolder('NovelAI'), { meta: await hasMeta(blob) }), nb = await ensureBitmap(nm.id);
     // 멈추기 전에 이미 받았거나 그 사이 레이어가 바뀌었으면 Anlas를 쓴 그림이라 보관함에 남겨 둬요. 다른 일이 이 레이어 그림을 먼저 바꿨으면 덮어쓰지 않아요
-    if (j.stop || !state.project.canvases.includes(c) || !c.layers.includes(l) || l.mediaId !== j.m0) { commit('NovelAI 그림 받기'); toast(j.stop ? '멈추기 전에 이미 키운 그림이라, 보관함에 넣어 뒀어요.' : '그 사이 레이어가 바뀌어서, 키운 그림은 보관함에만 넣어 뒀어요.'); return; }
+    if (j.stop || !c || !c.layers.includes(l) || l.mediaId !== j.m0) { commit('NovelAI 그림 받기'); toast(j.stop ? '멈추기 전에 이미 키운 그림이라, 보관함에 넣어 뒀어요.' : '그 사이 레이어가 바뀌어서, 키운 그림은 보관함에만 넣어 뒀어요.'); return; }
     const k = nb.width / bmp.width; l.scale /= k; l.mediaId = nm.id; grown(c, l, k, 'NovelAI 화질 2배', nb);
   }, { c: canvasOf(), l: l0 });
 }

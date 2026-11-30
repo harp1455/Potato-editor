@@ -232,9 +232,11 @@ with sync_playwright() as pw:
     assert P(page, L0 + ".map(l => l.name).includes('다시 그림')") and P(page, "__potato.store.history.items.at(-1).label") == 'NovelAI로 다시 그리기'
     shot(page, '04-nai')
     page.click('.zone-body button >> text=전체 다시 그리기'); page.wait_for_selector('.nai-busy')
+    pid0 = P(page, "__potato.state.project.id")
     P(page, "__potato.store.newProject('딴 작업')"); page.wait_for_function("!document.querySelector('.nai-busy')", timeout=10000)
-    wait_toast(page, '보관함의 NovelAI 폴더에만')
-    assert P(page, "__potato.state.project.canvases.length") == 0 and P(page, "__potato.state.project.media.length") == 1
+    wait_toast(page, '작업의 보관함 NovelAI 폴더에 넣었어요')   # Anlas를 쓴 그림은 새 작업이 아니라 그리기를 시작한 작업의 보관함으로 가요
+    assert P(page, "__potato.state.project.canvases.length") == 0 and P(page, "__potato.state.project.media.length") == 0
+    assert P(page, "(async id => (await __potato.store.idb.get('projects', id)).media.some(m => m.name.endsWith('다시 그림.png') && m.meta))('%s')" % pid0)
 
     assert not errs, errs
 

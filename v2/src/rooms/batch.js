@@ -104,9 +104,9 @@ async function makeOne(o, R, m, job, say, cover) {
   const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
   let type = o.fmt === 'same' ? (EXT[src.type] ? src.type : 'image/png') : o.fmt, found = 0;
   const ext0 = (m.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
-  if (!(o.follow || o.cz || o.bg || o.up || sized(o) || type !== src.type)) {   // 손대지 않는 그림은 파일 그대로 (지우기면 정보만 빼요. PNG는 투명도에 숨은 정보까지)
-    const blob = o.meta === 'keep' ? src : src.type === 'image/png' || m.meta ? await stripMeta(src) : src;
-    return { blob, ext: ext0 || EXT[type], found };
+  if (!(o.follow || o.cz || o.bg || o.up || sized(o) || type !== src.type)) {   // 손대지 않는 그림은 파일 그대로 (지우기면 'NAI 정보 있음' 표시와 상관없이 살펴서 정보만 빼요. 투명도에 숨은 정보까지)
+    const blob = o.meta === 'keep' ? src : await stripMeta(src);
+    return { blob, ext: blob.type !== src.type && EXT[blob.type] ? EXT[blob.type] : ext0 || EXT[type], found };
   }
   let c = await prep(R, m, src);
   if (o.cz) {

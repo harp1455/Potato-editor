@@ -9,6 +9,7 @@ import { PANELS } from './ui/panels.js';
 import { imageRoom, registerImageCmds, setMenuItem, openMedia, flatten } from './rooms/image.js';
 import { cutRoom, registerCutCmds, renderPage } from './rooms/cut.js';
 import { registerBinCmds, importInto } from './ui/bin.js';
+import { askLeave } from './ui/leave.js';
 import { batchRoom, registerBatchCmds } from './rooms/batch.js';
 import { videoRoom, registerVideoCmds, addScenes } from './rooms/video.js';
 import { registerGeminiCmds } from './ui/geminitools.js';
@@ -38,7 +39,7 @@ function registerCmds() {
   addCmd({ id: 'file.nextProject', title: '바로 전 작업으로', menu: '파일', keys: 'Ctrl+Tab', words: '최근 작업 바꾸기 탭', run: () => cycle(1) });
   addCmd({ id: 'file.prevProject', title: '최근 작업을 거꾸로', menu: null, keys: 'Ctrl+Shift+Tab', words: '최근 작업 바꾸기 탭', run: () => cycle(-1) });
   addCmd({ id: 'file.renameProject', title: '이 작업 이름 바꾸기…', menu: null, words: '작업 이름', run: async () => { const n = await askText('작업 이름 바꾸기', state.project.name, '바꾸기'); if (n) { await renameProject(state.project.id, n); loadRecent(); } } });
-  addCmd({ id: 'file.copyProject', title: '이 작업 복제해서 열기 (번역판·수정판)', menu: null, words: '사본 복사 작업 번역', run: async () => { if (held()) return toast('지금 하는 일이 끝난 뒤에 복제할 수 있어요.', 'err'); const was = state.project.name, q = await copyProject(state.project.id, uniqName(was + ' 사본', (await listProjects()).map(x => x.name))); if (q && await switchTo(q.id)) toast(`'${q.name}'${eul(q.name)} 열었어요. 원래 작업은 작업 목록에 그대로 있고, 그림 파일은 두 작업이 함께 써요.`); } });
+  addCmd({ id: 'file.copyProject', title: '이 작업 복제해서 열기 (번역판·수정판)', menu: null, words: '사본 복사 작업 번역', run: async () => { if (held() && !await askLeave('이 작업을 복제할 수 있어요')) return; const was = state.project.name, q = await copyProject(state.project.id, uniqName(was + ' 사본', (await listProjects()).map(x => x.name))); if (q && await switchTo(q.id)) toast(`'${q.name}'${eul(q.name)} 열었어요. 원래 작업은 작업 목록에 그대로 있고, 그림 파일은 두 작업이 함께 써요.`); } });
   registerImageCmds();
   registerBinCmds();
   registerAiCmds(() => settingsDialog('packs'));
@@ -254,7 +255,7 @@ async function thumbNow() {
 // 작업 바꾸기: 미리보기를 남기고, 저장하고, 연 다음 되돌리기 기록도 이어 가요 (store가 최근 작업 셋의 기록을 들고 있어요). 한 번에 하나씩
 let swq = Promise.resolve(true), goingTo = null;   // goingTo: 줄 서서 열리기를 기다리는 마지막 작업 (빨리 여러 번 바꿔도 차례가 엉키지 않게)
 function switchTo(id) {
-  if (held()) { toast('지금 하는 일(AI 작업, 내보내기 등)이 끝난 뒤에 다른 작업으로 바꿀 수 있어요.', 'err'); return Promise.resolve(false); }   // 끝난 결과가 엉뚱한 작업에 들어가지 않게
+  if (held()) return askLeave().then(ok => (ok ? switchTo(id) : false));   // 끝난 결과가 엉뚱한 작업에 들어가지 않게: 기다릴지, 멈추고 바꿀지 물어요
   goingTo = id; if (!cyc) front([id]);
   return (swq = swq.catch(() => {}).then(async () => {
     try {
@@ -348,7 +349,7 @@ async function restoreFlow(file, { stay = false } = {}) {
     toast(e.message || '들여오지 못했어요.', 'err'); return;
   }
   if (!info.projects.length) { toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); return; }
-  if (held()) { toast('지금 하는 일이 끝난 뒤에 들여올 수 있어요.', 'err'); return; }
+  if (held() && !await askLeave('백업을 들여올 수 있어요')) return;
   const dup = info.projects.filter(x => x.exists); let how = 'skip';
   if (dup.length) { how = await askHow(dup, info.projects.length - dup.length); if (!how) return; }
   const b = busy('백업을 들여오는 중이에요.');
@@ -369,7 +370,7 @@ async function head8(f) {
 }
 // 8.x 작업 가져오기: 8.x처럼 새 작업으로 열어요(지금 작업이 비어 있으면 그 자리에). 여러 개면 하나씩 새 작업으로. 원하면 지금 작업에 더해요
 async function import8Flow(files) {
-  let here = false; if (held()) { toast('지금 하는 일이 끝난 뒤에 가져올 수 있어요.', 'err'); return; }
+  let here = false; if (held() && !await askLeave('8.x 작업을 가져올 수 있어요')) return;
   if (!isBlank()) {
     const v = await new Promise(res => dialog({ title: '8.x 작업 가져오기', onClose: v => res(v || null), body: h('p.dlg-text', null, `${files.length > 1 ? `8.x 작업 파일 ${files.length}개를` : `'${files[0].name}'을`} 새 작업으로 열까요, 지금 작업 '${state.project.name}'에 더할까요? 새 작업으로 열면 지금 작업은 그대로 남고, 작업 목록이나 Ctrl+Tab으로 오가요.`),
       buttons: [{ label: '취소' }, { label: '지금 작업에 더하기', value: 'here' }, { label: files.length > 1 ? '하나씩 새 작업으로' : '새 작업으로 열기', primary: true, value: 'new' }] }));
@@ -419,7 +420,7 @@ function newDialog() {
   back.addEventListener('dragleave', e => { if (!back.contains(e.relatedTarget)) drop.classList.remove('over'); });
   back.addEventListener('drop', e => { if (![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); fromDrop(e.dataTransfer).then(items => { if (items.length) start(items); else if (items.jobs) d.close(); else toast('넣을 그림이 없어요. 그림 파일이나 폴더, 그림이 든 ZIP을 놓아 주세요.', 'err'); }); });
   async function start(items) {
-    if (going) return; if (held()) { toast('지금 하는 일(AI 작업, 내보내기 등)이 끝난 뒤에 새 작업을 만들 수 있어요.', 'err'); return; }
+    if (going) return; if (held() && !await askLeave('새 작업을 만들 수 있어요')) return;
     going = true; d.close();
     const name = nm.value.trim() || '새 작업', S = NEW_SIZES.find(x => x[0] === size) || NEW_SIZES[0], cl = v => Math.round(Math.min(20000, Math.max(50, +v || 800)));
     const w = size === 'custom' ? cl(cw.value) : S[1], hh = size === 'custom' ? cl(chh.value) : S[2];

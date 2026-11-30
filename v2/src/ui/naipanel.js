@@ -1,6 +1,6 @@
 // NovelAI 패널: 글로 그림 만들기, 지금 그림 바탕으로 다시 그리기, 고른 곳만 다시 그리기, 그림에 든 NAI 정보로 칸 채우기
 import { h } from './dom.js';
-import { state, commit, emit, hold, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap, mediaBlob } from '../core/store.js';
+import { state, commit, emit, hold, onChange, patchMedia, withProject, addMediaClosed, canvasOf, layerOf, newCanvas, addLayer, addMedia, ensureFolder, ensureBitmap, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { sel, selBounds } from '../core/select.js';
 import { flatten, layerFromBlob } from '../rooms/image.js';
@@ -8,14 +8,14 @@ import { NAI_MODELS, NAI_SAMPLERS, NAI_SIZES, NAI_UC, NAI_SPOTS, fitSize, naiGen
 import { run } from '../core/cmd.js';
 import { toast, showMenu } from './overlay.js';
 import { linkState, startWatch, stopWatch, sendOut, resumeClick } from '../core/link.js';
-import { aiHooks } from '../core/ai.js';
+import { aiHooks, runJob, stopJob } from '../core/ai.js';
 
 // place: '그림 만들기' 결과를 넣을 곳 (new = 새 그림판, layer = 지금 그림판에 레이어로, bin = 보관함에만). n = 한 번에 뽑을 장수. custom = 목록에 없는 크기 [가로, 세로]
 const DEF = { model: 'nai-diffusion-4-5-full', prompt: '', negative: '', chars: '', charPos: [], charUc: '', vibe: null, size: 0, custom: null, steps: 28, scale: 5, sampler: 'k_euler_ancestral', seed: 0, quality: true, uc: 'heavy', cfgRescale: 0, variety: false, strength: 0.5, noise: 0, inStrength: 1, more: false, place: 'new', n: 1 };
 const F = { ...DEF, ...(settings.get('nai') || {}) };
 let saveT = 0;
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(() => settings.set('nai', { ...F }), 400); };
-const job = { on: false, text: '', ctl: null, last: '', asked: '' };
+const job = { on: false, text: '', j: null, pid: '', pname: '', told: false, last: '', asked: '' };   // j = AI 작업 줄의 일 (상태 줄에서도 멈춰요)
 const recent = [];   // 방금 만든 그림 { id(보관함 그림), seed } (이번에 켠 동안, 새것이 앞)
 naiNow.ping = () => emit();   // 쓴 Anlas를 확인하면 패널을 다시 그려요
 
@@ -77,7 +77,7 @@ export function fillFrom(I, seed) {
 // 보관함 그림의 NAI 정보 (같은 파일은 한 번만 읽어요). 글자 칸 없이 투명도에만 숨은 정보가 있던 그림도 'NAI 정보 있음'으로 표시해서, 저장할 때 지울 수 있게 해요
 export async function mediaInfo(m) {
   const b = await mediaBlob(m.id), I = b ? await naiMeta(b, m.id + ':' + b.size) : null;
-  if (I && !m.meta) { m.meta = true; emit(); }
+  if (I && !m.meta) patchMedia(m.id, { meta: true });   // 되돌리기 기록에도 함께 (되돌려도 표시가 사라지지 않게)
   return I;
 }
 // 정보를 읽을 그림: 고른 레이어 먼저, 없거나 정보가 없으면 그림판의 다른 그림(아래 바탕부터). → { m, I } (정보가 없으면 I = null)
@@ -95,66 +95,92 @@ async function fillFromPicture() {
   fillFrom(r.I, !!settings.get('naiFillSeed'));
 }
 
+// NovelAI로 그리기. 상태 줄의 AI 칸과 AI 작업 패널에도 보이고 거기서도 멈춰요. 그리는 동안 이 작업의 되돌리기는 쉬어요.
+// 다른 작업으로 바꿔도 돼요: Anlas를 이미 쓴 그림이라 버리지 않고, 시작한 작업에 넣어요 (그림판은 id로 다시 찾고, 그 작업이 닫혀 있으면 그 작업의 보관함 NovelAI 폴더에)
+const TITLE = { new: 'NovelAI 그림 만들기', redo: 'NovelAI 전체 다시 그리기', fill: 'NovelAI 고른 곳 다시 그리기' };
 async function go(kind) {
   if (job.on) return;
   if (!settings.get('adult')) { toast('성인 확인을 마친 뒤에 쓸 수 있어요.', 'err'); return run('app.settings'); }
   if (!settings.get('naiToken').trim()) { toast('NovelAI 토큰이 없어요. 설정 > AI와 API에 넣어 주세요.', 'err'); return run('app.settings'); }
   if (!F.prompt.trim()) { toast('무엇을 그릴지 프롬프트를 적어 주세요.', 'err'); return; }
-  const c = canvasOf(), o = opts();
-  const drawing = kind === 'new' && o.n > 1 ? `NovelAI가 그림 ${o.n}장을 그리는 중이에요.` : 'NovelAI가 그리는 중이에요.';
-  job.on = true; job.ctl = new AbortController(); job.text = drawing; emit();
-  const free = hold();   // 그리는 동안 되돌리기를 쉬어요 (되돌리면 결과가 사라진 그림판에 들어가요)
+  const c = canvasOf(), cid = c && c.id, o = opts(); if (kind !== 'new' && !c) return;
+  const drawing = kind === 'new' && o.n > 1 ? `NovelAI가 그림 ${o.n}장을 그리는 중이에요.` : 'NovelAI가 그리는 중이에요.', title = kind === 'new' && o.n > 1 ? `NovelAI 그림 ${o.n}장 만들기` : TITLE[kind];
+  Object.assign(job, { on: true, j: null, text: drawing, pid: state.project.id, pname: state.project.name, told: false }); emit();
+  const free = hold({ keep: true, title });   // 이 작업의 되돌리기만 쉬어요 (되돌리면 결과가 사라진 그림판에 들어가요). 작업 바꾸기는 막지 않아요
   try {
-    let src = null, fit = null, flat = null, R = null;
-    if (kind !== 'new') {
-      flat = await flatten(c); R = kind === 'fill' ? cropFor(c) : { x: 0, y: 0, w: c.w, h: c.h };
-      // 작은 자리는 키워서 보내요(최대 2배). 그래야 NovelAI가 세밀하게 그려요
-      const up = Math.min(2, Math.sqrt(1024 * 1024 / (R.w * R.h))); fit = up > 1 ? fitSize(R.w * up, R.h * up) : fitSize(R.w, R.h); o.width = fit.w; o.height = fit.h;
-      src = { image: await b64(await pngOf(scaled(cropOf(flat, R), fit.w, fit.h))), strength: kind === 'fill' ? +F.inStrength : +F.strength, noise: +F.noise };
-      if (kind === 'fill') src.mask = await b64(await pngOf(naiMask(fit.w, fit.h, R)));
+    await runJob(title, async (j, say) => {
+      j.keep = true; job.j = j; say('NovelAI에 보내는 중', 0.03);
+      let src = null, fit = null, R = null, mask = null;
+      if (kind !== 'new') {
+        const flat = await flatten(c); R = kind === 'fill' ? cropFor(c) : { x: 0, y: 0, w: c.w, h: c.h };
+        // 작은 자리는 키워서 보내요(최대 2배). 그래야 NovelAI가 세밀하게 그려요
+        const up = Math.min(2, Math.sqrt(1024 * 1024 / (R.w * R.h))); fit = up > 1 ? fitSize(R.w * up, R.h * up) : fitSize(R.w, R.h); o.width = fit.w; o.height = fit.h;
+        src = { image: await b64(await pngOf(scaled(cropOf(flat, R), fit.w, fit.h))), strength: kind === 'fill' ? +F.inStrength : +F.strength, noise: +F.noise };
+        if (kind === 'fill') { src.mask = await b64(await pngOf(naiMask(fit.w, fit.h, R))); mask = naiMask(R.w, R.h, R); }   // 결과에 쓸 가림막도 지금 떠 둬요 (그리는 사이 고른 곳을 바꿔도 보낸 곳 그대로)
+      }
+      if (F.vibe && state.project.media.some(m => m.id === F.vibe.id) && !o.model.startsWith('nai-diffusion-5-')) {
+        job.text = '분위기 참고 그림을 읽는 중이에요.'; say('분위기 참고 그림을 읽는 중', 0.05);
+        const vb = await ensureBitmap(F.vibe.id), k = Math.min(1, 1024 / Math.max(vb.width, vb.height));
+        o.vibes = [{ data: await naiVibe(F.vibe.id, await b64(await pngOf(scaled(vb, Math.round(vb.width * k), Math.round(vb.height * k)))), o.model, +F.vibe.info, j.signal), strength: +F.vibe.strength }];
+        job.text = drawing; emit();
+      }
+      // NovelAI는 진행을 알려 주지 않아서 걸리는 시간으로 막대를 조금씩 채워요
+      say('NovelAI가 그리는 중', 0.08); const tick = setInterval(() => say(null, j.p + (0.9 - j.p) * 0.06), 500);
+      let got; try { got = await naiGenerate(o, src, j.signal); } finally { clearInterval(tick); }
+      say('받은 그림을 넣는 중', 0.95);
+      await deliver(kind, got, { cid, R, fit, mask, stopped: () => j.stop });
+      job.last = got.blobs.length > 1 ? `씨앗 ${got.seeds.join(', ')}` : `씨앗 ${got.seed}`;
+    }, { hold: false, ai: false, key: 'nai:' + kind, retry: () => go(kind), errText: e => (e && e.message) || 'NovelAI 요청이 실패했어요.' });
+  } catch (e) { toast(e.message || 'NovelAI 요청이 실패했어요.', 'err'); }
+  finally { free(); Object.assign(job, { on: false, j: null, text: '' }); emit(); }
+}
+// 받은 그림 넣기: 시작한 작업이 열려 있으면 그림판을 id로 다시 찾아 넣고(지웠으면 보관함에만), 닫혀 있으면 그 작업의 보관함 NovelAI 폴더에 넣어요.
+// 작업 바꾸기와 겹치지 않게 store가 차례를 지켜 줘요. 멈추기를 누르기 전에 이미 받은 그림도 Anlas를 쓴 것이라 보관함에 남겨요
+function deliver(kind, { blob, blobs, seed, seeds }, { cid, R, fit, mask, stopped }) {
+  const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, ''), many = blobs.length > 1;
+  const files = kind === 'new' ? blobs.map((b, i) => new File([b], `nai ${stamp} ${seeds[i]}.png`, { type: 'image/png' })) : [new File([blob], `nai ${stamp} ${seed} ${kind === 'redo' ? '다시 그림' : '다시 그린 곳'}.png`, { type: 'image/png' })];
+  const got = many ? `받은 그림 ${files.length}장` : '받은 그림';
+  return withProject(job.pid, async here => {
+    if (!here) {
+      const r = await addMediaClosed(job.pid, files, 'NovelAI', { meta: true }, many ? `NovelAI 그림 ${files.length}장 받기` : 'NovelAI 그림 받기');
+      if (r) { if (kind === 'new') { recent.unshift(...r.ms.map((m, i) => ({ id: m.id, seed: seeds[i] }))); recent.splice(12); } toast(`그리는 사이 다른 작업으로 바꿔서, ${got}은 '${r.name}' 작업의 보관함 NovelAI 폴더에 넣었어요.` + (kind === 'new' ? " 그 작업을 열면 패널의 '방금 만든 그림'에도 있어요." : '')); return; }
+      toast(`그리는 사이 '${job.pname}' 작업이 지워져서, ${got}은 지금 작업의 보관함 NovelAI 폴더에 넣었어요.`);
     }
-    if (F.vibe && state.project.media.some(m => m.id === F.vibe.id) && !o.model.startsWith('nai-diffusion-5-')) {
-      job.text = '분위기 참고 그림을 읽는 중이에요.'; emit();
-      const vb = await ensureBitmap(F.vibe.id), k = Math.min(1, 1024 / Math.max(vb.width, vb.height));
-      o.vibes = [{ data: await naiVibe(F.vibe.id, await b64(await pngOf(scaled(vb, Math.round(vb.width * k), Math.round(vb.height * k)))), o.model, +F.vibe.info, job.ctl.signal), strength: +F.vibe.strength }];
-      job.text = drawing; emit();
+    const cc = here && !stopped() && cid ? state.project.canvases.find(x => x.id === cid) || null : null;   // 시작할 때의 그림판 (되돌리기·다시 열기로 새것이 됐어도 같은 id로)
+    const toBin = async () => { const folder = ensureFolder('NovelAI'), ms = []; for (const f of files) ms.push(await addMedia(f, folder, { meta: true })); if (kind === 'new') { recent.unshift(...ms.map((m, i) => ({ id: m.id, seed: seeds[i] }))); recent.splice(12); } return ms; };
+    if (!here || stopped() || (kind !== 'new' && !cc)) {
+      const ms = await toBin(); commit(many ? `NovelAI 그림 ${ms.length}장 받기` : 'NovelAI 그림 받기');
+      if (here) toast(stopped() ? `멈추기 전에 이미 그림이 와서, ${got}은 보관함의 NovelAI 폴더에 넣어 뒀어요.` : '그리는 사이 그림판이 없어져서, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.');
+      return;
     }
-    const { blob, blobs, seed, seeds } = await naiGenerate(o, src, job.ctl.signal);
-    const folder = ensureFolder('NovelAI'), stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-    // 그 사이 그림판을 지웠거나 다른 작업을 열었으면, 엉뚱한 그림판에 넣지 않고 보관함에만 넣어요 (Anlas를 쓴 그림이라 버리지 않아요)
-    const live = c && state.project.canvases.includes(c);
     if (kind === 'new') {
       // 새 그림은 고치던 그림판에 쌓지 않고 따로 열어요 (넣을 곳은 패널에서 골라요). 모두 보관함 NovelAI 폴더와 '방금 만든 그림' 줄에도 남아요
-      const ms = []; for (let i = 0; i < blobs.length; i++) ms.push(await addMedia(new File([blobs[i]], `nai ${stamp} ${seeds[i]}.png`, { type: 'image/png' }), folder, { meta: true }));
-      recent.unshift(...ms.map((m, i) => ({ id: m.id, seed: seeds[i] }))); recent.splice(12);
-      const where = F.place || 'new', many = ms.length > 1, room = settings.get('room');
+      const ms = await toBin(), where = F.place || 'new', room = settings.get('room');
       if (where === 'bin') { commit(many ? `NovelAI 그림 ${ms.length}장 받기` : 'NovelAI 그림 받기'); toast(`보관함의 NovelAI 폴더와 패널의 '방금 만든 그림'에 넣었어요. 눌러서 열거나 레이어로 올려요.`); }
-      else if (where === 'layer' && c && !live) { commit('NovelAI 그림 받기'); toast('그리는 사이 그림판이 바뀌어서, 만든 그림은 보관함의 NovelAI 폴더와 패널의 방금 만든 그림에만 넣었어요.'); }
-      else if (where === 'layer') { const cc = c || newCanvas(nameOf(ms[0]), ms[0].w, ms[0].h); ms.forEach(m => addLayer(cc, m)); commit(many ? `NovelAI로 그림 ${ms.length}장 만들기` : 'NovelAI로 그림 만들기'); }
+      else if (where === 'layer' && cid && !cc) { commit('NovelAI 그림 받기'); toast('그리는 사이 그림판이 없어져서, 만든 그림은 보관함의 NovelAI 폴더와 패널의 방금 만든 그림에만 넣었어요.'); }
+      else if (where === 'layer') { const s0 = state.project.sel, cv = cc || newCanvas(nameOf(ms[0]), ms[0].w, ms[0].h); ms.forEach(m => addLayer(cv, m)); onto(cv, s0); commit(many ? `NovelAI로 그림 ${ms.length}장 만들기` : 'NovelAI로 그림 만들기'); }
       else { ms.forEach(openNew); commit(many ? `NovelAI로 그림 ${ms.length}장 만들기` : 'NovelAI로 그림 만들기'); if (many) toast(`그림 ${ms.length}장을 새 그림판으로 열었어요. 위쪽 탭으로 넘겨 봐요.`); }
       if (where !== 'bin' && room !== 'image' && room !== 'character') toast('이미지 작업실의 새 그림판에 열었어요. 보관함의 NovelAI 폴더에도 있어요.');
-    } else if (!live) {
-      await addMedia(new File([blob], `nai ${stamp} ${seed} ${kind === 'redo' ? '다시 그림' : '다시 그린 곳'}.png`, { type: 'image/png' }), folder, { meta: true }); commit('NovelAI 그림 받기');
-      toast('그리는 사이 그림판이 바뀌어서, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.');
-    } else if (kind === 'redo') {
-      await layerFromBlob(c, blob, '다시 그림', { scale: c.w / fit.w, folder }); commit('NovelAI로 다시 그리기');
-    } else {
-      // 결과에서 고른 곳(가장자리는 부드럽게)만 남겨 레이어로 올려요. 나머지는 원래 그림 그대로예요
-      const blur = Math.max(2, Math.round(Math.max(R.w, R.h) / 300));
-      const m = document.createElement('canvas'); m.width = R.w; m.height = R.h; const mg = m.getContext('2d', { willReadFrequently: true });
-      mg.filter = `blur(${blur}px)`; mg.drawImage(naiMask(R.w, R.h, R), 0, 0); mg.filter = 'none';
-      const md = mg.getImageData(0, 0, R.w, R.h), d = md.data; for (let i = 0; i < d.length; i += 4) d[i + 3] = d[i];   // 밝기를 투명도로
-      mg.putImageData(md, 0, 0);
-      const bmp = await createImageBitmap(blob), t = document.createElement('canvas'); t.width = R.w; t.height = R.h; const g = t.getContext('2d');
-      g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, R.w, R.h); bmp.close();
-      g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0);
-      await layerFromBlob(c, await pngOf(t), '다시 그린 곳', { x: R.x, y: R.y, hidden: true }); commit('NovelAI로 고른 곳 다시 그리기');
+      return;
     }
-    job.last = blobs.length > 1 ? `씨앗 ${seeds.join(', ')}` : `씨앗 ${seed}`;
-  } catch (e) { if (e.code !== 'stop') toast(e.message || 'NovelAI 요청이 실패했어요.', 'err'); }
-  finally { free(); }
-  job.on = false; job.ctl = null; job.text = ''; emit();
+    const s0 = state.project.sel;
+    if (kind === 'redo') { const [m] = await toBin(), l = addLayer(cc, m); Object.assign(l, { x: 0, y: 0, scale: R.w / fit.w, name: '다시 그림' }); onto(cc, s0); commit('NovelAI로 다시 그리기'); return; }   // 다시 그린 그림은 보관함 NovelAI 폴더에도 남아요
+    // 결과에서 고른 곳(가장자리는 부드럽게)만 남겨 레이어로 올려요. 나머지는 원래 그림 그대로예요
+    const blur = Math.max(2, Math.round(Math.max(R.w, R.h) / 300));
+    const m = document.createElement('canvas'); m.width = R.w; m.height = R.h; const mg = m.getContext('2d', { willReadFrequently: true });
+    mg.filter = `blur(${blur}px)`; mg.drawImage(mask, 0, 0); mg.filter = 'none';
+    const md = mg.getImageData(0, 0, R.w, R.h), d = md.data; for (let i = 0; i < d.length; i += 4) d[i + 3] = d[i];   // 밝기를 투명도로
+    mg.putImageData(md, 0, 0);
+    const bmp = await createImageBitmap(blob), t = document.createElement('canvas'); t.width = R.w; t.height = R.h; const g = t.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, R.w, R.h); bmp.close();
+    g.globalCompositeOperation = 'destination-in'; g.drawImage(m, 0, 0);
+    await layerFromBlob(cc, await pngOf(t), '다시 그린 곳', { x: R.x, y: R.y, hidden: true }); onto(cc, s0); commit('NovelAI로 고른 곳 다시 그리기');
+  });
 }
+// 결과를 올린 그림판이 지금 보는 그림판이 아니면(그리는 사이 다른 탭으로 갔으면) 보던 레이어 고르기를 그대로 두고 알려요
+function onto(cv, s0) { if (state.project.activeCanvas === cv.id) return; state.project.sel = s0; toast(`'${cv.name}' 그림판에 결과를 올렸어요. 위쪽 탭에서 그 그림판을 열어 봐요.`); }
+// 그리는 사이 다른 작업으로 바꾸면 한 번 알려요: 결과는 시작한 작업으로 가요
+onChange(() => { if (job.on && !job.told && state.project.id !== job.pid) { job.told = true; toast(`NovelAI는 계속 그려요. 다 그린 그림은 '${job.pname}' 작업에 넣어요 (그 작업이 닫혀 있으면 그 작업의 보관함 NovelAI 폴더에).`); } });
 
 // 그림과 가림막(흰 곳 = 다시 그릴 곳)을 받아 NovelAI 인페인트 결과를 그림 크기 캔버스로 돌려줘요. 캐릭터 작업실이 써요
 // 패널의 '고른 곳만 다시 그리기'처럼 메울 자리 둘레만 잘라 보내고, 작은 자리는 2배까지 키워 보내서 큰 그림에서도 또렷해요. signal로 멈춰요
@@ -211,10 +237,10 @@ export const naiPanel = {
       pick('장수', 'n', [1, 2, 3, 4].map(n => [n, `한 번에 ${n}장`])),
       h('div.btn-row.wide', null,
         h('button.btn.primary.nai-go', { disabled: job.on, onclick: () => go('new') }, goText()),
-        job.on && h('button.btn', { onclick: () => job.ctl && job.ctl.abort() }, '멈추기')),
+        job.on && h('button.btn', { onclick: () => job.j && stopJob(job.j) }, '멈추기')),
       h('p.panel-note.nai-cost', { title: '크기·스텝·장수로 어림한 값이에요. 실제로 드는 양은 NovelAI가 정해요.' }, costLine()),
       +F.seed > 0 && h('p.panel-note', null, `씨앗을 ${F.seed}로 고정했어요. 같은 구도로 뽑혀요. `, h('button.link', { onclick: () => { F.seed = 0; keep(); emit(); } }, '고정 풀기')),
-      job.on && h('p.nai-busy', { role: 'status' }, job.text),
+      job.on && h('p.nai-busy', { role: 'status' }, job.text + (state.project.id !== job.pid ? ` 다 그려지면 '${job.pname}' 작업에 넣어요.` : '')),
       shots.length && h('h3.sec', null, '방금 만든 그림'),
       shots.length && h('div.nai-shots', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, shots.map(r => h('button.nai-shot', { style: 'width:54px;height:54px;padding:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--well);cursor:pointer', title: `씨앗 ${r.seed}. 눌러서 새 그림판으로 열기, 레이어로 올리기, 씨앗 고정`, 'aria-label': `방금 만든 그림 (씨앗 ${r.seed})`, onclick: e => recentMenu(r, e) }, h('img', { src: state.thumbs.get(r.id) || '', alt: '', style: 'width:100%;height:100%;object-fit:cover;display:block' })))),
       h('h3.sec', null, '지금 그림판으로'),
