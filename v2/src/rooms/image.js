@@ -85,7 +85,7 @@ function cornerHit(l, p) {
 
 export function fit() {
   const c = canvasOf(); if (!c || !wrap) return;
-  const W = wrap.clientWidth, H = wrap.clientHeight, pad = 48;
+  const W = wrap.clientWidth, H = wrap.clientHeight, pad = 48; if (!W || !H) return;   // 화면에 자리 잡은 뒤에 맞춰요 (크기를 알면 ResizeObserver가 다시 불러요)
   view.zoom = clamp(Math.min((W - pad) / c.w, (H - pad) / c.h), 0.02, 32);
   view.ox = (W - c.w * view.zoom) / 2; view.oy = (H - c.h * view.zoom) / 2;
   view.fitted = c.id; view.fitSize = c.w + 'x' + c.h; draw();
@@ -159,7 +159,7 @@ export function paint(g, c, only) {
   }
   // 전체 보정: 지금까지 그린 것(그림판 안쪽) 전체에 한 번 더 입혀요. 레이어를 하나만 볼 때는 안 입혀요
   const f = c.adj && !only && !bare ? filterOf({ adj: { ...c.adj, blur: 0 }, scale: 1 }) : 'none';
-  if (f !== 'none') {
+  if (f !== 'none' && g.canvas.width && g.canvas.height) {   // 크기가 0인 캔버스(화면이 아직 자리 잡기 전)는 건너뛰어요: 그렇지 않으면 오류로 프로그램이 켜지지 않아요
     const t = document.createElement('canvas'); t.width = g.canvas.width; t.height = g.canvas.height; t.getContext('2d').drawImage(g.canvas, 0, 0);
     g.save(); g.beginPath(); g.rect(0, 0, c.w, c.h); g.clip(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.filter = f; g.drawImage(t, 0, 0); g.restore();
   }
@@ -267,7 +267,7 @@ function drawDraft(g) {
 }
 export function draw() {
   if (!cv) return;
-  const dpr = devicePixelRatio || 1, W = wrap.clientWidth, H = wrap.clientHeight;
+  const dpr = devicePixelRatio || 1, W = wrap.clientWidth, H = wrap.clientHeight; if (!W || !H) return;   // 아직 화면에 자리 잡기 전 (작업을 열자마자 등)
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const c = canvasOf(); if (!c) return;
@@ -316,7 +316,9 @@ function setCursor() {
 export const MAX_TABS = 30;   // 한 번에 여는 그림판 수 (메모리를 지키려고). 나머지는 보관함에 남아요
 const byName = fs => [...fs].filter(isImage).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 export async function importFiles(files, o) { return importList(byName(files).map(file => ({ file, dir: '' })), o); }
-export async function importList(items, { toCanvas = false, asNew = false, lib = false } = {}) {
+// 넣는 사이에 누른 Ctrl+Z는 다 넣고 기록한 뒤에 해요 (넣던 그림이 보관함에 들어간 채 기록 전이라, 먼저 되돌리면 그 그림들을 잃어요)
+export const importList = (items, o) => pendRec(importList0(items, o));
+async function importList0(items, { toCanvas = false, asNew = false, lib = false } = {}) {
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
   const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)));
@@ -1334,6 +1336,8 @@ function roomUndo(dir) {
 function keepRedo(id) {
   const H = history, fut = H.items.slice(H.at + 1);   // 그림판을 열거나 지운 기록은 빼요 (되살릴 그림판 자체가 없어지니까요)
   if (!fut.length || recording() || view.live || !fut.every((it, k) => plainOf(it, id) && snapCv(H.at + k, id) && snapCv(H.at + k + 1, id))) return;
+  // 아직 기록하지 않은 것(그림을 넣는 중 등)이 있으면 기록째 옮기다 잃을 수 있어서 그대로 둬요
+  const plain = q => JSON.stringify({ ...q, sel: 0, activeCanvas: 0 }); if (plain(state.project) !== plain(H.items[H.at].snap)) return;
   const steps = fut.map((it, k) => [H.items[H.at + k].snap, it.label]).reverse(); wholeJump(H.items.length - 1);
   for (const [from, l] of steps) { putCanvas(from, id); commit('되돌리기 · ' + l, { cu: id }); }
 }

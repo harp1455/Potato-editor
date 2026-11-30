@@ -694,6 +694,15 @@ with sync_playwright() as pw:
     key('Control+Shift+z'); assert P(page, FLAT + "(120, 45)")[0] < 40, labels()[-4:]
     tab('나'); assert P(page, FLAT + "(70, 25)")[2] < 40   # 나의 붓질도 그대로
     key('Control+z'); assert P(page, FLAT + "(70, 25)")[2] > 200; tab('가'); assert P(page, FLAT + "(120, 45)")[0] < 40
+    # 그림을 넣는 중(아직 기록 전)에 탭을 넘겨도 넣던 그림이 보관함에서 사라지지 않아요 (되돌린 일을 살려 두려고 기록째 옮기다 잃지 않게)
+    stroke((40, 280), (200, 285)); key('Control+z')
+    P(page, "(async () => { const t = document.createElement('canvas'); t.width = t.height = 8; const b = await new Promise(r => t.toBlob(r)); await __potato.store.addMedia(new File([b], '넣는 중.png', { type: 'image/png' })); })()")
+    tab('나'); assert '넣는 중.png' in P(page, "__potato.state.project.media.map(m => m.name)"); P(page, "__potato.store.commit('그림 넣기')"); tab('가')
+    # 그림을 여는 사이에 누른 Ctrl+Z는 다 연 뒤에 해요: 방금 연 그림판들이 닫히고, 남은 레이어의 그림은 모두 보관함에 있어요
+    n5 = ncv()
+    with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
+    fc.value.set_files([C2, D4, A]); page.keyboard.press('Control+z'); page.wait_for_timeout(1500)
+    assert ncv() == n5 and P(page, "__potato.state.project.canvases.every(c => c.layers.every(l => __potato.state.project.media.some(m => m.id === l.mediaId)))"), (ncv(), labels()[-3:])
     # 지운 탭을 Ctrl+Z로 살린 뒤 그 탭에서 다른 탭 일 너머의 붓질을 되돌려도 탭이 다시 사라지지 않아요
     tab('나'); stroke((20, 150), (120, 160)); tab('가'); stroke((40, 250), (200, 260)); tab('나')
     page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 1")
@@ -716,6 +725,11 @@ with sync_playwright() as pw:
     P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(300)
     page.click('.media >> text=나.png', button='right'); page.click('.menu-item >> text=새 그림판으로 열기')
     page.wait_for_function(CV + ".length === 3"); assert P(page, "__potato.settings.get('room')") == 'image' and P(page, AC + ".name") == '나'
+    # 전체 보정(아무것도 안 골랐을 때의 보정 프리셋)을 넣은 작업도 다시 열면 그대로 켜져요 (화면이 자리 잡기 전에 그리다 오류로 프로그램이 안 켜지던 것)
+    P(page, "__potato.image.pickLayer(null)"); P(page, "__potato.run('layer.adjLooks')"); page.click('.menu-item >> text=따뜻하게'); assert P(page, AC + ".adj.temp") == 30
+    page.wait_for_function("__potato.state.saved", timeout=10000); page.wait_for_timeout(300); page.reload()
+    page.wait_for_function("window.__potato && __potato.image && __potato.state.project.canvases.length === 3", timeout=20000); page.wait_for_timeout(500)
+    assert P(page, AC + ".adj.temp") == 30 and P(page, "__potato.image.view.zoom") > 0.1, P(page, "__potato.image.view.zoom")
     assert not errs, errs
     br.close()
 print('통과')
