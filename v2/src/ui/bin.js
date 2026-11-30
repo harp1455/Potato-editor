@@ -1,11 +1,11 @@
 // 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기
 import { h, icon } from './dom.js';
-import { state, emit, folders, folderById, folderPath, newCanvas, addLayer, commit } from '../core/store.js';
+import { state, emit, folders, folderById, folderPath, commit } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles } from '../core/files.js';
 import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, layersUsing, collectFiles, stripMedia } from '../core/library.js';
-import { placeMedia } from '../rooms/image.js';
+import { placeMedia, placeMedias, openMedias } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
 const closed = new Set();
@@ -39,6 +39,7 @@ export function saveDialog(list, { title, root = null, zipName }) {
   const box = h('div');
   const draw = () => box.replaceChildren(
     h('p.dlg-text', null, `그림 ${list.length}장을 원래 이름과 폴더 모양 그대로 저장해요. ` + (window.showDirectoryPicker ? '저장할 폴더를 고르면 그 안에 바로 만들어요.' : '이 브라우저에서는 ZIP 파일 하나로 묶어 드려요.')),
+    h('p.dlg-text', null, h('b', null, '보관함에 넣은 원래 그림 파일이에요. '), "그림판에서 고친 그림은 파일 메뉴의 '그림판 내보내기…'로 저장해요."),
     h('h3.dlg-sub', null, 'NAI 정보'),
     h('div.choice', { role: 'radiogroup' }, opt(true, '지우고 저장', withMeta ? `${withMeta}장에 든 프롬프트·설정 정보를 지워요. 보관함의 그림은 그대로 둬요.` : '정보가 든 그림이 없어서 그대로 저장돼요.'), opt(false, '남기고 저장', '원래 파일 그대로 저장해요.')));
   draw();
@@ -68,7 +69,6 @@ async function removeAsk(ids) {
   if (used && !await confirmBox('보관함에서 빼기', `이 그림을 쓰는 레이어 ${used}개도 함께 지워져요. 되돌리기로 다시 살릴 수 있어요.`, '빼기', true)) return;
   ids.forEach(id => picked.delete(id)); removeMedia(ids);
 }
-function openAsCanvas(m) { addLayer(newCanvas(m.name.replace(/\.[a-z0-9]+$/i, ''), m.w, m.h), m); commit('새 그림판으로 열기'); }
 
 function dropOn(e, fid) {
   const dt = e.dataTransfer;
@@ -110,8 +110,8 @@ function mediaEl(m, siblings) {
       const ids = [...picked], list = state.project.media.filter(x => ids.includes(x.id)), many = ids.length > 1;
       showMenu([
         { head: many ? `그림 ${ids.length}장` : m.name },
-        { label: '레이어로 올리기', run: () => ids.forEach(placeMedia) },
-        { label: '새 그림판으로 열기', disabled: many, run: () => openAsCanvas(m) },
+        { label: '레이어로 올리기', run: () => placeMedias(ids) },
+        { label: many ? `그림마다 새 그림판으로 열기 (${ids.length}장)` : '새 그림판으로 열기', run: () => openMedias(ids) },
         '-',
         { label: 'NAI 정보 지우기', disabled: !list.some(x => x.meta), run: () => stripAsk(list, '고른') },
         { label: '그림 정보 (NAI 프롬프트)…', disabled: many, run: () => run('nai.info', m.id) }, { label: 'NovelAI 패널에 채우기', disabled: many, run: () => run('nai.fill', m.id) },

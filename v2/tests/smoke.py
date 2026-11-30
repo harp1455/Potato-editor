@@ -49,10 +49,12 @@ with sync_playwright() as pw:
     c = P(page, "__potato.state.project.canvases[0]")
     assert (c['w'], c['h'], len(c['layers'])) == (640, 400, 1), c
     page.wait_for_timeout(300)
+    # Ctrl+O는 그림마다 새 그림판(탭)으로 열어요 (8.x처럼). 그 탭을 지워도 그림은 보관함에 남고, 두 번 누르면 지금 그림판에 레이어로
     with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
     fc.value.set_files(b)
-    page.wait_for_function("__potato.state.project.media.length === 2")
-    assert len(P(page, "__potato.state.project.canvases[0].layers")) == 1   # 두 번째부터는 보관함에만
+    page.wait_for_function("__potato.state.project.media.length === 2 && __potato.state.project.canvases.length === 2")
+    assert P(page, "__potato.state.project.activeCanvas === __potato.state.project.canvases[1].id") and len(P(page, "__potato.state.project.canvases[0].layers")) == 1
+    page.click('.doc-tab:has-text("인물") .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 1")
     page.dblclick('.media >> nth=1')
     page.wait_for_function("__potato.state.project.canvases[0].layers.length === 2")
 

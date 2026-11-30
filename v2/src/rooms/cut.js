@@ -1594,3 +1594,5 @@ export function registerCutCmds() {
   // 고르는 칸(select)은 누르면 목록이 떠서 손을 뗀 일이 페이지에 오지 않아요(크롬). 값을 고르면 그때 누르기가 끝난 것으로 봐요 (오른쪽 칸이 옛 모양으로 남지 않게)
   addEventListener('change', e => { if (down && down === e.target) up(); }, true);
 }
+// 이미지 작업실의 글자 레이어도 같은 글꼴 목록·내 글꼴을 써요
+export { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts };

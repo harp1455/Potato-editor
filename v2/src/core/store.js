@@ -63,9 +63,18 @@ const hist = { items: [], at: -1 };
 const MAX = 200;
 export const history = hist;
 
-export function commit(label) {
+// 기록마다 바뀐 그림판 id(cv)를 남겨요. 이미지 작업실의 Ctrl+Z가 지금 그림판에 생긴 변경만 되돌리게 (8.x처럼)
+// mark = { cu: 그림판 id } 그 그림판만 되돌린 기록, { cr: id } 그 그림판만 다시 한 기록
+let seq = 0;
+export const stamp = () => ++seq;   // 고른 곳 바꾸기와 기록 가운데 무엇이 나중인지 견줄 때 써요
+const cvStr = it => it.cs || (it.cs = Object.fromEntries(it.snap.canvases.map(c => [c.id, JSON.stringify(c)])));
+export function commit(label, mark) {
+  const prev = hist.items[hist.at];
   hist.items.length = hist.at + 1;
-  hist.items.push({ label, snap: clone(state.project), t: Date.now() });
+  const it = { label, snap: clone(state.project), t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
+  it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
+  for (const id in now) if (now[id] === old[id]) now[id] = old[id];   // 안 바뀐 그림판은 앞 기록의 글을 같이 써요 (그림판이 많아도 기록이 메모리를 덜 먹게)
+  hist.items.push(it);
   if (hist.items.length > MAX) hist.items.shift();
   hist.at = hist.items.length - 1;
   state.saved = false; scheduleSave(); emit();
@@ -81,10 +90,20 @@ export function jump(i) {
   hist.at = i; state.project = clone(hist.items[i].snap);
   state.saved = false; scheduleSave(); emit();
 }
-export const undo = () => jump(hist.at - 1);
-export const redo = () => jump(hist.at + 1);
-export const canUndo = () => hist.at > 0;
-export const canRedo = () => hist.at < hist.items.length - 1;
+// 작업실이 되돌리기를 따로 다룰 수 있게: f(dir)가 true를 돌려주면 그 작업실이 처리한 거예요 (이미지 작업실: 지금 그림판 것만)
+let roomUndo = null;
+export const setRoomUndo = o => { roomUndo = o; };
+export const held = () => { if (!holds.size) return false; onHeld(); return true; };
+// 손을 뗀 뒤 조금 있다가 기록되는 일(붓질·글자 굽기·합치기 등): 그사이 누른 되돌리기·다시 하기는 그 일이 기록된 다음에 차례로 해요
+// (먼저 되돌리면 앞의 일까지 되돌려지고, 방금 한 일은 사라졌거든요). p는 꼭 끝나는 일만 (창을 띄워 기다리는 일은 빼요)
+const pend = new Set();
+export function pendRec(p) { pend.add(p); const out = () => pend.delete(p); p.then(out, out); return p; }
+const later = f => { if (!pend.size) return f(); Promise.allSettled([...pend]).then(() => later(f)); };
+export const recording = () => pend.size > 0;   // 아직 기록되지 않은 일이 있는지
+export const undo = () => later(() => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); });
+export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); });
+export const canUndo = () => { if (pend.size) return true; const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
+export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 : r; };
 
 // ---- 저장 ----
 let saveT = 0;

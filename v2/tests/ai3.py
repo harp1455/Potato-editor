@@ -390,7 +390,9 @@ with sync_playwright() as pw:
     assert val('프롬프트') == '1girl, smile, ep3 tag' and val('빼고 싶은 것') == 'hat' and val('인물별 설명') == 'girl, red dress\nboy, glasses', [val('프롬프트'), val('빼고 싶은 것'), val('인물별 설명')]
     assert [val('1번째 인물 자리'), val('2번째 인물 자리'), val('크기'), val('인물별 빼고 싶은 것')] == ['l', 'r', '3', 'hat\n'], [val('1번째 인물 자리'), val('2번째 인물 자리'), val('크기'), val('인물별 빼고 싶은 것')]
     # 채운 그대로 만들면 원래 그림과 같은 글과 설정이 가요 (씨앗은 새로 뽑아요)
-    page.locator('.nai-go').click(); page.wait_for_function("__sent.length === 1 && __potato.state.project.canvases.length === 2")
+    # 그림 여러 장을 열면 그림마다 그림판이 열려서(이미지 작업실), 만든 결과는 그 수에 하나 더해져요
+    NC = P(page, "__potato.state.project.canvases.length")
+    page.locator('.nai-go').click(); page.wait_for_function("__sent.length === 1 && __potato.state.project.canvases.length === %d" % (NC + 1))
     b = P(page, "__sent[0]"); pr = b['parameters']
     assert b['input'] == NAI_C1['prompt'] and pr['negative_prompt'] == NAI_C1['uc'] and (pr['steps'], pr['scale'], pr['sampler'], pr['cfg_rescale'], pr['width'], pr['height']) == (23, 6.5, 'k_dpmpp_2m', 0.2, 1024, 1536), b
     assert [c['char_caption'] for c in pr['v4_prompt']['caption']['char_captions']] == ['girl, red dress', 'boy, glasses'] and [c['char_caption'] for c in pr['v4_negative_prompt']['caption']['char_captions']] == ['hat', ''] and pr['use_coords'] is True
