@@ -4,7 +4,8 @@ import { state, idb, uid, canvasOf, layerOf, emit, commit } from '../core/store.
 import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
-import { speak, animate, generate } from '../api/gemini.js';
+import { speak, animate, generate, usageLog } from '../api/gemini.js';
+import { estDub, estVid, estText, spentSince, money } from '../core/cost.js';
 import { runJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
 import { download } from '../core/files.js';
@@ -24,9 +25,9 @@ let busyDub = false, dubCtl = null;
 async function makeDub() {
   const lines = D.text.split('\n').map(s => s.trim()).filter(Boolean);
   if (!lines.length) { toast('읽을 대사를 적어 주세요. 한 줄이 소리 하나가 돼요.', 'err'); return; }
-  busyDub = true; dubCtl = new AbortController(); emit();
+  busyDub = true; dubCtl = new AbortController(); emit(); const t0 = Date.now();
   try {
-    await runJob('더빙', async (job, say) => {
+    const made = await runJob('더빙', async (job, say) => {
       for (let i = 0; i < lines.length; i++) {
         if (job.stop) { dubCtl.abort(); throw new Error('stop'); }
         say(`${i + 1} / ${lines.length}번째 대사를 읽는 중`, i / lines.length);
@@ -35,7 +36,9 @@ async function makeDub() {
         if (r.note && i === 0) toast(r.note);
         emit();
       }
+      return lines.length;
     });
+    if (made) toast(`대사 ${made}개를 소리로 만들었어요. 쓴 금액 약 ${money(spentSince(usageLog(), t0, 'dub'))}`);
   } catch (e) { toast(e.message || '소리를 만들지 못했어요.', 'err'); }
   busyDub = false; dubCtl = null; emit();
 }
@@ -44,15 +47,16 @@ export const dubPanel = {
   title: '더빙',
   render(el) {
     const sel = (label, k, list) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { D[k] = e.target.value; keep(); } }, list.map(([v, t]) => h('option', { value: v, selected: D[k] === v }, t))));
-    const ready = settings.get('adult') && settings.get('apiKey').trim();
+    const ready = settings.get('adult') && settings.get('apiKey').trim(), lines = () => D.text.split('\n').map(t => t.trim()).filter(Boolean);
+    const est = h('p.panel-note.api-est', null, estText(estDub(D.model, lines(), D.emo), `대사 ${lines().length}줄`));   // 돌리기 전에 드는 금액 어림
     el.append(...[
       !ready && h('p.empty', null, settings.get('adult') ? '제미나이 API 키를 넣으면 대사를 목소리로 만들 수 있어요.' : '성인 확인을 마치고 제미나이 API 키를 넣으면 쓸 수 있어요.'),
       !ready && h('button.btn', { onclick: () => run('app.settings') }, '설정 열기'),
-      h('label.stack', null, h('span.field-name', null, '대사 (한 줄이 소리 하나)'), h('textarea.text.area', { rows: 4, 'aria-label': '대사', value: D.text, oninput: e => { D.text = e.target.value; keep(); } })),
+      h('label.stack', null, h('span.field-name', null, '대사 (한 줄이 소리 하나)'), h('textarea.text.area', { rows: 4, 'aria-label': '대사', value: D.text, oninput: e => { D.text = e.target.value; keep(); est.textContent = estText(estDub(D.model, lines(), D.emo), `대사 ${lines().length}줄`); } })),
       sel('목소리', 'voice', VOICES.map(([v, g, t]) => [v, `${v} (${g}, ${t})`])),
       sel('말투', 'emo', EMO), sel('빠르기', 'speed', SPEED), sel('모델', 'model', DUB_MODELS),
       h('div.btn-row.wide', null, h('button.btn.primary', { disabled: busyDub, onclick: makeDub }, busyDub ? '읽는 중이에요' : '소리 만들기')),
-      h('p.panel-note', null, '웃음은 <laugh>, 한숨은 <sigh>, 쉼은 <short pause>처럼 대사 안에 적을 수 있어요. 글자 수만큼 API 요금이 들어요.'),
+      h('p.panel-note', null, '웃음은 <laugh>, 한숨은 <sigh>, 쉼은 <short pause>처럼 대사 안에 적을 수 있어요. 글자 수만큼 API 요금이 들어요.'), est,
       ...clips.map(c => h('div.clip', null, h('p.clip-text', { title: c.text }, c.text), h('audio', { controls: true, src: c.url, preload: 'metadata' }),
         h('div.btn-row', null, h('span.field-unit', null, c.voice), h('span.grow'), h('button.btn.small', { onclick: () => download(c.blob, c.text.slice(0, 24).replace(/[\\/:*?"<>|]/g, '_') + '.wav') }, 'WAV 저장')))),
     ].filter(Boolean));
@@ -77,7 +81,7 @@ let vidPaint = null;
 const vids = () => state.project.videos || (state.project.videos = []);
 async function makeVideo(c, V, ratio) {
   const it = { id: uid('v'), prompt: V.prompt, model: V.model, res: V.res, ratio: ratio[0], t0: Date.now(), status: 'run', text: '그림을 준비하는 중이에요.', name: c.name }; RUN.unshift(it); if (vidPaint) vidPaint();
-  const ctl = new AbortController(); it.stop = () => ctl.abort();
+  const ctl = new AbortController(), t0 = Date.now(); it.stop = () => ctl.abort();
   try {
     const r = await runJob('AI 영상', async (job, say) => {
       const f = firstFrame(await flatten(c), ratio[1], V.fit || 'crop');
@@ -86,9 +90,10 @@ async function makeVideo(c, V, ratio) {
     });
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
-    vids().unshift({ id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '' });
+    const usd = spentSince(usageLog(), t0, 'video');   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
+    vids().unshift({ id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd });
     RUN.splice(RUN.indexOf(it), 1); commit('AI 영상 만들기');
-    if (vidPaint) vidPaint(it.id); else toast('AI 영상이 다 됐어요. AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.');
+    if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
   } catch (e) {
     it.status = 'fail'; it.text = e.message || '영상을 만들지 못했어요.'; logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
     if (vidPaint) vidPaint(); else toast('AI 영상을 만들지 못했어요. AI 메뉴의 AI 영상에서 이유를 볼 수 있어요.', 'err');
@@ -103,6 +108,7 @@ function videoDialog() {
   const pre = h('canvas.aiv-pre', { 'aria-label': '보낼 첫 장면 미리 보기' }); let flatNow = null;
   const drawPre = async () => { if (!c) return; flatNow = flatNow || await flatten(c); const f = firstFrame(flatNow, ratioNow()[1], V.fit), k = 300 / Math.max(f.width, f.height); pre.width = Math.round(f.width * k); pre.height = Math.round(f.height * k); pre.getContext('2d').drawImage(f, 0, 0, pre.width, pre.height); };
   const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 움직일지', placeholder: '영어로 적으면 더 잘 알아들어요', value: V.prompt });
+  const vEst = () => estText(estVid(V.model, V.res, 8), `8초 기준, 길이에 따라 ${money(estVid(V.model, V.res, 4) || 0)}~${money(estVid(V.model, V.res, 10) || 0)}`), est = h('p.dlg-text.api-est', null, vEst());   // 만들기 전에 드는 금액 어림
   const list = h('div.aiv-list'), urls = new Map(); let open = (vids()[0] || {}).id || null;
   const urlOf = async v => { if (!urls.has(v.id)) { const b = await idb.get('blobs', 'vid:' + v.id); urls.set(v.id, b ? URL.createObjectURL(b) : ''); } return urls.get(v.id); };
   const when = t => new Date(t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' });
@@ -115,7 +121,7 @@ function videoDialog() {
     for (const v of vids()) {
       const on = v.id === open, src = on ? await urlOf(v) : '';
       rows.push(h('div.aiv-item' + (on ? '.on' : ''), null,
-        h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, v.name), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${v.res}, ${(v.size / 1048576).toFixed(1)}MB`)),
+        h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, v.name), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${v.res}, ${(v.size / 1048576).toFixed(1)}MB${v.usd ? `, 약 ${money(v.usd)}` : ''}`)),
         on ? (src ? h('video.vid-out', { src, controls: true, loop: true, autoplay: true, muted: true, playsinline: true }) : h('p.aiv-text', null, '영상 파일을 찾지 못했어요.')) : null,
         on ? h('p.aiv-prompt', null, v.prompt || '(움직임 설명 없음)') : null, on && v.note ? h('p.aiv-text', null, v.note) : null,
         on ? h('div.btn-row', null,
@@ -142,8 +148,8 @@ function videoDialog() {
         c ? h('label.field', null, h('span.field-name.w', null, '맞추는 법'), h('select.text', { 'aria-label': '맞추는 법', onchange: e => { V.fit = e.target.value; drawPre(); } }, FITS.map(([v, t]) => h('option', { value: v, selected: V.fit === v }, t)))) : null,
         h('label.stack', null, h('span.field-name', null, '어떻게 움직일지'), ta),
         h('div.btn-row.wrap', null, IDEAS.map(([t, p]) => h('button.btn.small', { onclick: () => { ta.value = (ta.value.trim() + ' ' + p).trim(); } }, t))),
-        h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; } }, ['720p', '1080p'].map(r => h('option', { value: r, selected: V.res === r }, r)))),
-        h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: V.model, 'aria-label': '영상 모델', onchange: e => { V.model = e.target.value.trim(); } })),
+        h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; est.textContent = vEst(); } }, ['720p', '1080p'].map(r => h('option', { value: r, selected: V.res === r }, r)))),
+        h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: V.model, 'aria-label': '영상 모델', onchange: e => { V.model = e.target.value.trim(); est.textContent = vEst(); } })), est,
         h('button.btn.primary', { disabled: !c, onclick: go }, '영상 만들기'),
         h('p.dlg-text', null, '영상은 결제를 연결한 키에서만 만들 수 있고 요금이 커요. 만드는 동안 이 창을 닫아도 계속 만들어지고, 다 되면 알려 드려요. 구글의 영상 거름막은 끌 수 없어서 수위 있는 그림은 거절될 수 있어요.')),
       h('div.aiv-side', null, h('h3.sec', null, '만든 영상'), list)),

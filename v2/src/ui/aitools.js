@@ -424,7 +424,13 @@ export const jobsPanel = {
   },
 };
 // 상태 줄의 '도는 AI 일': 어느 작업실에서든 보여요. 누르면 AI 작업 패널이 열리고, 옆 단추로 바로 멈춰요
+// 상태 줄의 AI 칸들: 도는 AI 일, 그리고 다른 곳이 붙인 칸(NAIS3 잇기, 이번 달 API 금액)
+export const statusChips = [];
 export function jobChip() {
+  const more = statusChips.map(f => { try { return f(); } catch (_) { return null; } }).filter(Boolean), now = runChip();
+  return now || more.length ? h('span.st-ai', { style: 'display:contents' }, now, ...more) : null;
+}
+function runChip() {
   const run0 = jobs.filter(j => j.state === 'run'); if (!run0.length) return null;
   const j = run0[0], more = run0.length > 1 ? ` 외 ${run0.length - 1}개` : '';
   return h('span.st-job', { style: 'display:flex' },

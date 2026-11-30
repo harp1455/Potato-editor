@@ -228,7 +228,7 @@ function usageDialog() {
       h('table.plan', null, h('tbody', null, [['오늘', T.day], ['이번 달', T.month], ['전체', T.all]].map(([t, v]) => h('tr', null, h('th', { scope: 'row' }, t), h('td', null, money(v)))))),
       h('p.dlg-text', null, '금액은 제미나이 요금표로 어림한 값이에요. 실제 청구액은 구글이 정해요. NovelAI는 Anlas로 내서 금액에 넣지 않았어요.'),
       h('label.field', null, h('span.field-name', null, '1달러 ='), rate, h('span.field-unit', null, '원')),
-      h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, r.model || ''), h('td.plan-when', null, r.size ? `${r.size}${r.steps ? `, ${r.steps}스텝` : ''}` : `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, String(r.kind).startsWith('nai') ? 'Anlas' : money(costOf(r))))))))
+      h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, r.model || ''), h('td.plan-when', null, r.size ? `${r.size}${r.steps ? `, ${r.steps}스텝` : ''}` : `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, String(r.kind).startsWith('nai') ? (r.anlas != null ? r.anlas.toLocaleString('ko-KR') + ' Anlas' : 'Anlas') : money(costOf(r))))))))
       : h('p.dlg-text', null, '아직 기록이 없어요. 제미나이나 NovelAI를 쓰면 여기에 남고, 제미나이는 금액도 어림해 보여 줘요.') });
 }
 // 새 판 확인: 깃허브에 올라온 2.0 판 중 가장 새것과 견줘요

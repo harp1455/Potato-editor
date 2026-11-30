@@ -1,9 +1,11 @@
 # AI 도구 시험 3 (팩 없이, 흉내 낸 AI로): 상태 줄의 도는 AI 일·멈추기·다시 하기, 시간 제한과 CPU로 물러나기,
 #   알아듣기 쉬운 오류 문구·깨진 팩 다시 받기, 팩 받기 한 번만·그만 받기, 화질 2배(큰 그림), 인물 나누기 점수순, 도는 동안 되돌리기 쉬기(NovelAI 포함),
 #   AI 결과 레이어가 원래 레이어의 자리·뒤집기를 따르고 함께 움직이기, 선화 창(굵은 선·진하기·그림을 선화로), 화질 키우면 그림판도 커지기,
-#   입체 움짤은 보이는 그대로, 거리 흐림 창, 윤곽 따기·AI로 고르기가 그림을 다시 읽지 않기, NovelAI 메우기는 둘레만 잘라 보내기
+#   입체 움짤은 보이는 그대로, 거리 흐림 창, 윤곽 따기·AI로 고르기가 그림을 다시 읽지 않기, NovelAI 메우기는 둘레만 잘라 보내기,
+#   그림에 든 NAI 정보(글자 칸·투명도 숨은 정보) 보기·복사·패널 채우기·프롬프트로 찾기, NovelAI 새 그림은 새 그림판·여러 장·방금 만든 그림·씨앗 고정·Anlas 어림과 기록,
+#   상태 줄의 NAIS3 잇기(켜짐 기억·이어서 지켜보기·날짜별 폴더) 칸과 이번 달 API 금액·예산, 더빙·AI 영상의 예상 금액
 #   python3 -I tests/ai3.py [캡처 폴더]
-import base64, io, os, struct, sys, tempfile, zipfile, zlib
+import base64, functools, gzip, http.server, io, json, os, shutil, struct, sys, tempfile, threading, zipfile, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = 'file://' + os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html')
@@ -56,6 +58,35 @@ def nai_zip(w, h, rgba):
     zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w'); z.writestr('image_0.png', png_bytes(w, h, lambda x, y: rgba)); z.close(); return base64.b64encode(zb.getvalue()).decode()
 def wait_toast(page, text, ms=8000):
     page.wait_for_function("t => [...document.querySelectorAll('.toast')].some(e => e.textContent.includes(t))", arg=text, timeout=ms)
+# NAI가 만든 것 같은 PNG: 글자 칸(tEXt)에 설정 JSON, stealth면 투명도 끝 비트에 같은 정보를 gzip으로 (왼쪽 세로줄부터 위에서 아래로)
+UC_HEAVY = 'lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, dithering, halftone, screentone, multiple views, logo, too many watermarks, negative space, blank page'
+def nai_png(w, h, comment, text=True, stealth=False, rgb=(90, 120, 200)):
+    px = [[list(rgb) + [255] for x in range(w)] for y in range(h)]
+    info = {'Description': comment['prompt'], 'Software': 'NovelAI', 'Source': 'NovelAI Diffusion V4.5 4BDE2A90', 'Generation time': '3.2', 'Comment': json.dumps(comment)}
+    if stealth:
+        pay = gzip.compress(json.dumps(info).encode()); bits = ''.join('%08d' % int(bin(b)[2:]) for b in b'stealth_pngcomp') + '%032d' % int(bin(len(pay) * 8)[2:]) + ''.join('%08d' % int(bin(b)[2:]) for b in pay)
+        assert len(bits) <= w * h
+        for i, b in enumerate(bits): x, y = divmod(i, h); px[y][x][3] = 254 | int(b)
+    rows = b''.join(b'\x00' + bytes(sum(r, [])) for r in px)
+    txt = b''.join(chunk(b'tEXt', k.encode() + b'\x00' + v.encode('utf-8')) for k, v in info.items()) if text else b''
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + txt + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+NAI_C1 = {'prompt': '1girl, smile, ep3 tag, very aesthetic, masterpiece, no text', 'uc': 'nsfw, ' + UC_HEAVY + ', hat', 'seed': 123456789, 'steps': 23, 'scale': 6.5, 'sampler': 'k_dpmpp_2m', 'cfg_rescale': 0.2, 'width': 1024, 'height': 1536,
+  'request_type': 'PromptGenerateRequest', 'skip_cfg_above_sigma': 58,
+  'v4_prompt': {'caption': {'base_caption': '1girl, smile, ep3 tag, very aesthetic, masterpiece, no text', 'char_captions': [{'char_caption': 'girl, red dress', 'centers': [{'x': 0.1, 'y': 0.5}]}, {'char_caption': 'boy,\nglasses', 'centers': [{'x': 0.9, 'y': 0.5}]}]}, 'use_coords': True, 'use_order': True},
+  'v4_negative_prompt': {'caption': {'base_caption': 'nsfw, ' + UC_HEAVY + ', hat', 'char_captions': [{'char_caption': 'hat', 'centers': [{'x': 0.1, 'y': 0.5}]}, {'char_caption': '', 'centers': [{'x': 0.9, 'y': 0.5}]}]}}}
+NAI_C2 = {'prompt': '1boy, rain, night street', 'uc': 'blurry', 'seed': 777, 'steps': 28, 'scale': 5, 'sampler': 'k_euler', 'width': 1280, 'height': 768, 'request_type': 'Img2ImgRequest', 'strength': 0.42, 'noise': 0.1}
+# 흉내 낸 NovelAI: 보낸 장수만큼 그림을 ZIP으로 (그림마다 씨앗을 적어서), 구독은 F_NAI.tier, 남은 Anlas는 요청마다 20씩 줄어요
+def nai_zips():
+    out = []
+    for n in range(1, 5):
+        zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w')
+        for i in range(n): z.writestr('image_%d.png' % i, nai_png(64, 96, {'prompt': 'x', 'seed': 5000 + i * 3, 'width': 64, 'height': 96}, rgb=(200, 40 + 40 * i, 60)))
+        z.close(); out.append(base64.b64encode(zb.getvalue()).decode())
+    return out
+NAI_MOCK = """(zs => { const zips = zs.map(z => Uint8Array.from(atob(z), c => c.charCodeAt(0))); window.__sent = []; window.F_NAI = { tier: 3, anlas: 9000 };
+  window.fetch = async (u, o = {}) => { u = String(u); if (u.includes('/user/subscription')) return new Response(JSON.stringify({ tier: F_NAI.tier, trainingStepsLeft: { fixedTrainingStepsLeft: F_NAI.anlas } }));
+    if (u.includes('novelai.net')) { const b = JSON.parse(o.body); __sent.push(b); const n = (b.parameters && b.parameters.n_samples) || 1; F_NAI.anlas -= 20 * n; return new Response(zips[n - 1]); }
+    return new Response('{}', { status: 404 }); }; })(%s)"""
 
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
@@ -334,6 +365,134 @@ with sync_playwright() as pw:
     P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(100)
     lk = P(page, "(async () => { const l = %s.layers[0], c = await __potato.ai.aiHooks.layerLook(l), g = c.getContext('2d'); return [l.flipX, g.getImageData(50, 100, 1, 1).data[0], g.getImageData(250, 100, 1, 1).data[0]]; })()" % C)
     assert lk == [True, 255, 0], lk
+    assert not errs, errs
+
+    # 18) 그림에 든 NAI 정보: 글자 칸과 투명도 숨은 정보(글자 칸을 지운 그림)를 모두 읽어요. 보관함 우클릭으로 보고, 패널에 채우면 보내는 글이 원래와 같아요
+    N1, N2, N3 = os.path.join(D, 'nai_글.png'), os.path.join(D, 'nai_숨은.png'), os.path.join(D, '정보없음.png')
+    open(N1, 'wb').write(nai_png(64, 96, NAI_C1)); open(N2, 'wb').write(nai_png(128, 128, NAI_C2, text=False, stealth=True, rgb=(30, 160, 90))); open(N3, 'wb').write(png_bytes(40, 40, lambda x, y: (10, 10, 10, 255)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.store && __potato.nai && __potato.picked")
+    P(page, NAI_MOCK % json.dumps(nai_zips())); P(page, "__potato.settings.set('naiToken', 'pst-test')")
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files([N1, N2, N3]); page.wait_for_function("__potato.state.project.media.length === 3 && __potato.state.project.canvases.length >= 1")
+    MID = lambda name: P(page, "__potato.state.project.media.find(m => m.name === '%s').id" % name)
+    meta = lambda name: P(page, "(async () => { const m = __potato.state.project.media.find(m => m.name === '%s'); const I = await __potato.nai.naiMeta(await __potato.store.mediaBlob(m.id)); return I && [I.from, I.prompt, I.seed, I.chars.length, I.request, I.model, I.strength, I.width]; })()" % name)
+    assert meta('nai_글.png') == ['text', NAI_C1['prompt'], 123456789, 2, 'PromptGenerateRequest', 'nai-diffusion-4-5-full', None, 1024], meta('nai_글.png')
+    assert meta('nai_숨은.png') == ['stealth', '1boy, rain, night street', 777, 0, 'Img2ImgRequest', 'nai-diffusion-4-5-full', 0.42, 1280], meta('nai_숨은.png')
+    assert meta('정보없음.png') is None
+    page.click('.zone-tab >> text=NovelAI')
+    page.click('.media[data-id="%s"]' % MID('nai_글.png'), button='right'); page.click('.menu >> text=그림 정보 (NAI 프롬프트)')
+    page.wait_for_selector('.dlg[aria-label="그림 정보"]'); dt = page.locator('.dlg[aria-label="그림 정보"]').inner_text()
+    assert '123456789' in dt and 'girl, red dress' in dt and '자리: 왼쪽' in dt and '빼고 싶은 것: hat' in dt and '1024 × 1536, 23스텝, 따르는 정도 6.5, 리스케일 0.2, DPM++ 2M, 다양하게' in dt and '글로 그림 만들기' in dt, dt
+    shot(page, '18-nai-info')
+    page.click('.dlg button:has-text("NovelAI 패널에 채우기")'); wait_toast(page, '그림의 NAI 정보로 채웠어요')
+    val = lambda lab: P(page, "document.querySelector('[aria-label=\"%s\"]').value" % lab)
+    assert val('프롬프트') == '1girl, smile, ep3 tag' and val('빼고 싶은 것') == 'hat' and val('인물별 설명') == 'girl, red dress\nboy, glasses', [val('프롬프트'), val('빼고 싶은 것'), val('인물별 설명')]
+    assert [val('1번째 인물 자리'), val('2번째 인물 자리'), val('크기'), val('인물별 빼고 싶은 것')] == ['l', 'r', '3', 'hat\n'], [val('1번째 인물 자리'), val('2번째 인물 자리'), val('크기'), val('인물별 빼고 싶은 것')]
+    # 채운 그대로 만들면 원래 그림과 같은 글과 설정이 가요 (씨앗은 새로 뽑아요)
+    page.locator('.nai-go').click(); page.wait_for_function("__sent.length === 1 && __potato.state.project.canvases.length === 2")
+    b = P(page, "__sent[0]"); pr = b['parameters']
+    assert b['input'] == NAI_C1['prompt'] and pr['negative_prompt'] == NAI_C1['uc'] and (pr['steps'], pr['scale'], pr['sampler'], pr['cfg_rescale'], pr['width'], pr['height']) == (23, 6.5, 'k_dpmpp_2m', 0.2, 1024, 1536), b
+    assert [c['char_caption'] for c in pr['v4_prompt']['caption']['char_captions']] == ['girl, red dress', 'boy, glasses'] and [c['char_caption'] for c in pr['v4_negative_prompt']['caption']['char_captions']] == ['hat', ''] and pr['use_coords'] is True
+    assert pr['v4_prompt']['caption']['char_captions'][1]['centers'] == [{'x': 0.9, 'y': 0.5}] and pr['skip_cfg_above_sigma'] and pr['seed'] != 123456789
+    # 씨앗도 같게: 창의 체크를 켜고 채우면 씨앗이 고정되고, 패널에 '고정 풀기'가 보여요
+    P(page, "__potato.run('nai.info', '%s')" % MID('nai_글.png')); page.wait_for_selector('.dlg[aria-label="그림 정보"]')
+    page.check('.dlg >> text=씨앗도 같게'); page.click('.dlg button:has-text("NovelAI 패널에 채우기")'); page.wait_for_selector('.zone-body >> text=씨앗을 123456789로 고정했어요')
+    assert P(page, "__potato.settings.get('naiFillSeed')") is True
+    page.click('.zone-body button:has-text("고정 풀기")'); page.wait_for_function("!document.querySelector('.zone-body') || !document.querySelector('.zone-body').textContent.includes('고정했어요')")
+    # 투명도에만 정보가 든 그림: 레이어를 고르고 '그림의 NAI 정보 불러오기' → 목록에 없는 크기는 '그림 크기 그대로', 다시 그린 그림이면 바꾸는 정도도
+    P(page, "__potato.settings.set('naiFillSeed', false)")
+    P(page, "(() => { const m = __potato.state.project.media.find(m => m.name === 'nai_숨은.png'); __potato.image.placeMedia(m.id); })()"); page.wait_for_timeout(200)
+    page.click('.zone-body button:has-text("그림의 NAI 정보 불러오기")'); page.wait_for_function("document.querySelector('[aria-label=\"프롬프트\"]').value === '1boy, rain, night street'")
+    assert val('프롬프트') == '1boy, rain, night street' and val('크기') == 'c' and P(page, "document.querySelector('[aria-label=\"크기\"]').selectedOptions[0].textContent") == '그림 크기 그대로 1280 × 768'
+    assert val('바꾸는 정도') == '0.42' and val('빼고 싶은 것') == 'blurry', [val('바꾸는 정도'), val('빼고 싶은 것')]
+    assert P(page, "__potato.state.project.media.find(m => m.name === 'nai_숨은.png').meta") is True   # 숨은 정보만 있던 그림도 'NAI 정보 있음'이 돼서 저장할 때 지울 수 있어요
+    # 정보가 없는 그림은 알려 줘요
+    P(page, "__potato.run('nai.info', '%s')" % MID('정보없음.png')); wait_toast(page, 'NAI 정보가 없어요')
+    # 프롬프트로 보관함 그림 찾기: 'ep3'는 글자 칸 그림, 'rain, street'는 숨은 정보 그림. 누르면 보관함에서 골라져요
+    P(page, "__potato.run('nai.find')"); page.wait_for_selector('.dlg[aria-label="프롬프트로 그림 찾기"]'); page.wait_for_selector('.dlg >> text=NAI 정보가 든 그림 3장', timeout=8000)   # 방금 만든 그림까지 4장 중 3장
+    page.fill('input[aria-label="찾을 말"]', 'ep3'); assert page.locator('.nai-find .media').count() == 1
+    page.fill('input[aria-label="찾을 말"]', 'rain, street'); assert page.locator('.nai-find .media').count() == 1
+    page.fill('input[aria-label="찾을 말"]', 'nai_'); assert page.locator('.nai-find .media').count() >= 2   # 이름으로도 찾아요
+    page.fill('input[aria-label="찾을 말"]', 'rain'); page.locator('.nai-find .media').first.click()
+    assert P(page, "[...__potato.picked]") == [MID('nai_숨은.png')]
+    page.keyboard.press('Escape')
+    assert not errs, errs
+
+    # 19) NovelAI '그림 만들기'는 고치던 그림판에 쌓지 않고 새 그림판으로 열어요. 여러 장, 방금 만든 그림 줄, 씨앗 고정, 넣을 곳 고르기, Anlas 어림과 쓴 Anlas 기록
+    P(page, "__potato.store.state.project.activeCanvas = __potato.state.project.canvases[0].id; __potato.emit()"); page.wait_for_timeout(100)
+    c0 = P(page, "__potato.state.project.canvases[0].layers.length"); nc = P(page, "__potato.state.project.canvases.length")
+    page.select_option('select[aria-label="크기"]', '0'); page.wait_for_selector('.nai-cost >> text=무료')   # Opus 구독(흉내)은 1MP·28스텝 이하 한 장이 무료
+    page.select_option('select[aria-label="장수"]', '2'); assert page.locator('.nai-go').inner_text() == '그림 2장 만들기' and '약 20 Anlas' in page.locator('.nai-cost').inner_text()
+    page.locator('.nai-go').click(); page.wait_for_function("__potato.state.project.canvases.length === %d" % (nc + 2))
+    assert P(page, "__sent.at(-1).parameters.n_samples") == 2 and P(page, "__potato.state.project.canvases[0].layers.length") == c0
+    assert P(page, "__potato.state.project.activeCanvas") == P(page, "__potato.state.project.canvases.at(-1).id") and P(page, "__potato.state.project.canvases.slice(-2).map(c => c.name)")[1].endswith('5003')
+    page.wait_for_selector('.zone-body >> text=쓴 Anlas 40')
+    rows = P(page, "JSON.parse(localStorage.getItem('potato2.usage'))"); assert rows[0]['kind'] == 'nai generate' and rows[0]['anlas'] == 40 and rows[0]['n'] == 2, rows[0]
+    assert page.locator('.nai-shot').count() == 3   # 18)에서 만든 것까지, 새것이 앞
+    page.locator('.nai-shot').nth(1).click(); page.click('.menu >> text=이 씨앗으로 고정')
+    page.select_option('select[aria-label="장수"]', '1'); page.select_option('select[aria-label="넣을 곳"]', 'layer')
+    cur = P(page, "__potato.state.project.activeCanvas"); n0 = P(page, "__potato.state.project.canvases.find(c => c.id === '%s').layers.length" % cur)
+    page.locator('.nai-go').click(); page.wait_for_function("__sent.length === 3")
+    page.wait_for_function("__potato.state.project.canvases.find(c => c.id === '%s').layers.length === %d" % (cur, n0 + 1))
+    assert P(page, "__sent.at(-1).parameters.seed") == 5003 and P(page, "__sent.at(-1).parameters.n_samples") == 1
+    page.select_option('select[aria-label="넣을 곳"]', 'bin'); nm = P(page, "__potato.state.project.media.length"); nc = P(page, "__potato.state.project.canvases.length")
+    page.locator('.nai-go').click(); page.wait_for_function("__sent.length === 4 && __potato.state.project.media.length === %d" % (nm + 1))
+    assert P(page, "__potato.state.project.canvases.length") == nc and P(page, "__potato.state.project.canvases.find(c => c.id === '%s').layers.length" % cur) == n0 + 1
+    P(page, "F_NAI.tier = 1"); P(page, "__potato.nai.naiAccount()"); page.select_option('select[aria-label="크기"]', '3'); page.wait_for_selector('.nai-cost >> text=약 30 Anlas')
+    shot(page, '19-nai-new')
+    # 사용 기록 창에도 쓴 Anlas가 보여요
+    P(page, "__potato.run('help.usage')"); page.wait_for_selector('.dlg >> text=40 Anlas'); page.keyboard.press('Escape')
+    assert not errs, errs
+
+    # 20) 상태 줄: 이번 달 API 금액과 예산. 넘으면 빨갛게, 그달에 한 번 알려요. 더빙·AI 영상은 만들기 전에 예상 금액을 보여요
+    P(page, "localStorage.setItem('potato2.usage', JSON.stringify([{ t: Date.now(), kind: 'translate', model: 'gemini-3.8-flash', in: 1000000, out: 0, th: 0 }, { t: Date.now(), kind: 'nai generate', model: 'nai-diffusion-4-5-full', anlas: 20 }, { t: Date.now() - 40 * 864e5, kind: 'translate', model: 'gemini-3.8-flash', in: 9000000, out: 0 }])); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.emit()")
+    page.wait_for_function("document.querySelector('.st-api') && document.querySelector('.st-api').textContent === 'API 750원 · 20 Anlas'")
+    page.click('.st-api'); page.wait_for_selector('.dlg[aria-label="API 금액과 예산"]'); page.fill('input[aria-label="이번 달 예산 (원)"]', '500'); page.click('.dlg button:has-text("정하기")')
+    page.wait_for_function("document.querySelector('.st-api').textContent.includes('/ 500원') && document.querySelector('.st-api').style.color.includes('bad')"); wait_toast(page, '예산(500원)을 넘었어요')
+    P(page, "__potato.emit()"); page.wait_for_timeout(500)
+    assert sum('예산(500원)' in t for t in toasts(page)) == 1 and P(page, "__potato.settings.get('apiBudgetWarned')")
+    page.click('.zone-tab >> text=더빙'); page.fill('textarea[aria-label="대사"]', '안녕하세요\n반가워요'); assert '예상 금액 약' in page.locator('.api-est').inner_text() and '대사 2줄' in page.locator('.api-est').inner_text()
+    P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); e1 = page.locator('.dlg .api-est').inner_text()
+    page.select_option('select[aria-label="화질"]', '1080p'); e2 = page.locator('.dlg .api-est').inner_text()
+    assert '예상 금액 약' in e1 and '8초 기준' in e1 and e1 != e2, (e1, e2)
+    page.keyboard.press('Escape')
+    assert not errs, errs
+
+    # 21) NAIS3 잇기 칸: 켜면 상태 줄에 '● NAIS3 n장'이 생기고, 메뉴에서 날짜별 폴더·바로 놓기·멈추기를 골라요. 켜 둔 채 닫으면 다음에 이어서 지켜봐요
+    root = tempfile.mkdtemp(); shutil.copy(os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html'), root)
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=root)); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.link && __potato.ai && __potato.store")
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files(SRC); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    P(page, """(async () => { const root = await navigator.storage.getDirectory(), dir = await root.getDirectoryHandle('nais3', { create: true }), sub = await dir.getDirectoryHandle('2026-11', { create: true });
+        const png = async w => { const c = document.createElement('canvas'); c.width = w; c.height = 20; c.getContext('2d').fillRect(0, 0, w, 20); return new Promise(r => c.toBlob(r, 'image/png')); };
+        window.__put = async (name, w) => { const f = await sub.getFileHandle(name, { create: true }), wr = await f.createWritable(); await wr.write(await png(w)); await wr.close(); };
+        window.showDirectoryPicker = async () => dir; window.__dir = dir; })()""")
+    chip = lambda: P(page, "(e => e ? e.textContent : null)(document.querySelector('.st-link'))")
+    assert chip() is None
+    P(page, "__potato.run('link.watch')"); page.wait_for_function("__potato.link.linkState().on"); page.wait_for_function("document.querySelector('.st-link') && document.querySelector('.st-link').textContent === '●NAIS3 0장'")
+    assert P(page, "__potato.settings.get('linkOn')") is True
+    P(page, "window.__put('n1.png', 30)"); page.wait_for_function("__potato.state.project.media.length === 2", timeout=10000); page.wait_for_function("document.querySelector('.st-link').textContent === '●NAIS3 1장'")
+    page.click('.st-link'); page.click('.menu >> text=날짜별 폴더로'); page.click('.st-link'); page.click('.menu >> text=지금 작업실에 바로 놓기')
+    nl = P(page, "__potato.state.project.canvases[0].layers.length")
+    P(page, "window.__put('n2.png', 44)"); page.wait_for_function("__potato.state.project.media.length === 3", timeout=10000)
+    page.wait_for_function("__potato.state.project.canvases[0].layers.length === %d" % (nl + 1))
+    fo = P(page, "(() => { const m = __potato.state.project.media.at(-1), f = __potato.state.project.folders.find(f => f.id === m.folder), p = __potato.state.project.folders.find(x => x.id === f.parent); return [p && p.name, /^\\d{4}-\\d{2}-\\d{2}$/.test(f.name)]; })()")
+    assert fo == ['NAIS3에서 온 그림', True], fo
+    page.click('.st-link'); page.click('.menu >> text=방금 들어온 그림 고르기'); assert len(P(page, "[...__potato.picked]")) == 2
+    # 편집기를 새로 켠 것처럼: 허락이 그대로면 저절로, 허락을 다시 받아야 하면 상태 줄 단추 한 번으로 이어서 지켜봐요
+    P(page, "__potato.link.stopWatch()"); assert chip() is None and P(page, "__potato.settings.get('linkOn')") is False
+    P(page, "__potato.settings.set('linkOn', true)"); assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is True and P(page, "__potato.link.linkState().on")
+    P(page, "__potato.link.stopWatch(); __potato.settings.set('linkOn', true); __dir.queryPermission = async () => (window.__ok ? 'granted' : 'prompt'); __dir.requestPermission = async () => { window.__ok = true; return 'granted'; }; 0")
+    assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is False
+    page.wait_for_function("document.querySelector('.st-link') && document.querySelector('.st-link').textContent === 'NAIS3 이어서 지켜보기'"); shot(page, '21-nais3-resume')
+    page.click('.st-link'); page.wait_for_function("__potato.link.linkState().on")
+    page.click('.st-link'); page.click('.menu >> text=지켜보기 멈추기'); page.wait_for_function("!document.querySelector('.st-link')"); assert P(page, "__potato.settings.get('linkOn')") is False
+    srv.shutdown()
     assert not errs, errs
     br.close()
 print('통과')
