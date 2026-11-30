@@ -1564,7 +1564,7 @@ export function registerCutCmds() {
   addEventListener('keydown', e => {
     if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.code === 'Space' && !typing) { V.space = true; e.preventDefault(); e.stopImmediatePropagation(); return; }
-    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-'].includes(e.key)) { zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
+    if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-', '_'].includes(e.key)) { zoomBy(e.key === '-' || e.key === '_' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
     if (pend && !typing && !/^(Arrow|Shift|Control|Alt|Meta)/.test(e.key)) flush();   // 다른 일(되돌리기·지우기 등)을 하기 전에, 방금 화살표로 옮긴 것부터 기록해요
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     // 긴 페이지 넘기기: PageUp·PageDown은 한 화면씩, Home·End는 맨 위·맨 아래로

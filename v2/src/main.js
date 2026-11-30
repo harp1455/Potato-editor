@@ -164,7 +164,8 @@ function renderStatus() {
 
 // 되돌리기를 쉬게 하는 일 가운데 AI 작업 칸에 안 보이는 것(작업 줄 밖의 일)이 있으면 '되돌리기 쉬는 중'으로 보여 줘요. 왜 되돌리기가 안 되는지 알 수 있게
 function holdChip() {
-  const runT = new Set(jobs.filter(j => j.state === 'run').map(j => j.title)), rest = heldWhat().filter(l => !runT.has(l)); if (!rest.length) return null;
+  // 이름 없이 잡은 것은 AI 일이 도는 동안에는 따로 보이지 않아요 (AI 중간 장면처럼 일이 스스로 한 번 더 잡은 것이라 칸이 두 번 보이지 않게)
+  const runT = new Set(jobs.filter(j => j.state === 'run').map(j => j.title)), rest = heldWhat().filter(l => !runT.has(l) && (l || !runT.size)); if (!rest.length) return null;
   const names = [...new Set(rest.filter(Boolean))];
   return h('span.st-cell.st-hold', { title: `${names.length ? names.join(', ') + ' 일이' : '오래 걸리는 일이'} 도는 동안은 되돌리기와 작업 바꾸기를 쉬어요. 끝나면 저절로 다시 돼요.` }, names[0] ? `${names[0]} 중` : '되돌리기 쉬는 중');
 }
@@ -182,7 +183,7 @@ function applyTheme() { const t = settings.get('theme'); document.documentElemen
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 8.x와 달라진 키는 '8.x와 다른 키'에 모아요
 function helpSections() {
-  const K = id => fmtKeys(keysOf(id)) || '단축키 없음', app = isApp();
+  const K = id => fmtKeys(keysOf(id)) || '단축키 없음', app = isApp(), redoY = fmtKeys(keysOf('edit.redoY')), redo = [fmtKeys(keysOf('edit.redo')), redoY].filter(Boolean).join('·') || '단축키 없음';   // 다른 키(Ctrl+Y)를 비웠으면 빼고 보여요
   return [
     ['새로 바뀐 것', [
       ['이미지 작업실', '그림판(탭)마다 따로 되돌리기, 여러 장 열고 PageUp·PageDown으로 넘기기, 자르기 도구와 그림 크기·캔버스 크기 창, 글자를 그 자리에서 고치기, 레이어 여러 개 고르기·끌어서 순서·합치기, 붓 크기 원과 스포이트, 보정 프리셋·원본 보기·보정 복사, 다른 그림판에도 넣기, 범위·형식·NAI 정보를 고르는 내보내기가 8.x처럼 돌아왔어요.'],
@@ -197,7 +198,7 @@ function helpSections() {
       ['작업 바꾸기', app ? `${K('file.nextProject')} (8.x처럼). HTML판에서는 브라우저가 Ctrl+Tab을 먼저 가져가서 Ctrl + \`(숫자 1 왼쪽 글쇠)를 써요.` : `${K('file.nextProject')} (숫자 1 왼쪽 글쇠, Tab 바로 위). 브라우저가 Ctrl+Tab을 먼저 가져가서(브라우저 탭 넘기기) 바꿨어요. 설치판은 8.x처럼 Ctrl+Tab이에요.`],
       ['명령 찾기', `${K('view.palette')}. 8.x 영상의 나누기(Ctrl+K)는 2.0에서 ${K('video.split')}예요.`],
       ['영상 내보내기', `${K('video.export')} (8.x처럼 Ctrl+M도 돼요).`],
-      ['다시 하기', `${K('edit.redo')}. 8.x처럼 ${K('edit.redoY')}도 돼요.`],
+      ['다시 하기', `${K('edit.redo')}.${redoY ? ` 8.x처럼 ${redoY}도 돼요.` : ''}`],
       ['자유 변형', `8.x의 Ctrl+T 대신 옮기기 도구(V)의 손잡이로 바로 크기를 바꾸고 돌려요. 뒤틀기는 ${K('layer.liquify')}예요.`],
       ['앞뒤 그림판', 'PageUp·PageDown (8.x의 이미지 편집처럼).' + (app ? ' 설치판은 Ctrl+PageUp·PageDown도 되고, 그림판이 여럿이면 이미지 작업실의 Ctrl+Tab도 그림판을 넘겨요.' : '')],
       ['붓 크기', '[ ]. 이미지 작업실의 붓, 컷 작업실의 펜·가리기 붓, 일괄 처리의 흰칠 확인 창, 뒤틀기 창에서 같아요.'],
@@ -218,7 +219,8 @@ function helpSections() {
       ['8.x 작업 가져오기', '파일 메뉴의 8.x 작업 파일 가져오기나 창에 끌어 놓기로 8.x처럼 새 작업으로 열어요. 그림은 보관함으로, 페이지는 컷 작업실로 가요. 컷에 겹친 그림(8.x 레이어)도 자리·크기·돌리기·뒤집기·진하기 그대로이고, 레이어 이름·진하기·섞는 법·숨기기·잠그기와 펜의 필압 굵기, 가리기의 지우개 획도 옮겨요.']]],
     ['보기', [
       ['자리 접기', '보기 메뉴의 왼쪽·오른쪽·아래 자리 접기, 또는 경계를 두 번 눌러요. 탭 이름만 가장자리에 남고, 누르면 그 패널로 펼쳐져요. 작업실마다 따로 기억해요.'],
-      ['그림만 크게', `${K('view.focus')}로 패널을 모두 숨기고, 한 번 더 누르면 돌아와요. 전체 화면(${K('view.full')})과 함께 쓰면 그림 칸이 가장 넓어요. 아래 상태 줄도 보기 메뉴에서 끌 수 있어요.`]]],
+      ['그림만 크게', `${K('view.focus')}로 패널을 모두 숨기고, 한 번 더 누르면 돌아와요. 전체 화면(${K('view.full')})과 함께 쓰면 그림 칸이 가장 넓어요. 아래 상태 줄도 보기 메뉴에서 끌 수 있어요.`],
+      ['확대·축소', `${K('view.in')}·${K('view.out')}로 그림판을 키우고 줄여요. + 글쇠처럼 Shift를 함께 누르거나 숫자판의 +·-를 눌러도 돼요(브라우저 화면이 커지지 않아요). ${K('view.fit')}은 화면에 맞추기, ${K('view.100')}은 실제 크기예요. 컷 작업실도 같고, 영상 작업실의 시간 막대는 -·+예요.`]]],
     ['보관함', [
       ['놓기', '두 번 누르거나 Enter를 누르면 지금 작업실에 놓여요. 이미지 작업실은 레이어로, 컷 작업실은 컷으로(고른 컷이 있으면 그 컷에), 영상 작업실은 맨 끝 장면으로 들어가요. 우클릭 메뉴도 작업실에 맞게 바뀌어요. 컷 작업실에서 한 번 눌러 바로 놓으려면(8.x처럼) 설정 > 화면에서 바꿔요.'],
       ['여러 장 고르기', 'Ctrl이나 Shift를 누르고 누르면 여러 장이 골라지고, 고른 차례대로 번호가 붙어요. 세로로 자동 배치와 장면 넣기가 이 번호 차례를 따라요. Esc나 아래쪽 풀기로 풀어요.'],
@@ -226,9 +228,9 @@ function helpSections() {
       ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 쓰는 그림을 빼면 보관함에서만 뺄지, 쓰는 곳에서도 지울지 물어요.'],
       ['차례와 정리', '위쪽 차례 단추로 이름 차례·넣은 차례·큰 그림부터 바꿔요. 보관함에서 뺀 그림의 파일은 되돌리기가 끝난 뒤(다음에 켤 때) 저장 공간에서 지워져요.']]],
     ['이미지 작업실', [
-      ['여러 장 고치기', `그림 열기(${K('file.open')})나 폴더째 열기로 여러 장을 고르면 그림마다 그림판(탭)이 하나씩 열려요(한 번에 30개까지). ${K('canvas.prev')}·${K('canvas.next')}나 탭 줄의 ‹ ›로 앞뒤 그림판을 넘기고, 가운데 숫자를 누르면 그림판 목록에서 바로 가요.`],
+      ['여러 장 고치기', `그림 열기(${K('file.open')})나 폴더째 열기로 여러 장을 고르면 그림마다 그림판(탭)이 하나씩 열려요(한 번에 30개까지). ${K('canvas.prev')}·${K('canvas.next')} 글쇠나 탭 줄의 ‹ ›로 앞뒤 그림판을 넘기고, 가운데 숫자를 누르면 그림판 목록에서 바로 가요.`],
       ['그림판 탭', '탭 이름을 두 번 누르면 이름을 바꿔요. 오른쪽 단추로 복제·내보내기·지우기·다른 그림판 모두 지우기를 해요. 그림판이 있을 때 여러 장을 끌어다 놓으면 새 그림판으로 열지, 레이어로 겹칠지 물어요. Shift를 누르고 놓으면 묻지 않고 바로 반대로 넣어요.'],
-      ['되돌리기', `${K('edit.undo')}는 지금 보는 그림판(탭)에서 한 일만 차례로 되돌려요. 다른 탭에서 한 일은 그 탭에서 되돌리고, 다른 탭에 다녀와도 이 그림판의 다시 하기(${K('edit.redo')}·${K('edit.redoY')})는 그대로 남아요. 고른 곳을 바꾼 게 마지막이면 고른 곳부터 되돌려요. 그림판을 연 것은 열자마자 누를 때만 되돌려져요.`],
+      ['되돌리기', `${K('edit.undo')}는 지금 보는 그림판(탭)에서 한 일만 차례로 되돌려요. 다른 탭에서 한 일은 그 탭에서 되돌리고, 다른 탭에 다녀와도 이 그림판의 다시 하기(${redo})는 그대로 남아요. 고른 곳을 바꾼 게 마지막이면 고른 곳부터 되돌려요. 그림판을 연 것은 열자마자 누를 때만 되돌려져요.`],
       ['옮기기', '그려진 곳을 누르면 그 레이어가 골라져요. 붓 자국처럼 비친 곳을 누르면 아래 그림이 골라지고, Ctrl을 누르고 누르면 겹친 아래 레이어를 차례로 골라요. 화살표로 1px씩, Shift와 함께면 10px씩 옮겨요.'],
       ['고르기', '네모·동그라미·올가미·마법봉·마법 붓·AI로 고르기. Shift는 더하기, Alt는 빼기예요. 고르는 도구 위쪽 줄에서 경계 흐림을 정하면 새 레이어로·지우기·복사·모자이크·흐리게·가림막의 가장자리가 그만큼 부드러워져요.'],
       ['고른 곳에 하는 일', '고르기 메뉴에서 새 레이어로, 지우기, 흐리게, 모자이크, 색 채우기, 그림판 자르기, 가림막.'],
@@ -252,7 +254,7 @@ function helpSections() {
       ['화면', `${K('cut.fit')}이나 배율 단추를 누르면 화면에 맞춰요. 한 번 더 누르면 폭 맞춤과 페이지 전체 보기를 오가요. ${K('cut.zoom100')}은 실제 크기예요. 요소 목록에서 고르거나 컷 모양을 넣으면 그쪽으로 화면이 가요.`],
       ['도구', 'V 고르기, C 컷, K 선으로 자르기, X 가리기, B 말풍선, T 글자, L 집중선, P 펜. Shift를 누르고 누르면 여러 개를 함께 골라요. 화살표로 1칸씩, Shift와 함께면 10칸씩 옮겨요.'],
       ['단축키', `${K('cut.exportDlg')} 이 페이지 내보내기, ${K('cut.open')} 그림 파일을 열어 페이지에 놓기, ${K('cut.censor')} 이 페이지의 컷 자동 흰칠, E 가리기 지우개, B(지우개를 쓰는 중) 다시 칠하기, [ ] 붓 크기, F2 이름 바꾸기. 이미지 작업실에서는 같은 키가 그 작업실 일을 해요.`],
-      ['손잡이', `모서리·변을 끌어 크기를, 위쪽 동그라미를 끌어 돌려요(Shift는 15도씩). ${K('cut.selectAll')} 모두 고르기, ${K('cut.dup')} 복제, ${K('cut.backward')} ${K('cut.forward')} 순서, 빈 곳을 끌면 여러 개를 골라요.`],
+      ['손잡이', `모서리·변을 끌어 크기를, 위쪽 동그라미를 끌어 돌려요(Shift는 15도씩). ${K('cut.selectAll')} 모두 고르기, ${K('cut.dup')} 복제, ${K('cut.backward')}·${K('cut.forward')} 순서, 빈 곳을 끌면 여러 개를 골라요.`],
       ['여럿 고르기', '여럿을 고르면 둘레 상자가 생겨요. 모서리를 끌면 함께 커지고(글자 크기·꼬리도 같이), 위 동그라미로 함께 돌려요(Shift는 15도씩). 오른쪽 설정은 고른 같은 종류 모두에 들어가고, 값이 서로 다르면 \'여러 값\'으로 보여요. 묶은 것 중 하나만 다루려면 Alt를 누른 채 눌러요. Ctrl+A와 빈 곳 끌기에는 잠근 것·숨긴 것이 들어가지 않고, 화살표·지우기에도 안 걸려요.'],
       ['설정 칸', '숫자 칸은 화살표 키로 여러 번 바꿔도 되고, 보정·톤·효과선·후광 같은 값은 막대를 끌면서 바로 봐요. 손을 떼거나 칸을 떠나면 한 번만 기록돼서 되돌리기도 한 번이에요.'],
       ['마지막 설정', '컷 테두리·모서리, 말풍선과 글자의 글꼴·크기·색·모양, 펜 테두리, 가리기 세기·부드럽게는 마지막에 바꾼 값으로 다음 것이 만들어져요. 내 모양 ★ 기본이 있으면 그것이 먼저예요.'],
@@ -344,8 +346,8 @@ function helpDialog() {
   const body = h('div.help', null, ...secs, none);
   // 찾기: 제목이나 설명에 그 말이 든 줄만 남겨요 (칸 이름이 맞으면 그 칸을 통째로)
   const filter = () => {
-    const q = find.value.trim().toLowerCase().replace(/\s+/g, ' ');
-    secs.forEach(s => { const all = !q || s.dataset.sec.toLowerCase().includes(q); let n = 0; s.querySelectorAll('tr').forEach(tr => { const on = all || tr.textContent.toLowerCase().replace(/\s+/g, ' ').includes(q); tr.hidden = !on; n += on; }); s.hidden = !n; });
+    const q = find.value.toLowerCase().replace(/\s+/g, '');   // 띄어쓰기는 보지 않아요 ('Ctrl+E'로도 'Ctrl + E'를, '그림넣기'로도 '그림 넣기'를 찾게)
+    secs.forEach(s => { const all = !q || s.dataset.sec.toLowerCase().replace(/\s+/g, '').includes(q); let n = 0; s.querySelectorAll('tr').forEach(tr => { const on = all || tr.textContent.toLowerCase().replace(/\s+/g, '').includes(q); tr.hidden = !on; n += on; }); s.hidden = !n; });
     none.hidden = secs.some(s => !s.hidden); body.scrollTop = 0;
   };
   const find = h('input.text', { type: 'search', placeholder: '사용법에서 찾기 (예: 되돌리기, 흰칠, PageUp)', 'aria-label': '사용법에서 찾기', style: 'width:100%', oninput: filter });
@@ -707,26 +709,30 @@ function resetKey(c) {
   if (clear.length) toast(`처음 키 ${fmtKeys(def)}를 ${whereNames(clear)}에서 쓰고 있어서 그쪽 단축키는 비웠어요.`);
 }
 let keyFind = '';   // 단축키 창의 찾기 칸 (창을 다시 그려도 남아요)
-function keysPane(redraw) {
+function keysPane() {
   const box = h('div.keys'), MI = c => { const i = MENUS.indexOf(c.menu); return i < 0 ? 99 : i; };
+  const again = () => { const y = box.scrollTop; draw(); box.scrollTop = y; };   // 키를 바꾼 뒤 다시 그려도 보던 자리 그대로 (긴 목록 맨 위로 튀지 않게)
   const wait = (b, c) => {
     stopKeyWait(); b.textContent = '새 키를 누르세요'; b.classList.add('wait');
+    const away = e => { if (e.target !== b) stopKeyWait(); };   // 다른 곳(찾기 칸, 다른 칸)을 누르면 기다리기를 그만둬요. 거기서 적는 글자가 단축키로 잡히지 않게
     const f = e => {
       e.preventDefault(); e.stopPropagation(); const k0 = baseKey(e); if (!k0) return;   // Ctrl·Shift·Alt만 누른 동안은 더 기다려요
       if (k0 === 'Escape') { stopKeyWait(); return; }
       if (k0 === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) settings.set('keys', { ...settings.get('keys'), [c.id]: '' });
       else if (!setKey(c, keyName(e))) { stopKeyWait(); return; }
-      stopKeyWait(); redraw();
+      stopKeyWait(); again();
     };
-    addEventListener('keydown', f, true); keyWait = () => { removeEventListener('keydown', f, true); b.classList.remove('wait'); b.textContent = fmtKeys(keysOf(c.id)) || '없음'; };
+    addEventListener('keydown', f, true); addEventListener('pointerdown', away, true);
+    keyWait = () => { removeEventListener('keydown', f, true); removeEventListener('pointerdown', away, true); b.classList.remove('wait'); b.textContent = fmtKeys(keysOf(c.id)) || '없음'; };
   };
   const btn = (c, alt) => { const k = keysOf(c.id), bad = browserTakes(k), b = h('button.key-btn' + (bad ? '.bad' : '') + (alt ? '.alt' : ''), { 'data-cmd': c.id, title: (alt ? '같은 일을 하는 다른 키예요. ' : '') + (bad ? '브라우저가 먼저 가져가는 키라서 HTML판에서는 들지 않아요(설치판에서는 들어요). 눌러서 다른 키로 바꿔요.' : '눌러서 새 키를 정해요'), onclick: () => wait(b, c) }, fmtKeys(k) || '없음'); return b; };
   const draw = () => {
-    const q = keyFind.trim().toLowerCase(), alias = cmds().filter(a => !a.title && aliasOf(a)), groups = new Map([[null, []], ...ROOMS.map(r => [r.id, []])]), mine = settings.get('keys');
+    const q = keyFind.toLowerCase().replace(/\s+/g, ''), alias = cmds().filter(a => !a.title && aliasOf(a)), groups = new Map([[null, []], ...ROOMS.map(r => [r.id, []])]), mine = settings.get('keys');
     for (const c of cmds()) {
       if (!c.title) continue;
-      const others = alias.filter(a => aliasOf(a) === c.id && (keysOf(a.id) || a.id in mine));   // 비운 다른 키도 내가 바꾼 것이면 '없음'으로 남겨 다시 정할 수 있게
-      if (q && ![c.title, c.menu || '', c.words || '', ...[c, ...others].map(o => fmtKeys(keysOf(o.id)))].join(' ').toLowerCase().includes(q)) continue;
+      // 비운 다른 키도 내가 바꾼 것이면 '없음'으로 남겨 다시 정할 수 있게. HTML판에서 브라우저가 가져가는 처음 키(그림판 넘기기의 Ctrl+Tab 등, 설치판 몫)는 보이지 않아요
+      const others = alias.filter(a => aliasOf(a) === c.id && (a.id in mine || (keysOf(a.id) && !browserTakes(keysOf(a.id)))));
+      if (q && ![c.title, c.menu || '', c.words || '', ...[c, ...others].map(o => fmtKeys(keysOf(o.id)))].join(' ').toLowerCase().replace(/\s+/g, '').includes(q)) continue;   // 띄어쓰기 없이 견줘요 (Ctrl+E로도 찾게)
       const r = roomOfCmd(c); if (!groups.has(r)) groups.set(r, []); groups.get(r).push([c, others]);
     }
     const rows = [];
@@ -737,7 +743,7 @@ function keysPane(redraw) {
         const own = [c, ...others].some(o => o.id in mine);
         rows.push(h('div.key-row', { 'data-row': c.id }, h('span.key-menu', null, c.menu || ''), h('span.key-title', null, c.title),
           h('span.key-btns', null, btn(c), ...others.map(o => btn(o, true)),
-            own && h('button.icon-btn.key-reset', { title: `처음 키로 (${[c, ...others].map(o => fmtKeys(o.keys || '') || '없음').join(', ')})`, 'aria-label': `${c.title} 처음 키로`, onclick: () => { stopKeyWait(); [c, ...others].forEach(resetKey); redraw(); } }, icon('undo', 14)))));
+            own && h('button.icon-btn.key-reset', { title: `처음 키로 (${[c, ...others].map(o => fmtKeys(o.keys || '') || '없음').join(', ')})`, 'aria-label': `${c.title} 처음 키로`, onclick: () => { stopKeyWait(); [c, ...others].forEach(resetKey); again(); } }, icon('undo', 14)))));
       });
     }
     box.replaceChildren(...(rows.length ? rows : [h('p.empty', { style: 'padding:10px' }, '그런 명령이 없어요. 다른 말로 찾아보세요.')]));
@@ -747,7 +753,7 @@ function keysPane(redraw) {
   return [
     h('p.set-note', null, '바꿀 키를 누른 다음 새 키를 누르세요. Esc는 그만두기, Backspace는 단축키 없애기예요. 같은 키라도 작업실이 다르면 따로 써요.' + (isApp() ? '' : ' HTML판에서는 Ctrl+W·Ctrl+Tab처럼 브라우저가 먼저 가져가는 키는 쓸 수 없어요.')),
     find, box,
-    h('button.btn', { onclick: () => { stopKeyWait(); settings.set('keys', {}); redraw(); } }, '모든 단축키 처음으로'),
+    h('button.btn', { onclick: () => { stopKeyWait(); settings.set('keys', {}); again(); } }, '모든 단축키 처음으로'),
   ];
 }
 function settingsDialog(tab = 'screen') {
@@ -800,7 +806,7 @@ function settingsDialog(tab = 'screen') {
         h('p.set-note', null, '안전 설정을 꺼도 구글에는 끌 수 없는 거름막이 따로 있어요. 그래서 일부 요청은 여전히 거절될 수 있고, 그때는 어디서 왜 막혔는지 알려 드려요.'),
       ];
     },
-    keys: () => keysPane(() => show('keys')),
+    keys: () => keysPane(),
     about: () => [
       h('h3', null, '감자 편집기 ' + VERSION),
       h('p.set-note', null, '2.0은 새 틀 위에 8.x의 기능을 옮겨 담는 중인 미리보기판이에요. 작업은 이 컴퓨터의 브라우저 저장 공간에 저장되고, 8.x의 작업과는 따로 보관돼요.'),
@@ -809,7 +815,7 @@ function settingsDialog(tab = 'screen') {
     ],
   };
   const show = t => {
-    tab = t;
+    stopKeyWait(); tab = t;   // 다른 칸으로 가면 새 키 기다리기를 그만둬요 (거기서 적는 글자가 단축키로 잡히지 않게)
     nav.replaceChildren(...TABS.map(([id, title]) => h('button.set-tab' + (id === t ? '.on' : ''), { role: 'tab', 'aria-selected': String(id === t), onclick: () => show(id) }, title)));
     if (t === 'packs') { pane.replaceChildren(h('p.set-note', null, '팩을 확인하는 중이에요.')); packsPane(() => tab === 'packs' && show('packs')).then(kids => { if (tab === 'packs') pane.replaceChildren(...kids); }); return; }
     pane.replaceChildren(...P[t]());
@@ -844,7 +850,7 @@ async function start() {
     refresh();
   });
   addEventListener('keydown', e => { if (document.querySelector('#vsStudio:not([hidden])')) return;   // 영상 자막 번역 창이 떠 있으면 밑의 편집기는 키를 받지 않아요
-    if (document.querySelector('.dlg-back') && (!/^Ctrl\+K$/.test(keyName(e)) || document.querySelector('.pal-dlg'))) return; if (handleKey(e)) closeMenu(); });
+    if (document.querySelector('.dlg-back') && (keyName(e) !== keysOf('view.palette') || document.querySelector('.pal-dlg'))) return; if (handleKey(e)) closeMenu(); });   // 창이 떠 있어도 명령 찾기 키(내가 바꾼 키)는 들어요
   document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) setTimeout(() => updatePanels()); });
   addEventListener('beforeunload', () => { if (!state.saved) saveNow(); });
   // 끌어 놓기: 작업 파일(백업 ZIP·8.x .json)과 ZIP은 어느 작업실에 놓든 여기서 받아요 (보관함 안에 놓으면 그 폴더로 보관함이 받아요).
@@ -878,6 +884,6 @@ async function start() {
   import('./ui/bin.js').then(f => { window.__potato.picked = f.picked; });
   window.__potato.toastErr = m => toast(m, 'err');
   window.__potato.link = { linkState, startWatch, stopWatch, sendOut };
-  window.__potato.keys = { keyName, baseKey, keysOf, browserTakes, clashOf, nameOf, roomOf: roomOfCmd, isApp, help: () => helpSections() };   // 시험용: 단축키 이름 읽기
+  window.__potato.keys = { keyName, baseKey, keysOf, browserTakes, clashOf, nameOf, roomOf: roomOfCmd, isApp, fmt: fmtKeys, help: () => helpSections() };   // 시험용: 단축키 이름 읽기
 }
 start();

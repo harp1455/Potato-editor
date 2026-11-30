@@ -974,7 +974,7 @@ export const imageRoom = {
     let optKey = null;
     const update = () => {
       const p = state.project, c = canvasOf(), t = toolOf();
-      tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && !!t.sel !== !!TOOLS[i - 1].sel ? h('span.tool-sep') : null, h('button.tool' + (view.tool === t.id ? '.on' : ''), { title: `${t.title} (${t.key})`, 'aria-label': t.title, 'aria-pressed': String(view.tool === t.id), onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean));
+      tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && !!t.sel !== !!TOOLS[i - 1].sel ? h('span.tool-sep') : null, h('button.tool' + (view.tool === t.id ? '.on' : ''), { title: `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-label': t.title, 'aria-pressed': String(view.tool === t.id), onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean));
       const at = p.canvases.findIndex(d => d.id === p.activeCanvas), nTab = p.canvases.length;
       strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu(['canvas.rename', 'canvas.dup', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
         h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.name),

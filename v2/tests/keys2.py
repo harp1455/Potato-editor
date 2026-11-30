@@ -230,6 +230,90 @@ with sync_playwright() as pw:
     page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes(\"'시험 화질 키우기' 일이 끝난 뒤에 되돌릴 수 있어요\"))")
     assert any('멈추기로 멈출 수도' in t for t in toasts(page))
     P(page, "window.REL(); 1"); page.wait_for_function("!__potato.store.held()"); assert not errs, errs
+    # 검수: AI 일이 스스로 한 번 더 잡은 것(AI 중간 장면처럼 이름 없이)은 '되돌리기 쉬는 중'으로 또 보이지 않아요. 일이 없으면 보여요
+    P(page, "(() => { window.F3 = __potato.store.hold(); window.J4 = __potato.ai.runJob('시험 중간 장면', async () => { await new Promise(r => { window.REL2 = r; }); }, { ai: false }); return 1; })()")
+    page.wait_for_selector('.st-job >> text=시험 중간 장면'); page.wait_for_timeout(100); assert page.locator('.st-hold').count() == 0
+    P(page, "window.REL2(); 1"); page.wait_for_selector('.st-hold >> text=되돌리기 쉬는 중'); P(page, "window.F3(); 1"); page.wait_for_function("!__potato.store.held() && !document.querySelector('.st-hold')")
+
+    # ---- 검수: 단축키 창 ----
+    keyDialog(page)
+    # 처음부터 같은 키를 나눠 쓰는 짝(Delete: 고른 곳 지우기·레이어 지우기, Ctrl+D: 자막 복제·장면 복제)은 겹침이 아니에요. 처음 키로 돌려도 짝의 키가 지워지지 않아요
+    n0 = len(toasts(page)); bind(page, 'layer.delete', 'Shift+Delete'); assert KEYS(page, 'layer.delete') == 'Shift+Delete' and KEYS(page, 'sel.eraseKey') == 'Delete'
+    page.fill('.dlg input[aria-label="단축키 찾기"]', '레이어 지우기'); page.wait_for_timeout(60); page.click('.dlg [data-row="layer.delete"] .key-reset'); page.wait_for_timeout(100)
+    assert KEYS(page, 'layer.delete') == 'Delete' and KEYS(page, 'sel.eraseKey') == 'Delete', (KEYS(page, 'layer.delete'), KEYS(page, 'sel.eraseKey'))
+    bind(page, 'video.dup', 'Control+Shift+d'); bind(page, 'video.dup', 'Control+d'); assert KEYS(page, 'video.dup') == 'Ctrl+D' and KEYS(page, 'video.dupItem') == 'Ctrl+D'
+    bind(page, 'ai.censor', 'Control+Alt+w'); bind(page, 'ai.censor', 'Alt+w'); assert KEYS(page, 'ai.censor') == 'Alt+W' and KEYS(page, 'cut.censor') == 'Alt+W'
+    assert not any('비웠어요' in t or '에서도 써요' in t for t in toasts(page)[n0:]), toasts(page)[n0:]
+    P(page, "__potato.settings.set('keys', {})")
+    # 키를 바꿔도 긴 목록이 맨 위로 튀지 않아요
+    page.fill('.dlg input[aria-label="단축키 찾기"]', ''); page.wait_for_timeout(60); b = page.locator('.dlg .key-btn[data-cmd="video.split"]'); b.scroll_into_view_if_needed()
+    y0 = P(page, "document.querySelector('.dlg .keys').scrollTop"); b.click(); page.wait_for_selector('.key-btn.wait'); page.keyboard.press('Control+Shift+b'); page.wait_for_timeout(120)
+    assert KEYS(page, 'video.split') == 'Ctrl+Shift+B' and y0 > 500 and abs(P(page, "document.querySelector('.dlg .keys').scrollTop") - y0) < 5, (y0, P(page, "document.querySelector('.dlg .keys').scrollTop"))
+    P(page, "__potato.settings.set('keys', {})")
+    # 새 키를 기다리다가 찾기 칸이나 다른 칸을 누르면 기다리기를 그만둬요 (거기서 적는 글자가 단축키가 되지 않게)
+    page.locator('.dlg .key-btn[data-cmd="view.palette"]').click(); page.wait_for_selector('.key-btn.wait')
+    page.click('.dlg input[aria-label="단축키 찾기"]'); page.keyboard.type('g'); page.wait_for_timeout(80)
+    assert KEYS(page, 'view.palette') == 'Ctrl+K' and page.input_value('.dlg input[aria-label="단축키 찾기"]') == 'g' and page.locator('.key-btn.wait').count() == 0
+    page.fill('.dlg input[aria-label="단축키 찾기"]', ''); page.wait_for_timeout(60)
+    page.locator('.dlg .key-btn[data-cmd="view.palette"]').click(); page.wait_for_selector('.key-btn.wait'); page.click('.set-tab >> text=AI와 API'); page.wait_for_timeout(100)
+    page.keyboard.press('a'); page.wait_for_timeout(80); assert KEYS(page, 'view.palette') == 'Ctrl+K' and page.locator('.set-tab.on').inner_text() == 'AI와 API'
+    page.click('.set-tab >> text=단축키'); page.wait_for_selector('.dlg .key-group')
+    # 찾기는 띄어쓰기를 보지 않아요 (Ctrl+E로도 'Ctrl + E'를)
+    page.fill('.dlg input[aria-label="단축키 찾기"]', 'ctrl+alt+e'); page.wait_for_timeout(60)
+    assert P(page, "[...document.querySelectorAll('.dlg .key-row')].map(r => r.dataset.row)") == ['file.exportDlg']
+    # HTML판에서는 브라우저가 가져가는 처음 키(그림판 넘기기의 Ctrl+Tab·Ctrl+PageDown, 설치판 몫)를 빨간 줄로 늘어놓지 않아요
+    page.fill('.dlg input[aria-label="단축키 찾기"]', '다음 그림판'); page.wait_for_timeout(60)
+    assert P(page, "[...document.querySelectorAll('.dlg [data-row=\"canvas.next\"] .key-btn')].map(b => b.textContent)") == ['PageDown']
+    assert P(page, "document.querySelectorAll('.dlg .key-btn.bad').length") == 0
+    # 컷·레이어 메뉴의 '영상 작업실로 보내기'는 그 작업실 칸에 있고, 키를 주면 그 작업실에서 들어요
+    page.fill('.dlg input[aria-label="단축키 찾기"]', ''); page.wait_for_timeout(60)
+    assert grp('video.sendCut') == '컷 작업실' and grp('video.sendImage') == '이미지 작업실', (grp('video.sendCut'), grp('video.sendImage'))
+    page.fill('.dlg input[aria-label="단축키 찾기"]', ''); page.wait_for_timeout(30)
+    while page.locator('.dlg').count(): page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    P(page, "__potato.settings.set('keys', { 'video.sendCut': 'Ctrl+Alt+V', 'view.palette': 'Ctrl+P', 'edit.redoY': '', 'tool.move': 'Q' })"); page.wait_for_timeout(100)
+    P(page, HOOK % json.dumps(['video.sendCut'])); page.keyboard.press('Alt+2'); page.wait_for_timeout(200); page.locator('canvas.viewport').focus()
+    page.keyboard.press('Control+Alt+v'); assert P(page, "HIT") == ['video.sendCut'], P(page, "HIT")
+    P(page, UNHOOK); page.keyboard.press('Alt+1'); page.wait_for_timeout(200)
+    # 창이 떠 있어도 명령 찾기는 내가 바꾼 키로 열려요
+    page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); page.keyboard.press('Control+p'); page.wait_for_selector('.pal-dlg'); page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    # 사용법: 다른 키(Ctrl+Y)를 비우면 '단축키 없음'을 늘어놓지 않아요. 찾기는 띄어쓰기 없이도
+    H = page.locator('.help').inner_text(); assert '단축키 없음도' not in H and '·단축키 없음' not in H
+    page.fill('.dlg input[aria-label="사용법에서 찾기"]', 'ctrl+alt+i'); page.wait_for_timeout(80)
+    vis = P(page, "[...document.querySelectorAll('.help tr:not([hidden]) th')].map(t => t.textContent)"); assert '그림판 크기' in vis, vis
+    while page.locator('.dlg').count(): page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    # 이미지 작업실 도구 단추의 키 안내도 내가 바꾼 키로
+    assert '(Q)' in (page.locator('button.tool[aria-label="옮기기"]').get_attribute('title') or ''), page.locator('button.tool[aria-label="옮기기"]').get_attribute('title')
+    P(page, "__potato.settings.set('keys', {})"); assert not errs, errs
+
+    # ---- 검수 2 ----
+    # 예전 이름으로 저장해 둔 Shift 기호 키('Ctrl+Shift+{')도 지금 이름(Ctrl+Shift+[)으로 읽고 그대로 들어요
+    P(page, "__potato.settings.set('keys', { 'layer.dup': 'Ctrl+Shift+{' })"); page.wait_for_timeout(60); assert KEYS(page, 'layer.dup') == 'Ctrl+Shift+['
+    nL = lambda: P(page, "__potato.state.project.canvases[0].layers.length")
+    n0 = nL(); page.locator('.viewport').focus(); page.keyboard.press('Control+Shift+BracketLeft'); page.wait_for_timeout(100); assert nL() == n0 + 1, (n0, nL())
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert nL() == n0; P(page, "__potato.settings.set('keys', {})")
+    # 확대·축소는 Shift를 함께 눌러도(+ 글쇠), 숫자판 +로 눌러도 그림판이 커져요 (브라우저 화면 확대로 새지 않게)
+    zm = lambda: P(page, "__potato.image.view.zoom"); z0 = zm(); page.keyboard.press('Control+Shift+Equal'); page.wait_for_timeout(60); z1 = zm()
+    DPV = "(o => { const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...o }); document.body.dispatchEvent(e); return e.defaultPrevented; })"
+    assert P(page, DPV + "(%s)" % json.dumps({'key': '+', 'code': 'NumpadAdd', 'ctrlKey': True})); z2 = zm()
+    P(page, DPV + "(%s)" % json.dumps({'key': '_', 'code': 'Minus', 'ctrlKey': True, 'shiftKey': True})); z3 = zm()
+    assert z1 > z0 and z2 > z1 and z3 < z2, (z0, z1, z2, z3)
+    P(page, "__potato.run('view.fit')")
+    # 지금은 못 하는 명령의 Ctrl 키(고른 곳이 없을 때의 Ctrl+D)는 브라우저 즐겨찾기 창으로 새지 않아요. Ctrl+F·Ctrl+A처럼 명령이 없거나 브라우저 몫인 키는 그대로
+    P(page, "__potato.run('sel.none')"); P(page, HOOK % json.dumps(['sel.none']))
+    assert P(page, DPV + "(%s)" % json.dumps({'key': 'd', 'code': 'KeyD', 'ctrlKey': True})) is True and P(page, "HIT") == []
+    assert P(page, DPV + "(%s)" % json.dumps({'key': 'f', 'code': 'KeyF', 'ctrlKey': True})) is False
+    assert P(page, DPV + "(%s)" % json.dumps({'key': 'p', 'code': 'KeyP', 'ctrlKey': True})) is False
+    assert P(page, "(() => { const i = document.querySelector('.proj-name'), e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'd', code: 'KeyD', ctrlKey: true }); i.dispatchEvent(e); return e.defaultPrevented; })()") is False   # 글자 칸에서는 막지 않아요
+    P(page, UNHOOK)
+    # + 글쇠 자체도 'Ctrl + +'로 보여요 (예전엔 'Ctrl +  + '), 사용법의 조사·구분도 바르게
+    assert P(page, "__potato.keys.fmt('Ctrl++')") == 'Ctrl + +' and P(page, "__potato.keys.fmt('Ctrl+Shift+ArrowLeft')") == 'Ctrl + Shift + ←'
+    H = P(page, "__potato.keys.help().flatMap(([s, r]) => r.map(([a, b]) => s + '|' + a + '|' + b))")
+    many = next(x for x in H if x.startswith('이미지 작업실|여러 장 고치기|')); assert 'PageDown 글쇠나' in many and 'PageDown나' not in many, many
+    assert any(x.startswith('컷 작업실|손잡이|') and 'Ctrl + [·Ctrl + ] 순서' in x for x in H)
+    # 캐릭터 움직이기 창(8.x 코드)도 한글 자판의 글쇠 자리로 읽어요 (ㅗ → H 뼈대 보기, Ctrl+ㅋ → 되돌리기)
+    html = open(os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html'), encoding='utf-8').read()
+    assert re.search(r'k = \(+deps\.keyBase && deps\.keyBase\(e\)\)? \|\| e\.key\)\.toLowerCase\(\)', html) and 'keyBase: baseKey' in html
+    assert not errs, errs
     ctx.close()
 
     # 아주 긴 AI 일: 나아가는 동안은 15분이 지나도 되돌리기를 계속 쉬고, 멈춘 채로 나아가지 않는 일과 그냥 잡은 것은 15분 뒤에 풀려요
@@ -254,6 +338,8 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); P(page, "__potato.settings.set('keys', {})")
     P(page, "__potato.run('help.guide')"); page.wait_for_selector('.help-sec')
     assert '지금은 설치판이에요' in page.locator('.help').inner_text()
+    page.keyboard.press('Escape'); page.wait_for_timeout(100); keyDialog(page); page.fill('.dlg input[aria-label="단축키 찾기"]', '다음 그림판'); page.wait_for_timeout(60)
+    assert P(page, "[...document.querySelectorAll('.dlg [data-row=\"canvas.next\"] .key-btn')].map(b => b.textContent)") == ['PageDown', 'Ctrl + Tab', 'Ctrl + PageDown']   # 설치판은 그림판 넘기기의 다른 키도 보여요
     ctx.close()
     br.close()
     assert not errs, errs
