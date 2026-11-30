@@ -113,7 +113,8 @@ with sync_playwright() as pw:
     oldf = os.path.join(os.path.dirname(src), '옛 작품.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
     np = P(page, "__potato.state.project.pages.length")
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1))
+    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 지금 작업에 그림이 있으면 새 작업으로 열지, 여기에 더할지 물어요
+    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1))
     pr = P(page, "__potato.state.project"); pg8 = pr['pages'][-1]
     assert [e['type'] for e in pg8['els']] == ['panel', 'bubble', 'text'] and pg8['h'] == 4000 and pg8['els'][0]['mediaId'] and pg8['els'][0]['is'] == 1.2 and pg8['els'][1]['size'] == 30 and pg8['els'][2]['sw'] == 8
     names = {f['id']: f for f in pr['folders']}; m8 = next(m for m in pr['media'] if m['name'] == '옛그림.png')

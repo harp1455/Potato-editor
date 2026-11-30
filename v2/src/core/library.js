@@ -1,5 +1,5 @@
 // 보관함에서 하는 일: 넣기, 폴더 옮기기, 지우기, 폴더째 꺼내기, NAI 정보 지우기
-import { state, commit, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob } from './store.js';
+import { state, commit, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
 import { hasMeta, stripMeta, sortItems, byName } from './files.js';
 
 // items = [{ file, dir }] → 폴더 모양 그대로 보관함에. onStep(끝난 수, 전체)
@@ -100,6 +100,8 @@ export async function collectFiles(list, { strip = true, root = null, onStep } =
   return out;
 }
 // 보관함에 든 파일 자체에서 NAI 정보를 지워요 (되돌리기로는 돌아오지 않아요)
+// 다른 작업(복제한 작업 등)도 함께 쓰는 그림 id: 그 파일을 바꾸면 그 작업의 그림도 같이 바뀌어요
+export async function sharedIds(ids) { const want = new Set(ids), out = new Set(); if (!want.size) return out; for (const p of await idb.all('projects')) if (p.id !== state.project.id) for (const m of p.media || []) if (want.has(m.id)) out.add(m.id); return out; }
 export async function stripMedia(list, onStep) {
   let n = 0;
   for (let i = 0; i < list.length; i++) {

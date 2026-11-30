@@ -1,6 +1,8 @@
 # 보관함·작업 관리 시험 2: 숫자 차례로 넣기, 보관함의 키는 보관함 것만(레이어·컷·장면을 지우지 않음), 작업실에 맞는 두 번 누르기·우클릭,
-# 고른 차례 번호와 자동 배치의 '어떤 그림을', 쓰는 그림 빼기(보관함에서만 / 쓰는 곳에서도), 백업, 저장 공간 정리, 다시 그리지 않기  (python3 -I tests/shell2.py)
-import io, os, struct, sys, tempfile, zipfile, zlib
+# 고른 차례 번호와 자동 배치의 '어떤 그림을', 쓰는 그림 빼기(보관함에서만 / 쓰는 곳에서도), 백업, 저장 공간 정리, 다시 그리지 않기,
+# 새 작업 창(이름·작업실·페이지 크기·끌어 놓기·빈 작업 다시 쓰기), 작업 바꾸기(Ctrl+Tab, 최근 작업, 되돌리기 이어짐), 작업 목록(미리보기·이름 바꾸기·복제·저장 공간),
+# 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP·8.x 작업 파일 끌어 놓기, 자리 접기·그림만 크게  (python3 -I tests/shell2.py)
+import base64, io, json, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,8 +79,8 @@ with sync_playwright() as pw:
     m2 = mid(page, '2.png')
     assert '2.png' not in names(page) and P(page, "__potato.state.project.media.find(m => m.id === '%s').hidden" % m2) is True and P(page, "__potato.state.project.canvases[0].layers.length") == 1
     assert P(page, "__potato.store.blobKeys(__potato.state.project).includes('%s')" % m2)
-    page.keyboard.press('Control+Shift+o'); page.wait_for_selector('.dlg >> text=지금 작업 백업')
-    with page.expect_download() as dl: page.click('.dlg >> text=지금 작업 백업')
+    page.keyboard.press('Control+Shift+o'); page.wait_for_selector('.dlg >> text=이 작업 백업')
+    with page.expect_download() as dl: page.click('.dlg >> text=이 작업 백업')
     z = zipfile.ZipFile(dl.value.path()); assert 'blobs/' + m2 in z.namelist(), z.namelist()
     page.keyboard.press('Escape'); page.wait_for_timeout(100)
     page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert '2.png' in names(page)
@@ -174,9 +176,187 @@ with sync_playwright() as pw:
     assert m2 in left   # 그림판에서 쓰는 그림은 그대로
     # 작업 지우기: 그 작업의 그림 파일도 모두 지워요
     pid = P(page, "__potato.state.project.id"); mine = set(P(page, "__potato.store.blobKeys(__potato.state.project)"))
-    P(page, "__potato.run('file.new')"); page.wait_for_function("__potato.state.project.id !== '%s'" % pid)
+    P(page, "__potato.run('file.new')"); page.click('.dlg-foot >> text=만들기'); page.wait_for_function("__potato.state.project.id !== '%s'" % pid)
     P(page, "__potato.store.deleteProject('%s')" % pid)
     assert not (mine & set(P(page, BLOBS))), mine & set(P(page, BLOBS))
+    assert not errs, errs
+
+    # ===== 작업 관리 (새 브라우저 저장 공간에서) =====
+    ctx2 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
+    page = ctx2.new_page(); errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.files")
+    HL = "__potato.store.history.items.map(x => x.label)"
+    b64 = lambda p: base64.b64encode(open(p, 'rb').read()).decode()
+    DROP = """(async ([sel, files, shift]) => { const dt = new DataTransfer(); for (const [name, b, type] of files) { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); dt.items.add(new File([u], name, { type })); }
+      const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, shiftKey: !!shift, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })"""
+    drop = lambda sel, files: page.evaluate(DROP, [sel, files, False])
+    pa, pb_, pc = [png(os.path.join(D, 'new', n), 60, 40 + i * 10, (200, 60 + i * 50, 60)) for i, n in enumerate(['a2.png', 'a10.png', 'a1.png'])]
+
+    # 10) 새 작업 창: 켤 때의 빈 작업은 새로 만들지 않고 그 자리를 써요. 이름·작업실·페이지 크기를 한 번에
+    id0 = P(page, "__potato.state.project.id")
+    page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실')
+    assert '비어 있어서' in page.locator('.dlg').inner_text()
+    page.click('.dlg >> text=컷 (만화·웹툰)'); page.click('.np-size >> text=만화 페이지'); shot(page, '310-new')
+    page.fill('.dlg input[aria-label="작업 이름"]', '시험 웹툰'); page.keyboard.press('Enter'); page.wait_for_function("__potato.state.project.name === '시험 웹툰'")
+    A = P(page, "__potato.state.project")
+    assert A['id'] == id0 and [(g['w'], g['h'], len(g['els'])) for g in A['pages']] == [(1000, 1414, 0)] and A['activePage'] == A['pages'][0]['id'], A
+    page.wait_for_function("__potato.settings.get('room') === 'cut'"); assert P(page, HL) == ['새 작업']
+    # 직접 정하기: 다음에 열면 그 크기를 기억해요
+    page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.np-size.on >> text=만화 페이지')
+    page.click('.np-size >> text=직접 정하기'); page.fill('.np-custom input[aria-label="가로"]', '640'); page.fill('.np-custom input[aria-label="세로"]', '960')
+    page.fill('.dlg input[aria-label="작업 이름"]', '시험 웹툰'); page.click('.dlg-foot >> text=만들기'); page.wait_for_timeout(300)
+    assert P(page, "__potato.state.project.id") == id0 and [(g['w'], g['h']) for g in P(page, "__potato.state.project.pages")] == [(640, 960)]   # 아직 비어 있어서 또 그 자리
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([pa, pb_]); page.wait_for_function("__potato.state.project.media.length === 2")
+    P(page, "__potato.run('cut.stack')"); page.wait_for_selector('.dlg >> text=배치하기'); page.click('.dlg-foot >> text=배치하기'); page.wait_for_function("__potato.state.project.pages[0].els.length === 2")
+    hA = P(page, HL); assert hA == ['새 작업', '그림 2장 넣기', '세로로 자동 배치'], hA
+    # 이번엔 그림이 있으니 새로 만들어요. 창에 그림을 끌어 놓으면 바로 시작 (이미지 작업실은 첫 그림을 열어요)
+    page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실')
+    assert '비어 있어서' not in page.locator('.dlg').inner_text() and page.locator('.dlg input[aria-label="작업 이름"]').input_value() == '새 작업'
+    page.click('.dlg >> text=이미지'); page.fill('.dlg input[aria-label="작업 이름"]', '시험 그림')
+    drop('.dlg', [['a10.png', b64(pb_), 'image/png'], ['a1.png', b64(pc), 'image/png']])
+    page.wait_for_function("__potato.state.project.name === '시험 그림' && __potato.state.project.canvases.length === 1")
+    B = P(page, "__potato.state.project"); assert B['id'] != id0 and [m['name'] for m in B['media']] == ['a1.png', 'a10.png'] and B['canvases'][0]['layers'][0]['mediaId'] == B['media'][0]['id']
+    assert P(page, "__potato.settings.get('room')") == 'image'
+    hB = P(page, HL); assert hB == ['새 작업', '그림 2장 넣기', '새 그림판으로 열기'], hB
+
+    # 11) 작업 바꾸기: Ctrl+Tab은 바로 전 작업으로, 그 작업에서 쓰던 작업실로. 되돌리기 기록이 이어져요
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
+    assert P(page, HL) == hA and P(page, "__potato.store.history.at") == 2 and P(page, "__potato.settings.get('room')") == 'cut'
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert P(page, "__potato.state.project.pages[0].els.length") == 0
+    page.keyboard.press('Control+Shift+z'); page.wait_for_timeout(100); assert P(page, "__potato.state.project.pages[0].els.length") == 2
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % B['id'])
+    assert P(page, HL) == hB and P(page, "__potato.settings.get('room')") == 'image'
+    # 파일 메뉴와 이름 옆 단추의 최근 작업
+    page.click('.mb-item >> text=파일'); menu = page.locator('.menu').inner_text(); assert '최근 작업' in menu and '시험 웹툰' in menu and '바로 전 작업으로' in menu, menu
+    page.keyboard.press('Escape'); page.click('.proj-btn'); page.click('.menu >> text=시험 웹툰'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
+    assert P(page, HL) == hA
+    # 손대지 않은 빈 작업은 다른 작업으로 떠나면 남지 않아요 (같은 이름의 빈 작업이 쌓이지 않게)
+    page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실'); page.click('.dlg-foot >> text=만들기'); page.wait_for_timeout(300)
+    blank = P(page, "__potato.state.project.id"); assert blank not in (id0, B['id'])
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
+    assert [p['name'] for p in P(page, "__potato.store.listProjects()")] == ['시험 웹툰', '시험 그림'] or sorted(p['name'] for p in P(page, "__potato.store.listProjects()")) == ['시험 그림', '시험 웹툰']
+    assert P(page, HL) == hA   # 빈 작업을 거쳐 와도 기록 그대로
+
+    # 12) 작업 목록: 미리보기, 담긴 것, 이름 바꾸기, 복제(그림 파일은 함께), 저장 공간
+    page.keyboard.press('Control+Shift+o'); page.wait_for_selector('.proj[data-proj="%s"] .proj-thumb img' % id0)
+    row = page.locator('.proj[data-proj="%s"]' % id0).inner_text(); assert '그림 2장 · 페이지 1쪽' in row and '지금 작업' in row and '오늘' in row, row
+    assert '그림 2장 · 그림판 1개' in page.locator('.proj[data-proj="%s"]' % B['id']).inner_text()
+    page.wait_for_selector('.proj-use >> text=저장 공간'); shot(page, '311-projects')
+    page.click('.proj[data-proj="%s"] >> text=이름 바꾸기' % B['id']); page.wait_for_selector('.dlg input[aria-label="작업 이름 바꾸기"]')
+    page.fill('.dlg input[aria-label="작업 이름 바꾸기"]', '시험 그림 2'); page.keyboard.press('Enter')
+    page.wait_for_selector('.proj[data-proj="%s"] >> text=시험 그림 2' % B['id']); assert P(page, "__potato.store.idb.get('projects', '%s').then(p => p.name)" % B['id']) == '시험 그림 2'
+    page.click('.proj[data-proj="%s"] >> text=복제' % id0); page.wait_for_selector('.proj >> text=시험 웹툰 사본')
+    cp = next(p for p in P(page, "__potato.store.listProjects()") if p['name'] == '시험 웹툰 사본')
+    C = P(page, "__potato.store.idb.get('projects', '%s')" % cp['id']); assert [m['id'] for m in C['media']] == [m['id'] for m in P(page, "__potato.state.project.media")] and len(C['pages'][0]['els']) == 2
+    page.keyboard.press('Escape')
+    # 복제한 작업이 함께 쓰는 그림은 원래 작업에서 빼고 정리해도 파일이 남아요
+    shared = P(page, "__potato.state.project.media[1].id")
+    P(page, "__potato.state.project.pages[0].els.splice(1, 1); __potato.state.project.media[1].hidden = true; __potato.store.commit('시험')")
+    P(page, "__potato.store.history.items.length = 0; __potato.store.history.items.push({ label: 'x', snap: JSON.parse(JSON.stringify(__potato.state.project)) }); __potato.store.history.at = 0")
+    r = P(page, "__potato.tidy()"); assert r['n'] == 1 and shared in P(page, BLOBS), (r, shared)
+    # 복제한 작업을 열면 그림이 그대로 보여요
+    page.keyboard.press('Control+Shift+o'); page.click('.proj[data-proj="%s"] .proj-open' % cp['id']); page.wait_for_function("__potato.state.project.id === '%s'" % cp['id'])
+    page.wait_for_function("__potato.state.bitmaps.size >= 2")
+
+    # 13) 백업: 파일 메뉴·명령 찾기에 있어요. 같은 작업이 있으면 사본으로 / 덮어쓰기 / 건너뛰기
+    P(page, "__potato.run('view.palette')"); page.fill('.pal-input', '백업'); pal = page.locator('.pal-list').inner_text()
+    assert '이 작업 백업' in pal and '모든 작업 백업' in pal and '백업 들여오기' in pal, pal
+    page.keyboard.press('Escape')
+    with page.expect_download() as dl: P(page, "__potato.run('file.backup')")
+    bz = os.path.join(D, 'backup1.zip'); dl.value.save_as(bz); assert len([n for n in zipfile.ZipFile(bz).namelist() if n.startswith('projects/')]) == 1
+    P(page, "__potato.store.renameProject('%s', '고친 이름')" % cp['id']); page.wait_for_timeout(100)
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
+    fc.value.set_files(bz); page.wait_for_selector('.dlg >> text=이미 있어요'); shot(page, '312-restore-ask')
+    page.click('.dlg-foot >> text=덮어쓰기'); page.wait_for_function("__potato.state.project.name === '시험 웹툰 사본'")   # 지금 작업을 덮어써서 다시 읽어요
+    n0 = len(P(page, "__potato.store.listProjects()"))
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
+    fc.value.set_files(bz); page.click('.dlg-foot >> text=사본으로'); page.wait_for_function("__potato.state.project.name.startsWith('시험 웹툰 사본 (백업')")
+    assert len(P(page, "__potato.store.listProjects()")) == n0 + 1 and P(page, "__potato.state.project.id") != cp['id']
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
+    fc.value.set_files(bz); page.click('.dlg-foot >> text=건너뛰기'); page.wait_for_selector('.toast >> text=이미 있는 1개는 그대로')
+    # ZIP64 (4GB가 넘는 백업)도 묶고 풀어요: 시험에서는 늘 ZIP64로 만들어 다른 프로그램(파이썬)과 우리 쪽 모두에서 읽어 봐요
+    z64 = P(page, """(async () => { const F = __potato.files, z = await F.makeZip([{ name: 'a/첫째.txt', blob: new Blob(['감자']) }, { name: 'b.bin', blob: new Blob([new Uint8Array(70000).map((_, i) => i % 251)]) }], null, true);
+      const L = await F.zipList(z), t = await (await L[0].blob()).text(), b = new Uint8Array(await (await L[1].blob()).arrayBuffer()), u = new Uint8Array(await z.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192));
+      return { names: L.map(e => e.name), t, ok: b.length === 70000 && b[69999] === 69999 % 251, b64: btoa(s) }; })()""")
+    assert z64['names'] == ['a/첫째.txt', 'b.bin'] and z64['t'] == '감자' and z64['ok'], z64['names']
+    zz = zipfile.ZipFile(io.BytesIO(base64.b64decode(z64['b64']))); assert zz.read('a/첫째.txt').decode() == '감자' and len(zz.read('b.bin')) == 70000 and zz.infolist()[1].header_offset > 0
+    # 설치판(Tauri)은 큰 파일을 16MB씩 이어 붙여 써요 (몇 GB 백업도 메모리에 다 올리지 않게). 가짜 설치판으로 확인
+    tw = P(page, """(async () => { const got = []; let size = 0;
+      window.__TAURI__ = { dialog: { save: async () => 'C:/백업.zip' }, fs: { writeFile: async (p, d, o) => { got.push(!!(o && o.append)); size = (o && o.append ? size : 0) + d.length; }, stat: async () => ({ size }) } };
+      try { return { ok: await __potato.files.download(new Blob([new Uint8Array(70 << 20)]), '백업.zip'), got, size }; } finally { delete window.__TAURI__; } })()""")
+    assert tw['ok'] and tw['size'] == 70 << 20 and tw['got'] == [False, True, True, True, True], tw
+    # 들여온 그림 파일은 내용을 보고 종류(MIME)를 맞춰요
+    assert P(page, "__potato.store.idb.get('blobs', __potato.state.project.media[0].id).then(b => b.type)") == 'image/png'
+
+    # 14) ZIP·작업 파일 끌어 놓기: NovelAI ZIP은 'ZIP 이름' 폴더로 (하위 폴더 그대로, 맥 찌꺼기는 빼고), 보관함 폴더에 놓으면 그 폴더 안으로
+    nz = os.path.join(D, 'nai_batch.zip')
+    with zipfile.ZipFile(nz, 'w') as z:
+        z.write(pb_, 'sub/p10.png', compress_type=zipfile.ZIP_DEFLATED); z.write(pa, 'p2.png'); z.write(pc, '__MACOSX/._p2.png'); z.writestr('readme.txt', 'x')
+    page.keyboard.press('Alt+1'); m0 = len(P(page, "__potato.state.project.media")); c0 = len(P(page, "__potato.state.project.canvases"))
+    drop('.viewport-wrap', [['nai_batch.zip', b64(nz), 'application/zip']]); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 2))
+    pr = P(page, "__potato.state.project"); fn = {f['id']: f for f in pr['folders']}
+    fp = lambda fid: (fp(fn[fid]['parent']) + '/' if fn[fid]['parent'] else '') + fn[fid]['name']
+    assert [(fp(m['folder']), m['name']) for m in pr['media'][m0:]] == [('nai_batch', 'p2.png'), ('nai_batch/sub', 'p10.png')] and len(pr['canvases']) == c0
+    assert page.locator('.toast.err').count() == 0
+    page.click('.fold >> text=nai_batch'); page.wait_for_timeout(100)   # 접어 둬요
+    drop('.fold[data-fold="%s"]' % next(f['id'] for f in pr['folders'] if f['name'] == 'nai_batch'), [['둘째.zip', b64(nz), 'application/zip']])
+    page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 4))
+    pr = P(page, "__potato.state.project"); fn = {f['id']: f for f in pr['folders']}; assert fp(pr['media'][-1]['folder']) == 'nai_batch/둘째/sub', fp(pr['media'][-1]['folder'])
+    # 보관함의 '그림 넣기'로 ZIP을 골라도 돼요
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(nz); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 6))
+    # 받는 곳이 없는 오른쪽 패널에 그림을 놓아도 보관함으로 (브라우저가 그 파일을 열어 편집기를 떠나지 않아요)
+    drop('.zone.right .zone-body', [['옆에 놓음.png', b64(pa), 'image/png']]); page.wait_for_function("__potato.state.project.media.some(m => m.name === '옆에 놓음.png')")
+    assert page.url.endswith('index.html')
+    # 8.x 작업 파일을 컷 작업실에 놓으면: 지금 작업에 그림이 있으니 물어보고 새 작업으로 (이름은 8.x 작품 이름)
+    old = {'app': 'potato-editor', 'v': 3, 'doc': {'name': '옛 작품', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1200, 'bg': '#ffffff', 'els': [{'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'img': 'i1'}]}]},
+           'imageOrder': ['i1'], 'images': [{'id': 'i1', 'name': '옛그림.png', 'src': 'data:image/png;base64,' + b64(pa), 'w': 60, 'h': 40}], 'fonts': []}
+    j8 = os.path.join(D, '파일이름.json'); open(j8, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
+    page.keyboard.press('Alt+2'); here = P(page, "__potato.state.project.id")
+    drop('.viewport-wrap', [['파일이름.json', b64(j8), 'application/json']]); page.wait_for_selector('.dlg >> text=새 작업으로 열기'); shot(page, '313-ask8')
+    page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_function("__potato.state.project.id !== '%s' && __potato.state.project.media.length === 1" % here)
+    assert P(page, "__potato.state.project.name") == '옛 작품' and len(P(page, "__potato.state.project.pages")) == 1 and P(page, HL) == ['새 작업', '8.x 작업 가져오기 (옛 작품)']
+    id8a = P(page, "__potato.state.project.id")
+    # 여러 파일을 고르면 하나씩 새 작업으로. 지금 작업이 비어 있으면 첫째는 그 자리에
+    j9 = os.path.join(D, '둘째.json'); old['doc']['name'] = '둘째 작품'; open(j9, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
+    n1 = len(P(page, "__potato.store.listProjects()"))
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
+    fc.value.set_files([j8, j9]); page.click('.dlg-foot >> text=하나씩 새 작업으로'); page.wait_for_function("__potato.state.project.name === '둘째 작품' && __potato.state.project.media.length === 1")
+    assert len(P(page, "__potato.store.listProjects()")) == n1 + 2
+    # 8.x 파일이 아닌 .json은 새 작업을 만들지 않고 알려 줘요
+    n2 = len(P(page, "__potato.store.listProjects()")); bad = os.path.join(D, '설정.json'); open(bad, 'w').write('{"a": 1}')
+    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
+    fc.value.set_files(bad); page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_selector('.toast.err >> text=8.x의 작업 파일이 아니에요')
+    assert len(P(page, "__potato.store.listProjects()")) == n2 and P(page, "__potato.state.project.name") == '둘째 작품'
+    # 백업 ZIP을 창에 놓으면 들여오기
+    drop('.viewport-wrap', [['backup1.zip', b64(bz), 'application/zip']]); page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=취소')
+    # Ctrl+Tab을 떼었다 빨리 두 번 → 제자리. Ctrl을 누른 채 Tab 두 번 → 세 번째 최근 작업, 거쳐 간 작업은 최근 차례를 바꾸지 않아요 (윈도우의 Alt+Tab처럼)
+    id9 = P(page, "__potato.state.project.id"); id8b = next(p['id'] for p in P(page, "__potato.store.listProjects()") if p['name'] == '옛 작품' and p['id'] != id8a)
+    page.keyboard.press('Control+Tab'); page.keyboard.press('Control+Tab'); page.wait_for_timeout(1500); assert P(page, "__potato.state.project.id") == id9
+    page.keyboard.down('Control'); page.keyboard.press('Tab'); page.keyboard.press('Tab'); page.keyboard.up('Control')
+    page.wait_for_function("__potato.state.project.id === '%s'" % id8a); page.wait_for_timeout(500)
+    page.keyboard.press('Control+Tab'); page.wait_for_function("__potato.state.project.id === '%s'" % id9)
+
+    # 15) 자리 접기: 그림만 크게(Ctrl+\) → 가장자리의 패널 이름으로 잠깐 펼쳐 보기 → 다시 Ctrl+\로 처음 모양. 작업실마다 따로 기억
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(200); w0 = P(page, "document.querySelector('.viewport-wrap').clientWidth")
+    page.keyboard.press('Control+\\'); page.wait_for_timeout(200); shot(page, '314-focus')
+    assert P(page, "[...document.querySelectorAll('.zone.folded')].map(z => z.dataset.zone).sort()") == ['left', 'right'] and P(page, "document.querySelector('.viewport-wrap').clientWidth") > w0 + 400
+    page.click('.zone.right .fold-tab >> text=레이어'); page.wait_for_timeout(150)
+    assert P(page, "[...document.querySelectorAll('.zone.folded')].map(z => z.dataset.zone)") == ['left'] and page.locator('.zone.right .zone-tab.on').inner_text() == '레이어'
+    page.click('.mb-item >> text=보기'); assert page.locator('.menu-item:has-text("패널 모두 숨기기") .menu-check').inner_text() == '✓'; page.keyboard.press('Escape')
+    page.keyboard.press('Control+\\'); page.wait_for_timeout(150); assert P(page, "document.querySelectorAll('.zone.folded').length") == 0
+    P(page, "__potato.run('view.foldLeft')"); page.wait_for_timeout(100); assert P(page, "document.querySelector('.zone.left').classList.contains('folded')")
+    assert not P(page, "__potato.cmds().find(c => c.id === 'panel.media').checked()")   # 접힌 자리의 패널은 안 보이는 것으로
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(150); assert P(page, "document.querySelectorAll('.zone.folded').length") == 0   # 컷 작업실은 따로
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); assert P(page, "document.querySelector('.zone.left').classList.contains('folded')")
+    P(page, "__potato.run('panel.media')"); page.wait_for_timeout(100); assert P(page, "document.querySelectorAll('.zone.folded').length") == 0 and page.locator('.zone.left .bin-tree').count() == 1   # 보관함 패널 켜기 = 펼치기
+    page.dblclick('.split.v >> nth=1'); page.wait_for_timeout(100); assert P(page, "document.querySelector('.zone.right').classList.contains('folded')")   # 경계를 두 번 누르면 접기
+    P(page, "__potato.run('view.status')"); page.wait_for_timeout(100); assert P(page, "getComputedStyle(document.querySelector('.status')).display") == 'none'
+    page.wait_for_function("__potato.state.saved"); page.reload(); page.wait_for_function("window.__potato && __potato.store")
+    assert P(page, "document.querySelector('.zone.right').classList.contains('folded')") and P(page, "getComputedStyle(document.querySelector('.status')).display") == 'none'
+    P(page, "__potato.run('view.status')"); P(page, "__potato.run('view.foldRight')")
     assert not errs, errs
     br.close()
 print('통과')

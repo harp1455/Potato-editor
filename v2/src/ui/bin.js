@@ -4,8 +4,8 @@ import { h, icon } from './dom.js';
 import { state, emit, folders, folderById, folderPath, newCanvas, addLayer, commit } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName } from '../core/cmd.js';
-import { fromDrop, fromPicker, saveFiles } from '../core/files.js';
-import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, useText, renameMedia, sortMedia, collectFiles, stripMedia } from '../core/library.js';
+import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
+import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, useText, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds } from '../core/library.js';
 import { placeMedia } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
@@ -18,8 +18,10 @@ const room = () => settings.get('room');
 let CUT = null, VID = null;   // 컷·영상 작업실 (서로 불러 쓰는 고리를 피해 나중에 붙여요)
 const rooms = () => Promise.all([CUT || import('../rooms/cut.js').then(m => (CUT = m)), VID || import('../rooms/video.js').then(m => (VID = m))]);
 
+// 넣은 그림들을 돌려줘요. 작업 파일(백업·8.x)만 놓았으면 그쪽에서 열어 주니 '넣을 그림이 없어요'라고 하지 않아요
 export async function importInto(items, base = null) {
-  if (!items.length) { toast('넣을 그림이 없어요. PNG, JPG, WebP 같은 그림 파일만 넣을 수 있어요.', 'err'); return; }
+  if (items.bad) toast(`풀지 못한 ZIP ${items.bad}개는 건너뛰었어요. 망가졌거나 암호가 걸린 ZIP일 수 있어요.`, 'err');
+  if (!items.length) { if (!items.jobs && !items.bad) toast('넣을 그림이 없어요. PNG, JPG, WebP 같은 그림 파일이나 그림이 든 ZIP만 넣을 수 있어요.', 'err'); return []; }
   const b = items.length > 3 ? busy(`그림을 넣는 중이에요. 0 / ${items.length}`) : null;
   const { made, failed } = await importItems(items, base, (i, n) => b && b.set(`그림을 넣는 중이에요. ${i} / ${n}`));
   if (made.length) commit(made.length > 1 ? `그림 ${made.length}장 넣기` : '그림 넣기');
@@ -27,11 +29,12 @@ export async function importInto(items, base = null) {
   const msg = made.length ? `그림 ${made.length}장을 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') : '';
   if (b) b.done(msg); else if (failed.length === 0 && made.length > 1) toast(msg);
   if (failed.length) toast(`열 수 없는 파일 ${failed.length}개는 건너뛰었어요.`, 'err');
+  return made;
 }
 function pick(dir) {
-  const i = h('input', { type: 'file', accept: 'image/*', multiple: true });
+  const i = h('input', { type: 'file', accept: 'image/*,.zip', multiple: true });   // NovelAI가 묶어 준 ZIP도 골라요 (풀어서 'ZIP 이름' 폴더로)
   if (dir) { i.webkitdirectory = true; i.removeAttribute('accept'); }
-  i.onchange = () => importInto(dir ? fromPicker(i.files) : [...i.files].map(file => ({ file, dir: '' })));
+  i.onchange = async () => importInto(dir ? fromPicker(i.files) : await expandItems([...i.files].map(file => ({ file, dir: '' }))));
   i.click();
 }
 
@@ -63,7 +66,8 @@ export function saveDialog(list, { title, root = null, zipName }) {
 async function stripAsk(list, what) {
   const n = list.filter(m => m.meta).length;
   if (!n) { toast('NAI 정보가 든 그림이 없어요.'); return; }
-  if (!await confirmBox('NAI 정보 지우기', `${what} 그림 ${n}장에서 프롬프트·설정 정보를 지워요. 그림의 모습은 그대로예요. 보관함에 든 파일 자체를 바꾸기 때문에 되돌리기로 돌아오지 않아요.`, '지우기')) return;
+  const sh = (await sharedIds(list.filter(m => m.meta).map(m => m.id)).catch(() => new Set())).size;   // 복제한 작업과 함께 쓰는 그림
+  if (!await confirmBox('NAI 정보 지우기', `${what} 그림 ${n}장에서 프롬프트·설정 정보를 지워요. 그림의 모습은 그대로예요. 보관함에 든 파일 자체를 바꾸기 때문에 되돌리기로 돌아오지 않아요.` + (sh ? ` 이 가운데 ${sh}장은 복제한 다른 작업도 함께 쓰는 그림이라, 그 작업에서도 정보가 지워져요. 원본 정보를 남기려면 '폴더째 저장'의 '지우고 저장'을 쓰세요.` : ''), '지우기')) return;
   const b = busy(`NAI 정보를 지우는 중이에요. 0 / ${list.length}`);
   try { const done = await stripMedia(list, (i, t) => b.set(`NAI 정보를 지우는 중이에요. ${i} / ${t}`)); b.done(`그림 ${done}장에서 NAI 정보를 지웠어요.`); }
   catch (e) { b.done('NAI 정보를 지우다가 멈췄어요. ' + (e.message || ''), 'err'); }

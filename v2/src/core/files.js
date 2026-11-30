@@ -20,18 +20,18 @@ export const fromPicker = files => [...files].filter(isImage).map(f => ({ file: 
 async function walkHandle(h, dir, out) {
   for await (const [name, child] of h.entries()) {
     if (child.kind === 'directory') await walkHandle(child, dir ? dir + '/' + name : name, out);
-    else { const f = await child.getFile(); if (isImage(f)) out.push({ file: f, dir }); }
+    else { const f = await child.getFile(); if (isImage(f) || isZip(f)) out.push({ file: f, dir }); }
   }
 }
 function walkEntry(en, dir, out) {
   return new Promise(res => {
-    if (en.isFile) return en.file(f => { if (isImage(f)) out.push({ file: f, dir }); res(); }, () => res());
+    if (en.isFile) return en.file(f => { if (isImage(f) || isZip(f)) out.push({ file: f, dir }); res(); }, () => res());
     const rd = en.createReader(), sub = dir ? dir + '/' + en.name : en.name;
     const more = () => rd.readEntries(async list => { if (!list.length) return res(); for (const e of list) await walkEntry(e, sub, out); more(); }, () => res());
     more();
   });
 }
-// 끌어다 놓은 것(파일·폴더 섞여도 됨) → [{ file, dir }]. 하위 폴더까지 읽어요.
+// 끌어다 놓은 것(파일·폴더 섞여도 됨) → [{ file, dir }]. 하위 폴더까지 읽어요. ZIP은 풀어서 그 안의 그림을, 작업 파일(백업 ZIP·8.x .json)은 열어 줘요
 // 놓는 순간에만 읽을 수 있어서, drop 이벤트 안에서 기다리지 않고 바로 불러야 해요.
 export function fromDrop(dt) {
   const items = [...(dt.items || [])].filter(i => i.kind === 'file');
@@ -42,10 +42,42 @@ export function fromDrop(dt) {
       const h = g.h ? await g.h : null;
       if (h && h.kind === 'directory') { await walkHandle(h, h.name, out); continue; }   // 파일로 연 편집기(file://)에서도 되는 방식
       if (g.en && g.en.isDirectory) { await walkEntry(g.en, '', out); continue; }
-      if (g.file && isImage(g.file)) out.push({ file: g.file, dir: '' });
+      if (g.file && (isImage(g.file) || isZip(g.file) || isJob(g.file))) out.push({ file: g.file, dir: '' });
     }
-    return sortItems(out);
+    return expandItems(out);
   })();
+}
+
+// ---- ZIP과 작업 파일 ----
+export const isZip = f => /\.zip$/i.test(f.name || '') || /^application\/(x-)?zip/.test(f.type || '');
+export const isJob = f => /\.json$/i.test(f.name || '');   // 8.x 작업 파일
+// 작업 파일(백업 ZIP, 8.x 작업 파일)을 여는 곳: main.js가 정해요. 그림을 넣는 곳 어디에 놓든 같은 길로 가요
+let opener = null;
+export const setOpener = f => { opener = f; };
+// ZIP 속 그림 → [{ file, dir }]. 폴더는 'ZIP 이름/안쪽 폴더' 모양 그대로 (NovelAI·NAIS3가 묶어 내려 준 ZIP)
+export async function zipImages(f, dir = '', list = null) {
+  const base = [dir, f.name.replace(/\.zip$/i, '').trim() || 'ZIP'].filter(Boolean).join('/'), out = [];
+  for (const e of list || await zipList(f)) {
+    const segs = e.name.split('/'), leaf = segs.pop();
+    if (!IMG.test(leaf) || leaf.startsWith('._') || segs.includes('__MACOSX')) continue;
+    out.push({ file: new File([await e.blob()], leaf, { type: 'image/' + leaf.split('.').pop().toLowerCase().replace('jpg', 'jpeg') }), dir: [base, ...segs.filter(Boolean)].join('/') });
+  }
+  return out;
+}
+// 고르거나 놓은 [{ file, dir }]에서 ZIP은 풀고 작업 파일은 opener로 보내요 → 그림만 남은 [{ file, dir }] (숫자 차례)
+// 돌려준 목록의 .jobs = 열어 준 작업 파일 수, .bad = 풀지 못한 ZIP 수
+export async function expandItems(items) {
+  const out = [], jobs = []; let bad = 0;
+  for (const it of items) {
+    const f = it.file; if (!f) continue;
+    if (isZip(f)) {
+      let list = null; try { list = await zipList(f); } catch (_) { bad++; continue; }
+      if (list.some(e => e.name === 'potato2-backup.json')) jobs.push(f); else out.push(...await zipImages(f, it.dir, list).catch(() => { bad++; return []; }));
+    } else if (isJob(f)) { if (!it.dir) jobs.push(f); }
+    else if (isImage(f)) out.push(it);
+  }
+  if (jobs.length && opener) opener(jobs);
+  return Object.assign(sortItems(out), { jobs: jobs.length, bad });
 }
 
 // ---- NAI 정보 ----
@@ -116,22 +148,45 @@ export async function stripMeta(blob) {
 
 // ---- 쓰기 ----
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(u) { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-// 압축하지 않고 묶기만 하는 ZIP (그림 파일은 이미 압축돼 있어서 더 줄지 않아요)
-export async function makeZip(files) {
-  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+function crc32(u, c = 0xffffffff, last = true) { for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 0xff] ^ (c >>> 8); return last ? (c ^ 0xffffffff) >>> 0 : c; }
+const part = async (b, a, z) => new Uint8Array(await b.slice(a, z).arrayBuffer());
+// 큰 파일도 8MB씩 읽어 가며 재요 (한꺼번에 메모리에 올리지 않게)
+async function crcOf(b) { let c = 0xffffffff; for (let p = 0; p < b.size; p += 1 << 23) c = crc32(await part(b, p, p + (1 << 23)), c, false); return (c ^ 0xffffffff) >>> 0; }
+// ZIP64 덧붙임 칸: 4GB를 넘는 크기·자리를 8바이트로 적어요
+const x64 = vals => { const d = new DataView(new ArrayBuffer(4 + vals.length * 8)); d.setUint16(0, 1, true); d.setUint16(2, vals.length * 8, true); vals.forEach((v, i) => d.setBigUint64(4 + i * 8, BigInt(v), true)); return d.buffer; };
+// 압축하지 않고 묶기만 하는 ZIP (그림 파일은 이미 압축돼 있어서 더 줄지 않아요).
+// 파일 내용은 Blob 그대로 이어 붙여서 그림이 수천 장이어도 메모리에 다 올리지 않아요. 4GB나 6만 5천 개를 넘으면 ZIP64로 만들어요 (z64 = 늘 ZIP64, 시험용)
+export async function makeZip(files, onStep, z64 = false) {
+  const enc = new TextEncoder(), parts = [], central = [], M = 0xffffffff, big = v => z64 || v >= M; let off = 0, i = 0;
   for (const f of files) {
-    const data = new Uint8Array(await f.blob.arrayBuffer()), name = enc.encode(f.name), crc = crc32(data);
+    const name = enc.encode(f.name), size = f.blob.size, crc = await crcOf(f.blob), wide = big(size), far = big(off), lx = wide ? x64([size, size]) : null, cx = wide || far ? x64([...(wide ? [size, size] : []), ...(far ? [off] : [])]) : null;
     const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, wide ? 45 : 20, true); lh.setUint16(6, 0x0800, true); lh.setUint32(14, crc, true); lh.setUint32(18, wide ? M : size, true); lh.setUint32(22, wide ? M : size, true); lh.setUint16(26, name.length, true); lh.setUint16(28, lx ? lx.byteLength : 0, true);
     const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
-    parts.push(lh.buffer, name, data); central.push(ch.buffer, name);
-    off += 30 + name.length + data.length;
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, cx ? 45 : 20, true); ch.setUint16(6, cx ? 45 : 20, true); ch.setUint16(8, 0x0800, true); ch.setUint32(16, crc, true); ch.setUint32(20, wide ? M : size, true); ch.setUint32(24, wide ? M : size, true); ch.setUint16(28, name.length, true); ch.setUint16(30, cx ? cx.byteLength : 0, true); ch.setUint32(42, far ? M : off, true);
+    parts.push(lh.buffer, name, ...(lx ? [lx] : []), f.blob); central.push(ch.buffer, name, ...(cx ? [cx] : []));
+    off += 30 + name.length + (lx ? lx.byteLength : 0) + size;
+    if (onStep) onStep(++i, files.length);
   }
-  const csize = central.reduce((n, b) => n + (b.byteLength || b.length), 0), end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, csize, true); end.setUint32(16, off, true);
-  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+  const csize = central.reduce((n, b) => n + (b.byteLength || b.length), 0), n = files.length, wide = z64 || n >= 0xffff || off >= M || csize >= M, tail = [];
+  if (wide) {   // ZIP64 끝 기록과 그 자리 안내
+    const r = new DataView(new ArrayBuffer(56)), l = new DataView(new ArrayBuffer(20));
+    r.setUint32(0, 0x06064b50, true); r.setBigUint64(4, 44n, true); r.setUint16(12, 45, true); r.setUint16(14, 45, true); r.setBigUint64(24, BigInt(n), true); r.setBigUint64(32, BigInt(n), true); r.setBigUint64(40, BigInt(csize), true); r.setBigUint64(48, BigInt(off), true);
+    l.setUint32(0, 0x07064b50, true); l.setBigUint64(8, BigInt(off + csize), true); l.setUint32(16, 1, true);
+    tail.push(r.buffer, l.buffer);
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, wide ? 0xffff : n, true); end.setUint16(10, wide ? 0xffff : n, true); end.setUint32(12, wide ? M : csize, true); end.setUint32(16, wide ? M : off, true);
+  return new Blob([...parts, ...central, ...tail, end.buffer], { type: 'application/zip' });
+}
+// 파일 머리의 몇 바이트로 종류 알아내기 (백업을 들여올 때 그림·소리·영상의 MIME을 맞춰요)
+export function sniff(u, fallback = '') {
+  const s = (a, z) => String.fromCharCode(...u.slice(a, z));
+  if (isPng(u)) return 'image/png'; if (isJpg(u)) return 'image/jpeg'; if (isWebp(u)) return 'image/webp';
+  if (s(0, 4) === 'GIF8') return 'image/gif'; if (s(4, 8) === 'ftyp') return 'video/mp4'; if (s(0, 4) === 'OggS') return 'audio/ogg';
+  if (s(0, 4) === 'RIFF' && s(8, 12) === 'WAVE') return 'audio/wav'; if (s(0, 3) === 'ID3' || (u[0] === 0xff && (u[1] & 0xe0) === 0xe0)) return 'audio/mpeg'; if (s(0, 4) === 'fLaC') return 'audio/flac';
+  if (u[0] === 0x1a && u[1] === 0x45 && u[2] === 0xdf && u[3] === 0xa3) return 'video/webm';
+  return fallback;
 }
 // 설치판(Tauri)인지: 설치판은 브라우저식 내려받기가 먹지 않아서, 저장 창을 띄워 직접 파일을 써요
 const appApi = () => { const T = window.__TAURI__; return T && T.dialog && T.fs ? T : null; };
@@ -144,10 +199,18 @@ export async function download(blob, name) {
   try { path = await T.dialog.save({ defaultPath: safe(name), filters: ext ? [{ name: ext.toUpperCase() + ' 파일', extensions: [ext] }] : [] }); }
   catch (e) { toast('저장 창을 열지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
   if (!path) return false;
-  try { await T.fs.writeFile(path, new Uint8Array(await blob.arrayBuffer())); toast(`저장했어요: ${path}`); return true; }
+  try { await writeBig(T, path, blob); toast(`저장했어요: ${path}`); return true; }
   catch (e) { toast('파일을 저장하지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
 }
 const safe = s => String(s).replace(/[\\:*?"<>|]/g, '_').trim() || '이름 없음';
+// 설치판에서 파일 쓰기: 큰 파일(백업 ZIP 등)은 16MB씩 이어 붙여 써서 몇 GB여도 메모리에 다 올리지 않아요 (쓰기 권한은 writeFile 하나로)
+async function writeBig(T, path, blob) {
+  const CH = 16 << 20;
+  if (blob.size <= 4 * CH) return T.fs.writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+  for (let p = 0; p < blob.size; p += CH) await T.fs.writeFile(path, await part(blob, p, p + CH), p ? { append: true } : undefined);
+  const st = T.fs.stat ? await T.fs.stat(path).catch(() => null) : null;
+  if (st && st.size !== blob.size) throw new Error('파일을 끝까지 쓰지 못했어요');
+}
 // files = [{ name: '폴더/하위/그림.png', blob }]. 폴더를 고를 수 있으면 그 안에 폴더 모양 그대로, 아니면 ZIP 하나로.
 // 결과: 'dir' | 'zip' | false(취소)
 export async function saveFiles(files, zipName) {
@@ -209,6 +272,39 @@ export async function unzipAll(buf) {
     const method = dv.getUint16(c + 10, true), size = dv.getUint32(c + 20, true), nl = dv.getUint16(c + 28, true), xl = dv.getUint16(c + 30, true), cl = dv.getUint16(c + 32, true), local = dv.getUint32(c + 42, true);
     const name = dec.decode(u.subarray(c + 46, c + 46 + nl)), start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), raw = u.subarray(start, start + size);
     if (!name.endsWith('/')) out.push({ name, data: method === 0 ? raw.slice() : new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) });
+    c += 46 + nl + xl + cl;
+  }
+  return out;
+}
+
+// ZIP 속 목록을 읽어요. 파일을 통째로 메모리에 올리지 않고 필요한 조각만 잘라 읽어서, 몇 GB짜리 백업(ZIP64)도 열려요
+// 결과: [{ name, size, blob(type) → 그 파일 내용(Blob) }]
+export async function zipList(file) {
+  const n = file.size, at0 = Math.max(0, n - 65557), tail = await part(file, at0, n), dv = new DataView(tail.buffer);
+  let e = tail.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('ZIP이 아니에요');
+  let count = dv.getUint16(e + 10, true), cdSize = dv.getUint32(e + 12, true), cdOff = dv.getUint32(e + 16, true);
+  if ((count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) && e >= 20 && dv.getUint32(e - 20, true) === 0x07064b50) {   // ZIP64
+    const at = Number(dv.getBigUint64(e - 12, true)), r = new DataView((await part(file, at, at + 56)).buffer);
+    if (r.getUint32(0, true) === 0x06064b50) { count = Number(r.getBigUint64(32, true)); cdSize = Number(r.getBigUint64(40, true)); cdOff = Number(r.getBigUint64(48, true)); }
+  }
+  const cd = await part(file, cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), dec = new TextDecoder(), out = [];
+  for (let c = 0, i = 0; i < count && c + 46 <= cd.length && cv.getUint32(c, true) === 0x02014b50; i++) {
+    const method = cv.getUint16(c + 10, true), nl = cv.getUint16(c + 28, true), xl = cv.getUint16(c + 30, true), cl = cv.getUint16(c + 32, true);
+    let csize = cv.getUint32(c + 20, true), size = cv.getUint32(c + 24, true), local = cv.getUint32(c + 42, true);
+    for (let x = c + 46 + nl; x + 4 <= c + 46 + nl + xl; x += 4 + cv.getUint16(x + 2, true)) {
+      if (cv.getUint16(x, true) !== 1) continue; let q = x + 4;   // ZIP64 덧붙임 칸: 넘친 값만 차례로 들어 있어요
+      if (size === 0xffffffff) { size = Number(cv.getBigUint64(q, true)); q += 8; }
+      if (csize === 0xffffffff) { csize = Number(cv.getBigUint64(q, true)); q += 8; }
+      if (local === 0xffffffff) local = Number(cv.getBigUint64(q, true));
+    }
+    const name = dec.decode(cd.subarray(c + 46, c + 46 + nl));
+    if (!name.endsWith('/')) out.push({ name, size, blob: async (type = '') => {
+      const lh = new DataView((await part(file, local, local + 30)).buffer), s = local + 30 + lh.getUint16(26, true) + lh.getUint16(28, true), raw = file.slice(s, s + csize);
+      if (method === 0) return new Blob([raw], { type });
+      if (method !== 8) throw new Error('풀 수 없는 ZIP이에요');
+      const b = await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob(); return type ? new Blob([b], { type }) : b;
+    } });
     c += 46 + nl + xl + cl;
   }
   return out;
