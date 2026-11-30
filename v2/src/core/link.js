@@ -1,8 +1,9 @@
 // 다른 프로그램과 잇기 (NAIS3 등): 그 프로그램의 저장 폴더를 지켜보다가 새 그림을 보관함으로 가져오고,
 // 반대로 지금 그림을 '보낼 폴더'에 PNG로 내보내요. 프로그램 안쪽을 건드리지 않고 폴더만 같이 써요.
-import { state, idb, emit, commit, addMedia, ensureFolder, canvasOf, layerOf } from './store.js';
+import { state, idb, emit, commit, ensureFolder, canvasOf, layerOf, withProject } from './store.js';
 import { settings } from './settings.js';
-import { hasMeta } from './files.js';
+import { byName } from './files.js';
+import { addFile } from './library.js';
 import { toast } from '../ui/overlay.js';
 
 const L = { dir: null, out: null, seen: new Set(), timer: 0, busy: false, on: false, got: 0, resume: false, fresh: [] };
@@ -20,16 +21,18 @@ async function listPicsApp(T, dir, depth = 2, rel = '') {
   return out;
 }
 async function tickApp(T) {
-  const fresh = (await listPicsApp(T, L.path)).filter(p => !L.seen.has(p.key)); if (!fresh.length) return [];
+  const fresh = (await listPicsApp(T, L.path)).filter(p => !L.seen.has(p.key)).sort(keyOrder); if (!fresh.length) return [];
   const folder = inFolder(), added = [];
   for (const p of fresh) {
     try { const st = await T.fs.stat(p.path); if (st.mtime && Date.now() - new Date(st.mtime).getTime() < 700) continue; } catch (_) { /* 시각을 못 읽어도 가져와요 */ }
     L.seen.add(p.key);
-    try { const u = await T.fs.readFile(p.path), ext = p.name.split('.').pop().toLowerCase(); const f = new File([u], p.name, { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }); added.push(await addMedia(f, folder, { meta: await hasMeta(f) })); } catch (_) { /* 깨진 파일은 건너뜀 */ }
+    try { const u = await T.fs.readFile(p.path), ext = p.name.split('.').pop().toLowerCase(); const f = new File([u], p.name, { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }); added.push(await addFile(f, folder, { fresh: 1 })); } catch (_) { /* 깨진 파일은 건너뜀 */ }
   }
   return added;
 }
 const isPic = n => /\.(png|webp|jpe?g)$/i.test(n);
+// 한 번에 여러 장이 들어오면 이름의 숫자 차례로 넣어요 (폴더 읽는 차례는 그때그때 달라요). key = '2026-11/그림 10.png'
+const keyOrder = (a, b) => { const A = a.key.split('/'), B = b.key.split('/'); for (let i = 0; i < Math.min(A.length, B.length) - 1; i++) { const c = byName(A[i], B[i]); if (c) return c; } return A.length - B.length || byName(A.at(-1), B.at(-1)); };
 // 폴더 안의 그림 파일들 (하위 폴더 두 단계까지: NAIS3의 '2026-11' 같은 달 폴더)
 async function listPics(dir, depth = 2, path = '') {
   const out = [];
@@ -41,16 +44,21 @@ async function listPics(dir, depth = 2, path = '') {
 }
 async function allow(h, mode) { if (!h) return false; const o = { mode }; return (await h.queryPermission(o)) === 'granted' || (await h.requestPermission(o)) === 'granted'; }
 
+// 가져오기는 작업 바꾸기와 한 줄로 차례차례 해요 (바꾸는 사이에 넣은 그림이 떠나는 작업에 들어가 사라지지 않게)
 async function tick() {
-  if (!L.on || L.busy || !(L.dir || L.path)) return; L.busy = true; const t0 = Date.now();
+  if (!L.on || L.busy || !(L.dir || L.path)) return; L.busy = true;
+  try { await withProject(state.project.id, tick0); } finally { L.busy = false; }
+}
+async function tick0() {
+  const t0 = Date.now();
   try {
     const T = app(), added = T ? await tickApp(T) : [];
-    const fresh = T ? [] : (await listPics(L.dir)).filter(p => !L.seen.has(p.key)); if (!T && !fresh.length) return;
+    const fresh = T ? [] : (await listPics(L.dir)).filter(p => !L.seen.has(p.key)).sort(keyOrder); if (!T && !fresh.length) return;
     const folder = T ? null : inFolder();
     for (const p of fresh) {
       const f = await p.hnd.getFile(); if (Date.now() - f.lastModified < 700) continue;   // 아직 쓰는 중일 수 있어요. 다음 번에
       L.seen.add(p.key);
-      try { added.push(await addMedia(f, folder, { meta: await hasMeta(f) })); } catch (_) { /* 그림이 아니거나 깨진 파일은 건너뜀 */ }
+      try { added.push(await addFile(f, folder, { fresh: 1 })); } catch (_) { /* 그림이 아니거나 깨진 파일은 건너뜀 */ }
     }
     if (!added.length) return;
     settings.set('linkAt', t0);   // 여기까지 봤어요. 다음에 켤 때 이보다 나중에 생긴 그림은 닫혀 있던 동안 생긴 것이에요
@@ -59,7 +67,6 @@ async function tick() {
     commit(`가져오기: 그림 ${added.length}장`); toast(`${linkState().name}에서 새 그림 ${added.length}장을 보관함에 넣었어요.${put}`);
     flash(added.map(m => m.id));
   } catch (e) { halt(); L.resume = true; toast('지켜보던 폴더를 읽지 못해서 멈췄어요. 상태 줄의 NAIS3를 눌러 다시 켜 주세요.', 'err'); }
-  finally { L.busy = false; }
 }
 // 가져온 그림을 지금 작업실에 바로 놓기: 이미지 작업실은 지금 그림판에 레이어로, 컷 작업실은 고른 컷에(없으면 새 컷으로). 놓은 곳을 알려 주는 글을 돌려줘요
 async function placeHere(ids) {
@@ -68,14 +75,8 @@ async function placeHere(ids) {
   if ((room === 'image' || room === 'character') && canvasOf()) { const { placeMedia } = await import('../rooms/image.js'); for (const id of ids) placeMedia(id); return ' 지금 그림판에도 올렸어요.'; }
   return '';
 }
-// 보관함에서 새로 들어온 그림을 보이게 해요: 그 자리로 굴리고 잠깐 빛나요 (보관함을 만지는 중이면 굴리지 않아요)
-function flash(ids) {
-  setTimeout(() => {
-    const els = ids.map(id => document.querySelector(`.bin-tree .media[data-id="${id}"]`)).filter(Boolean); if (!els.length) return;
-    if (!document.querySelector('.bin-tree:hover')) els.at(-1).scrollIntoView({ block: 'nearest' });
-    els.forEach(el => el.animate && el.animate([{ boxShadow: '0 0 0 3px var(--potato)' }, { boxShadow: '0 0 0 3px var(--potato)', offset: 0.7 }, { boxShadow: '0 0 0 0 transparent' }], { duration: 2600 }));
-  }, 60);
-}
+// 보관함에서 새로 들어온 그림을 보이게 해요: 접힌 폴더를 펴고 그 자리로 굴리고 잠깐 빛나요 (보관함을 만지는 중이면 굴리지 않고, 초점도 옮기지 않아요)
+const flash = ids => import('../ui/bin.js').then(b => b.showNew(ids)).catch(() => {});
 // 지켜보기 시작: pick = 폴더를 새로 고름. 이미 있는 그림은 가져오지 않고, 켠 뒤에 생기는 그림만 가져와요
 // resume = 지난번에 지켜보던 폴더를 이어서 (상태 줄의 '이어서 지켜보기'): 닫혀 있던 동안 생긴 그림도 가져와요
 export async function startWatch(pick, resume) {

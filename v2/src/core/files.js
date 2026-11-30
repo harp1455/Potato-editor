@@ -87,29 +87,71 @@ const isPng = u => u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0
 const isJpg = u => u[0] === 0xff && u[1] === 0xd8;
 const isWebp = u => u[0] === 0x52 && u[1] === 0x49 && u[8] === 0x57 && u[9] === 0x45;
 
-export async function hasMeta(blob) {
-  const u = await head(blob);
+// ---- 끝 비트에 숨은 정보(stealth) ----
+// 투명도(또는 빨강·초록·파랑)의 맨 끝 비트에 왼쪽 세로줄부터 위에서 아래로 적혀 있어요. 첫머리 15글자가 서명이고, 그다음 32비트가 길이예요
+export const STEALTH = ['stealth_pnginfo', 'stealth_pngcomp', 'stealth_rgbinfo', 'stealth_rgbcomp'];
+// d = RGBA 화소(가로 w, 세로 h: 그림의 왼쪽 몇 줄만 읽어 왔어도 돼요). i번째 끝 비트. rgb면 빨강·초록·파랑을 차례로
+export const stealthBit = (d, w, h, rgb, i) => { if (rgb) { const j = (i / 3) | 0; return d[((j % h) * w + ((j / h) | 0)) * 4 + i % 3] & 1; } return d[((i % h) * w + ((i / h) | 0)) * 4 + 3] & 1; };
+export const stealthBytes = (d, w, h, rgb, from, n) => { const o = new Uint8Array(n); for (let k = 0; k < n; k++) { let v = 0; for (let b = 0; b < 8; b++) v = (v << 1) | stealthBit(d, w, h, rgb, from + k * 8 + b); o[k] = v; } return o; };
+// 앞에서부터 bits만큼 읽는 데 필요한 왼쪽 세로줄 수 (H = 그림 세로)
+export const stealthCols = (H, bits, rgb) => Math.ceil((rgb ? Math.ceil(bits / 3) : bits) / H) + 1;
+// 화소에서 서명 찾기 → { sig, rgb } | null (w = 읽어 온 줄 수, W = 그림 가로)
+export function stealthSig(d, w, h, W = w) {
+  for (const rgb of [0, 1]) {
+    if (W * h * (rgb ? 3 : 1) < 152 || Math.min(W, stealthCols(h, 152, rgb)) > w) continue;
+    const sig = String.fromCharCode(...stealthBytes(d, w, h, rgb, 0, 15));
+    if (STEALTH.includes(sig) && !!rgb === sig.includes('rgb')) return { sig, rgb };
+  }
+  return null;
+}
+// 이미 푼 그림(ImageBitmap)의 왼쪽 몇 줄에서 끝 비트 서명을 찾아요 (보관함에 넣을 때 미리보기를 만들려고 푼 그림을 그대로 써서 두 번 풀지 않게)
+export function stealthIn(bmp) {
+  try {
+    const W = bmp.width, H = bmp.height, w = Math.min(W, stealthCols(H, 152, 0)); if (W * H < 152) return false;
+    const c = document.createElement('canvas'); c.width = w; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+    return !!stealthSig(g.getImageData(0, 0, w, H).data, w, H, W);
+  } catch (_) { return false; }
+}
+// 그림 파일에 끝 비트 정보가 숨어 있는지: 그림을 풀어 왼쪽 몇 줄만 읽어요 (값을 그대로 읽게 미리 곱하지 않고, 색 공간도 바꾸지 않아요)
+export async function hasStealth(blob) {
+  let bmp; try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (_) { return false; }
+  try { return stealthIn(bmp); } finally { bmp.close(); }
+}
+// 투명도 없는 손실 WebP('VP8 '): 끝 비트가 남지 않고 정보 칸도 없어요
+const webpPlain = u => String.fromCharCode(...u.subarray(12, 16)) === 'VP8 ';
+const isGif = u => u[0] === 0x47 && u[1] === 0x49 && u[2] === 0x46;
+// 파일 머리만 보고: true(글자 칸·EXIF에 정보) | false(정보를 숨길 수 없는 파일) | null(투명도 끝 비트를 봐야 알아요)
+function metaHead(u) {
   if (isPng(u)) {
-    const dv = new DataView(u.buffer);
+    const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
     for (let p = 8; p + 12 <= u.length;) {
       const len = dv.getUint32(p), type = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]);
       if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt' || type === 'eXIf') return true;
       if (type === 'IDAT' || type === 'IEND') break;
       p += 12 + len;
     }
-    return false;
+    return null;
   }
-  if (isJpg(u)) { for (let p = 2; p + 4 <= u.length && u[p] === 0xff;) { const m = u[p + 1]; if (m === 0xe1 || m === 0xed || m === 0xfe) return true; if (m === 0xda) break; p += 2 + (u[p + 2] << 8 | u[p + 3]); } return false; }
-  if (isWebp(u)) { const s = String.fromCharCode(...u.slice(12, Math.min(u.length, 4096))); return /EXIF|XMP /.test(s); }
-  return false;
+  if (isJpg(u)) { for (let p = 2; p + 4 <= u.length && u[p] === 0xff;) { const m = u[p + 1]; if (m === 0xe1 || m === 0xed || m === 0xfe) return true; if (m === 0xda) break; p += 2 + (u[p + 2] << 8 | u[p + 3]); } return false; }   // JPG는 끝 비트가 남지 않아요
+  if (isWebp(u)) { const s = String.fromCharCode(...u.slice(12, Math.min(u.length, 4096))); return /EXIF|XMP /.test(s) ? true : webpPlain(u) ? false : null; }
+  if (isGif(u)) return false;
+  return null;   // BMP·AVIF 같은 것도 투명도가 있을 수 있어요
 }
+// NAI 정보가 들었는지: 글자 칸(EXIF)과 투명도 끝 비트(stealth)를 모두 봐요. 글자 칸이 지워져도 끝 비트에 남은 그림이 많아요
+export async function hasMeta(blob) { const r = metaHead(await head(blob)); return r === null ? hasStealth(blob) : r; }
+// 파일 머리만 보고 빨리: true | false | null(그림을 풀어 투명도 끝 비트를 봐야 알아요. 보관함에 넣을 때는 addMedia가 미리보기를 만들며 함께 봐요)
+export const metaQuick = async blob => metaHead(await head(blob));
 
 // NAI가 투명도 끝 비트에 숨긴 정보(stealth pnginfo) 지우기: 거의 불투명한 곳(250~254)을 완전히 불투명하게.
+// 그래도 서명이 읽히면(반투명한 곳이나 빨강·초록·파랑 끝 비트에 숨긴 것) 그 끝 비트를 모두 고르게 해요 (색이 1만큼 바뀌어 눈에는 안 띄어요).
 // canvas를 그 자리에서 고쳐요. 결과: 고친 화소 수
 export function clearStealth(c) {
   if (!c || !c.width || !c.height) return 0;
-  const g = c.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, c.width, c.height), d = id.data; let n = 0;
+  const W = c.width, H = c.height, g = c.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, W, H), d = id.data; let n = 0;
   for (let i = 3; i < d.length; i += 4) if (d[i] >= 250 && d[i] < 255) { d[i] = 255; n++; }
+  const left = stealthSig(d, W, H);
+  if (left && left.rgb) { for (let i = 0; i < d.length; i += 4) { d[i] &= 0xfe; d[i + 1] &= 0xfe; d[i + 2] &= 0xfe; } n = n || 1; }
+  else if (left) { for (let i = 3; i < d.length; i += 4) if (d[i]) d[i] |= 1; n = n || 1; }
   if (n) g.putImageData(id, 0, 0);
   return n;
 }
@@ -138,11 +180,36 @@ export async function withPngText(blob, chunks) {
   return new Blob([u.slice(0, at), ...chunks, u.slice(at)], { type: 'image/png' });
 }
 
-async function reencode(blob, type, q) {
+// 그림을 풀어 끝 비트에 정보가 숨을 만한 곳(거의 불투명한 곳 250~254, 남은 서명)을 지워 봐요. 지운 게 있으면 그 canvas, 없으면 null
+async function scrubbed(blob) {
   const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0); bmp.close();
-  clearStealth(c);   // 투명도 끝 비트에 숨긴 정보가 사라져요
-  return new Promise(r => c.toBlob(r, type, q));
+  return clearStealth(c) ? c : null;
+}
+const bake = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
+// PNG 안에 그 이름의 칸이 있는지 (그림 칸 앞까지)
+const pngText0 = (u, name) => { const dv = new DataView(u.buffer, u.byteOffset, u.byteLength); for (let p = 8; p + 12 <= u.length;) { const t = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]); if (t === name) return true; if (t === 'IDAT' || t === 'IEND') return false; p += 12 + dv.getUint32(p); } return false; };
+// PNG에서 그림과 색에 필요한 칸만 남겨요 (글자 칸·EXIF·시각·이름 모를 칸은 빼요). 그림 부분은 그대로라 화질·용량이 그대로예요
+const PNG_KEEP = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'cICP', 'mDCV', 'cLLI', 'sBIT', 'pHYs', 'bKGD', 'acTL', 'fcTL', 'fdAT']);
+function stripPng(u) {
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), parts = [u.subarray(0, 8)];
+  for (let p = 8; p + 12 <= u.length;) {
+    const len = dv.getUint32(p), type = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]);
+    if (PNG_KEEP.has(type)) parts.push(u.subarray(p, p + 12 + len));
+    p += 12 + len; if (type === 'IEND') break;
+  }
+  return new Blob(parts, { type: 'image/png' });
+}
+// WebP에서 EXIF·XMP 칸을 빼고 머리의 표시도 지워요 (그림 부분은 그대로)
+function stripWebp(u) {
+  const parts = []; let size = 4;
+  for (let p = 12; p + 8 <= u.length;) {
+    const t = String.fromCharCode(...u.subarray(p, p + 4)), n = new DataView(u.buffer, u.byteOffset + p + 4, 4).getUint32(0, true), end = Math.min(u.length, p + 8 + n + (n & 1));
+    if (t !== 'EXIF' && t !== 'XMP ') { const c = u.slice(p, end); if (t === 'VP8X') c[8] &= ~0x0c; parts.push(c); size += c.length; }
+    p = end;
+  }
+  const hd = u.slice(0, 12); new DataView(hd.buffer).setUint32(4, size, true);
+  return new Blob([hd, ...parts], { type: 'image/webp' });
 }
 function stripJpeg(u) {
   const parts = [u.slice(0, 2)]; let p = 2;
@@ -155,14 +222,19 @@ function stripJpeg(u) {
   parts.push(u.slice(p));
   return new Blob(parts, { type: 'image/jpeg' });
 }
-// 숨은 정보를 지운 새 파일을 돌려줘요. PNG는 화질 그대로, JPG는 그림 부분을 건드리지 않고 정보 칸만 떼요.
+// 숨은 정보를 지운 새 파일을 돌려줘요. 글자 칸(EXIF)은 떼고, 투명도 끝 비트에 숨을 만한 곳이 있을 때만 그림을 다시 구워요.
+// PNG는 화질 그대로, JPG는 그림 부분을 건드리지 않고 정보 칸만 떼요. BMP 같은 것에 숨은 정보가 있으면 PNG로 바꿔요(결과의 type을 보세요)
 export async function stripMeta(blob) {
-  const u = await head(blob, 16);
-  if (isPng(u)) return reencode(blob, 'image/png');
-  if (isJpg(u)) return stripJpeg(new Uint8Array(await blob.arrayBuffer()));
-  if (isWebp(u)) return reencode(blob, 'image/webp', 1);
-  return blob;
+  const u = new Uint8Array(await blob.arrayBuffer());
+  if (isJpg(u)) return stripJpeg(u);
+  if (isGif(u)) return blob;
+  // 움직이는 WebP·PNG는 다시 구우면 첫 장만 남아서 정보 칸만 떼요 (NAI는 움직이는 그림을 만들지 않아요)
+  if (isWebp(u)) { if (webpPlain(u)) return blob; const b = stripWebp(u); if (String.fromCharCode(...u.subarray(12, 16)) === 'VP8X' && u[20] & 0x02) return b; const c = await scrubbed(b).catch(() => null); return c ? bake(c, 'image/webp', 1) : b; }
+  if (isPng(u)) { const b = stripPng(u); if (pngText0(u, 'acTL')) return b; const c = await scrubbed(b); return c ? bake(c, 'image/png') : b; }
+  const c = await scrubbed(blob).catch(() => null); return c ? bake(c, 'image/png') : blob;
 }
+// 파일 이름의 확장자를 파일 종류에 맞춰요 (stripMeta가 BMP 등을 PNG로 바꿨을 때)
+export const extFor = (name, type) => { const e = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[type]; return !e || new RegExp('\\.(' + (e === 'jpg' ? 'jpe?g' : e) + ')$', 'i').test(name) ? name : String(name).replace(/(\.(png|jpe?g|webp|gif|bmp|avif|tiff?))?$/i, '.' + e); };
 
 // ---- 쓰기 ----
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();

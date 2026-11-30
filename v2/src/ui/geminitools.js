@@ -1,6 +1,6 @@
 // 제미나이로 하는 일: 더빙(대사 → 목소리), AI 영상(그림 → 움직이는 영상). 요청은 모두 api/gemini.js의 통로를 지나요.
 import { h, icon } from './dom.js';
-import { state, idb, uid, canvasOf, layerOf, emit, commit } from '../core/store.js';
+import { state, idb, uid, canvasOf, layerOf, emit, commit, withProject, editClosed } from '../core/store.js';
 import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
@@ -8,7 +8,7 @@ import { speak, animate, generate, usageLog } from '../api/gemini.js';
 import { estDub, estVid, estText, spentSince, money } from '../core/cost.js';
 import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
-import { download, saveFiles } from '../core/files.js';
+import { download, saveFiles, clearStealth } from '../core/files.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 
 export const DUB_MODELS = [['gemini-3.8-flash-tts', '3.8 Flash (연기력 좋음)'], ['gemini-3.8-flash-lite-tts', '3.8 Flash-Lite (빠르고 쌈)']];
@@ -258,8 +258,11 @@ async function makeVideo(c, V, ratio) {
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
     const usd = spentSince(usageLog(), t0, 'video');   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
-    vids().unshift({ id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd });
-    RUN.splice(RUN.indexOf(it), 1); commit('AI 영상 만들기');
+    // 만든 영상은 시작한 작업에 넣어요 (만드는 사이 다른 작업으로 바꿨으면 그 작업을 열지 않고 목록에만 더해요)
+    const v = { id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd };
+    RUN.splice(RUN.indexOf(it), 1);
+    const away = await withProject(it.pj, async here => { if (here) { vids().unshift(v); commit('AI 영상 만들기'); return null; } const p = await editClosed(it.pj, q => { (q.videos || (q.videos = [])).unshift(v); }, 'AI 영상 만들기'); if (p) return p.name; vids().unshift(v); commit('AI 영상 만들기'); return null; });
+    if (away) { toast(`AI 영상이 다 됐어요(쓴 금액 약 ${money(usd)}). 만드는 사이 작업을 바꿔서 '${away}' 작업의 AI 영상 목록에 넣었어요.`); if (vidPaint) vidPaint(); return; }
     // 영상 작업실 장면에서 시작했으면 그 장면을 이 영상으로 바꿔요 (같은 작업이 열려 있을 때만)
     if (it.scene && state.project.id === it.pj) (await import('../rooms/video.js')).addClip(new File([r.blob], `${it.name} AI 영상.mp4`, { type: r.blob.type || 'video/mp4' }), { drop: it.scene, label: 'AI 영상으로 바꾸기' });
     if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
@@ -339,6 +342,7 @@ export function registerGeminiCmds() {
 // 말로 그림 고치기: 고른 레이어(없으면 그림판 전체)를 보내고, 고친 그림을 새 레이어로 받아요
 export async function editByText(src, text, model) {
   const k = Math.min(1, 2048 / Math.max(src.width, src.height)), t = document.createElement('canvas'); t.width = Math.round(src.width * k); t.height = Math.round(src.height * k); t.getContext('2d').drawImage(src, 0, 0, t.width, t.height);
+  clearStealth(t);   // 그림 속에 숨은 NAI 프롬프트가 밖(제미나이)으로 나가지 않게
   const r = await generate('edit', model, { contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: t.toDataURL('image/png').split(',')[1] } }, { text }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } });
   const part = (((r.raw.candidates || [])[0] || {}).content || { parts: [] }).parts.find(p => p.inlineData && p.inlineData.data);
   if (!part) throw new Error(r.text ? '그림 대신 글만 돌아왔어요: ' + r.text.slice(0, 120) : '고친 그림이 돌아오지 않았어요. 모델 이름이 그림을 만드는 모델인지 확인해 주세요.');

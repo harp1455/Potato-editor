@@ -2,6 +2,8 @@
 // 8.x처럼 '컷 작업 / 이미지 작업 / 영상 작업'으로 미리 가르지 않아요.
 // 되돌리기도 여기 하나뿐이라, 어느 작업실에서 고쳤든 같은 기록에 쌓여요.
 
+import { stealthIn } from './files.js';
+
 const DB = 'potato2';
 let dbp = null;
 function db() {
@@ -31,10 +33,17 @@ export const idb = {
 };
 
 export const uid = (p = 'x') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const clone = o => JSON.parse(JSON.stringify(o));
+// 작업을 통째로 복사해요 (되돌리기 기록·저장). 그림마다 적어 둔 찾기용 프롬프트(m.prompt)는 글을 새로 만들지 않고 같은 것을 같이 써요
+// (그림이 수천 장이고 기록이 200칸이어도 메모리를 덜 먹고 기록도 빨라요). 칸의 차례는 그대로예요
+const clone = o => {
+  if (!o || !Array.isArray(o.media) || !o.media.some(m => m && m.prompt)) return JSON.parse(JSON.stringify(o));
+  const c = JSON.parse(JSON.stringify({ ...o, media: o.media.map(m => (m && m.prompt ? { ...m, prompt: 1 } : m)) }));
+  o.media.forEach((m, i) => { if (m && m.prompt) c.media[i].prompt = m.prompt; });
+  return c;
+};
 
 function blank(name) {
-  return { v: 2, id: uid('p'), name: name || '새 작업', at: Date.now(), media: [], canvases: [], sequences: [], characters: [], folders: [], activeCanvas: null, sel: null };
+  return { v: 2, id: uid('p'), name: name || '새 작업', at: Date.now(), media: [], canvases: [], sequences: [], characters: [], folders: [], activeCanvas: null, sel: null, metaV: 2 };   // metaV 2 = 그림마다 투명도에 숨은 NAI 정보까지 살펴봤어요
 }
 
 export const state = {
@@ -79,24 +88,61 @@ export function commit(label, mark) {
   hist.at = hist.items.length - 1;
   state.saved = false; scheduleSave(); emit();
 }
+// 그림 파일에 대한 사실(NAI 정보가 들었는지, 파일 크기)을 고쳐요: 지금 작업과 되돌리기 기록 모두. 편집이 아니라서 기록을 새로 쌓지 않고,
+// 되돌려도 다시 틀려지지 않아요 (그림을 넣은 뒤에 알게 된 'NAI 정보 있음'이 되돌리기·다시 열기에 사라지지 않게). id가 없으면 작업 자체(p)를 고쳐요
+// id 대신 Map(그림 id → 고칠 것)을 주면 여러 장을 한 번에 고쳐요 (수천 장이어도 기록을 한 번만 훑어요). 값이 undefined인 칸은 지워요
+const put = (o, x) => { for (const k in x) { if (x[k] === undefined) delete o[k]; else o[k] = x[k]; } };
+export function patchMedia(id, patch) {
+  const many = id instanceof Map ? id : null; if (many && !many.size) return;
+  for (const p of [state.project, ...hist.items.map(x => x.snap)]) {
+    if (many) { for (const m of p.media || []) { const x = many.get(m.id); if (x) put(m, x); } }
+    else if (!id) put(p, patch); else for (const m of p.media || []) if (m.id === id) put(m, patch);
+  }
+  state.saved = false; scheduleSave(); emit();
+}
+// 그림에서 NAI 정보를 지우면 찾기용 프롬프트도 지워요: 그 그림 파일을 함께 쓰는 다른 작업(복제한 작업)과 맡겨 둔 되돌리기 기록에서도 (지금 작업은 patchMedia로)
+// fixed = 파일을 바꾼 그림 id → { size }: 같은 파일을 쓰는 다른 작업에서도 'NAI 정보 있음' 표시를 끄고 크기를 맞춰요
+export async function forgetPrompts(ids, fixed = new Map()) {
+  const set = new Set(ids), drop = p => {
+    let n = 0;
+    for (const m of (p && p.media) || []) {
+      if (set.has(m.id) && m.prompt != null) { delete m.prompt; n++; }
+      const x = fixed.get(m.id); if (x && (m.meta || (x.size && m.size !== x.size))) { m.meta = false; if (x.size) m.size = x.size; n++; }
+    }
+    return n;
+  };
+  if (!set.size) return;
+  for (const s of stash.values()) for (const x of s.hist.items) drop(x.snap);
+  for (const p of await idb.all('projects')) if (p.id !== state.project.id && drop(p)) { await idb.put('projects', p.id, p); const s = stash.get(p.id); if (s) s.sig = sig(p); announce(p.id); }
+}
 // 오래 걸리는 일(AI 작업, 내보내기)이 도는 동안에는 되돌리기를 쉬어요.
 // 되돌리면 작업 전체가 새것으로 바뀌어서, 끝난 결과가 사라진 레이어에 들어가 버리거든요.
 // label = 하는 일 이름(되돌리기를 쉬는 까닭으로 보여 줘요). 잊고 풀지 않아도 15분 뒤에 저절로 풀리는데, alive()가 참이면(아주 긴 AI 일이 아직 나아가는 중) 15분을 더 기다려요
-const holds = new Map(); let onHeld = () => {};
+const holds = new Set(); let onHeld = () => {};
 export const setHeldHandler = f => { onHeld = f; };
-export function hold(label = '', alive = null) { const k = {}; holds.set(k, label); queueMicrotask(tick); let t = 0; const arm = () => { t = setTimeout(() => { if (alive && alive()) arm(); else { holds.delete(k); tick(); } }, 15 * 60000); }; arm(); return () => { clearTimeout(t); if (holds.delete(k)) queueMicrotask(tick); }; }   // 상태 줄도 바로 새로
-export const held = () => holds.size > 0;   // 오래 걸리는 일이 도는 중인지 (그동안은 다른 작업으로 바꾸지 않아요)
-export const heldWhat = () => [...holds.values()];   // 되돌리기를 쉬게 하는 일들의 이름 (이름 없이 잡은 것은 '')
+// label = 하는 일 이름, 또는 { title(무슨 일), stop(멈추는 함수), keep(true면 작업을 바꿔도 되는 일: 끝난 결과를 시작한 작업에 넣어요. NovelAI 그림처럼 Anlas를 이미 쓴 것) }
+export function hold(label = '', alive = null) {
+  const k = { pid: state.project.id, ...(label && typeof label === 'object' ? label : { title: label }) }; if (alive) k.alive = alive;
+  holds.add(k); queueMicrotask(tick);   // 상태 줄도 바로 새로
+  let t = 0; const arm = () => { t = setTimeout(() => { if (k.alive && k.alive()) arm(); else if (holds.delete(k)) { tick(); emit(); } }, 15 * 60000); }; arm();
+  return () => { clearTimeout(t); if (holds.delete(k)) queueMicrotask(tick); emit(); };
+}
+// 되돌리기를 쉬게 하는 일: 작업을 바꿔도 되는 일(keep)은 그 일을 시작한 작업이 열려 있을 때만
+const stays = () => [...holds].filter(k => !k.keep || k.pid === state.project.id);
+export const held = () => [...holds].some(k => !k.keep);   // 다른 작업으로 바꾸면 안 되는 일이 도는 중인지 (바꾸기 전에 물어요)
+export const heldWhat = () => stays().map(k => k.title || '');   // 되돌리기를 쉬게 하는 일들의 이름 (이름 없이 잡은 것은 '')
+export const holdList = () => [...holds];   // 도는 일들 { pid, title, stop, keep }
+const keepsFor = pid => [...holds].some(k => k.keep && k.pid === pid);   // 이 작업으로 결과가 돌아올 일이 있는지
 export function jump(i) {
   if (i < 0 || i >= hist.items.length || i === hist.at) return;
-  if (holds.size) { onHeld(); return; }
+  if (stays().length) { onHeld(); return; }
   hist.at = i; state.project = clone(hist.items[i].snap);
   state.saved = false; scheduleSave(); emit();
 }
 // 작업실이 되돌리기를 따로 다룰 수 있게: f(dir)가 true를 돌려주면 그 작업실이 처리한 거예요 (이미지 작업실: 지금 그림판 것만)
 let roomUndo = null;
 export const setRoomUndo = o => { roomUndo = o; };
-export const heldSay = () => { if (!holds.size) return false; onHeld(); return true; };   // held()와 같고, 도는 중이면 '끝난 뒤에…' 알림도 띄워요 (작업실 되돌리기용)
+export const heldSay = () => { if (!stays().length) return false; onHeld(); return true; };   // held()와 같고, 도는 중이면 '끝난 뒤에…' 알림도 띄워요 (작업실 되돌리기용)
 // 손을 뗀 뒤 조금 있다가 기록되는 일(붓질·글자 굽기·합치기 등): 그사이 누른 되돌리기·다시 하기는 그 일이 기록된 다음에 차례로 해요
 // (먼저 되돌리면 앞의 일까지 되돌려지고, 방금 한 일은 사라졌거든요). p는 꼭 끝나는 일만 (창을 띄워 기다리는 일은 빼요)
 const pend = new Set();
@@ -132,7 +178,7 @@ try {
     if (m.id !== state.project.id) return;
     if (m.type === 'opened') { say({ type: 'here', id: m.id }); onOther('opened'); }
     else if (m.type === 'here') onOther('here');
-    else if (m.type === 'saved' && !holds.size && state.saved) { clearTimeout(saveT); try { await openProject(m.id, true); onOther('reloaded'); } catch (_) { /* 다음 저장 때 다시 맞춰져요 */ } }
+    else if (m.type === 'saved' && !stays().length && state.saved) { clearTimeout(saveT); try { await openProject(m.id, true); onOther('reloaded'); } catch (_) { /* 다음 저장 때 다시 맞춰져요 */ } }
   };
 } catch (_) { /* 이 환경에는 탭끼리 알리는 길이 없어요 */ }
 // 저장이 안 될 때 한 번 알려요 (다시 저장되면 다음 실패 때 또 알려요)
@@ -202,14 +248,19 @@ const settle = async () => { while (pend.size) await Promise.allSettled([...pend
 async function leave() {
   if (!hist.items.length) return;   // 켜는 중 (아직 연 작업이 없음)
   await settle(); const p = state.project;
-  if (isBlank(p) && plainName(p.name)) { stash.delete(p.id); touchRecent(p.id, true); await idb.del('projects', p.id).catch(() => {}); return; }
+  if (isBlank(p) && plainName(p.name) && !keepsFor(p.id)) { stash.delete(p.id); touchRecent(p.id, true); await idb.del('projects', p.id).catch(() => {}); return; }
   // 저장하지 못했으면 떠나지 않아요 (떠나면 저장 못 한 내용이 사라져요)
   if (!await saveNow()) throw new Error('지금 작업을 저장하지 못해서 다른 작업으로 바꾸지 않았어요. 저장 공간을 비우거나 파일 메뉴의 \'이 작업 백업\'으로 먼저 파일로 남겨 두세요.');
   stashHist();
 }
 // 새 작업. 지금 작업이 비어 있으면 새로 만들지 않고 그 자리를 써요. init(p)으로 처음 모양(페이지 크기 등)을 정해요. 결과: { reused }
-export async function newProject(name, init) {
-  await settle(); const reuse = hist.items.length && isBlank() ? state.project.id : null;
+// 작업을 바꾸는 일(열기·새 작업)과 닫힌 작업에 결과를 넣는 일은 한 줄로 차례차례 해요 (바꾸는 사이에 넣은 그림이 엉뚱한 작업에 들어가거나 덮어써지지 않게)
+let lineQ = Promise.resolve();
+const inLine = f => { const r = lineQ.then(f, f); lineQ = r.catch(() => {}); return r; };
+export const newProject = (name, init) => inLine(() => newNow(name, init));
+export const openProject = (id, quiet) => inLine(() => openNow(id, quiet));
+async function newNow(name, init) {
+  await settle(); const reuse = hist.items.length && isBlank() && !keepsFor(state.project.id) ? state.project.id : null;   // 결과가 돌아올 일이 있는 빈 작업은 새 작업으로 쓰지 않아요
   if (reuse) stash.delete(reuse); else await leave();
   await loadBitmaps({ media: [], canvases: [] });
   const p = blank(name); if (reuse) p.id = reuse; if (init) init(p);
@@ -217,7 +268,7 @@ export async function newProject(name, init) {
   await saveNow();
   return { reused: !!reuse };
 }
-export async function openProject(id, quiet) {
+async function openNow(id, quiet) {
   const p = await idb.get('projects', id);
   if (!p) return false;
   for (const k of ['media', 'folders', 'canvases']) if (!Array.isArray(p[k])) p[k] = [];   // 옛 판이나 깨진 기록에 빠진 칸은 비워서 열어요
@@ -227,6 +278,34 @@ export async function openProject(id, quiet) {
   touchRecent(id);
   if (!quiet) say({ type: 'opened', id });
   return true;
+}
+// ---- 시작한 작업으로 결과 돌려주기 ----
+// 작업을 바꾸는 사이에 끝난 일(NovelAI 그림)의 결과를 그 일을 시작한 작업(pid)에 넣어요. 작업 바꾸기와 겹치지 않게 차례를 기다렸다가
+// f(true)면 그 작업이 지금 열려 있어서 바로 넣으면 되고, f(false)면 닫혀 있어서 addMediaClosed로 넣어요
+export const withProject = (pid, f) => inLine(() => f(state.project.id === pid));
+const foldIn = (list, path) => { let parent = null; for (const name of String(path || '').split('/').map(x => x.trim()).filter(Boolean)) { let f = list.find(f => f.parent === parent && f.name === name); if (!f) { f = { id: uid('f'), name, parent }; list.push(f); } parent = f.id; } return parent; };
+// 닫혀 있는 작업 pid를 f(p)로 고쳐서 저장해요 (withProject 안에서 불러요). 맡겨 둔 되돌리기에도 한 칸(label)을 더해서, 돌아가면 이어져요.
+// 결과: 고친 작업 p | null(그 작업이 지워졌어요)
+export async function editClosed(pid, f, label) {
+  const p = await idb.get('projects', pid); if (!p) return null;
+  for (const k of ['media', 'folders', 'canvases']) if (!Array.isArray(p[k])) p[k] = [];
+  await f(p); p.at = Date.now(); await idb.put('projects', pid, p);
+  const s = stash.get(pid);
+  if (s) { const H = s.hist, items = H.items.slice(0, H.at + 1); items.push({ label, snap: clone(p), t: Date.now(), s: stamp(), cv: [] }); H.items = items.slice(-MAX); H.at = H.items.length - 1; s.sig = sig(p); }
+  announce(pid);   // 그 작업을 열어 둔 다른 탭은 다시 읽어요
+  return p;
+}
+// 닫혀 있는 작업 pid의 보관함 path 폴더에 그림들을 넣어요 (withProject 안에서). 결과: { ms(넣은 그림들), name(작업 이름) } | null(그 작업이 지워졌어요)
+export async function addMediaClosed(pid, files, path, info = {}, label = '그림 받기') {
+  const ms = [];
+  for (const file of files) {   // 그림 파일과 미리보기를 먼저 저장해 두고 작업에 붙여요
+    const bmp = await createImageBitmap(file), m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder: null, ...info };
+    const thumb = await makeThumb(bmp, m); bmp.close();
+    await idb.put('blobs', m.id, file); if (thumb) await idb.put('blobs', 't:' + m.id, thumb);
+    ms.push(m);
+  }
+  const p = await editClosed(pid, q => { const folder = foldIn(q.folders, path); for (const m of ms) { m.folder = folder; q.media.push(m); } }, label);
+  return p ? { ms, name: p.name } : null;
 }
 // 작업 목록에 보일 것: 그림 수(보관함에 보이는 것), 페이지·장면·그림판 수, 그림 파일 크기
 export const listProjects = async () => (await idb.all('projects')).sort((a, b) => b.at - a.at).map(p => ({ id: p.id, name: p.name, at: p.at, media: (p.media || []).filter(m => !m.hidden).length, canvases: (p.canvases || []).length, pages: (p.pages || []).length, scenes: (p.sequences || []).reduce((a, q) => a + (q.scenes || []).length, 0), bytes: (p.media || []).reduce((a, m) => a + (m.size || 0), 0), blank: isBlank(p) }));
@@ -318,8 +397,10 @@ async function makeThumb(bmp, m) {
   if (m) try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; m.alpha = n * 200 > d.length / 4; } catch (_) { /* 모르면 보통 그림 */ }   // 배경이 투명한 그림(누끼): 컷 위에 놓으면 겹쳐져요
   return new Promise(r => c.toBlob(r, 'image/webp', 0.8));
 }
+// info.meta가 null이면(파일 머리만으로는 모름) 미리보기를 만들려고 푼 그림에서 투명도 끝 비트에 숨은 NAI 정보를 함께 봐요 (두 번 풀지 않게)
 export async function addMedia(file, folder = null, info = {}) {
   const bmp = await createImageBitmap(file);
+  if (info.meta === null) info = { ...info, meta: stealthIn(bmp) };
   const m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder, ...info };
   const thumb = await makeThumb(bmp, m); bmp.close();
   await idb.put('blobs', m.id, file);

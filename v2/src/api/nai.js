@@ -2,7 +2,7 @@
 // NovelAI 서버는 브라우저에서 바로 부르는 것을 허용해서(CORS *), 설치판과 HTML판 모두에서 돼요.
 // 요청 모양은 공개된 구현들(DNT-LAB/NAIA_novel_ai_entrypoint, sunho/SDStudio — MIT)과 NAIS3·NAIA2.0의 설명을 참고해 새로 썼어요.
 import { settings } from '../core/settings.js';
-import { unzipFirst, unzipAll } from '../core/files.js';
+import { unzipFirst, unzipAll, stealthBit, stealthBytes, stealthCols, stealthSig } from '../core/files.js';
 import { ApiError, logUse } from './gemini.js';
 
 const HOST = 'https://image.novelai.net';
@@ -189,26 +189,19 @@ export async function pngTexts(u) {
   return out;
 }
 // 투명도(또는 빨강·초록·파랑) 끝 비트에 숨긴 정보: 왼쪽 세로줄부터 위에서 아래로 읽어요. 'stealth_pngcomp'면 gzip으로 묶여 있어요
-const SIGS = ['stealth_pnginfo', 'stealth_pngcomp', 'stealth_rgbinfo', 'stealth_rgbcomp'];
+// 끝 비트를 읽는 법은 files.js와 같이 써요 (보관함에 넣을 때 'NAI 정보 있음'을 알아보는 것과 똑같이 읽게)
 async function stealthTexts(blob) {
   let bmp; try { bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); } catch (_) { return null; }
   try {
     const W = bmp.width, H = bmp.height; let w = 0, d = null;
     const grab = cols => { cols = Math.min(W, cols); if (cols <= w) return; const c = document.createElement('canvas'); c.width = cols; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); d = g.getImageData(0, 0, cols, H).data; w = cols; };
-    const bit = (rgb, i) => { if (rgb) { const j = (i / 3) | 0; return d[((j % H) * w + ((j / H) | 0)) * 4 + i % 3] & 1; } return d[((i % H) * w + ((i / H) | 0)) * 4 + 3] & 1; };
-    const cols = (rgb, n) => Math.ceil((rgb ? Math.ceil(n / 3) : n) / H) + 1, room = rgb => W * H * (rgb ? 3 : 1);
-    const bytes = (rgb, from, n) => { const o = new Uint8Array(n); for (let k = 0; k < n; k++) { let v = 0; for (let b = 0; b < 8; b++) v = (v << 1) | bit(rgb, from + k * 8 + b); o[k] = v; } return o; };
-    for (const rgb of [0, 1]) {
-      if (room(rgb) < 152) continue;
-      grab(cols(rgb, 152)); const sig = String.fromCharCode(...bytes(rgb, 0, 15));
-      if (!SIGS.includes(sig) || !!rgb !== sig.includes('rgb')) continue;
-      let len = 0; for (let b = 0; b < 32; b++) len = len * 2 + bit(rgb, 120 + b);
-      if (!len || 152 + len > room(rgb)) return null;
-      grab(cols(rgb, 152 + len)); let u = bytes(rgb, 152, len >> 3);
-      if (sig.endsWith('comp')) u = await inflate(u, 'gzip');
-      return JSON.parse(utf8.decode(u));
-    }
-    return null;
+    const room = rgb => W * H * (rgb ? 3 : 1);
+    grab(stealthCols(H, 152, 0)); const s = stealthSig(d, w, H, W); if (!s) return null;
+    const rgb = s.rgb; let len = 0; for (let b = 0; b < 32; b++) len = len * 2 + stealthBit(d, w, H, rgb, 120 + b);
+    if (!len || 152 + len > room(rgb)) return null;
+    grab(stealthCols(H, 152 + len, rgb)); let u = stealthBytes(d, w, H, rgb, 152, len >> 3);
+    if (s.sig.endsWith('comp')) u = await inflate(u, 'gzip');
+    return JSON.parse(utf8.decode(u));
   } catch (_) { return null; } finally { bmp.close(); }
 }
 const modelOfSource = s => { s = String(s || ''); const k = /curated/i.test(s) ? 'curated' : 'full'; return /V5\b/i.test(s) ? 'nai-diffusion-5-' + k : /V4\.5/i.test(s) ? 'nai-diffusion-4-5-' + k : /V4\b/i.test(s) ? 'nai-diffusion-4-full' : ''; };
@@ -239,6 +232,20 @@ export function naiMeta(blob, key) {
   if (key) metaCache.set(key, p);
   return p;
 }
+// 보관함 찾기용 짧은 프롬프트: 기본 프롬프트와 인물별 설명의 태그만 (세기 표시 '0.7::', '::', 괄호와 끝에 붙는 품질 태그, 겹친 태그는 빼요).
+// NAI 프롬프트는 앞쪽이 그림체 태그(artist:…)로 길어서, 앞 300글자만 두면 'smile' 같은 내용 태그를 못 찾아요. 그래서 태그를 다 두되 1500글자에서 끊어요
+const QUALITY_TAGS = new Set(QUALITY.split(',').map(t => t.trim()).filter(Boolean));
+export function shortPrompt(I) {
+  if (!I) return '';
+  const seen = new Set(), out = [];
+  for (const part of [I.prompt, ...(I.chars || []).map(c => c.prompt)]) for (let t of String(part || '').split(',')) {
+    t = t.replace(/-?\d+(\.\d+)?::/g, '').replace(/::/g, '').replace(/[{}[\]]/g, '').replace(/\s+/g, ' ').trim();
+    const k = t.toLowerCase(); if (!t || seen.has(k) || QUALITY_TAGS.has(k)) continue; seen.add(k); out.push(t);
+  }
+  const s = out.join(', '); return s.length > 1500 ? s.slice(0, 1500).replace(/,[^,]*$/, '') : s;
+}
+// 그림 파일 → 찾기용 짧은 프롬프트 ('' = NAI 정보가 아니에요). 읽어 둔 것을 남기지 않아요 (보관함 수천 장을 차례로 읽어도 메모리가 늘지 않게)
+export const naiPrompt = async blob => shortPrompt(await naiMeta(blob));
 const nearSpot = c => Object.entries(NAI_SPOTS).reduce((a, [k, v]) => { const d = (v[1] - c.x) ** 2 + (v[2] - c.y) ** 2; return !a || d < a[1] ? [k, d] : a; }, null)[0];
 // 정보 → NovelAI 패널 칸들 { set, notes }. 품질 태그와 기본 제외 목록은 앞뒤에 붙은 글을 알아봐서 체크로 바꿔요 (보내는 글은 원래와 같게)
 export function naiFields(I, cur = {}) {
