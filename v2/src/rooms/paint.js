@@ -117,7 +117,8 @@ async function applyCover(c, d, api) {
   }
   if (kind === 'erase') {   // 고른 레이어의 그림을 지워요 (그 레이어의 새 그림으로 바뀌고, 되돌릴 수 있어요)
     const l = layerOf(); if (!l || l.locked) { const { toast } = await import('../ui/overlay.js'); toast('지울 레이어를 먼저 골라 주세요.'); return; }
-    const S = await begin(c, l); S.g.save(); S.g.globalCompositeOperation = 'destination-out'; S.fromCanvas(S.g); S.g.drawImage(maskOf(soft), 0, 0); S.g.restore(); await S.done(COVER_LABEL.erase); return;
+    const S = await begin(c, l), wasText = textToPic(l); S.g.save(); S.g.globalCompositeOperation = 'destination-out'; S.fromCanvas(S.g); S.g.drawImage(maskOf(soft), 0, 0); S.g.restore(); await S.done(COVER_LABEL.erase);
+    if (wasText) { const { toast } = await import('../ui/overlay.js'); toast(TEXT_PIC); } return;
   }
   const m = maskOf(kind === 'heal' ? Math.max(soft, 2) : soft), out = mkc(c.w, c.h), g = out.getContext('2d'), k = Math.max(0.1, o.cstr / 50);
   if (kind === 'white') { g.fillStyle = o.ccolor; g.fillRect(0, 0, c.w, c.h); }
@@ -155,6 +156,9 @@ async function outlineCover(c, d, api) {
 
 // ---- 글자 레이어 (8.x처럼 넣은 뒤에도 고쳐요): l.text = 글자와 모양(lettering.js의 e). 레이어 그림은 그 값으로 구운 것이라, 값을 바꾸면 다시 구워요 ----
 export const isText = l => !!(l && l.text && typeof l.text === 'object');   // 예전 판의 글자 레이어는 l.text = true (고칠 수 없는 그림)
+// 글자 레이어의 그림 일부를 지우면 그림이 돼요 (글자를 다시 구우면 지운 곳이 되살아나니까요). 바꿨으면 true
+export function textToPic(l) { if (!isText(l)) return false; delete l.text; return true; }
+export const TEXT_PIC = '글자의 일부를 지워서 이제 그림이 됐어요. 글자로 고치려면 Ctrl+Z로 되돌려요.';
 const lookOf = e => Object.fromEntries(LOOK_KEYS.filter(k => e[k] !== undefined).map(k => [k, e[k]]));
 export const textName = t => (String(t || '').split('\n').find(x => x.trim()) || '글자').trim().slice(0, 20);
 // 새 글자의 모양: 마지막에 고친 글자 모양 그대로. 처음에는 그림판에 맞는 크기의 검은 글자에 흰 테두리

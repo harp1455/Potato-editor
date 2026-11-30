@@ -671,5 +671,51 @@ with sync_playwright() as pw:
     assert P(page, AC + ".name") == '다', P(page, AC + ".name")
     shot(page, '90-review')
     assert not errs, errs
+
+    # ======== 4부 (검수 2): 그림판을 연 것은 정말 마지막 일일 때만 되돌리기, 다른 탭에서 일해도 이 그림판의 다시 하기는 그대로,
+    # 자르기를 되돌리면 화면에 다시 맞추기, 글자 일부를 지우면 그림으로 ========
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
+    errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files([A, B]); page.wait_for_function("__potato.state.project.canvases.length === 2"); page.wait_for_timeout(300)
+    box = page.locator('.viewport').bounding_box(); ncv = lambda: P(page, CV + ".length")
+    P(page, "__potato.settings.set('paint', { color: '#000000', size: 16, alpha: 100 })"); page.locator('.viewport').focus()
+    # 고른 곳을 되돌린 뒤 Ctrl+Z를 더 눌러도 함께 연 그림판들이 닫히지 않아요 (8.x처럼 '더 되돌릴 게 없어요')
+    key('m'); drag((50, 50), (150, 120)); assert P(page, BOUNDS); key('Control+z'); assert P(page, BOUNDS) is None
+    key('Control+z'); assert ncv() == 2; page.wait_for_selector('.toast >> text=이 그림판에서는 더 되돌릴 게 없어요')
+    # 붓질을 모두 되돌린 뒤에도 마찬가지예요. 다시 하기로 붓질은 돌아와요
+    key('p'); stroke((40, 40), (200, 50)); key('Control+z'); assert P(page, FLAT + "(120, 45)")[0] > 200
+    key('Control+z'); assert ncv() == 2
+    key('Control+Shift+z'); assert P(page, FLAT + "(120, 45)")[0] < 40
+    # 이 그림판에서 되돌린 뒤 다른 탭에서 일해도, 돌아와서 다시 하기로 살아나요 (그림마다 따로, 8.x처럼)
+    key('Control+z'); assert P(page, FLAT + "(120, 45)")[0] > 200
+    tab('나'); stroke((20, 20), (120, 30)); tab('가')
+    key('Control+Shift+z'); assert P(page, FLAT + "(120, 45)")[0] < 40, labels()[-4:]
+    tab('나'); assert P(page, FLAT + "(70, 25)")[2] < 40   # 나의 붓질도 그대로
+    key('Control+z'); assert P(page, FLAT + "(70, 25)")[2] > 200; tab('가'); assert P(page, FLAT + "(120, 45)")[0] < 40
+    # 지운 탭을 Ctrl+Z로 살린 뒤 그 탭에서 다른 탭 일 너머의 붓질을 되돌려도 탭이 다시 사라지지 않아요
+    tab('나'); stroke((20, 150), (120, 160)); tab('가'); stroke((40, 250), (200, 260)); tab('나')
+    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 1")
+    key('Control+z'); assert ncv() == 2 and P(page, AC + ".name") == '나'
+    key('Control+z'); assert ncv() == 2 and P(page, AC + ".name") == '나' and P(page, FLAT + "(70, 155)")[2] > 200, (ncv(), labels()[-3:])
+    key('Control+Shift+z'); assert P(page, FLAT + "(70, 155)")[2] < 40; tab('가')
+    # 자르기를 되돌리면 그림판이 화면에 다시 맞춰져요 (확대된 채로 남아 그림이 화면 밖으로 나가지 않게)
+    key('c'); drag((20, 20), (80, 60)); key('Enter'); assert P(page, AC + ".w") == 60
+    key('Control+z'); assert P(page, AC + ".w") == 400
+    vw = P(page, "(() => { const v = __potato.image.view, r = document.querySelector('.viewport').getBoundingClientRect(); return [v.ox, v.oy, 400 * v.zoom, 300 * v.zoom, r.width, r.height]; })()")
+    assert vw[0] >= 0 and vw[1] >= 0 and vw[0] + vw[2] <= vw[4] + 1 and vw[1] + vw[3] <= vw[5] + 1, vw
+    key('Escape')
+    # 글자 레이어의 일부를 고른 곳 지우기로 지우면 그림이 돼요 (글자를 고쳐 다시 구우면 지운 곳이 되살아나던 것). Ctrl+Z로 다시 글자로
+    key('t'); page.mouse.click(*S(200, 150)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('가나다'); page.keyboard.press('Escape'); waitLabel('글자 넣기')
+    tid = P(page, AC + ".layers.at(-1).id"); P(page, "__potato.image.pickLayer('%s')" % tid)
+    key('m'); drag((150, 100), (200, 200)); P(page, "__potato.image.pickLayer('%s')" % tid); key('Delete'); waitLabel('고른 곳 지우기')
+    assert not P(page, AC + ".layers.at(-1).text"); page.wait_for_selector('.toast >> text=글자의 일부를 지워서 이제 그림이 됐어요')
+    key('Control+z'); assert P(page, AC + ".layers.at(-1).text.text") == '가나다'; key('Escape')
+    # 다른 작업실의 보관함에서 '새 그림판으로 열기'를 누르면 이미지 작업실로 가서 연 그림판을 보여요 (보이지 않는 곳에 열리지 않게)
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(300)
+    page.click('.media >> text=나.png', button='right'); page.click('.menu-item >> text=새 그림판으로 열기')
+    page.wait_for_function(CV + ".length === 3"); assert P(page, "__potato.settings.get('room')") == 'image' and P(page, AC + ".name") == '나'
+    assert not errs, errs
     br.close()
 print('통과')

@@ -1,9 +1,9 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, SHAPES, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext } from './paint.js';
+import { PAINT_TOOLS, SHAPES, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, history, jump, held, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, recording } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -13,7 +13,7 @@ import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overla
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
 // bare = 보정을 빼고 보기 (원본 비교)
-export const view = { tool: 'move', zoom: 1, ox: 0, oy: 0, fitted: null, space: false, mouse: null, draft: null, live: null, hover: null, pick: null, optRev: 0, bare: false };
+export const view = { tool: 'move', zoom: 1, ox: 0, oy: 0, fitted: null, fitSize: null, space: false, mouse: null, draft: null, live: null, hover: null, pick: null, optRev: 0, bare: false };
 let cv = null, ctx = null, wrap = null, checker = null, ring = null, ringCv = null;
 
 const TOOLS = [
@@ -88,7 +88,7 @@ export function fit() {
   const W = wrap.clientWidth, H = wrap.clientHeight, pad = 48;
   view.zoom = clamp(Math.min((W - pad) / c.w, (H - pad) / c.h), 0.02, 32);
   view.ox = (W - c.w * view.zoom) / 2; view.oy = (H - c.h * view.zoom) / 2;
-  view.fitted = c.id; draw();
+  view.fitted = c.id; view.fitSize = c.w + 'x' + c.h; draw();
 }
 export function zoomAt(f, px, py) {
   if (!wrap) return;
@@ -827,8 +827,8 @@ const selErase = rec(async (label = '고른 곳 지우기') => {
   g.translate(m.w / 2, m.h / 2); g.scale(1 / l.scale, 1 / l.scale); g.scale(l.flipX ? -1 : 1, l.flipY ? -1 : 1); g.rotate(-l.rot * Math.PI / 180); g.translate(-(l.x + s.w / 2), -(l.y + s.h / 2));
   g.drawImage(selSoft(feather()), 0, 0);
   const nm = await addMedia(new File([await toBlob(t)], m.name.replace(/\.[a-z0-9]+$/i, '') + ' 고침.png', { type: 'image/png' }), m.folder || null, { hidden: true });
-  l.mediaId = nm.id; await ensureBitmap(nm.id);
-  commit(label);
+  l.mediaId = nm.id; await ensureBitmap(nm.id); const wasText = textToPic(l);
+  commit(label); if (wasText) toast(TEXT_PIC);
 });
 
 // ---- 화면 ----
@@ -1026,7 +1026,7 @@ export const imageRoom = {
       optbar.hidden = !key;
       empty.hidden = !!c; cv.hidden = !c; ringCv.hidden = !c;
       setCursor();
-      if (c && view.fitted !== c.id) fit(); else draw();
+      if (c && (view.fitted !== c.id || view.fitSize !== c.w + 'x' + c.h)) fit(); else draw();   // 그림판 크기가 바뀌면(자르기·크기를 되돌렸을 때 등) 다시 맞춰요
     };
     update();
     return { update, destroy: () => { ro.disconnect(); if (editor) editor.blur(); cv = null; wrap = null; ringCv = null; } };
@@ -1046,7 +1046,11 @@ let menuItem = id => ({ label: id, run() {} });
 export const setMenuItem = f => { menuItem = f; };
 
 // 보관함 그림을 새 그림판(탭)으로 열어요. 여러 장이면 그림마다 탭 하나씩 (한 번에 MAX_TABS개까지)
-export function openMedias(ids) { const ms = ids.map(mediaById).filter(Boolean); if (ms.length) openTabs(ms, ms.length > 1 ? `그림 ${ms.length}장을 새 그림판으로 열기` : '새 그림판으로 열기'); }
+export function openMedias(ids) {
+  const ms = ids.map(mediaById).filter(Boolean); if (!ms.length) return;
+  openTabs(ms, ms.length > 1 ? `그림 ${ms.length}장을 새 그림판으로 열기` : '새 그림판으로 열기');
+  if (settings.get('room') !== 'image') settings.set('room', 'image');   // 다른 작업실의 보관함에서 열었으면 연 그림판이 보이게
+}
 export const openMedia = mid => openMedias([mid]);
 // 보관함 그림을 지금 그림판에 레이어로 (그림판이 없으면 그 그림 크기로 만들어요)
 export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean); if (ms.length) putLayers(ms, ms.length > 1 ? `그림 ${ms.length}장을 레이어로 올리기` : '레이어로 올리기'); }
@@ -1054,7 +1058,7 @@ export const placeMedia = mid => placeMedias([mid]);
 // 여러 장을 지금 그림판에 놓았을 때 고르는 작은 메뉴 (Esc나 바깥을 누르면 아무것도 안 넣어요)
 const askDrop = (n, x, y, layer, tabs) => showMenu([{ head: `그림 ${n}장을 어떻게 넣을까요?` }, { label: `그림마다 새 그림판으로 열기 (${n}장)`, run: tabs }, { label: `이 그림판에 레이어로 겹쳐 넣기 (${Math.min(n, 12)}장)`, run: layer }], x, y);
 // 그림판(탭) 보기·넘기기: PageUp·PageDown, Ctrl+Tab (8.x처럼 앞뒤 그림으로). 끝에서는 멈춰요
-function showCanvas(id) { const p = state.project; if (p.activeCanvas === id) return; p.activeCanvas = id; p.sel = null; emit(); }
+function showCanvas(id) { if (state.project.activeCanvas === id) return; nudgeDone(); keepRedo(state.project.activeCanvas); const p = state.project; p.activeCanvas = id; p.sel = null; emit(); }   // keepRedo가 작업 모양을 새로 바꿔 끼울 수 있어서 그 뒤에 다시 읽어요
 function stepCanvas(d, wrap) {
   const L = state.project.canvases, i = L.findIndex(c => c.id === state.project.activeCanvas); if (L.length < 2) return;
   const j = wrap ? (i + d + L.length) % L.length : Math.max(0, Math.min(L.length - 1, i + d)); showCanvas(L[j].id);
@@ -1294,7 +1298,9 @@ function roomUndo(dir) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일
     const plain = H.at > 0 && !top.cu && !top.cr, gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
     const whole = plain && (gone.length || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;
-    let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && e.i !== H.at) e = null;   // 이 그림판을 연 일은 바로 앞에 한 일일 때만 되돌려요
+    // 이 그림판을 연 일은 그것이 정말 마지막에 한 일일 때만 되돌려요: 붓질 따위를 되돌린 뒤나 고른 곳을 되돌린 뒤에 Ctrl+Z를 더 눌러도
+    // 함께 연 그림판들이 한꺼번에 닫히지 않게 (8.x처럼 '더 되돌릴 게 없어요')
+    let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && (e.i !== H.at || H.at !== H.items.length - 1 || selRedoAt() > Math.max(top.s, top.rs || 0))) e = null;
     const sAt = selUndoAt(), best = Math.max(sAt, whole, e ? e.s : 0);
     if (!best) { toast('이 그림판에서는 더 되돌릴 게 없어요. 다른 탭에서 한 일은 그 탭에서 되돌려요.'); return true; }
     if (best === sAt) { selUndo(); return true; }
@@ -1305,14 +1311,9 @@ function roomUndo(dir) {
       if (opened > 1) toast(`그림판 ${opened}개를 연 것을 되돌렸어요. 다시 하기(Ctrl+Shift+Z)로 다시 열려요.`);   // 여러 탭이 한꺼번에 닫혀 놀라지 않게
       return true;
     }   // 마지막 기록이 이 그림판 것: 기록에서 한 칸 뒤로
-    // 앞서 한 칸씩 뒤로 간 이 그림판의 일이 있으면, 잘려 나가지 않게 '되돌리기' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게)
-    // (기록이 가득 차면 맨 앞 기록이 빠지며 번호가 밀리니, 번호 대신 기록 자체를 잡아 둬요)
-    const fut = H.items.slice(H.at + 1), to = H.items[e.i - 1].snap, lab = H.items[e.i].label;
-    if (fut.length && fut.every(it => plainOf(it, c.id))) {
-      const steps = fut.map((it, k) => [H.items[H.at + k].snap, it.label]).reverse(); wholeJump(H.items.length - 1);
-      for (const [from, l] of steps) { putCanvas(from, c.id); commit('되돌리기 · ' + l, { cu: c.id }); }
-    }
-    putCanvas(to, c.id); commit('되돌리기 · ' + lab, { cu: c.id }); return true;
+    // 다른 탭 일 너머의 이 그림판 일: 이 그림판만 되돌린 것을 기록해요 (앞서 한 칸씩 뒤로 간 이 그림판의 일은 keepRedo가 먼저 살려 둬요)
+    const to = H.items[e.i - 1].snap, lab = H.items[e.i].label;
+    keepRedo(c.id); putCanvas(to, c.id); commit('되돌리기 · ' + lab, { cu: c.id }); return true;
   }
   // 고른 곳 다시 하기는 그 뒤로 새로 한 일이 없을 때만 ('되돌리기 · …'·'다시 하기 · …' 기록은 새로 한 일이 아니에요)
   const last = H.items.findLast(it => !it.cu && !it.cr) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
@@ -1326,6 +1327,15 @@ function roomUndo(dir) {
     return true;
   }
   toast('이 그림판에서는 다시 할 게 없어요.'); return true;
+}
+// 한 칸씩 뒤로 간 기록이 모두 이 그림판 것이면, 다른 일에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게).
+// 이 그림판만 되돌릴 때와 다른 탭으로 넘어갈 때 불러요 (다른 탭에서 새로 한 일이 이 그림판의 다시 하기를 지우지 않게, 8.x처럼 그림마다 따로)
+// 기록되기를 기다리는 일이 있으면 그 일이 곧 기록되며 이어지니 그대로 둬요. (기록이 가득 차면 번호가 밀리니 번호 대신 기록 자체를 잡아 둬요)
+function keepRedo(id) {
+  const H = history, fut = H.items.slice(H.at + 1);   // 그림판을 열거나 지운 기록은 빼요 (되살릴 그림판 자체가 없어지니까요)
+  if (!fut.length || recording() || view.live || !fut.every((it, k) => plainOf(it, id) && snapCv(H.at + k, id) && snapCv(H.at + k + 1, id))) return;
+  const steps = fut.map((it, k) => [H.items[H.at + k].snap, it.label]).reverse(); wholeJump(H.items.length - 1);
+  for (const [from, l] of steps) { putCanvas(from, id); commit('되돌리기 · ' + l, { cu: id }); }
 }
 function roomCan(dir) {
   const c = canvasOf(); if (settings.get('room') !== 'image' || !c) return null;

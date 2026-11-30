@@ -99,6 +99,7 @@ export const held = () => { if (!holds.size) return false; onHeld(); return true
 const pend = new Set();
 export function pendRec(p) { pend.add(p); const out = () => pend.delete(p); p.then(out, out); return p; }
 const later = f => { if (!pend.size) return f(); Promise.allSettled([...pend]).then(() => later(f)); };
+export const recording = () => pend.size > 0;   // 아직 기록되지 않은 일이 있는지
 export const undo = () => later(() => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); });
 export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); });
 export const canUndo = () => { if (pend.size) return true; const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };

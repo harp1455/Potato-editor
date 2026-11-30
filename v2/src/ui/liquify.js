@@ -1,7 +1,7 @@
 // 뒤틀기: 붓으로 그림을 밀고, 부풀리고, 오므리고, 돌려요. 결과는 새 그림으로 바꿔 끼우고 원본은 보관함에 남아요.
 // 창 안에서는 8.x처럼 Ctrl+Z로 한 획씩 되돌리고, '원래 그림 보기'를 누르고 있으면 고치기 전 그림이 보여요.
 import { h } from './dom.js';
-import { state, commit, layerOf, addMedia, ensureBitmap } from '../core/store.js';
+import { state, commit, layerOf, addMedia, ensureBitmap, pendRec } from '../core/store.js';
 import { addCmd } from '../core/cmd.js';
 import { dialog, toast, busy } from './overlay.js';
 import { picLayer } from '../rooms/image.js';
@@ -136,7 +136,7 @@ async function open() {
         h('label.field', null, h('span.field-name.w', null, '세기'), h('input.range', { type: 'range', min: 5, max: 100, value: O.power, 'aria-label': '세기', oninput: e => { O.power = +e.target.value; } })),
         h('div.btn-row', null, btnUndo, btnReset, btnOrig),
         h('p.dlg-text', null, '그림 위를 끌어서 모양을 바꿔요. 부풀리기·오므리기·돌리기는 누르고 있는 동안 계속 돼요. W·B·S·C·R로 붓을, [ ]로 크기를 바꾸고, Ctrl+Z로 한 획씩 되돌려요.'))),
-    buttons: [{ label: '취소' }, { label: '이대로 바꾸기', primary: true, run: () => { apply(); } }] });
+    buttons: [{ label: '취소' }, { label: '이대로 바꾸기', primary: true, run: () => { pendRec(apply()); } }] });   // 만드는 사이에 누른 Ctrl+Z는 뒤틀기가 기록된 뒤에
   paint();
 }
 
