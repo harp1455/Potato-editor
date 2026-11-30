@@ -45,7 +45,7 @@ export async function placeSfx(pkId, i, at) {
 export function sfxOf(e) {
   let pk, i; if (e.sfx) [pk, i] = String(e.sfx).split('|'); else { const m = state.project.media.find(x => x.id === e.mediaId), k = m && m.sfx && String(m.sfx).split(':'); if (!k || k.length < 3) return null; i = k.at(-2); pk = k.slice(0, -2).join(':'); }
   load(); const p = allPacks().find(x => x.id === pk); if (!p && !mine) loadMine().then(() => emit());
-  return p && p.words[+i] ? { pk: p, i: +i, w: p.words[+i], want: e.sv || (state.project.media.find(x => x.id === e.mediaId) || {}).sfx?.split(':').at(-1) || 'ink' } : null;
+  return p && p.words[+i] && !p.words[+i].off ? { pk: p, i: +i, w: p.words[+i], want: e.sv || (state.project.media.find(x => x.id === e.mediaId) || {}).sfx?.split(':').at(-1) || 'ink' } : null;
 }
 // 놓은 효과음의 모양 바꾸기: 가운데와 그림 화소 배율은 그대로, 흉내 낸 색·테두리는 새 모양에 맞게
 export async function switchSfx(e, want) {
@@ -88,7 +88,8 @@ export async function importSfx(files, white = settings.get('sfxWhite') !== fals
         if (!pk.words.length) for (const x of ents) { if (!IMG.test(x.name) || /미리보기|preview|index\.json/i.test(x.name)) continue; const parts = x.name.split('/'), nm = parts.pop(); await addWord(pk, nm.replace(/\.[^.]+$/, ''), parts.pop() || '', [['ink', blobOf(x)]]); if (n % 10 === 0) b.set(`효과음 팩을 넣는 중이에요. ${n}개`); }
         if (pk.words.length) { mine.push(pk); made.push(pk); } else bad++;
       } else if (IMG.test(f.name) || /^image\//.test(f.type)) {
-        let pk = mine.find(p => p.id === 'sp-mine'); if (!pk) { pk = { id: 'sp-mine', name: '내가 넣은 효과음', mine: true, at: Date.now(), words: [] }; mine.push(pk); }
+        // 낱장 묶음은 뺐다가 다시 만들면 새 이름표를 받아요: 예전에 놓은 효과음이 새로 넣은 다른 그림의 모양으로 바뀌지 않게
+        let pk = mine.find(p => p.loose || p.id === 'sp-mine'); if (!pk) { pk = { id: uid('spl'), loose: true, name: '내가 넣은 효과음', mine: true, at: Date.now(), words: [] }; mine.push(pk); }
         await addWord(pk, f.name.replace(/\.[^.]+$/, '').slice(0, 30), '', [['ink', f]]); if (!made.includes(pk)) made.push(pk);
       } else bad++;
     }

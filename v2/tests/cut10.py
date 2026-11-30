@@ -494,7 +494,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('.zone-body >> text=효과음 팩 넣기…')
     fc.value.set_files([zp, WB]); page.wait_for_selector('.toast >> text=효과음 3개를 왼쪽 효과음 탭에 넣었어요')
     heads = page.locator('.sfx-pack').all_inner_texts(); assert any('효과음 Vol.7' in t for t in heads) and any('내가 넣은 효과음' in t for t in heads), heads
-    assert P(page, "(async () => { const b = await __potato.store.idb.get('blobs', 'sfxp:sp-mine:0:ink'), bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(2, 2, 1, 1).data[3], g.getImageData(25, 25, 1, 1).data[3]]; })()")[0] == 0   # 흰 바탕은 지워서 넣어요
+    assert P(page, "(async () => { const L = await __potato.store.idb.get('blobs', 'sfxp:list'), b = await __potato.store.idb.get('blobs', 'sfxp:' + L.find(p => p.loose).id + ':0:ink'), bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(2, 2, 1, 1).data[3], g.getImageData(25, 25, 1, 1).data[3]]; })()")[0] == 0   # 흰 바탕은 지워서 넣어요
     n0 = P(page, ELS + ".length"); page.fill('.sfx-head input[type=search]', '쿠궁'); page.click('.sfx-item[aria-label="효과음 쿠궁"]'); page.wait_for_function(ELS + ".length === %d" % (n0 + 1))
     e = P(page, ELS + ".at(-1)"); assert e['type'] == 'pic' and e['sv'] == 'ink' and e['sfx'].endswith('|0'), e
     page.select_option('.vid-side select[aria-label="효과음 모양"]', 'outline'); page.wait_for_function(ELS + ".at(-1).sv === 'outline'"); e2 = P(page, ELS + ".at(-1)")
@@ -503,6 +503,45 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); assert P(page, ELS + ".at(-1).sv") == 'outline'; shot(page, '127-sfx-pack')
     page.reload(); page.click('.zone-tab[data-panel="sfx"]') if not page.locator('.sfx-head').count() else None; page.wait_for_selector('.sfx-pack >> text=효과음 Vol.7')   # 다시 열어도 (다른 작업에서도) 그대로
     page.fill('.sfx-head input[type=search]', '흰바탕'); page.click('.sfx-item[aria-label="효과음 흰바탕"]', button='right'); page.click('.dlg-foot >> text=빼기'); page.wait_for_function("!document.querySelector('.sfx-item[aria-label=\"효과음 흰바탕\"]')")
+    assert not errs, errs
+
+    # ======== 검수 묶음: 새 창에서 ========
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
+    box = page.locator('.viewport').bounding_box()
+    # 여럿을 둘레 상자로 키울 때 꼬리 끝이 없던 말풍선도 망가지지 않아요 (예전엔 tx·ty가 NaN → null)
+    P(page, """(() => { const p = %s; p.els = [{ id: 'n1', type: 'bubble', shape: 'ellipse', x: 100, y: 100, w: 200, h: 120, text: '꼬리 없음', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 },
+      { id: 'n2', type: 'text', x: 400, y: 400, w: 120, h: 40, text: '쾅', size: 40, color: '#111111' }]; __potato.store.commit('시험'); __potato.cut.pick(null); })()""" % PG)
+    page.locator('canvas.viewport').focus(); page.keyboard.press('Control+a'); hn = P(page, "__potato.store.history.items.length")
+    bx = P(page, "(() => { const es = %s; return [Math.max(...es.map(e => e.x + e.w)), Math.max(...es.map(e => e.y + e.h))]; })()" % ELS)
+    page.mouse.move(SX(bx[0]), SY(bx[1])); page.mouse.down(); page.mouse.move(SX(bx[0] - 80), SY(bx[1] - 80), steps=5); page.mouse.up()
+    n1 = P(page, EL('n1')); assert isinstance(n1['tx'], (int, float)) and isinstance(n1['ty'], (int, float)) and n1['w'] < 200 and P(page, "__potato.store.history.items.length") == hn + 1, n1
+    # 글자에 맞춰 크기가 바뀌어도 꼬리가 말풍선 밖으로 나온 길이는 그대로예요 (8.x keepTail): 커져도 꼬리 끝이 말풍선 안에 묻히지 않아요
+    P(page, """(() => { const p = %s; p.els = [{ id: 'k1', type: 'bubble', shape: 'ellipse', x: 250, y: 300, w: 240, h: 140, text: '꼬리가 묻히지 않아요', size: 24, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3, auto: true, tail: true, tx: 370, ty: 500 }]; __potato.store.commit('시험'); __potato.cut.pick('k1'); })()""" % PG)
+    k0 = P(page, EL('k1')); page.fill('.vid-side input[aria-label="크기"]', '60'); page.keyboard.press('Tab'); k1 = P(page, EL('k1'))
+    assert k1['h'] > k0['h'] * 1.5 and k1['ty'] - (k1['y'] + k1['h']) > 40 and abs(k1['tx'] - (k1['x'] + k1['w'] / 2)) < 3, (k0, k1)   # 꼬리 끝이 아래로 함께 밀려나요 (원래 60만큼 나와 있었어요)
+    # 그림 속 글자를 다시 찾았는데 없으면 예전 덮개만 지워지고, 그것도 되돌릴 수 있어요
+    P(page, """(() => { const p = %s; p.els = [{ id: 'ov', type: 'bubble', shape: 'box', x: 100, y: 100, w: 100, h: 50, text: 'Hi', from: '안녕', size: 20, color: '#111111', fill: '#ffffff', bw: 0, tail: false, tx: 100, ty: 150 }]; __potato.store.commit('시험: 덮개'); __potato.cut.pick(null);
+      __potato.settings.set('apiKey', 'k'); window.__f0 = window.fetch; window.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] }, finishReason: 'STOP' }] }), { status: 200 }); })()""" % PG)
+    hn = P(page, "__potato.store.history.items.length"); page.keyboard.press('Escape')
+    page.click('.vid-side >> text=대사 번역…'); page.check('.dlg label:has-text("그림 속에 그려진 글자도") input'); page.click('.dlg-foot >> text=번역하기'); page.wait_for_selector('.toast >> text=예전 번역 덮개 1개는 지웠어요')
+    assert not P(page, ELS + ".some(e => e.id === 'ov')") and P(page, "__potato.store.history.items.length") == hn + 1
+    page.keyboard.press('Control+z'); assert P(page, ELS + ".some(e => e.id === 'ov')"); P(page, "(() => { window.fetch = window.__f0; })()")
+    # 고르는 칸을 누르면 크롬은 목록을 띄우고 손을 뗀 일을 보내지 않아요. 값을 고르면 오른쪽 칸이 새 값에 맞게 다시 그려져요
+    P(page, "(() => { const p = %s; p.els.push({ id: 'cv1', type: 'cover', kind: 'mosaic', shape: 'rect', x: 300, y: 300, w: 200, h: 100, str: 18, soft: 0 }); __potato.store.commit('시험'); __potato.cut.pick('cv1'); })()" % PG)
+    P(page, "document.querySelector('.vid-side select[aria-label=\"가리는 법\"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
+    page.select_option('.vid-side select[aria-label="가리는 법"]', 'white'); page.wait_for_timeout(100)
+    assert P(page, EL('cv1') + ".kind") == 'white' and page.locator('.vid-side input[aria-label="색"]').count() == 1 and page.locator('.vid-side input[aria-label="세기"]').count() == 0
+    # 내가 넣은 낱장 효과음 묶음을 뺐다가 다른 그림을 넣어도, 예전에 놓은 효과음이 새 그림의 모양으로 엉키지 않아요
+    S1 = png('낱장1.png', 40, 40, lambda x, y: (20, 20, 20, 255) if 10 < x < 30 else (0, 0, 0, 0)); S2 = png('낱장2.png', 40, 40, lambda x, y: (200, 0, 0, 255) if y > 20 else (0, 0, 0, 0))
+    page.click('.zone-tab[data-panel="sfx"]'); page.wait_for_timeout(150)
+    with page.expect_file_chooser() as fc: page.click('.zone-body >> text=효과음 팩 넣기…')
+    fc.value.set_files([S1]); page.wait_for_selector('.toast >> text=효과음 1개를 왼쪽 효과음 탭에 넣었어요')
+    page.click('.sfx-item[aria-label="효과음 낱장1"]'); page.wait_for_function(ELS + ".at(-1).type === 'pic'"); old = P(page, ELS + ".at(-1)"); assert page.locator('.vid-side select[aria-label="효과음 모양"]').count() == 1
+    page.click('[aria-label="내가 넣은 효과음 빼기"]'); page.click('.dlg-foot >> text=빼기'); page.wait_for_function("!document.querySelector('.sfx-item[aria-label=\"효과음 낱장1\"]')")
+    with page.expect_file_chooser() as fc: page.click('.zone-body >> text=효과음 팩 넣기…')
+    fc.value.set_files([S2]); page.wait_for_selector('.sfx-item[aria-label="효과음 낱장2"]')
+    P(page, "__potato.cut.pick('%s')" % old['id']); page.wait_for_timeout(100); assert page.locator('.vid-side select[aria-label="효과음 모양"]').count() == 0 and P(page, ELS + ".at(-1).mediaId") == old['mediaId']
     assert not errs, errs
     br.close()
 print('통과')

@@ -86,7 +86,7 @@ const shift = (o, dx, dy) => { o.x += dx; o.y += dy; if (o.type === 'bubble') { 
 function scaleEl(o, ax, ay, k) {
   const r = v => Math.round(v * 10) / 10, mul = ks => { for (const q of ks) if (typeof o[q] === 'number') o[q] = r(o[q] * k); };
   o.x = r(ax + (o.x - ax) * k); o.y = r(ay + (o.y - ay) * k); o.w = r(o.w * k); o.h = r(o.h * k);
-  if (o.type === 'bubble') { o.tx = r(ax + (o.tx - ax) * k); o.ty = r(ay + (o.ty - ay) * k); mul(['bw', 'sw']); o.size = Math.max(4, r((o.size || 32) * k)); }
+  if (o.type === 'bubble') { o.tx = o.tx == null ? o.x : r(ax + (o.tx - ax) * k); o.ty = o.ty == null ? r(o.y + o.h) : r(ay + (o.ty - ay) * k); mul(['bw', 'sw']); o.size = Math.max(4, r((o.size || 32) * k)); }   // 꼬리 끝이 없던 말풍선도 (NaN이 되지 않게)
   if (o.type === 'text') { mul(['sw', 'sw2']); o.size = Math.max(4, r((o.size || 32) * k)); }
   if (o.type === 'panel') { mul(['bw', 'br', 'ix', 'iy']); for (const L of o.layers || []) { L.ix = r((L.ix || 0) * k); L.iy = r((L.iy || 0) * k); } }
   if (o.type === 'shape') mul(['bw']); if (o.type === 'cover') mul(['soft', 'str']);
@@ -538,11 +538,13 @@ function translateDialog() {
     const b = busy('번역하는 중이에요.'), langName = (LANGS.find(l => l[0] === T.lang) || [])[1] || T.lang;
     try {
       // 쪽마다 따로 보내요: 한 쪽이 거절되거나 실패해도 멈추지 않고 오류 기록에 남긴 뒤 다음 쪽으로 가요
-      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], miss = (p, e, what) => { fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
+      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + p.els.filter(isOver).length, 0), ov0 = overs(), miss = (p, e, what) => { fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
       if (T.img) for (let i = 0; i < list.length; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')))).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
       for (let i = 0; i < list.length; i++) { const le = list[i].els.filter(e => isTx(e) && String(e.text || '').trim() && els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => e.text), T.lang, T.tone); le.forEach((e, k) => { e.text = out[k]; autoFit(e); }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }
-      if (done || found) commit(`${langName}로 번역`);
-      b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : ''), fails && !done && !found ? 'err' : '');
+      const gone = ov0 - overs() + found;   // 다시 찾았는데 글자가 없으면 예전 덮개만 지워져요. 그것도 기록해야 되돌릴 수 있어요
+      if (state.project !== P0) { b.done('번역하는 동안 다른 작업을 열어서 결과를 넣지 않았어요.', 'err'); return; }
+      if (done || found || gone) commit(`${langName}로 번역`);
+      b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : ''), fails && !done && !found ? 'err' : '');
     } catch (e) { b.done(e.message || '번역하지 못했어요.', 'err'); }
   })(); } }] });
 }
@@ -843,11 +845,11 @@ async function censorPanels(onlySel, all) {
   const jobs = (all ? pages() : [pg0]).flatMap(p => (Array.isArray(onlySel) ? onlySel : onlySel ? group() : p.els).filter(e => e.type === 'panel' && e.mediaId && !e.hide).map(e => [p, e])); if (!jobs.length) { toast(onlySel ? '그림이 든 컷을 골라 주세요.' : all ? '그림이 든 컷이 없어요.' : '이 페이지에 그림이 든 컷이 없어요.'); return; }
   if (!await ensurePacks(['deep', 'deepn', k.model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'])) return;
   // 오른쪽 'AI 작업'에 줄을 서요: 컷이 많으면 거기서 멈출 수 있고, 멈춰도 그때까지 한 컷은 남아요
-  const many = jobs.length > 1, b = busy(`가릴 곳을 찾는 중이에요. 0 / ${jobs.length}` + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')), sp = new Set(); let hits = 0, gone = 0, J = null, err = null;
+  const many = jobs.length > 1, b = busy(`가릴 곳을 찾는 중이에요. 0 / ${jobs.length}` + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')), sp = new Set(), P0 = state.project; let hits = 0, gone = 0, J = null, err = null;
   await runJob(all ? '자동 흰칠 (모든 페이지)' : '자동 흰칠 (컷)', async (j, say) => {
     J = j;
     for (const [i, [p, e]] of jobs.entries()) {
-      if (j.stop) return;
+      if (j.stop || state.project !== P0) return;   // 도는 동안 다른 작업을 열었으면 거기서 멈춰요
       await Promise.all([e.mediaId, ...(e.layers || []).map(L => L.mediaId)].filter(Boolean).map(ensureBitmap));   // 겹친 그림까지 다 불러온 뒤에 봐요
       const sc = Math.min(2, Math.max(1, 1400 / Math.max(e.w, e.h))), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(e.w * sc)); c.height = Math.max(8, Math.round(e.h * sc)); const g = c.getContext('2d'); g.scale(sc, sc); g.translate(-e.x, -e.y); drawEl(g, { ...e, bw: 0, rot: 0 });
       const r = await censorMask(c, j, t => { const s = `가릴 곳을 찾는 중이에요. ${i + 1} / ${jobs.length}${all ? ' · ' + p.name : ''} (${t})`; b.set(s + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')); say(s, i / jobs.length); });
@@ -856,6 +858,7 @@ async function censorPanels(onlySel, all) {
       if (r.found) { const m = await addMedia(new File([await new Promise(res => r.canvas.toBlob(res, 'image/png'))], '흰칠.png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id); if (!p.els.includes(e)) continue; if (!e.gid) e.gid = uid('g'); p.els.splice(p.els.indexOf(e) + 1, 0, czEl(e, m.id)); hits++; sp.add(p); }
     }
   }).catch(x => { err = x; });
+  if (state.project !== P0) { b.done('자동 흰칠 도중에 다른 작업을 열어서 멈췄어요.', 'err'); return; }
   if (hits || gone) commit('자동 흰칠');   // 멈추거나 실패해도 그때까지 한 컷은 남겨 둬요
   const where = all && sp.size ? `페이지 ${sp.size}개에서 ` : '';
   if (err) b.done('자동 흰칠을 하지 못했어요. ' + ((err && err.message) || '') + (hits ? ` 그 전까지 ${where}컷 ${hits}개는 가렸어요.` : ''), 'err');
@@ -1016,7 +1019,15 @@ function fitText(e) {
     if (ls.length === 1 && tw > size * 9) { const target = Math.max(size * 6, Math.sqrt(tw * lh * 2.4)); ls = wrapText(g, e, () => target); }
     w = Math.max(size, ...ls.map(t => g.measureText(t).width)); hh = ls.length * lh;
   }
-  e.w = Math.round(Math.max(48, w / fw * (p ? 1.16 : 1.04) + size * 0.6)); e.h = Math.round(Math.max(40, hh / fh * (p ? 1.2 : 1.05) + size * 0.5)); e.x = Math.round(cx - e.w / 2); e.y = Math.round(cy - e.h / 2);
+  const ow = e.w, oh = e.h; e.w = Math.round(Math.max(48, w / fw * (p ? 1.16 : 1.04) + size * 0.6)); e.h = Math.round(Math.max(40, hh / fh * (p ? 1.2 : 1.05) + size * 0.5)); e.x = Math.round(cx - e.w / 2); e.y = Math.round(cy - e.h / 2);
+  keepTail(e, ow, oh, cx, cy);
+}
+// 말풍선 크기가 바뀌어도 꼬리가 말풍선 밖으로 나온 길이는 그대로예요 (8.x keepTail): 커지면 꼬리 끝이 말풍선 안에 묻히지 않고, 작아지면 꼬리가 길게 늘어나지 않게
+function keepTail(e, ow, oh, cx, cy) {
+  if (e.tx == null || e.ty == null || (ow === e.w && oh === e.h) || !ow || !oh) return;
+  const a = (e.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), dx = e.tx - cx, dy = e.ty - cy, vx = dx * c + dy * s, vy = -dx * s + dy * c, L = Math.hypot(vx, vy); if (L < 1) return;   // 말풍선의 돌리기 전 방향으로
+  const ux = vx / L, uy = vy / L, R = (w, hh) => 1 / Math.sqrt((ux / (w / 2)) ** 2 + (uy / (hh / 2)) ** 2), R0 = R(ow, oh); if (L <= R0) return;   // 꼬리 끝이 원래 말풍선 안에 있었으면 그대로
+  const nl = R(e.w, e.h) + (L - R0), px = ux * nl, py = uy * nl; e.tx = Math.round(cx + px * c - py * s); e.ty = Math.round(cy + px * s + py * c);
 }
 // 글자에 맞춰 크기 자동 조절(auto): 대사·글자 크기·글꼴·굵게·세로쓰기·모양이 바뀌면 다시 맞춰요(8.x처럼). 손으로 크기를 바꾸면 꺼요
 const FIT_KEYS = new Set(['text', 'size', 'font', 'bold', 'vert', 'shape', 'italic', 'lh', 'sp']);
@@ -1360,7 +1371,7 @@ export const cutRoom = {
         ...(e.type === 'pic' ? [h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((e.op ?? 1) * 100), 'aria-label': '진하기', onchange: ev => { setAll('op', clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1)); commit('진하기'); } })), chk('좌우 뒤집기', 'fx')),
           h('div.field-row', null, h('label.check', { title: '효과음 그림의 색을 한 가지 색으로 바꿔요' }, h('input', { type: 'checkbox', checked: !!e.tint, 'aria-label': '색 입히기', onchange: ev => { setAll('tint', ev.target.checked ? '#e0458f' : ''); commit('색 입히기'); } }), e.tint ? h('input', { type: 'color', value: e.tint, 'aria-label': '입힐 색', onchange: ev => { setAll('tint', ev.target.value); commit('색 입히기'); } }) : '색 입히기'), num('테두리', 'ol', e, 1, { min: 0, max: 10 })),
           e.ol ? h('div.field-row', null, col('테두리색', 'olc', '#ffffff')) : null,
-          ...(() => { const sx = sfxOf(e); return sx ? [h('label.field', { title: '효과음 팩에 있는 모양이면 그 그림으로, 없으면 먹선에 색·테두리를 입혀 비슷하게 만들어요' }, h('span.field-name.w', null, '모양'), h('select.text', { 'aria-label': '효과음 모양', onchange: async ev => { const v = ev.target.value; for (const x of peers()) await switchSfx(x, v); ensureBitmap(e.mediaId); commit('효과음 모양'); } }, SFX_VAR.map(([v, t]) => h('option', { value: v, selected: sx.want === v }, t + (sx.w.v[v] ? '' : ' (비슷하게)')))))] : []; })(),
+          ...(() => { const sx = sfxOf(e); return sx ? [h('label.field', { title: '효과음 팩에 있는 모양이면 그 그림으로, 없으면 먹선에 색·테두리를 입혀 비슷하게 만들어요' }, h('span.field-name.w', null, '모양'), h('select.text', { 'aria-label': '효과음 모양', onchange: async ev => { const v = ev.target.value; try { for (const x of peers()) await switchSfx(x, v); } catch (er) { toast('효과음 모양을 바꾸지 못했어요. ' + ((er && er.message) || ''), 'err'); } ensureBitmap(e.mediaId); commit('효과음 모양'); } }, SFX_VAR.map(([v, t]) => h('option', { value: v, selected: sx.want === v }, t + (sx.w.v[v] ? '' : ' (비슷하게)')))))] : []; })(),
           h('div.btn-row', null, h('button.btn.small', { title: '그림의 원래 비율로 되돌려요 (폭은 그대로)', onclick: () => { const m = mediaOf(e.mediaId); if (m) { e.h = Math.round(e.w * m.h / m.w); commit('원래 비율로'); } } }, '원래 비율로'),
             h('button.btn.small', { title: '흰 바탕 그림(종이에 그린 효과음 등)의 흰 곳을 지워 밑의 그림이 비치게 해요', onclick: async () => { const id0 = e.mediaId, m0 = mediaOf(id0), b0 = await mediaBlob(id0); if (!b0) return; const bb = await whiteToAlpha(b0); if (!bb) return; const m = await addMedia(new File([bb], ((m0 && m0.name) || '그림').replace(/\.[a-z0-9]+$/i, '') + ' (흰 배경 지움).png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id); for (const x of peers()) if (x.mediaId === id0) x.mediaId = m.id; commit('흰 배경 지우기'); } }, '흰 배경 지우기')),
           h('p.panel-note', null, '모서리를 끌면 비율을 지킨 채 커져요. Shift를 누르면 자유롭게 늘어나요.')] : []),
@@ -1486,7 +1497,7 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.exportDlg', title: '내보내기… (파일 종류·크기·잘라 저장)', menu: '컷', group: 'out', keys: 'Ctrl+E', words: 'jpg webp 2배 슬라이스 웹툰 저장', enabled: on, run: exportDialog });
   // 그림 파일 열기(Ctrl+O): 고른 그림 파일을 보관함에 넣고 곧바로 이 페이지에 컷으로 놓아요. 페이지가 없으면 하나 만들어요
   addCmd({ id: 'cut.open', title: '그림 파일 열어 페이지에 놓기…', menu: '컷', group: 'el', keys: 'Ctrl+O', words: '불러오기 가져오기 import 그림 열기', enabled: () => !!cv, run: at => { const i = h('input', { type: 'file', accept: 'image/*', multiple: true }); i.onchange = () => { if (!i.files.length) return; if (!pageOf()) { const pg = newPage(800, 1280, '1'); pg.els = []; fit(); commit('새 페이지'); } placeFiles(i.files, at && typeof at.x === 'number' ? at : null); }; i.click(); } });
-  // 자동 흰칠(Ctrl+Shift+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 가려요. 컷을 골라 뒀으면 그 컷만
+  // 자동 흰칠(Ctrl+Shift+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 모두 가려요 (고른 컷만은 위쪽 자동 흰칠 메뉴에서)
   addCmd({ id: 'cut.censor', title: '자동 흰칠 (이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Ctrl+Shift+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(false) });
   addCmd({ id: 'cut.censorAll', title: '자동 흰칠 (모든 페이지의 컷)', menu: '컷', group: 'ai', words: '가리기 모자이크 검열 성기 전체', enabled: on, run: () => censorPanels(false, true) });
   // 자동 흰칠을 흰칠·모자이크·흐리게로: 고른 컷의 것(고른 컷이 없으면 이 페이지의 것)을 바꾸고, 다음 자동 흰칠도 그렇게 해요
@@ -1580,4 +1591,6 @@ export function registerCutCmds() {
   // 오른쪽 칸을 누르는 동안 기록 때문에 칸이 새로 그려지면 누르던 단추가 사라져 눌리지 않아요. 그래서 손을 뗀 뒤에 새로 그려요
   addEventListener('pointerdown', e => { down = e.target; if (pend) flush(); }, true);
   const up = () => { down = null; if (V.sideStale) { V.sideStale = false; setTimeout(emit, 0); } }; addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+  // 고르는 칸(select)은 누르면 목록이 떠서 손을 뗀 일이 페이지에 오지 않아요(크롬). 값을 고르면 그때 누르기가 끝난 것으로 봐요 (오른쪽 칸이 옛 모양으로 남지 않게)
+  addEventListener('change', e => { if (down && down === e.target) up(); }, true);
 }
