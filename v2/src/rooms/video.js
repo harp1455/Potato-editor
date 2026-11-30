@@ -3,20 +3,39 @@
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
 import { h, icon, drag, clamp } from '../ui/dom.js';
-import { state, commit, emit, uid, ensureBitmap, addMedia, ensureFolder, idb, hold } from '../core/store.js';
+import { state, commit, emit, uid, ensureBitmap, addMedia, idb, hold, canvasOf } from '../core/store.js';
 import { runJob, aiLoad } from '../core/ai.js';
 import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
-import { addCmd, run } from '../core/cmd.js';
-import { encodeRender, canMp4 } from '../core/encode.js';
-import { download } from '../core/files.js';
+import { addCmd, run, cmd, canRun, keysOf as keyOf } from '../core/cmd.js';
+import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/encode.js';
+import { download, canvasBlob, byName } from '../core/files.js';
+import { importItems } from '../core/library.js';
 import { picked } from '../ui/bin.js';
-import { dialog, toast, busy, showMenu } from '../ui/overlay.js';
+import { dialog, toast, busy, showMenu, confirmBox } from '../ui/overlay.js';
+import { settings } from '../core/settings.js';
+import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
+import { srtOf, srtParse } from '../ui/vsub.js';
 
-const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p'], [720, 1280, '세로 720p'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
+const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
+const even = v => Math.max(16, Math.min(4096, Math.round(v / 2) * 2));
+// 첫 장면 그림의 가로·세로 (영상 클립은 넣을 때 적어 둔 크기, 예전 것은 불러온 영상에서)
+function firstDims(s) {
+  const x = s.scenes[0]; if (!x) return null;
+  if (x.clip) { const v = CLIP.get(x.clip); return x.vw ? [x.vw, x.vh] : v && v.el && v.el.videoWidth ? [v.el.videoWidth, v.el.videoHeight] : null; }
+  const m = state.project.media.find(q => q.id === picId(x)); return m && m.w ? [m.w, m.h] : null;
+}
+// 영상 크기 직접 넣기: 가로·세로 (짝수, 16~4096)
+function sizeDialog(s) {
+  const F = { w: s.w, h: s.h }, ok = () => { const w = even(F.w), hh = even(F.h); if (w === s.w && hh === s.h) return; s.w = w; s.h = hh; commit('영상 크기'); };
+  const box = (label, k) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', min: 16, max: 4096, step: 2, value: F[k], 'aria-label': label, oninput: e => { F[k] = +e.target.value || F[k]; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); d.close(); ok(); } } }), h('span.field-unit', null, 'px'));
+  const d = dialog({ title: '영상 크기 직접 넣기', body: h('div', null, h('p.dlg-text', null, '가로와 세로를 적어 주세요 (16~4096, 짝수로 맞춰요). 장면 그림은 새 크기에 맞춰 다시 놓여요.'), h('div.field-row', { style: 'margin-top:10px' }, box('가로', 'w'), box('세로', 'h'))), buttons: [{ label: '취소' }, { label: '바꾸기', primary: true, run: ok }] });
+}
 const FPS = [12, 24, 30, 60];
-const V = { t: 0, playing: false, sel: new Set(), raf: 0, last: 0 };
-let cv = null, wrap = null;
+// pps = 시간 막대에서 1초가 몇 px인지 (확대·축소), rate = 재생 빠르기 (J·L로 거꾸로·빨리, 1이면 보통)
+// focus = 고른 자막·얹는 것·효과·소리 { k: 'cap'|'over'|'fx'|'aud', id } (오른쪽 칸에 그것만 보여요). stopAt = 여기까지만 재생하고 멈춰요
+const V = { t: 0, playing: false, sel: new Set(), raf: 0, last: 0, pps: 80, rate: 1, focus: null, stopAt: null, open: new Map() };
+let cv = null, wrap = null, UI = null;   // UI = 아래 시간 막대 (작업실이 떠 있을 때만)
 
 export const seqOf = () => { const p = state.project; return (p.sequences || []).find(s => s.id === p.activeSeq) || (p.sequences || [])[0] || null; };
 export function ensureSeq(w, h, fps) {
@@ -30,17 +49,22 @@ const startOf = (s, id) => { let a = 0; for (const x of s.scenes) { if (x.id ===
 let fadeCv = null;
 // 움직임 점: 처음 값(base)에서 시작해, 점마다 적힌 시각(t초)에 그 값이 되도록 부드럽게 이어 가요. 점은 몇 개든 둘 수 있어요
 export const keysOf = o => (o.keys && o.keys.length ? [...o.keys].sort((a, b) => a.t - b.t) : o.to ? [{ t: o.dur, ...o.to }] : []);
+// 점마다 '이 점까지 어떻게 갈지'를 골라요 (8.x처럼). 정하지 않으면 천천히 시작해 천천히 멈춰요
+export const EASES = [['', '부드럽게'], ['linear', '일정하게'], ['in', '점점 빠르게'], ['out', '점점 느리게'], ['hold', '뚝 끊어서']];
+const EASE = { linear: p => p, in: p => p * p * p, out: p => 1 - Math.pow(1 - p, 3), hold: () => 0 }, smooth = p => p * p * (3 - 2 * p);
 export function valAt(base, keys, t, k) {
   let a = { t: 0, [k]: base }, v = base;
-  for (const q of keys) { if (q[k] == null) continue; if (t >= q.t) { a = q; v = q[k]; continue; } const p = clamp((t - a.t) / Math.max(1e-6, q.t - a.t), 0, 1), e = p * p * (3 - 2 * p); return a[k] + (q[k] - a[k]) * e; }
+  for (const q of keys) { if (q[k] == null) continue; if (t >= q.t) { a = q; v = q[k]; continue; } const p = clamp((t - a.t) / Math.max(1e-6, q.t - a.t), 0, 1), e = (EASE[q.e] || smooth)(p); return a[k] + (q[k] - a[k]) * e; }
   return v;
 }
+const DEG = Math.PI / 180;
 // 화면 움직임: 장면이 이어지는 동안 그림이 천천히 다가오거나 멀어지거나 옆으로 흘러요 (p = 장면 안에서 0~1)
 export const MOVES = [['', '없음'], ['in', '천천히 다가가기'], ['out', '천천히 멀어지기'], ['left', '왼쪽으로 흐르기'], ['right', '오른쪽으로 흐르기'], ['up', '위로 흐르기'], ['down', '아래로 흐르기']];
 // 영상 클립: 영상 파일 하나가 장면 하나예요 (한 장씩 풀지 않아요). 파일은 보관 공간에 두고, 그릴 때 그 시각의 화면을 가져와요.
 // 장면 = { clip(파일 id), name, from(파일의 몇 초부터), dur, cd(파일 전체 길이), thumb, vol }
 const CLIP = new Map();   // 파일 id → { el(video), ok }
-let EXPORTING = false, drawN = 0;
+let EXPORTING = false, GRAB = 0, drawN = 0;   // GRAB = 내보내기 말고도 클립 화면을 직접 찾는 중 (예상 용량·AI 중간 장면): 그동안 미리보기가 클립을 다른 자리로 옮기지 않게
+const grabbing = () => EXPORTING || GRAB > 0;
 function clipOf(id) {
   let o = CLIP.get(id); if (o) return o;
   o = { el: null, ok: false, used: 0, wait: null }; CLIP.set(id, o);
@@ -49,7 +73,7 @@ function clipOf(id) {
     const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; o.el = v;
     v.addEventListener('loadeddata', () => { o.ok = true; res(true); if (!EXPORTING) draw(); }, { once: true });
     v.addEventListener('error', () => res(false), { once: true });
-    v.addEventListener('seeked', () => { if (!EXPORTING && !V.playing) draw(); });
+    v.addEventListener('seeked', () => { if (!grabbing() && !V.playing) draw(); });
     v.src = URL.createObjectURL(b);
   }));
   return o;
@@ -58,8 +82,8 @@ function clipOf(id) {
 function clipFrame(x, p) {
   const o = clipOf(x.clip); if (!o.ok) return null;
   const v = o.el, at = clamp((x.from || 0) + p * x.dur, 0, Math.max(0, (v.duration || 1e9) - 0.02)); o.used = drawN;
-  if (EXPORTING) return v;
-  if (V.playing && p < 1) { if (v.paused) { v.currentTime = at; v.play().catch(() => {}); } else if (Math.abs(v.currentTime - at) > 0.3) v.currentTime = at; }
+  if (grabbing()) return v;
+  if (V.playing && V.rate === 1 && p < 1) { if (v.paused) { v.currentTime = at; v.play().catch(() => {}); } else if (Math.abs(v.currentTime - at) > 0.3) v.currentTime = at; }
   else { if (!v.paused) v.pause(); if (!v.seeking && Math.abs(v.currentTime - at) > 0.02) v.currentTime = at; }
   return v;
 }
@@ -72,18 +96,49 @@ async function clipPrep(s, t) {
   if (x.clip) await go(x, clamp(t - a, 0, x.dur));
   if (prev && prev.clip && prev.clip !== x.clip && t - a < Math.min(x.fade || 0, x.dur)) await go(prev, prev.dur);
 }
-function drawScene(g, x, w, h, p = 0) {
-  let b;
-  if (x.clip) { const v = clipFrame(x, p); if (!v) return; b = { width: v.videoWidth, height: v.videoHeight, pic: v }; if (!b.width) return; }
-  else { b = state.bitmaps.get(x.mediaId); if (!b) { ensureBitmap(x.mediaId); return; } }
-  const k = (x.fit === 'cover' ? Math.max : Math.min)(w / b.width, h / b.height), dw = b.width * k, dh = b.height * k;
+// 장면 그림의 자리: zoom(크기 %), px·py(가운데에서 민 정도, 화면 폭·높이의 %), rot(돌린 각도), flip(좌우 뒤집기), op(진하기)
+// 움직임 점이 있으면 이 값에서 시작해 점대로 움직이고, 없으면 이 자리에 화면 움직임(다가가기·흐르기)을 얹어요
+const sceneBase = x => ({ zoom: x.zoom ?? 100, x: x.px ?? 0, y: x.py ?? 0, rot: x.rot ?? 0 });
+// 움직임 장면: 장들을 장면 한 칸으로 묶은 것 (캐릭터 움직임·입체 움짤·묶은 움짤). 장 그림은 보관함에 보이지 않게 두어요
+// 장면 = { seq(장 그림 id 목록), sd(한 장 길이, 또는 장마다의 길이 목록), from(몇 초부터), dur, loop(길게 늘이면 되풀이), name, rig(캐릭터 움직이기로 다시 고칠 때 { key, src }) }
+const seqDurs = x => (Array.isArray(x.sd) ? x.sd : x.seq.map(() => x.sd || 0.1));
+export const seqLen = x => seqDurs(x).reduce((a, d) => a + d, 0);
+// p(0~1) 때 보이는 장의 그림 id
+function seqAt(x, p) {
+  const D = seqDurs(x), L = seqLen(x); let t = (x.from || 0) + p * x.dur;
+  if (x.loop && L > 0 && t > L) t -= Math.floor((t - 1e-6) / L) * L;
+  t = clamp(t, 0, Math.max(0, L - 1e-6)); let a = 0;
+  for (let i = 0; i < D.length; i++) { a += D[i]; if (t < a) return x.seq[i]; }
+  return x.seq[x.seq.length - 1];
+}
+const warm = new Set();   // 장 그림을 미리 풀어 둔 움직임 장면 (재생할 때 비는 장이 없게)
+// 장면을 얼마까지 늘릴 수 있는지: 영상 클립은 파일 끝까지, 움직임 장면은 되풀이하지 않으면 마지막 장까지
+const maxDur = x => (x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from || 0)) : x.seq && !x.loop ? Math.max(0.02, seqLen(x) - (x.from || 0)) : 600);
+const picId = x => (x.seq ? x.seq[0] : x.mediaId);   // 장면의 (첫) 그림
+const thumbOf = x => (x.clip ? x.thumb : state.thumbs.get(picId(x))) || '';
+function scenePic(x, p) {
+  if (x.clip) { const v = clipFrame(x, p); return v && v.videoWidth ? { width: v.videoWidth, height: v.videoHeight, pic: v } : null; }
+  if (x.seq) { if (!warm.has(x.id)) { warm.add(x.id); x.seq.forEach(id => ensureBitmap(id)); } const id = seqAt(x, p), b = state.bitmaps.get(id); if (!b) ensureBitmap(id); return b || x.seq.map(i => state.bitmaps.get(i)).find(Boolean) || null; }   // 아직 안 풀린 장은 풀린 장으로 대신 (검게 깜빡이지 않게)
+  const b = state.bitmaps.get(x.mediaId); if (!b) ensureBitmap(x.mediaId); return b || null;
+}
+// 장면의 p 때 그림을 풀어 둬요 (AI 중간 장면처럼 바로 그려야 할 때)
+const sceneLoad = (x, p) => (x.clip ? clipOf(x.clip).wait : ensureBitmap(x.seq ? seqAt(x, p) : x.mediaId));
+// p = 장면 안에서 0~1. 돌려주는 것: 가운데 자리, 그림 반폭·반높이(크기까지 곱한 것), 각도
+function sceneGeo(x, b, w, h, p) {
+  const k = (x.fit === 'cover' ? Math.max : Math.min)(w / b.width, h / b.height), B = sceneBase(x);
   const m = x.move, amt = (x.moveAmt ?? 12) / 100, e = p * p * (3 - 2 * p);   // 처음과 끝은 부드럽게
   const z = m === 'in' ? 1 + amt * e : m === 'out' ? 1 + amt * (1 - e) : m ? 1 + amt : 1, sh = amt / 2 * (1 - 2 * e);
   const ox = m === 'left' ? sh * w : m === 'right' ? -sh * w : 0, oy = m === 'up' ? sh * h : m === 'down' ? -sh * h : 0;
-  // 점으로 직접 정한 움직임이 있으면 그것을 써요 (zoom = 확대 %, x·y = 화면 크기에 견준 밀기 %)
-  const K = keysOf(x), tt = p * x.dur, zz = K.length ? valAt(100, K, tt, 'zoom') / 100 : z, kx = K.length ? valAt(0, K, tt, 'x') / 100 * w : ox, ky = K.length ? valAt(0, K, tt, 'y') / 100 * h : oy;
-  g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(w / 2 + kx, h / 2 + ky); g.scale(zz, zz);
-  g.imageSmoothingQuality = 'high'; g.drawImage(b.pic || b, -dw / 2, -dh / 2, dw, dh); g.restore();
+  // 점으로 직접 정한 움직임이 있으면 그것을 써요 (zoom = 확대 %, x·y = 화면 크기에 견준 밀기 %, rot = 각도)
+  const K = keysOf(x), tt = p * x.dur, on = K.length > 0, zz = on ? valAt(B.zoom, K, tt, 'zoom') / 100 : B.zoom / 100 * z;
+  return { cx: w / 2 + (on ? valAt(B.x, K, tt, 'x') : B.x) / 100 * w + (on ? 0 : ox), cy: h / 2 + (on ? valAt(B.y, K, tt, 'y') : B.y) / 100 * h + (on ? 0 : oy), hw: b.width * k * zz / 2, hh: b.height * k * zz / 2, rot: on ? valAt(B.rot, K, tt, 'rot') : B.rot };
+}
+function drawScene(g, x, w, h, p = 0) {
+  const b = scenePic(x, p); if (!b) return;
+  const G = sceneGeo(x, b, w, h, p);
+  g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(G.cx, G.cy); if (G.rot) g.rotate(G.rot * DEG); if (x.flip) g.scale(-1, 1);
+  if (x.op != null && x.op < 1) g.globalAlpha *= clamp(x.op, 0, 1);
+  g.imageSmoothingQuality = 'high'; g.drawImage(b.pic || b, -G.hw, -G.hh, G.hw * 2, G.hh * 2); g.restore();
 }
 // 움짤 연출(8.x에서 가져온 것): 움직임 97가지, 장면 넘김 196가지, 입자·화면 효과. 처음 쓸 때 한 번 준비해요
 let FXM = null;
@@ -97,30 +152,93 @@ function glTrans(g, s, prev, x, k, p, w, h) {
   let out = null; try { out = F.gltRender(name, glA, glB, k, w, h); } catch (_) { bad.add(name); }
   if (!out) return false; g.drawImage(out, 0, 0, w, h); return true;
 }
+// ---- 장면 넘김: x.trans = 없음(서서히) · push · up · flash · 'gl:이름'(특수) · 'gl:*'(무작위), x.fade = 넘기는 시간(초, 0이면 바로 넘김) ----
+const TR2 = { push: '옆으로 밀기', up: '위로 밀기', flash: '번쩍' };
+// 8.x에 한글 이름이 없던 특수 넘김 86가지 (미리보기 없이도 어떤 모양인지 알게)
+const GLT_KO2 = { ApertureWipe: '조리개 닦기', ArrowWipe: '화살표 닦기', BandWipe: '띠 닦기', BlockSlide: '블록 미끄럼', BloomDissolve: '빛 퍼지며 바뀜', BowTie: '나비넥타이 (세로)', BowTieHorizontal: '나비넥타이 (가로)', ButterflyWaveScrawler: '나비 물결', CellDissolve: '세포 번짐', Clothesline: '빨랫줄',
+  ColorCoords: '색 좌표', ColorDistance: '색 차이로 바뀜', ColorPanelWipe: '색 판 닦기', ColorWrap: '색 감싸기', Comb: '빗살', CrazyParametricFun: '요란한 곡선', Crosshatch: '빗금 번짐', CurvedWipe: '곡선 닦기', CylinderRoll: '원통 굴리기', DefocusBlur: '초점 흐리며',
+  DirectionalEased: '부드럽게 밀기', DirectionalScaled: '작아지며 밀기', DirectionalWipe: '비스듬히 닦기', DitherDissolve: '점 무늬 번짐', Drape: '천 드리우기', FacetedGlass: '깎은 유리', FallOver: '앞으로 넘어지기', FilmDissolve: '필름 번짐', FlowerWipe: '꽃 모양 닦기', FlyEye: '겹눈',
+  FrostWipe: '성에 닦기', Funnel: '깔때기', GlintDissolve: '반짝 번짐', GlitchFlicker: '글리치 깜빡', GlowDissolve: '빛나며 번짐', GridFlip: '격자 뒤집기', HorizontalClose: '가로로 닫기', HorizontalOpen: '가로로 열기', HsvFade: '색상 돌며 바뀜', InsetWipe: '안쪽 네모 닦기',
+  LeftRight: '좌우로 나뉘기', LightStreaks: '빛 줄무늬', LightWipe: '빛으로 닦기', LissajousTiles: '리사주 타일', LuminanceMelt: '밝기대로 녹기', MultiplyBlend: '곱해 섞기', NoiseDissolve: '잡티 번짐', PlasmaDissolve: '플라스마 번짐', PlusWipe: '더하기 모양 닦기', PowerKaleido: '강한 만화경',
+  PuzzleCube: '퍼즐 큐브', RectangleCover: '네모 덮기', RectangleIris: '네모 조리개', Revolve: '빙 돌기', RingsWipe: '고리 닦기', Rolls: '말아 넘기기', RotateScaleVanish: '돌며 작아지기', SawtoothWipe: '톱니 닦기', SimpleFlip: '뒤집기', SlideAwayRight: '오른쪽으로 빠지기',
+  Slides: '슬라이드', SnakeBlockWipe: '뱀 블록 닦기', SpiralBlockWipe: '나선 블록 닦기', SpiralWipe: '나선 닦기', SplitSlideInHorizontal: '가로로 갈라 들어오기', SplitSlideInOutHorizontal: '가로로 갈라 드나들기', SplitSlideInOutVertical: '세로로 갈라 드나들기', SplitSlideInVertical: '세로로 갈라 들어오기',
+  SplitSlideOutHorizontal: '가로로 갈라 나가기', SplitSlideOutVertical: '세로로 갈라 나가기', StaticFade: '지직거리며 바뀜', StaticWipe: '지직 닦기', StretchSlide: '늘이며 밀기', StripDatamoshGlitch: '데이터 깨짐', TangentMotionBlur: '잔상 밀기', TopBottom: '위아래로 나뉘기', TvLostSignal: 'TV 신호 끊김',
+  TvRoll: 'TV 화면 말림', UndulatingBurnOut: '일렁이며 타기', VerticalClose: '세로로 닫기', VerticalOpen: '세로로 열기', WaveWipe: '물결 닦기', WedgeWipe: '쐐기 닦기', WhipTilt: '휙 기울기', ZoomWipeLeft: '확대하며 왼쪽으로', ZoomWipeRight: '확대하며 오른쪽으로' };
+export const trName = v => (v === 'none' ? '바로 넘기기' : !v ? '서서히 바뀌기' : TR2[v] || (v === 'gl:*' ? '특수 넘김 무작위' : fxLib().GLT_KO[v.slice(3)] || GLT_KO2[v.slice(3)] || v.slice(3)));
+// 고를 수 있는 넘김 모두: [값, 이름]. 이 컴퓨터에서 못 그리는 특수 넘김은 빼요
+const trList = () => { const F = fxLib(), bad = F.glt().bad; return [['none'], [''], ['push'], ['up'], ['flash'], ['gl:*'], ...F.GLT_TOP.map(n => ['gl:' + n]), ...F.GL_TRANS.filter(x => !F.GLT_KO[x.name]).map(x => ['gl:' + x.name])].filter(([v]) => !v.startsWith('gl:') || v === 'gl:*' || !bad.has(v.slice(3))).map(([v]) => [v, trName(v)]); };
+// 장면 x로 넘어올 때의 넘김 [값, 시간]
+const trOf = x => (x.fade > 0 ? [x.trans || '', x.fade] : ['none', 0]);
+function setTr(x, v, d) { if (v === 'none' || !(d > 0)) { delete x.trans; delete x.fade; return; } if (v) x.trans = v; else delete x.trans; x.fade = +(+d).toFixed(3); }
+// 새로 넣는 장면에 들어갈 넘김 (영상마다 정해요. 정하지 않았으면 8.x처럼 서서히 0.4초)
+export const ntrOf = s => ({ k: '', d: 0.4, ...((s && s.ntr) || {}) });
+function newTr(s, list) { const N = ntrOf(s); if (N.k !== 'none') list.forEach(x => setTr(x, N.k, N.d)); }
+const noFirst = (s, list) => { const x = s.scenes[0]; if (x && list.includes(x)) setTr(x, 'none'); };   // 맨 앞 장면은 앞 장면이 없어서 넘김을 빼요
+const trWord = x => { const [v, d] = trOf(x); return v === 'none' ? '바로 넘기기' : `${trName(v)} ${+d.toFixed(2)}초`; };
 // 글자 얹기: 글자를 그림으로 만들어 두고 얹는 그림처럼 다뤄요
+// 크기(fs) = 글자 높이가 영상 짧은 쪽의 몇 %인지예요. 글자 수가 늘어도 같은 크기로 보여요 (그림 스티커만 폭 %)
+const PIC_FS = 160, BASE_FONT = '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+const fontStr = (o, fs = PIC_FS) => `${o.bold === false ? 500 : 800} ${fs}px ${o.font || BASE_FONT}`;
+// 글꼴 파일이 아직 안 올라왔으면 올라온 뒤 다시 그려요 (그 사이 기본 글꼴로 그린 것은 기억해 두지 않아요)
+const fontWait = new Set();
+function fontReady(o) {
+  if (!o.font || !document.fonts) return true; const f = fontStr(o, 40); let ok = true; try { ok = document.fonts.check(f); } catch (_) { /* 모르는 글꼴 이름 */ }
+  if (!ok && !fontWait.has(f)) { fontWait.add(f); document.fonts.load(f).catch(() => {}).finally(() => { textCache.clear(); glyphCache.clear(); if (!EXPORTING) draw(); }); }
+  return ok;
+}
+// 글자 한 줄 그리기: 후광 → 테두리 → 글자 (x·y = 줄 가운데)
+function inkText(g, l, x, y, o, color, fs) {
+  const sw = fs * (o.sw ?? 12) / 100, gl = fs * (o.glow || 0) / 100;
+  if (gl > 0) { g.save(); g.shadowColor = o.glowColor || '#ffe25c'; g.shadowBlur = gl; g.fillStyle = o.glowColor || '#ffe25c'; g.fillText(l, x, y); g.fillText(l, x, y); g.restore(); }
+  if (sw > 0) { g.strokeStyle = o.sc || '#000000'; g.lineWidth = sw; g.strokeText(l, x, y); }
+  g.fillStyle = color; g.fillText(l, x, y);
+}
+const padOf = (o, fs) => fs * (o.sw ?? 12) / 100 + fs * (o.glow || 0) / 100 + (o.box ? fs * 0.3 : 0) + 4;
+const hexA = (c, a) => { const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!m) return c || '#000'; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+// 글자 뒤 상자: 글자를 다 덮는 둥근 네모
+function boxBehind(g, o, x, y, w, h, fs) { if (!o.box) return; const r = fs * 0.22; g.fillStyle = hexA(o.boxColor || '#000000', (o.boxA ?? 60) / 100); g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); g.fill(); }
 const textCache = new Map();
 function textPic(o) {
-  const key = [o.text, o.color, o.sc, o.sw, o.bold].join('|'); let c = textCache.get(key); if (c) return c;
-  const fs = 160, lines = String(o.text || ' ').split('\n'), font = `${o.bold === false ? 500 : 800} ${fs}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`, sw = fs * (o.sw ?? 12) / 100;
-  c = document.createElement('canvas'); let g = c.getContext('2d'); g.font = font; const tw = Math.max(1, ...lines.map(l => g.measureText(l).width)); c.width = Math.ceil(tw + sw * 2 + 8); c.height = Math.ceil(lines.length * fs * 1.25 + sw * 2 + 8);
+  const key = [o.text, o.color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box, o.boxColor, o.boxA].join('|'); let c = textCache.get(key); if (c) return c;
+  const ok = fontReady(o), fs = PIC_FS, lines = String(o.text || ' ').split('\n'), font = fontStr(o), pad = padOf(o, fs), sw = fs * (o.sw ?? 12) / 100;
+  c = document.createElement('canvas'); let g = c.getContext('2d'); g.font = font; const tw = Math.max(1, ...lines.map(l => g.measureText(l).width)); c.width = Math.ceil(tw + pad * 2); c.height = Math.ceil(lines.length * fs * 1.25 + pad * 2);
   g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-  lines.forEach((l, i) => { const y = sw + 4 + fs * 0.62 + i * fs * 1.25; if (sw > 0) { g.strokeStyle = o.sc || '#000000'; g.lineWidth = sw; g.strokeText(l, c.width / 2, y); } g.fillStyle = o.color || '#ffffff'; g.fillText(l, c.width / 2, y); });
-  if (textCache.size > 60) textCache.clear(); textCache.set(key, c); return c;
+  const bx = pad - fs * 0.3 - sw / 2 - 2; boxBehind(g, o, bx, bx, c.width - bx * 2, c.height - bx * 2, fs);
+  lines.forEach((l, i) => inkText(g, l, c.width / 2, pad + fs * 0.62 + i * fs * 1.25, o, o.color || '#ffffff', fs));
+  if (ok) { if (textCache.size > 60) textCache.clear(); textCache.set(key, c); } return c;
+}
+// 예전 작업의 글자 크기(영상 폭에 견준 그림 폭 %)를 그때 보이던 글자 높이(짧은 쪽 %)로 바꾸는 배율
+const legacyK = (o, w, h) => PIC_FS * w / 100 / textPic(o).width / Math.min(w, h) * 100;
+// t초에 그릴 크기(px): 글자는 글자 높이, 그림은 영상 폭 기준
+function overSize(o, b, K, lt, w, h) {
+  if (o.text == null) { const dw = w * valAt(o.size ?? 30, K, lt, 'size') / 100; return [dw, dw * b.height / b.width]; }
+  const fs = o.fs != null ? valAt(o.fs, K, lt, 'fs') : valAt(o.size ?? 30, K, lt, 'size') * legacyK(o, w, h), k = Math.min(w, h) * fs / 100 / PIC_FS;
+  return [b.width * k, b.height * k];
+}
+// 예전 작업의 글자를 새 크기(fs)로 옮겨요. 보이는 크기는 그대로예요
+export function upText(o, s) {
+  if (o.text == null || o.fs != null) return;
+  if (o.to && !o.keys) { o.keys = [{ t: o.dur, ...o.to }]; delete o.to; }
+  const k = legacyK(o, s.w, s.h); o.fs = +((o.size ?? 30) * k).toFixed(2);
+  for (const q of o.keys || []) if (q.size != null) { q.fs = +(q.size * k).toFixed(2); delete q.size; }
+  delete o.size;
 }
 // 한 글자씩: 글자마다 따로 그림을 만들어 두고, 글자마다 시간 차를 두어 움직여요
 export const PER = [['', '한꺼번에'], ['each', '한 글자씩 (나타날 때 움직임을 글자마다)'], ['type', '타자기 (한 글자씩 찍기)'], ['blur', '흐릿하다 또렷하게'], ['drop', '위에서 툭 떨어지기']];
-export const TFX = [['', '없음'], ['wave', '물결'], ['float', '둥실둥실'], ['shiver', '덜덜 떨기'], ['rainbow', '무지개 색'], ['flicker', '깜빡임']];
+export const TFX = [['', '없음'], ['wave', '물결'], ['float', '둥실둥실'], ['shiver', '덜덜 떨기'], ['rainbow', '무지개 색'], ['flicker', '깜빡임'], ['neon', '네온 숨쉬기'], ['glitch', '지지직 (글리치)']];
 const glyphCache = new Map(), hash1 = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
 function glyphsOf(o, color) {
-  const key = [o.text, color, o.sc, o.sw, o.bold].join('|'); let G = glyphCache.get(key); if (G) return G;
-  const fs = 160, lines = String(o.text || ' ').split('\n'), font = `${o.bold === false ? 500 : 800} ${fs}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`, sw = fs * (o.sw ?? 12) / 100, pad = sw + 4, m = document.createElement('canvas').getContext('2d'); m.font = font;
+  const key = [o.text, color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box].join('|'); let G = glyphCache.get(key); if (G) return G;
+  const ok = fontReady(o), fs = PIC_FS, lines = String(o.text || ' ').split('\n'), font = fontStr(o), pad = padOf(o, fs), m = document.createElement('canvas').getContext('2d'); m.font = font;
   const rows = lines.map(l => { const seg = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(l)].map(x => x.segment) : Array.from(l); return seg.map(ch => ({ ch, w: m.measureText(ch).width })); });
   const W = Math.ceil(Math.max(1, ...rows.map(r => r.reduce((a, x) => a + x.w, 0))) + pad * 2), H = Math.ceil(lines.length * fs * 1.25 + pad * 2), list = []; let i = 0;
-  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; if (sw > 0) { g.strokeStyle = o.sc || '#000000'; g.lineWidth = sw; g.strokeText(q.ch, c.width / 2, c.height / 2); } g.fillStyle = color; g.fillText(q.ch, c.width / 2, c.height / 2); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++ }); } x += q.w; } });
-  G = { W, H, list }; if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); return G;
+  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++ }); } x += q.w; } });
+  G = { W, H, list }; if (ok) { if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); } return G;
 }
-function drawGlyphs(g, o, lt, dw, w, h) {
-  const rainbow = o.tfx === 'rainbow', G = glyphsOf(o, rainbow ? '#ff4040' : (o.color || '#ffffff')), k = dw / G.W, F = fxLib(), gap = o.gap ?? 0.07, base = Math.min(w, h) / 1000, ad = (o.ain && o.ain.d) || 0.6;
+// k = 글자 그림 1px이 화면에서 몇 px인지
+function drawGlyphs(g, o, lt, k, w, h) {
+  const rainbow = o.tfx === 'rainbow', G = glyphsOf(o, rainbow ? '#ff4040' : (o.color || '#ffffff')), F = fxLib(), gap = o.gap ?? 0.07, base = Math.min(w, h) / 1000, ad = (o.ain && o.ain.d) || 0.6;
+  if (o.box) { const sw = PIC_FS * (o.sw ?? 12) / 100, bx = padOf(o, PIC_FS) - PIC_FS * 0.3 - sw / 2 - 2; boxBehind(g, o, (bx - G.W / 2) * k, (bx - G.H / 2) * k, (G.W - bx * 2) * k, (G.H - bx * 2) * k, PIC_FS * k); }
   for (const q of G.list) {
     const d = q.i * gap, gw = q.c.width * k, gh = q.c.height * k; let a = 1, blur = 0, dy = 0, dx = 0, rot = 0;
     if (o.per === 'type') { if (lt < d) continue; }
@@ -128,69 +246,119 @@ function drawGlyphs(g, o, lt, dw, w, h) {
     else if (o.per === 'drop') { const p = clamp((lt - d) / 0.4, 0, 1); if (p <= 0) continue; const e = 1 - Math.pow(1 - p, 3); a = Math.min(1, p * 2); dy = -(1 - e) * G.H * k * 0.9; }
     if (o.tfx === 'wave') dy += Math.sin(lt * 5 - q.i * 0.55) * G.H * k * 0.1; else if (o.tfx === 'float') { dy += Math.sin(lt * 2 + q.i * 0.9) * G.H * k * 0.05; rot = Math.sin(lt * 1.6 + q.i) * 0.06; }
     else if (o.tfx === 'shiver') { const f = Math.floor(lt * 24); dx += (hash1(f, q.i) - 0.5) * gw * 0.08; dy += (hash1(q.i, f) - 0.5) * gw * 0.08; } else if (o.tfx === 'flicker') a *= hash1(Math.floor(lt * 12), q.i) > 0.22 ? 1 : 0.3;
+    const neon = o.tfx === 'neon' ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(lt * Math.PI * 2))) * 16 * base : 0, j = o.tfx === 'glitch' ? hash1(Math.floor(lt * 12), 7.7) : 1, gl = j < 0.35 ? (j - 0.17) * gh * 0.5 : 0;
     g.save(); g.translate((q.x - G.W / 2) * k + dx, (q.y - G.H / 2) * k + dy); if (rot) g.rotate(rot); g.globalAlpha *= a;
     if (o.per === 'each' && o.ain && F.ANIM_CSS[o.ain.n]) { const p = (lt - d) / ad; if (p < 0) { g.restore(); continue; } if (p < 1) F.animApply(g, F.animAt(o.ain.n, p, gw, gh, base)); }
-    if (blur > 0.3 || rainbow) g.filter = `${blur > 0.3 ? `blur(${blur.toFixed(1)}px) ` : ''}${rainbow ? `hue-rotate(${Math.round((lt * 140 + q.i * 32) % 360)}deg)` : ''}`;
-    g.drawImage(q.c, -gw / 2, -gh / 2, gw, gh); g.restore();
+    if (blur > 0.3 || rainbow || neon) g.filter = `${blur > 0.3 ? `blur(${blur.toFixed(1)}px) ` : ''}${rainbow ? `hue-rotate(${Math.round((lt * 140 + q.i * 32) % 360)}deg) ` : ''}${neon ? `drop-shadow(0 0 ${neon.toFixed(1)}px ${o.glowColor || '#ff3fa4'})` : ''}`.trim();
+    g.drawImage(q.c, -gw / 2, -gh / 2, gw, gh);
+    if (gl) { g.globalAlpha *= 0.55; g.filter = 'hue-rotate(160deg) saturate(3)'; g.drawImage(q.c, -gw / 2 + gl, -gh / 2, gw, gh); g.filter = 'hue-rotate(260deg) saturate(3)'; g.drawImage(q.c, -gw / 2 - gl * 0.6, -gh / 2 + gl * 0.15, gw, gh); }   // 지지직: 색이 어긋난 그림자가 잠깐씩
+    g.restore();
   }
+}
+// 자막 한 개의 자리: 크기 = 영상 높이의 %, 자리 = 아래·가운데·위
+function capLay(c, w, h) {
+  const size = h * (c.size || 5) / 100, lines = String(c.text || '').split('\n'), lh = size * 1.3, y0 = c.pos === 'top' ? size * 1.2 : c.pos === 'middle' ? h / 2 - (lines.length - 1) * lh / 2 : h - size * 1.2 - (lines.length - 1) * lh;
+  return { size, lines, lh, y0, font: `700 ${size}px ${c.font || BASE_FONT}` };
 }
 export function renderSeq(g, s, t, w, h) {
   g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, w, h);
   let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i]; if (!x) return;
-  const f = Math.min(x.fade || 0, x.dur), prev = s.scenes[i - 1];
-  if (f > 0 && prev && t - a < f && x.trans && glTrans(g, s, prev, x, (t - a) / f, (t - a) / x.dur, w, h)) { /* 특수 넘김으로 그렸어요 */ }
-  else if (f > 0 && prev && t - a < f) {   // 앞 장면 위에 이 장면을 (바탕까지 그린 뒤) 점점 진하게
+  const f = Math.min(x.fade || 0, x.dur), prev = s.scenes[i - 1], on = f > 0 && prev && t - a < f;
+  if (on && x.trans && x.trans.startsWith('gl:') && glTrans(g, s, prev, x, (t - a) / f, (t - a) / x.dur, w, h)) { /* 특수 넘김으로 그렸어요 */ }
+  else if (on && TR2[x.trans]) {   // 옆으로 밀기·위로 밀기·번쩍 (8.x 기본 넘김)
+    const k = smooth((t - a) / f), p = (t - a) / x.dur, at = (y, q, dx, dy) => { g.save(); g.translate(dx, dy); g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, w, h); drawScene(g, y, w, h, q); g.restore(); };
+    if (x.trans === 'push') { at(prev, 1, -w * k, 0); at(x, p, w * (1 - k), 0); }
+    else if (x.trans === 'up') { at(prev, 1, 0, -h * k); at(x, p, 0, h * (1 - k)); }
+    else { const u = (t - a) / f; at(u < 0.5 ? prev : x, u < 0.5 ? 1 : p, 0, 0); g.fillStyle = `rgba(255,255,255,${(1 - Math.abs(u * 2 - 1)).toFixed(3)})`; g.fillRect(0, 0, w, h); }   // 하얗게 번쩍했다가 다음 장면으로
+  }
+  else if (on) {   // 앞 장면 위에 이 장면을 (바탕까지 그린 뒤) 점점 진하게
     drawScene(g, prev, w, h, 1);
     if (!fadeCv || fadeCv.width !== w || fadeCv.height !== h) { fadeCv = document.createElement('canvas'); fadeCv.width = w; fadeCv.height = h; }
     const fg = fadeCv.getContext('2d'); fg.fillStyle = s.bg || '#000'; fg.fillRect(0, 0, w, h); drawScene(fg, x, w, h, (t - a) / x.dur);
     g.save(); g.globalAlpha = (t - a) / f; g.drawImage(fadeCv, 0, 0); g.restore();
   }
   else drawScene(g, x, w, h, Math.min(1, (t - a) / x.dur));
-  // 얹는 그림: 장면 위, 자막 아래. 자리는 가운데 기준 %, 크기는 영상 너비의 %
+  // 얹는 그림: 장면 위, 자막 아래. 자리는 가운데 기준 %, 크기는 글자면 글자 높이(짧은 쪽 %), 그림이면 영상 너비의 %
   const live = (s.fx || []).filter(f => t >= (f.t0 || 0) && t <= (f.t1 == null ? 1e9 : f.t1) + 1e-6), kindOf = f => (fxLib().FXK[f.kind] || [])[2];
   for (const f of live) if (kindOf(f) === 'p') fxLib().fxParticles(g, f, t, w, h);
   for (const o of s.overs || []) {
     if (t < o.t0 || t >= o.t0 + o.dur) continue;
     const b = o.text != null ? textPic(o) : state.bitmaps.get(o.mediaId); if (!b) { ensureBitmap(o.mediaId); continue; }
-    // 끝 값(to)이 있으면 나오는 동안 처음 값에서 끝 값으로 부드럽게 바뀌어요
-    const K = keysOf(o), at = (k, def) => valAt(o[k] ?? def, K, t - o.t0, k);
-    const dw = w * at('size', 30) / 100, dh = dw * b.height / b.width;
-    g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100);
+    // 움직임 점이 있으면 처음 값에서 점마다의 값으로 바뀌어요
+    const K = keysOf(o), lt = t - o.t0, at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
+    g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100); if (r) g.rotate(r * DEG); if (o.flip) g.scale(-1, 1);
     // 나타날 때 · 있는 동안 · 사라질 때의 움직임
-    if (o.ain || o.aloop || o.aout) { const F = fxLib(), lt = t - o.t0, left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, F.animAt(n, clamp(p, 0, 1), dw, dh, base));
+    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, F.animAt(n, clamp(p, 0, 1), dw, dh, base));
       if (o.aloop) on(o.aloop.n, frac(lt / Math.max(0.1, o.aloop.d || 1)));
       if (o.ain && !o.per && lt < (o.ain.d || 0.6)) on(o.ain.n, lt / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
-    if (o.text != null && (o.per || o.tfx)) drawGlyphs(g, o, t - o.t0, dw, w, h); else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
+    if (o.text != null && (o.per || o.tfx)) drawGlyphs(g, o, lt, dw / b.width, w, h); else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
     g.restore();
   }
   for (const f of live) if (kindOf(f) === 's') fxLib().fxScreen(g, f, t, w, h);
   // 자막: 영상 높이에 맞춰 크기를 정해요
   for (const c of s.caps || []) {
     if (t < c.t0 || t >= c.t0 + c.dur || !String(c.text || '').trim()) continue;
-    const size = h * (c.size || 5) / 100, lines = String(c.text).split('\n'), lh = size * 1.3, y0 = c.pos === 'top' ? size * 1.2 : c.pos === 'middle' ? h / 2 - (lines.length - 1) * lh / 2 : h - size * 1.2 - (lines.length - 1) * lh;
-    g.font = `700 ${size}px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    lines.forEach((ln, k) => { g.strokeStyle = c.sc || '#000000'; g.lineWidth = size * 0.16; g.strokeText(ln, w / 2, y0 + k * lh); g.fillStyle = c.color || '#ffffff'; g.fillText(ln, w / 2, y0 + k * lh); });
+    const L = capLay(c, w, h); fontReady(c); g.font = L.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    if (c.box) L.lines.forEach((ln, k) => { const tw = g.measureText(ln).width; g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(w / 2 - tw / 2 - L.size * 0.35, L.y0 + k * L.lh - L.lh / 2, tw + L.size * 0.7, L.lh); });
+    const sw = L.size * (c.sw ?? (c.box ? 0 : 16)) / 100;
+    L.lines.forEach((ln, k) => { if (sw > 0) { g.strokeStyle = c.sc || '#000000'; g.lineWidth = sw; g.strokeText(ln, w / 2, L.y0 + k * L.lh); } g.fillStyle = c.color || '#ffffff'; g.fillText(ln, w / 2, L.y0 + k * L.lh); });
   }
   for (const f of live) if (kindOf(f) === 'c') fxLib().fxScreen(g, f, t, w, h);   // 카메라 화면은 맨 위에
 }
-// 보관함 그림들을 장면으로. 영상이 비어 있으면 첫 그림 크기에 맞춰요
-export function addScenes(mediaIds, dur, label) {
-  const p = state.project, ms = mediaIds.map(id => p.media.find(m => m.id === id)).filter(Boolean); if (!ms.length) return 0;
-  const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq();
-  if (fresh) { const k = Math.min(1, 1920 / Math.max(ms[0].w, ms[0].h)); s.w = Math.round(ms[0].w * k / 2) * 2; s.h = Math.round(ms[0].h * k / 2) * 2; }
-  ms.forEach(m => { s.scenes.push({ id: uid('s'), mediaId: m.id, dur: dur || 2, fit: 'contain' }); ensureBitmap(m.id); });
+// 보관함 그림들을 장면으로. 영상이 비어 있으면 첫 그림 크기에 맞춰요. dur은 한 값이거나 장면마다의 길이 목록
+// at = 넣을 자리(장면 번호, 없으면 맨 뒤). 새 장면에는 영상의 '새 장면 넘김'이 들어가요 (8.x처럼 처음엔 서서히 0.4초)
+export function addScenes(mediaIds, dur, label, at) {
+  const p = state.project, ms = mediaIds.map((id, i) => [p.media.find(m => m.id === id), Array.isArray(dur) ? dur[i] : dur]).filter(x => x[0]); if (!ms.length) return 0;
+  const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = ms[0][0];
+  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = Math.round(m0.w * k / 2) * 2; s.h = Math.round(m0.h * k / 2) * 2; }
+  const made = ms.map(([m, d]) => { ensureBitmap(m.id); return { id: uid('s'), mediaId: m.id, dur: d || 2, fit: 'contain' }; });
+  newTr(s, made); s.scenes.splice(at == null ? s.scenes.length : clamp(at, 0, s.scenes.length), 0, ...made); noFirst(s, made);
   commit(label || (ms.length > 1 ? `장면 ${ms.length}개 넣기` : '장면 넣기')); return ms.length;
 }
-// 캐릭터 움직임처럼 이미 그려진 장면들을 받아요
-export const addFrames = (frames, fps, name, onStep) => addFramesTo('캐릭터 움직임/' + name, frames, fps, name, onStep);
-async function addFramesTo(path, frames, fps, name, onStep) {
-  const folder = ensureFolder(path), ids = [];
-  for (let i = 0; i < frames.length; i++) { const blob = await new Promise(r => frames[i].toBlob(r, 'image/png')); ids.push((await addMedia(new File([blob], `${name} ${String(i + 1).padStart(3, '0')}.png`, { type: 'image/png' }), folder)).id); if (onStep) onStep(i + 1, frames.length); }
-  const fresh = !seqOf() || !seqOf().scenes.length; const n = addScenes(ids, 1 / fps, '장면 넣기');
-  if (fresh) seqOf().fps = fps;
-  return n;
+// 캐릭터 움직임처럼 이미 그려진 장면들을 받아요. fps = 초당 장 수 하나, 또는 장마다의 길이(초) 목록
+export const addFrames = (frames, fps, name, onStep) => framesIn(frames.length, i => frames[i], fps, name, onStep, { label: '장면 넣기' });
+// 장들을 장면으로 넣어요. 장마다 그림은 보관함에 '보이지 않는 그림'으로 두어요 (움짤·영상 한 장 한 장이 보관함을 수백 장으로 채우지 않게.
+// 장면을 지워서 안 쓰게 되면 '안 쓰는 그림 정리'로 지워져요). 한 번에 넣은 장면들은 한 묶음(grp)이라 '같은 움짤 장면 모두 고르기'·AI 중간 장면에서 함께 다뤄요
+// get(i) = i번째 장(캔버스). 하나씩 만들어 바로 저장해서 메모리를 아껴요 (예전에는 수백 장을 다 들고 있었어요)
+// durs = 초당 장 수, 또는 장마다의 길이(초) 목록 (움짤은 장마다 머무는 시간이 달라요. get이 채워 가도 돼요)
+// o = { drop(이 장면 자리에 바꿔 넣기), type('image/png' | 'image/webp'), stop(), label, prep(s, 넣은 장 수: 같은 기록에 함께 넣을 일) }
+export async function framesIn(n, get, durs, name, onStep, o = {}) {
+  const ids = [], type = o.type || 'image/png', ext = type === 'image/webp' ? 'webp' : 'png', P0 = state.project;
+  for (let i = 0; i < n && !(o.stop && o.stop()) && state.project === P0; i++) {
+    const c = await get(i); if (!c) break;
+    const blob = await new Promise(r => c.toBlob(r, type, 0.92)); if (!blob || state.project !== P0) break;
+    ids.push((await addMedia(new File([blob], `${name} ${String(i + 1).padStart(3, '0')}.${ext}`, { type }), null, { hidden: true })).id);
+    if (onStep) onStep(i + 1, n);
+  }
+  if (!ids.length || state.project !== P0) return 0;   // 도는 사이 다른 작업을 열었으면 넣지 않아요 (그림이 다른 작업에 들어가 장면이 비지 않게)
+  const D = Array.isArray(durs) ? durs.slice(0, ids.length) : null, fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = state.project.media.find(m => m.id === ids[0]), grp = uid('g');
+  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = even(m0.w * k); s.h = even(m0.h * k); s.fps = D ? fitFps(D) : durs; }
+  const made = ids.map((id, i) => ({ id: uid('s'), mediaId: id, dur: D ? D[i] : 1 / durs, fit: 'contain', grp }));
+  ids.forEach(id => ensureBitmap(id));
+  let at = o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), old = null; if (o.drop) { const j = s.scenes.findIndex(x => x.id === o.drop); if (j >= 0) { old = s.scenes.splice(j, 1)[0]; at = j; } }
+  if (old && old.fade > 0) { made[0].fade = old.fade; if (old.trans) made[0].trans = old.trans; } else if (!old) newTr(s, [made[0]]);   // 장들 사이는 바로 넘기고, 첫 장만 앞 장면에서 넘어와요 (8.x처럼)
+  s.scenes.splice(at, 0, ...made); noFirst(s, made); V.sel = new Set(made.map(x => x.id)); V.focus = null;   // 넣은 장면을 골라 둬요 (바로 빠르기·솎기 등을 한꺼번에)
+  if (o.prep) o.prep(s, made.length);
+  commit(o.label || `장면 ${made.length}개 넣기`); return made.length;
 }
+// 같은 움짤·영상·캐릭터 움직임에서 나온 장면 묶음: 한 번에 넣은 장면(grp), 같은 영상 클립을 나눈 조각.
+// 예전 작업은 '영상 장면/…'·'캐릭터 움직임/…' 폴더로 알아봐요. M = 그림 id → 그림 (여러 번 찾을 때 빠르게)
+const FRAME_DIRS = ['영상 장면', '캐릭터 움직임'];
+const mediaMap = () => new Map(state.project.media.map(m => [m.id, m]));
+function grpOf(x, M = mediaMap()) {
+  if (x.grp) return x.grp; if (x.clip) return 'c:' + x.clip;
+  const m = x.mediaId && M.get(x.mediaId), F = state.project.folders || [], f = m && m.folder && F.find(q => q.id === m.folder), up = f && F.find(q => q.id === f.parent);
+  return up && !up.parent && FRAME_DIRS.includes(up.name) ? 'f:' + f.id : null;
+}
+const grpScenes = (s, x) => { const M = mediaMap(), g = x && grpOf(x, M); return g ? s.scenes.filter(y => grpOf(y, M) === g) : []; };
+// 장마다 길이가 다른 움짤에 맞는 초당 장 수: 장 길이가 장 수에 딱 떨어지는 것을 골라요 (장이 빠지거나 들쭉날쭉하지 않게). 똑같이 맞으면 30 → 24 → 25 → 50 → 60 순
+export function fitFps(durs) {
+  const off = f => durs.reduce((a, d) => a + Math.abs(d - Math.max(1, Math.round(d * f)) / f), 0) / Math.max(1, durs.length);
+  return [30, 24, 25, 50, 60].reduce((b, f) => (off(f) < off(b) - 1e-4 ? f : b), 30);
+}
+// 움짤 한 장의 길이(초): GIF가 0이나 0.01초로 적어 둔 장은 브라우저처럼 0.1초로 봐요
+const frameDur = (us, gif) => (!us || (gif && us <= 10000) ? 0.1 : Math.max(0.02, us / 1e6));
 
 // 소리(배경 음악·더빙): 파일은 보관 공간에 두고, 미리 볼 때 같이 틀고, MP4로 내보낼 때 같이 넣어요
 // 소리 줄은 여러 개: { id, name, vol, t0(영상의 몇 초부터), from(파일의 몇 초부터), dur(얼마 동안, 없으면 끝까지) }
@@ -200,15 +368,8 @@ const startOf0 = (s, id) => { let a = 0; for (const x of s.scenes) { if (x.id ==
 const clipTracks = s => s.scenes.filter(x => x.clip && (x.vol ?? 1) > 0).map(x => ({ id: 'ca:' + x.id, clip: x.clip, name: x.name, vol: x.vol ?? 1, t0: startOf0(s, x.id), from: x.from || 0, dur: x.dur }));
 const allTracks = s => [...tracksOf(s), ...clipTracks(s)];
 function ownTracks(s) { if (!s.audios) { s.audios = tracksOf(s).map(a => ({ ...a })); delete s.audio; } return s.audios; }
-// 탐색기에서 끌어 놓은 그림·소리 파일 (8.x처럼 한 번에 다 받아요): 그림은 보관함에 넣고 맨 끝 장면으로, 소리는 지금 시각부터 나오는 소리 줄로
-export async function addFilesToVideo(files) {
-  const [{ importItems }, { isImage }] = await Promise.all([import('../core/library.js'), import('../core/files.js')]);
-  const pics = files.filter(isImage), auds = files.filter(f => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus)$/i.test(f.name)), out = [];
-  if (pics.length) { const { made, failed } = await importItems(pics.map(file => ({ file, dir: '' }))); const n = made.length ? addScenes(made.map(m => m.id)) : 0; if (n) out.push(`장면 ${n}개`); if (failed.length) toast(`열 수 없는 그림 ${failed.length}개는 건너뛰었어요.`, 'err'); }
-  for (const f of auds) { const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); commit('소리 넣기'); }
-  if (auds.length) out.push(`소리 ${auds.length}개`);
-  if (out.length) toast(out.join(', ') + '를 넣었어요.'); else if (files.length) toast('넣을 수 있는 파일이 아니에요. 그림, 영상, 움짤, 소리 파일을 놓아 주세요.', 'err');
-}
+// 탐색기에서 끌어 놓은 파일 (예전 이름): 놓은 자리 없이 맨 끝에 넣어요
+export const addFilesToVideo = files => addFiles(files);
 const AUD = new Map();   // id → { el, len, peaks }
 const AUDBAD = new Set();   // 파일을 찾지 못한 소리
 const AUDP = new Map();   // 불러오는 중인 것 (같은 소리를 두 번 만들지 않게: 겹쳐 만들면 먼저 튼 것이 멈추지 않아요)
@@ -217,6 +378,7 @@ async function audLoad(a) {
   let o = AUD.get(a.id); if (o) return o;
   const b = await idb.get('blobs', a.clip ? 'clip:' + a.clip : 'aud:' + a.id); if (!b) return null;
   o = { el: new Audio(URL.createObjectURL(b)), len: 0, peaks: null }; AUD.set(a.id, o);
+  o.el.addEventListener('loadedmetadata', () => { if (!o.len && isFinite(o.el.duration)) o.len = o.el.duration; }, { once: true });   // 파형을 못 그리는 파일도 길이는 알아 둬요
   if (a.clip) return o;   // 클립 소리는 파형을 그리지 않아요 (긴 영상을 통째로 풀지 않으려고)
   try {   // 파형: 800칸으로 줄여서 가장 큰 값만 남겨요
     const ac = new (window.AudioContext || window.webkitAudioContext)(), buf = await ac.decodeAudioData(await b.arrayBuffer()), d = buf.getChannelData(0), N = 800, st = Math.max(1, Math.floor(d.length / N)); o.len = buf.duration; o.peaks = new Float32Array(N);
@@ -225,18 +387,27 @@ async function audLoad(a) {
   } catch (_) { /* 파형을 못 그려도 소리는 나요 */ }
   return o;
 }
+// 파일에서 쓰는 부분의 길이 (양 끝을 자른 것). 되풀이하면 이 부분을 되풀이해요
 const lenOf = (a, o) => Math.max(0.05, a.dur ?? ((o && o.len) || 0) - (a.from || 0));
-// 미리 보기: 지금 시각에 나와야 할 소리만 틀어요
+// 시간 막대에서 차지하는 길이: 되풀이하면 정한 만큼(정하지 않으면 영상 끝까지), 아니면 쓰는 부분만큼
+const loops = (a, o) => !!a.loop && lenOf(a, o) > 0.1 && (a.dur != null || !!(o && o.len));
+const spanOf = (a, o, T) => (loops(a, o) ? Math.max(0.1, a.span ?? (T - (a.t0 || 0))) : lenOf(a, o));
+// 미리 보기: 지금 시각에 나와야 할 소리만 틀어요. 점점 크게·작게는 내보낼 때처럼 영상 끝에서 잘린 길이로 재요
 function syncAudio(s, restart) {
-  const live = new Set();
+  const live = new Set(), T = s ? total(s) : 0;
   for (const a of s ? allTracks(s) : []) {
     live.add(a.id); const o = AUD.get(a.id); if (!o) { if (!AUDBAD.has(a.id)) audOf(a).then(() => { if (AUD.get(a.id)) syncAudio(seqOf()); else AUDBAD.add(a.id); }).catch(() => AUDBAD.add(a.id)); continue; }   // 소리 파일이 사라졌으면 그 소리만 건너뛰어요 (다시 찾느라 멈추지 않게)
-    const on = V.playing && V.t >= a.t0 && V.t < a.t0 + lenOf(a, o); { const L = lenOf(a, o), q = V.t - a.t0; o.el.volume = clamp((a.vol ?? 1) * Math.min(1, a.fin ? q / a.fin : 1, a.fout ? (L - q) / a.fout : 1), 0, 1); }
-    if (on && (o.el.paused || restart)) { o.el.currentTime = (a.from || 0) + (V.t - a.t0); o.el.play().catch(() => {}); } else if (!on && !o.el.paused) o.el.pause();
+    const L = Math.min(spanOf(a, o, T), T - a.t0), q = V.t - a.t0, on = V.playing && V.rate === 1 && q >= 0 && q < L;   // 거꾸로·빨리 감을 때는 소리를 쉬어요
+    o.el.volume = clamp((a.vol ?? 1) * Math.min(1, a.fin ? q / a.fin : 1, a.fout ? (L - q) / a.fout : 1), 0, 1);
+    const lp = loops(a, o), want = (a.from || 0) + (lp ? q % lenOf(a, o) : q);
+    if (on && (o.el.paused || restart)) { o.el.currentTime = want; o.el.play().catch(() => {}); }
+    else if (on && !o.el.seeking && Math.abs(o.el.currentTime - want) > (lp ? Math.min(0.3, lenOf(a, o) / 3) : 0.3)) o.el.currentTime = want;   // 되풀이할 때 처음으로 돌아가고, 많이 어긋나면 맞춰요
+    else if (!on && !o.el.paused) o.el.pause();
   }
   for (const [id, o] of AUD) if (!live.has(id)) o.el.pause();
 }
 const DEC = new WeakMap();   // 같은 파일은 한 번만 풀어요
+export const mixAudio = (s, secs) => audioBuffer(s, secs);   // 시험용: 내보낼 때 섞이는 소리
 async function audioBuffer(s, secs) {
   const T = allTracks(s); if (!T.length) return null;
   const ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }), n = Math.max(1, Math.round(secs * 48000)), out = ac.createBuffer(2, n, 48000); let any = false;
@@ -244,7 +415,8 @@ async function audioBuffer(s, secs) {
     const b = await idb.get('blobs', a.clip ? 'clip:' + a.clip : 'aud:' + a.id); if (!b) continue;
     let src = DEC.get(b); if (src === undefined) { try { src = await ac.decodeAudioData(await b.arrayBuffer()); } catch (_) { src = null; /* 소리가 없는 영상 */ } DEC.set(b, src); } if (!src) continue;
     const r = src.sampleRate, f0 = Math.round((a.from || 0) * r), len = Math.round((a.dur ?? (src.duration - (a.from || 0))) * r), o0 = Math.round(a.t0 * 48000), vol = a.vol ?? 1; any = true;
-    for (let c = 0; c < 2; c++) { const d = out.getChannelData(c), f = src.getChannelData(Math.min(c, src.numberOfChannels - 1)), k = r / 48000, m = Math.min(n - o0, Math.floor(Math.min(len, f.length - f0) / k)); const fi = (a.fin || 0) * 48000, fo = (a.fout || 0) * 48000; for (let q = Math.max(0, -o0); q < m; q++) { const g = Math.min(1, fi ? q / fi : 1, fo ? (m - q) / fo : 1); d[o0 + q] += f[f0 + Math.floor(q * k)] * vol * g; } }
+    // 되풀이: 쓰는 부분을 처음부터 다시 이어 붙여 정한 길이(없으면 영상 끝)까지 채워요
+    for (let c = 0; c < 2; c++) { const d = out.getChannelData(c), f = src.getChannelData(Math.min(c, src.numberOfChannels - 1)), k = r / 48000, seg = Math.min(len, f.length - f0); if (seg < 1) continue; const lp = a.loop && seg / r > 0.1, m = Math.min(n - o0, lp ? Math.floor((a.span ?? (secs - a.t0)) * 48000) : Math.floor(seg / k)); const fi = (a.fin || 0) * 48000, fo = (a.fout || 0) * 48000; for (let q = Math.max(0, -o0); q < m; q++) { const g = Math.min(1, fi ? q / fi : 1, fo ? (m - q) / fo : 1), j = Math.floor(q * k); d[o0 + q] += f[f0 + (lp ? j % seg : j)] * vol * g; } }
   }
   ac.close(); return any ? out : null;
 }
@@ -274,174 +446,862 @@ function draw() {
   try { renderSeq(g, s, V.t, cv.width, cv.height); }
   catch (e) { if (!draw.said) { draw.said = true; logErr('영상 미리 보기', '화면을 그리다 문제가 생겼어요.', String(e && e.stack || e).split('\n').slice(0, 4).join(' | ')); } }
   finally { g.restore(); }
+  if (!V.playing) { g.save(); try { drawSel(g, s, cv.width, cv.height); } catch (_) { /* 고른 테두리만 못 그려요 */ } g.restore(); }
   for (const o of CLIP.values()) if (o.el && !o.el.paused && (o.used !== drawN || !V.playing)) o.el.pause();
+}
+// ---- 고른 것: 자막·얹는 것·효과·소리 하나 ----
+export const KINDS = { cap: '자막', over: '얹는 것', fx: '효과', aud: '소리' };
+function itemOf(s, k, id) { const L = k === 'cap' ? s.caps : k === 'over' ? s.overs : k === 'fx' ? s.fx : k === 'aud' ? (s.audios || s.audio ? ownTracks(s) : null) : null; return (L || []).find(x => x.id === id) || null; }
+const focusOf = s => (V.focus && s ? itemOf(s, V.focus.k, V.focus.id) : null);
+// 시간 막대에서 차지하는 [시작, 끝]
+function spanItem(s, k, o) { const T = total(s), a = o.t0 || 0; return [a, k === 'fx' ? (o.t1 == null ? T : o.t1) : k === 'aud' ? a + spanOf(o, AUD.get(o.id), T) : a + o.dur]; }
+// 얹은 것이 다 나타난 때 (나타나는 움직임이 끝난 뒤). 넣은 직후 바로 보이게 재생 막대를 여기로 옮겨요
+function shownAt(o) {
+  const n = [...String(o.text || '')].filter(c => c.trim()).length, gap = o.gap ?? 0.07, d = (o.ain && o.ain.d) || 0, m = gap * Math.max(0, n - 1);
+  const inT = o.per === 'type' ? gap * n : o.per === 'blur' ? m + 0.45 : o.per === 'drop' ? m + 0.4 : o.per === 'each' ? m + d : d;
+  return o.t0 + Math.max(0, Math.min(inT + 0.02, o.dur - (o.aout ? (o.aout.d || 0.6) : 0) - 0.02));
+}
+// a부터 b까지만 재생하고 멈춰요 (고른 글자·효과가 어떻게 나오는지 한 번 보기)
+function playSpan(a, b) { const s = seqOf(); if (!s) return; play(false); V.t = clamp(a, 0, Math.max(0, total(s) - 1e-4)); play(true); V.stopAt = Math.min(b, total(s)); }
+// 얹는 것의 자리·크기·각도 (t초에, 나타나기 움직임은 빼고). 미리보기에서 누른 곳과 고른 테두리에 써요
+function overGeo(o, t, w, h) {
+  const b = o.text != null ? textPic(o) : state.bitmaps.get(o.mediaId); if (!b) return null;
+  const K = keysOf(o), lt = clamp(t - o.t0, 0, o.dur), at = (k, d) => valAt(o[k] ?? d, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h);
+  return { cx: w * at('x', 50) / 100, cy: h * at('y', 50) / 100, hw: dw / 2, hh: dh / 2, rot: at('rot', 0) };
+}
+const measure = document.createElement('canvas').getContext('2d');
+function capGeo(c, w, h) { const L = capLay(c, w, h); measure.font = L.font; const tw = Math.max(1, ...L.lines.map(l => measure.measureText(l).width)); return { cx: w / 2, cy: L.y0 + (L.lines.length - 1) * L.lh / 2, hw: tw / 2 + L.size * 0.2, hh: L.lines.length * L.lh / 2, rot: 0 }; }
+// 지금 시각에 보이는 장면과 그 안에서의 시각
+function sceneNow(s) { let a = 0; for (const x of s.scenes) { if (V.t < a + x.dur) return { x, lt: V.t - a }; a += x.dur; } const x = s.scenes[s.scenes.length - 1]; return x ? { x, lt: x.dur } : null; }
+// 미리보기에 테두리를 그릴 것: 고른 얹는 것·자막, 아니면 고른 장면(지금 보이는 것)의 그림
+function selGeo(s, w, h) {
+  const u = w / Math.max(1, cv ? cv.clientWidth : w), f = focusOf(s), k = V.focus && V.focus.k;
+  if (f && k === 'over') { const G = overGeo(f, V.t, w, h); return G && { ...G, k, o: f, m: 4 * u, live: V.t >= f.t0 && V.t < f.t0 + f.dur }; }
+  if (f && k === 'cap') return { ...capGeo(f, w, h), k, o: f, m: 4 * u, fixed: true, live: V.t >= f.t0 && V.t < f.t0 + f.dur };
+  if (V.focus) return null;
+  const n = sceneNow(s); if (!n || !V.sel.has(n.x.id)) return null;
+  const b = scenePic(n.x, n.lt / n.x.dur); return b && { ...sceneGeo(n.x, b, w, h, n.lt / n.x.dur), k: 'scene', o: n.x, lt: n.lt, m: 0 };
+}
+// 돌리기 손잡이 자리(테두리 안쪽 기준 y): 보통은 위쪽 바깥. 화면 밖으로 나가면(꽉 찬 장면 그림 등) 아래쪽 바깥, 그것도 밖이면 위쪽 안에 둬요
+function knobY(G, u, w, h) {
+  const e = G.hh + G.m, c = Math.cos((G.rot || 0) * DEG), sn = Math.sin((G.rot || 0) * DEG), inside = ly => { const x = G.cx - ly * sn, y = G.cy + ly * c; return x > 6 * u && x < w - 6 * u && y > 6 * u && y < h - 6 * u; };
+  return [-e - 28 * u, e + 28 * u].find(inside) ?? -e + 28 * u;
+}
+function drawSel(g, s, w, h) {
+  const G = selGeo(s, w, h); if (!G) return;
+  const u = w / Math.max(1, cv.clientWidth), m = G.m, col = G.live === false ? 'rgba(47,123,255,.5)' : '#2f7bff';
+  const ky = G.fixed ? 0 : knobY(G, u, w, h);
+  g.translate(G.cx, G.cy); if (G.rot) g.rotate(G.rot * DEG);
+  g.lineWidth = 1.5 * u; g.setLineDash([6 * u, 4 * u]); g.strokeStyle = col; g.strokeRect(-G.hw - m, -G.hh - m, (G.hw + m) * 2, (G.hh + m) * 2); g.setLineDash([]);
+  if (!G.fixed) {
+    g.fillStyle = '#fff'; for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.beginPath(); g.rect(sx * (G.hw + m) - 4 * u, sy * (G.hh + m) - 4 * u, 8 * u, 8 * u); g.fill(); g.stroke(); }
+    const ey = Math.sign(ky) * (G.hh + m); g.beginPath(); g.moveTo(0, ey); g.lineTo(0, ky - Math.sign(ky - ey) * 6 * u); g.lineWidth = 1.2 * u; g.stroke(); g.beginPath(); g.arc(0, ky, 6 * u, 0, Math.PI * 2); g.fill(); g.lineWidth = 1.5 * u; g.stroke();
+  }
+  if (G.live === false) { g.fillStyle = col; g.font = `${12 * u}px sans-serif`; g.textAlign = 'center'; g.fillText(`${G.o.t0.toFixed(1)}초부터 보여요`, 0, G.hh + m + 18 * u); }
+}
+// 테두리의 어디를 눌렀는지: 'rot'(위 동그라미) · 'scale'(모서리) · 'move'(안) · null
+function handleAt(G, px, py, u) {
+  const dx = px - G.cx, dy = py - G.cy, a = -(G.rot || 0) * DEG, lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a), hw = G.hw + G.m, hh = G.hh + G.m;
+  if (!G.fixed && cv && Math.hypot(lx, ly - knobY(G, u, cv.width, cv.height)) < 10 * u) return 'rot';
+  if (!G.fixed && Math.abs(Math.abs(lx) - hw) < 8 * u && Math.abs(Math.abs(ly) - hh) < 8 * u) return 'scale';
+  return Math.abs(lx) <= hw + 2 * u && Math.abs(ly) <= hh + 2 * u ? 'move' : null;
+}
+// 끌어서 바꾼 값을 넣어요: 움직임 점이 있으면 지금 시각의 점에(가까운 점이 없으면 새로), 없으면 처음 값에
+// names = { 점에 쓰는 이름: 처음 값 이름 }, defs = 점에 담을 값들의 기본값
+function putPose(o, lt, vals, names, defs) {
+  if (!(o.keys && o.keys.length)) { for (const k in vals) o[names[k] || k] = vals[k]; return; }
+  const t = +clamp(lt, 0, o.dur).toFixed(2); let q = o.keys.find(z => Math.abs(z.t - t) < 0.02);
+  if (!q) { const K = keysOf(o); q = { t }; for (const k in defs) q[k] = +valAt(o[names[k] || k] ?? defs[k], K, t, k).toFixed(3); o.keys.push(q); }
+  Object.assign(q, vals);
+}
+const SCENE_NAMES = { zoom: 'zoom', x: 'px', y: 'py', rot: 'rot' }, SCENE_DEFS = { zoom: 100, x: 0, y: 0, rot: 0 };
+const overDefs = o => ({ x: 50, y: 50, [o.text != null ? 'fs' : 'size']: o.text != null ? 8 : 30, opacity: 1, rot: 0 });
+// 장면 그림의 지금 모습 (움직임 점이 있으면 lt초의 값, 없으면 정해 둔 자리)
+function poseOf(x, lt) { const B = sceneBase(x), K = keysOf(x); return K.length ? { zoom: valAt(B.zoom, K, lt, 'zoom'), x: valAt(B.x, K, lt, 'x'), y: valAt(B.y, K, lt, 'y'), rot: valAt(B.rot, K, lt, 'rot') } : B; }
+// 돌리기: Shift를 누르면 15°씩, 아니면 0·90·180° 가까이에서 붙어요
+const snapAng = (a, e) => { a = ((a + 180) % 360 + 360) % 360 - 180; if (e.shiftKey) return Math.round(a / 15) * 15; const r9 = Math.round(a / 90) * 90; return Math.abs(a - r9) < 4 ? r9 : Math.round(a * 10) / 10; };
+
+// ---- 둘째 줄(자막·얹는 것·효과·소리 막대) ----
+const firstLine = v => String(v || '').split('\n')[0].trim();
+export function nameOf(k, o) {
+  if (k === 'cap') return firstLine(o.text) || '(빈 자막)';
+  if (k === 'over') return o.text != null ? firstLine(o.text) || '(빈 글자)' : ((state.project.media.find(m => m.id === o.mediaId) || {}).name || '그림');
+  if (k === 'fx') return (fxLib().FXK[o.kind] || [0, o.kind])[1];
+  return o.name || '소리';
+}
+const kindName = (k, o) => (k === 'over' ? (o.text != null ? '글자' : '얹는 그림') : KINDS[k]);
+const listOf = (s, k) => (k === 'cap' ? s.caps || (s.caps = []) : k === 'over' ? s.overs || (s.overs = []) : k === 'fx' ? s.fx || (s.fx = []) : ownTracks(s));
+// 같은 종류끼리 시간이 겹치면 줄을 나눠요 (서로 가리지 않게). 돌려주는 것: [막대 { k, o, a, b, row }, 줄 수]
+export function laneRows(s) {
+  const out = []; let base = 0;
+  for (const k of ['over', 'cap', 'fx', 'aud']) {
+    const L = (k === 'aud' ? tracksOf(s) : k === 'over' ? s.overs : k === 'cap' ? s.caps : s.fx) || [], ends = [];
+    for (const it of L.map(o => { const [a, b] = spanItem(s, k, o); return { k, o, a, b }; }).sort((p, q) => p.a - q.a)) { let r = ends.findIndex(e => e <= it.a + 1e-6); if (r < 0) { r = ends.length; ends.push(0); } ends[r] = it.b; it.row = base + r; out.push(it); }
+    base += ends.length;
+  }
+  return [out, base];
+}
+// 자막·얹는 것·효과·소리 하나를 골라요. 재생 막대가 그 바깥이면 그것이 보이는 때로 옮겨요 (얹는 것은 다 나타난 때)
+export function focusItem(k, id, seek = true) {
+  const s = seqOf(); if (!s) return; if (k === 'aud') ownTracks(s);   // 예전 한 줄 소리도 고칠 수 있게 목록으로 바꿔 둬요
+  const o = itemOf(s, k, id); if (!o) return;
+  if (k === 'over') upText(o, s);
+  V.focus = { k, id };
+  if (seek) { const [a, b] = spanItem(s, k, o); if (V.t < a - 1e-6 || V.t >= b) { if (V.playing) play(false); V.t = clamp(k === 'over' ? shownAt(o) : a, 0, Math.max(0, total(s) - 1e-4)); paintTime('near'); } }
+  emit();
+}
+const curItem = () => { const s = seqOf(), f = V.focus, o = s && f ? itemOf(s, f.k, f.id) : null; return o ? { s, k: f.k, o } : null; };
+function delItem() { const c = curItem(); if (!c) return; const L = listOf(c.s, c.k); L.splice(L.indexOf(c.o), 1); V.focus = null; commit(`${kindName(c.k, c.o)} 지우기`); }
+// 복제: 얹는 것은 조금 비켜서 바로 위에, 소리는 파일도 따로 한 벌
+async function dupItem() {
+  const c = curItem(); if (!c) return; const { s, k, o } = c, y = { ...JSON.parse(JSON.stringify(o)), id: uid({ cap: 'k', over: 'o', fx: 'f', aud: 'a' }[k]) };
+  if (k === 'aud') { const b = await idb.get('blobs', 'aud:' + o.id); if (!b) { toast('소리 파일을 찾지 못했어요.', 'err'); return; } await idb.put('blobs', 'aud:' + y.id, b); }
+  if (k === 'over') { y.x = Math.min(95, (o.x ?? 50) + 3); y.y = Math.min(95, (o.y ?? 50) + 3); }
+  const L = listOf(s, k); L.splice(L.indexOf(o) + 1, 0, y); V.focus = { k, id: y.id }; commit(`${kindName(k, o)} 복제`);
+}
+// 얹는 것 순서: 뒤에 있을수록 화면에서 위에 그려요
+function zItem(up) { const c = curItem(); if (!c || c.k !== 'over') return; const L = c.s.overs; L.splice(L.indexOf(c.o), 1); if (up) L.push(c.o); else L.unshift(c.o); commit(up ? '맨 위로' : '맨 아래로'); }
+// 고른 것이 나오는 부분만 한 번 재생해요
+function playItem() { const c = curItem(); if (!c) return; const [a, b] = spanItem(c.s, c.k, c.o); playSpan(a, b); }
+// 꾸민 뒤 보여 주기: 처음부터 다 나타나고 조금 더까지 재생하고, 글자가 보이는 채로 멈춰요
+function showOver(o) { const d = shownAt(o), out = o.aout ? (o.aout.d || 0.6) : 0; playSpan(o.t0, Math.max(d, Math.min(o.t0 + o.dur - out - 0.02, d + 1.2))); }
+const menuItem = (label, id) => ({ label, keys: keyOf(id), run: () => run(id), disabled: !canRun(cmd(id)) });
+function itemMenu(k, o) {
+  return [{ label: '이 부분 재생', run: playItem }, menuItem('복제', 'video.dupItem'), ...(k === 'over' ? [{ label: '맨 위로', run: () => zItem(true) }, { label: '맨 아래로', run: () => zItem(false) }] : []),
+    ...(k === 'aud' ? [menuItem('전체 길이에 깔기', 'video.audFit')] : []), ...((k === 'over' && o.text != null) || k === 'cap' ? [{ label: '글자 고치기', run: () => { wantFocus = o.id; emit(); } }, { label: '이 글자를 AI 더빙…', run: () => dubThis(o) }] : []), '-', { label: '지우기', keys: 'Delete', run: delItem }];
+}
+
+// ---- 효과 넣기 (8.x '효과' 탭처럼): 그림 단추와 빠른 묶음 12가지 ----
+const FX_ICON = { snow: '❄️', rain: '🌧️', sakura: '🌸', hearts: '💗', sparkle: '✨', stars: '⭐', confetti: '🎊', bubbles: '🫧', embers: '🔥', bokeh: '🟡', focus: '✳️', speed: '💨', shake: '〰️', zoom: '🔍', flash: '⚡', invert: '◐', glitch: '📺', vhs: '📼', grain: '🎞️', leak: '☀️', vignette: '⭕', bw: '◑', 'cam-rec': '🔴', 'cam-phone': '📱', 'cam-vf': '🎯', 'cam-vhs': '📼', 'cam-cctv': '📹', 'cam-film': '🎞️', 'cam-letterbox': '🎬' };
+// 빠른 묶음: [이름, [[효과, 바꿀 값]…]] (8.x anim.js의 FX_PRESETS)
+export const FX_PRE = [
+  ['눈 오는 밤', [['snow', { n: 120 }], ['vignette', { amt: 0.55 }]]], ['축하 파티', [['confetti', { n: 130 }], ['sparkle', { n: 40 }], ['flash', { amt: 0.7 }]]],
+  ['설렘', [['hearts', { n: 30 }], ['bokeh', { n: 20, color: '#ffc4dc' }], ['leak', { color: '#ff8fc0', amt: 0.7 }]]], ['충격', [['zoom', {}], ['shake', {}], ['flash', {}], ['focus', { n: 110 }]]],
+  ['공포', [['glitch', { amt: 0.8 }], ['vhs', {}], ['vignette', { amt: 0.9 }]]], ['회상', [['grain', {}], ['bw', { amt: 0.85 }], ['vignette', { amt: 0.6 }]]],
+  ['벚꽃 엔딩', [['sakura', { n: 70 }], ['leak', { color: '#ffb3c8', amt: 0.6 }]]], ['비 오는 날', [['rain', { n: 220 }], ['vignette', { amt: 0.5, color: '#0a1428' }]]],
+  ['반짝반짝', [['stars', { n: 80 }], ['sparkle', { n: 30 }]]], ['속도감', [['speed', { n: 60 }], ['shake', { amt: 0.4, t1: null }]]],
+  ['불꽃', [['embers', { n: 80 }], ['leak', { color: '#ff6a00', amt: 0.7 }]]], ['옛날 비디오', [['vhs', {}], ['grain', { amt: 0.7 }]]],
+];
+const FX_COL = new Set(['snow', 'rain', 'sakura', 'hearts', 'sparkle', 'stars', 'confetti', 'bubbles', 'embers', 'bokeh', 'focus', 'speed', 'flash', 'leak', 'vignette']);   // 색을 바꿀 수 있는 효과
+const LB = [['0', '없음'], ['2.39', '시네마 2.39 : 1'], ['2', '2 : 1'], ['1.85', '1.85 : 1'], ['1.78', '16 : 9'], ['1.33', '4 : 3'], ['1', '1 : 1'], ['0.8', '4 : 5'], ['0.5625', '9 : 16']];
+const today = () => { const d = new Date(); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
+// 효과 하나 만들기 (카메라 화면 날짜는 오늘로). ex = 바꿀 값 (t1: null이면 끝까지)
+function fxNew(kind, t0, ex = {}) { const f = fxLib().FX_DEF(kind, t0); if (kind.startsWith('cam-')) f.date = today(); const e = { ...ex }; if ('t1' in e) { f.t1 = e.t1; delete e.t1; } return Object.assign(f, e); }
+const fxT0 = s => +(V.t >= total(s) - 0.05 ? 0 : V.t).toFixed(2);
+function addFx(kind) { const s = seqOf(); if (!s || !s.scenes.length) return null; if (V.playing) play(false); const f = fxNew(kind, fxT0(s)); (s.fx || (s.fx = [])).push(f); V.focus = { k: 'fx', id: f.id }; commit('효과 넣기'); playSpan(f.t0, Math.min(f.t1 ?? total(s), f.t0 + 2.5)); return f; }
+function addFxPre(i) { const s = seqOf(); if (!s || !s.scenes.length || !FX_PRE[i]) return null; if (V.playing) play(false); const t0 = fxT0(s), L = FX_PRE[i][1].map(([k, ex]) => fxNew(k, t0, ex)); (s.fx || (s.fx = [])).push(...L); V.focus = { k: 'fx', id: L[L.length - 1].id }; commit(`효과 묶음: ${FX_PRE[i][0]}`); playSpan(t0, Math.min(total(s), t0 + 2.5)); return L; }
+function fxDialog() {
+  const s = seqOf(); if (!s || !s.scenes.length) return; const L = fxLib();
+  const b = (label, icon2, title, on, cls = '') => h('button.vid-fxb' + cls, { title, onclick: () => { d.close(); on(); } }, icon2 ? h('span', { 'aria-hidden': 'true' }, icon2) : null, label);
+  const d = dialog({ title: '효과 넣기', wide: true, body: h('div.vid-fxd', null,
+    h('p.dlg-text', null, `지금 시각(${fxT0(s).toFixed(1)}초)부터 넣고 한 번 재생해 보여 줘요. 넣은 뒤 오른쪽 칸에서 양·크기·색·시간을 바꿔요.`),
+    h('h3.sec', null, '빠른 묶음 (여러 효과를 한 번에)'), h('div.vid-fxg', null, FX_PRE.map(([n, X], i) => b(n, null, X.map(([k]) => (L.FXK[k] || [0, k])[1]).join(' + '), () => addFxPre(i), '.pre'))),
+    ...[['p', '떠다니는 것'], ['s', '화면 효과'], ['c', '카메라 화면 (녹화 점·시간이 움직여요)']].flatMap(([g2, label]) => [h('h3.sec', null, label), h('div.vid-fxg', null, L.FX_KINDS.filter(x => x[2] === g2).map(([k, n]) => b(n, FX_ICON[k] || '·', `${n}: 지금 시각부터 넣어요`, () => addFx(k))))])),
+    buttons: [{ label: '닫기' }] });
+}
+// 고른 글자·자막을 더빙 창으로 (나오는 때를 같이 보내서 '글자 나오는 때에 맞춰' 넣을 수 있어요)
+async function dubThis(o) { if (!String(o.text || '').trim()) { toast('대사가 적힌 글자를 골라 주세요.'); return; } (await import('../ui/geminitools.js')).dubOpen({ add: [{ text: o.text, t: +(o.t0 || 0).toFixed(2) }] }); }
+// 글자 얹기: 지금 시각에 넣고, 넣자마자 보이게 재생 막대를 다 나타난 때로 옮겨요 (나타나는 움직임 때문에 넣은 순간에는 투명했어요)
+export function addTextOver(extra = {}, label = '글자 얹기') {
+  const s = seqOf(); if (!s || !s.scenes.length) return null; if (V.playing) play(false);
+  const T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2);
+  const o = { id: uid('o'), text: '글자를 적어 주세요', color: '#ffffff', sc: '#000000', sw: 12, t0, dur: +Math.min(3, Math.max(0.5, T - t0)).toFixed(2), x: 50, y: 50, fs: 8, opacity: 1, ain: { n: 'bounceIn', d: 0.6 }, ...extra };
+  (s.overs || (s.overs = [])).push(o); V.focus = { k: 'over', id: o.id }; if (cv) wantFocus = o.id;
+  V.t = clamp(shownAt(o), 0, Math.max(0, T - 1e-4)); commit(label); return o;
+}
+// 빠른 꾸미기 (8.x에서 옮김): 모양과 움직임을 한 번에. [이름, 꾸밈] — 움직임은 [이름, 초]
+export const TPRE = [
+  ['예능 자막', { color: '#ffe94d', sc: '#1a1a1a', sw: 12, ain: ['bounceIn', 0.6], aout: ['fadeOut', 0.3] }],
+  ['쾅! 충격', { color: '#ff3b3b', sc: '#ffffff', sw: 14, ain: ['zoomIn', 0.35], tfx: 'shiver' }],
+  ['타자기 자막', { color: '#ffffff', sw: 0, bold: false, box: true, boxColor: '#000000', boxA: 60, per: 'type', gap: 0.08, aout: ['fadeOut', 0.4] }],
+  ['한 글자씩 통통', { color: '#ffffff', sc: '#ff5c8a', sw: 11, per: 'each', gap: 0.07, ain: ['bounceInDown', 0.7], aloop: ['bounce', 1.4] }],
+  ['물결 글자', { color: '#bff4ff', sc: '#0b4b8c', sw: 10, per: 'each', gap: 0.05, ain: ['fadeInUp', 0.5], tfx: 'wave', aout: ['fadeOut', 0.4] }],
+  ['네온 사인', { color: '#ffffff', sc: '#ff3fa4', sw: 4, glow: 40, glowColor: '#ff3fa4', ain: ['fadeIn', 0.5], tfx: 'neon', aout: ['fadeOut', 0.4] }],
+  ['무지개', { color: '#ff4d4d', sc: '#ffffff', sw: 10, per: 'each', gap: 0.04, ain: ['bounceIn', 0.6], tfx: 'rainbow' }],
+  ['글리치', { color: '#ffffff', sc: '#111111', sw: 8, per: 'blur', gap: 0.02, tfx: 'glitch', aout: ['fadeOut', 0.2] }],
+  ['심쿵', { color: '#ff5c8a', sc: '#ffffff', sw: 12, glow: 30, glowColor: '#ffb3c8', ain: ['zoomIn', 0.4], aloop: ['heartBeat', 1.3], aout: ['zoomOut', 0.4] }],
+  ['오싹', { color: '#d90000', sc: '#000000', sw: 8, glow: 38, glowColor: '#000000', per: 'blur', gap: 0.1, tfx: 'shiver', aout: ['fadeOut', 0.8] }],
+  ['둥실둥실', { color: '#ffffff', sc: '#5a6cff', sw: 10, per: 'each', gap: 0.05, ain: ['fadeInUp', 0.6], tfx: 'float', aout: ['fadeOutUp', 0.6] }],
+  ['툭 떨어지기', { color: '#ffffff', sc: '#222222', sw: 11, per: 'drop', gap: 0.08, aout: ['fadeOutDown', 0.4] }],
+  ['빛처럼 휙', { color: '#fff3b0', sc: '#5a3a00', sw: 6, glow: 25, glowColor: '#ffd24d', ain: ['lightSpeedInLeft', 0.6], aout: ['lightSpeedOutRight', 0.5] }],
+  ['영화 엔딩', { color: '#ffffff', sw: 0, bold: false, glow: 14, glowColor: '#000000', ain: ['fadeIn', 1.2], aout: ['fadeOut', 1] }],
+  ['짜잔!', { color: '#ffffff', sc: '#ff8a00', sw: 12, ain: ['jackInTheBox', 0.8], aloop: ['tada', 1.5], aout: ['bounceOut', 0.6] }],
+  ['경첩 퇴장', { color: '#ffffff', sc: '#111111', sw: 10, ain: ['rollIn', 0.8], aout: ['hinge', 1.6] }],
+];
+const LOOKS = ['color', 'sc', 'sw', 'bold', 'glow', 'glowColor', 'box', 'boxColor', 'boxA', 'per', 'gap', 'tfx', 'ain', 'aloop', 'aout'];
+function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] of Object.entries(P)) o[k] = Array.isArray(v) ? { n: v[0], d: v[1] } : v; }
+// 꾸민 글자 얹기: 고르면 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요
+function styledDialog() {
+  const s = seqOf(); if (!s || !s.scenes.length) return;
+  const d = dialog({ title: '꾸민 글자 얹기', body: h('div', null, h('p.dlg-text', null, '고르면 지금 시각에 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요. 글자는 오른쪽 칸에서 바로 고쳐 적어요.'), h('div.vid-pre', null, TPRE.map(([n, P]) => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: n }, '꾸민 글자 얹기'); if (o) { applyPre(o, P); showOver(o); } } }, n)))), buttons: [{ label: '닫기' }] });
+}
+// 장면마다 자막 한 줄씩: 아주 짧은 장면(움짤 한 장 등)이 이어지면 한 자막으로 묶어요. 고른 자막이 있으면 그 모양을 따라요
+function capsPerScene() {
+  const s = seqOf(); if (!s || !s.scenes.length) return;
+  const f = V.focus && V.focus.k === 'cap' ? itemOf(s, 'cap', V.focus.id) : null, look = f ? JSON.parse(JSON.stringify(f)) : { pos: 'bottom', size: 5 }, spans = []; let a = 0, run0 = null;
+  for (const x of s.scenes) { if (x.dur < 0.5) { if (run0 == null) run0 = a; } else { if (run0 != null) { spans.push([run0, a]); run0 = null; } spans.push([a, a + x.dur]); } a += x.dur; }
+  if (run0 != null) spans.push([run0, a]);
+  const made = spans.filter(([p, q]) => q - p >= 0.2).map(([p, q], i) => ({ ...look, id: uid('k'), text: `자막 ${i + 1}`, t0: +p.toFixed(3), dur: +(q - p).toFixed(3) }));
+  if (!made.length) return;
+  (s.caps || (s.caps = [])).push(...made); V.focus = { k: 'cap', id: made[0].id }; if (cv) wantFocus = made[0].id; V.t = made[0].t0;
+  commit(`장면마다 자막 ${made.length}개`); toast(`자막 ${made.length}개를 장면마다 하나씩 만들었어요. 아래 줄에서 하나씩 눌러 글자를 바꿔요.`);
+}
+// SRT 자막 파일 불러오기·저장 (번역한 자막을 넣거나, 만든 자막을 따로 쓰려고)
+function srtIn() {
+  const i = h('input', { type: 'file', accept: '.srt,.vtt,text/plain' }); i.onchange = async () => { const f = i.files[0]; if (!f) return;
+    const L = srtParse(await f.text()); if (!L.length) { toast('자막을 찾지 못했어요. SRT 파일인지 봐 주세요.', 'err'); return; }
+    const s = ensureSeq(), c0 = V.focus && V.focus.k === 'cap' ? itemOf(s, 'cap', V.focus.id) : null, look = c0 ? JSON.parse(JSON.stringify(c0)) : { pos: 'bottom', size: 5 }, T = total(s);
+    const made = L.map(l => ({ ...look, id: uid('k'), text: l.text, t0: +l.t0.toFixed(3), dur: +Math.max(0.1, l.t1 - l.t0).toFixed(3) })); (s.caps || (s.caps = [])).push(...made);
+    V.focus = { k: 'cap', id: made[0].id }; commit('SRT 자막 불러오기'); const late = made.filter(c => c.t0 >= T).length;
+    toast(`자막 ${made.length}개를 넣었어요.` + (late ? ` 영상이 끝난 뒤에 나오는 ${late}개는 장면을 늘리면 보여요.` : '')); }; i.click();
+}
+async function srtOut() {
+  const s = seqOf(), L = ((s && s.caps) || []).filter(c => String(c.text || '').trim()).sort((p, q) => p.t0 - q.t0); if (!L.length) { toast('저장할 자막이 없어요.'); return; }
+  const name = `${outName(s)}.srt`; if (await download(new Blob(['﻿' + srtOf(L.map(c => ({ t0: c.t0, t1: c.t0 + c.dur, text: c.text })))], { type: 'text/plain;charset=utf-8' }), name)) toast(`'${name}'로 저장했어요.`);
+}
+// 소리를 영상 처음부터 끝까지 깔아요. 영상보다 짧으면 되풀이를 켜요 (8.x처럼)
+async function audFit() {
+  const c = curItem(); if (!c || c.k !== 'aud') return; const a = c.o, o = await audOf(a).catch(() => null); if (!o) { toast('소리 파일을 찾지 못했어요.', 'err'); return; }
+  if (!o.len && isFinite(o.el.duration)) o.len = o.el.duration;
+  a.t0 = 0; delete a.span; const short = lenOf(a, o) < total(c.s) - 0.05; if (short) a.loop = true; else delete a.loop;
+  commit('전체 길이에 깔기'); if (short) toast('소리가 영상보다 짧아서 되풀이하게 했어요.');
+}
+// 장면 그림 자리: 가운데로·원래대로·모든 장면에 같게 (고른 장면, 없으면 지금 보이는 장면)
+const picTargets = () => { const s = seqOf(); if (!s) return []; const L = s.scenes.filter(x => V.sel.has(x.id)); if (L.length) return L; const n = sceneNow(s); return n ? [n.x] : []; };
+const PIC_KEYS = ['px', 'py', 'zoom', 'rot', 'flip', 'op'];
+function picSet(how) {
+  const L = picTargets(); if (!L.length) return; const s = seqOf();
+  if (how === 'center') L.forEach(x => { delete x.px; delete x.py; });
+  else if (how === 'reset') L.forEach(x => { for (const k of PIC_KEYS) delete x[k]; });
+  else { const src = L[0]; s.scenes.forEach(x => { if (x === src) return; for (const k of PIC_KEYS) { if (src[k] == null) delete x[k]; else x[k] = src[k]; } }); }
+  commit(how === 'center' ? '그림 가운데로' : how === 'reset' ? '그림 원래대로' : '그림 자리 모든 장면에');
 }
 function tickPlay(now) {
   const s = seqOf(); if (!V.playing || !s) return;
-  V.t += (now - V.last) / 1000; V.last = now;
+  V.t += (now - V.last) / 1000 * V.rate; V.last = now;
+  if (V.stopAt != null && V.t >= V.stopAt) { V.t = clamp(V.stopAt, 0, Math.max(0, total(s) - 1e-4)); play(false); draw(); paintTime(); return; }   // 보기만 하던 부분이 끝났어요
+  if (V.rate < 0 && V.t <= 0) { V.t = 0; play(false); return; }   // 거꾸로 감다가 처음에 닿으면 멈춰요
   if (V.t >= total(s)) { V.t = 0; syncAudio(s, true); } else syncAudio(s);
-  draw(); const clock = document.querySelector('.vid-clock'); if (clock) clock.textContent = fmt(V.t) + ' / ' + fmt(total(s));
-  const head = document.querySelector('.vid-head'); if (head) head.style.left = headX(s) + 'px';
+  draw(); paintTime('page');
   V.raf = requestAnimationFrame(tickPlay);
 }
-const PX = 80;   // 1초 = 80px (짧은 장면도 최소 폭은 보이게)
-const widthOf = x => Math.max(14, x.dur * PX);
-const headX = s => { let a = 0, px = 0; for (const x of s.scenes) { if (V.t < a + x.dur) return px + (V.t - a) / x.dur * widthOf(x); a += x.dur; px += widthOf(x); } return px; };
+// 시간 막대: 시각은 어디서나 같은 비율(1초 = V.pps px)로 놓여요. 장면 줄·위 눈금·얹는 것 줄이 다 같은 자를 써요
+const X0 = 8;   // 장면 줄 안쪽 여백
+const startsOf = s => s.scenes.reduce((a, x) => (a.push(a[a.length - 1] + x.dur), a), [0]);
+const headX = () => V.t * V.pps;
 const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
-function play(on) {
-  V.playing = on; cancelAnimationFrame(V.raf); const s = seqOf();
+const fpsOf = s => s.fps || 24;
+const lastFrameT = s => Math.max(0, Math.ceil(total(s) * fpsOf(s) - 1e-6) - 1) / fpsOf(s);   // 마지막 장이 시작하는 시각
+const frameNo = s => { const f = fpsOf(s), N = Math.max(1, Math.ceil(total(s) * f - 1e-6)); return [Math.min(N, Math.floor(V.t * f + 1e-6) + 1), N]; };
+function play(on, rate = 1) {
+  V.playing = on; V.rate = on ? rate : 1; V.stopAt = null; cancelAnimationFrame(V.raf); const s = seqOf();
   if (on) { V.last = performance.now(); V.raf = requestAnimationFrame(tickPlay); }
   syncAudio(s, true);
   if (!on) { for (const o of AUD.values()) o.el.pause(); for (const c of CLIP.values()) if (c.el) c.el.pause(); }
   emit();
 }
+// 재생 막대 옮기기 (눌러서·키로 옮길 때는 재생을 멈춰요). 화면 밖으로 나가면 줄을 따라 넘겨요
+function seekTo(t) {
+  const s = seqOf(); if (!s) return;
+  if (V.playing) play(false);
+  V.t = clamp(t, 0, Math.max(0, total(s) - 1e-4)); draw(); paintTime('near');
+}
+// 시계·몇 번째 장·재생 막대·위 눈금을 지금 시각에 맞춰요 (장면 줄 전체를 다시 그리지 않고 가볍게)
+function paintTime(follow) {
+  const s = seqOf(); if (!UI || !s) return;
+  const [n, N] = frameNo(s), T = total(s);
+  if (UI.clock) UI.clock.textContent = fmt(V.t) + ' / ' + fmt(T);
+  if (UI.frame) UI.frame.textContent = `${n} / ${N}장`;
+  for (const hd of UI.room.querySelectorAll('.vid-head')) hd.style.left = headX() + 'px';
+  if (follow) {
+    const sc = UI.strip, x = X0 + headX(), v0 = sc.scrollLeft, w = sc.clientWidth;
+    if (x < v0 + 4 || x > v0 + w - 24) sc.scrollLeft = Math.max(0, follow === 'page' || x < v0 + 4 ? x - 24 : x - w + 60);   // 재생 중에는 한 쪽씩 넘겨요
+  }
+  drawRuler();
+}
+// 위 눈금: 보이는 폭만큼만 그려요 (아무리 긴 영상도 가볍게). 끝 뒤는 어둡게, 재생 막대 머리는 감자색
+function drawRuler() {
+  if (!UI) return; const c = UI.ruler, s = seqOf(), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; if (!W || !H) return;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d'), css = getComputedStyle(document.documentElement), col = k => css.getPropertyValue(k).trim();
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); if (!s || !s.scenes.length) return;
+  const pps = V.pps, off = X0 - UI.strip.scrollLeft, T = total(s), X = t => off + t * pps;
+  const steps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600], maj = steps.find(v => v * pps >= 72) || 600, mn = maj / (maj * pps >= 160 ? 10 : 5);
+  const label = t => (t >= 60 ? `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}` : maj < 1 ? t.toFixed(maj < 0.1 ? 2 : 1) + '초' : Math.round(t * 10) / 10 + '초');
+  g.fillStyle = col('--well'); g.fillRect(Math.max(0, X(T)), 0, W, H);
+  g.strokeStyle = col('--faint'); g.fillStyle = col('--dim'); g.font = `10px ${getComputedStyle(document.body).fontFamily}`; g.textBaseline = 'top'; g.lineWidth = 1; g.beginPath();
+  for (let k = Math.max(0, Math.floor(-off / pps / mn)); k * mn <= (W - off) / pps; k++) {
+    const t = k * mn, x = Math.round(X(t)) + 0.5, M = Math.abs(t / maj - Math.round(t / maj)) < 1e-6;
+    g.moveTo(x, H); g.lineTo(x, M ? 3 : H - 5); if (M) g.fillText(label(t), x + 3, 3);
+  }
+  g.stroke();
+  const hx = Math.round(X(V.t)) + 0.5; g.fillStyle = col('--potato'); g.fillRect(hx - 0.5, 0, 1, H); g.beginPath(); g.moveTo(hx - 5, 0); g.lineTo(hx + 5, 0); g.lineTo(hx, 7); g.closePath(); g.fill();
+}
+// 확대·축소: 마우스가 있는 곳(없으면 재생 막대)의 시각이 제자리에 남게
+function zoomTo(pps, clientX) {
+  pps = clamp(pps, 4, 4000); if (!UI) { V.pps = pps; return; }
+  const sc = UI.strip, r = sc.getBoundingClientRect(), ax = clientX != null ? clientX - r.left : clamp(X0 + headX() - sc.scrollLeft, 0, sc.clientWidth), ta = (sc.scrollLeft + ax - X0) / V.pps;
+  V.pps = pps; UI.paint(); sc.scrollLeft = Math.max(0, ta * pps + X0 - ax); drawRuler();
+}
+const fitPps = () => { const s = seqOf(); return UI && s ? (UI.strip.clientWidth - X0 * 2 - 50) / Math.max(0.5, total(s)) : V.pps; };   // 장면 줄 끝의 빈칸(48px)까지 옆으로 넘기지 않고 다 보이게
 
+// 내보낼 파일 이름: 정해 둔 것이 없으면 작업 이름을 써요 (8.x처럼). 파일 이름에 못 쓰는 글자는 빼요
+const cleanName = v => String(v || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+export const outName = s => cleanName(s && s.out) || cleanName(state.project.name) || cleanName(s && s.name) || '영상';
+// 내보내기에서 고른 것은 형식마다 기억해요 (다음에 열면 그대로). size = 긴 쪽(0이면 그대로), fps = 움짤 초당 장 수(0이면 영상과 같게), mb = 용량 맞추기(0이면 안 맞춰요)
+const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90, loop: true, mb: 0 }, gif: { size: 800, fps: 0, colors: 256, dither: true, loop: true, mb: 0 } };
+const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
+const mbOf = b => (b / 1048576 < 0.1 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1048576).toFixed(1)}MB`);
+// 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
+const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); await clipPrep(s, t); renderSeq(g, s, t, w, hh); } });
+const loadAll = s => Promise.all([...s.scenes.map(x => (x.clip ? clipOf(x.clip).wait : x.seq ? Promise.all(x.seq.map(ensureBitmap)) : ensureBitmap(x.mediaId))), ...(s.overs || []).filter(o => o.mediaId).map(o => ensureBitmap(o.mediaId))]);
 function exportDialog() {
   const s = seqOf(); if (!s || !s.scenes.length) return;
-  const F = { fmt: canMp4() ? 'mp4' : 'webp', size: 0, loop: true }, box = h('div');
-  const fmts = [['mp4', '영상 (MP4)', '어디서나 열리고 용량이 작아요.', canMp4()], ['webp', '움짤 (WebP)', '화질이 좋아요.', true], ['gif', '움짤 (GIF)', '어디에나 올릴 수 있지만 256색이고 용량이 커요.', true]].filter(f => f[3]);
-  const drawBox = () => box.replaceChildren(
-    h('p.dlg-text', null, `${s.w} × ${s.h}, 초당 ${s.fps}장, ${total(s).toFixed(1)}초예요.`),
-    h('div.choice', { role: 'radiogroup' }, fmts.map(([v, t, d]) => h('label.choice-item' + (F.fmt === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'vfmt', checked: F.fmt === v, onchange: () => { F.fmt = v; drawBox(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
-    h('div.field-row', { style: 'margin-top:12px' },
-      h('label.field', null, h('span.field-name.w', null, '크기'), h('select.text', { 'aria-label': '크기', onchange: e => { F.size = +e.target.value; } }, [[0, '그대로'], [1080, '긴 쪽 1080'], [800, '긴 쪽 800'], [640, '긴 쪽 640'], [480, '긴 쪽 480']].filter(([v]) => !v || v < Math.max(s.w, s.h)).map(([v, t]) => h('option', { value: v, selected: F.size === v }, t)))),
-      F.fmt !== 'mp4' ? h('label.check', null, h('input', { type: 'checkbox', checked: F.loop, onchange: e => { F.loop = e.target.checked; } }), '계속 되풀이') : h('span')));
-  drawBox();
-  dialog({ title: '영상 내보내기', body: box, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => { (async () => {
-    if (EXPORTING) { toast('이미 내보내는 중이에요. 끝난 뒤에 다시 해 주세요.'); return; }
-    // 진행 창이 떠 있는 동안에는 장면을 고칠 수 없어요 (만드는 도중에 장면이 바뀌지 않게). 멈추기를 누르면 그만둬요
-    play(false); EXPORTING = true; let stop = false; const free = hold(), msg = h('p.dlg-text', null, '파일을 만드는 중이에요.'), bar = h('progress', { max: 100, value: 0, style: 'width:100%', 'aria-label': '내보내기 진행' });
-    const pd = dialog({ title: '영상 내보내기', dismiss: false, body: h('div', null, msg, bar), buttons: [{ label: '멈추기', run: () => { stop = true; msg.textContent = '멈추는 중이에요.'; return false; } }] });
+  const S = expSet(), F = { fmt: S.fmt && (S.fmt !== 'mp4' || canMp4()) ? S.fmt : canMp4() ? 'mp4' : 'webp', name: outName(s), many: false }, box = h('div'); let dlg = null, ask = 0;
+  const T = total(s), big = Math.max(s.w, s.h), snd = allTracks(s).length > 0, O = () => S[F.fmt], anim = () => F.fmt !== 'mp4';
+  const opts = () => ({ size: O().size && O().size < big ? O().size : 0, quality: F.fmt === 'gif' ? 90 : O().q, fps: anim() ? O().fps || 0 : 0, colors: O().colors, dither: O().dither, loop: O().loop });
+  const save = () => settings.set('videoExport', { fmt: F.fmt, mp4: S.mp4, webp: S.webp, gif: S.gif });
+  const fpsNow = () => (anim() ? animFps(F.fmt, O().fps || s.fps) : s.fps), dims = () => outSize(s.w, s.h, opts().size);
+  const est = h('span.panel-note.vid-est', { 'aria-live': 'polite' }), sum = h('p.panel-note');
+  // 아래 줄: 만들 크기·빠르기·장 수, MP4는 예상 용량도 바로 (움짤은 '예상 용량 보기'를 눌러 재요)
+  const info = () => { const [W, H] = dims(), f = fpsNow(), n = Math.round(T * f); ask++;
+    sum.textContent = `${W} × ${H} · 초당 ${f}장 · ${T.toFixed(1)}초 · ${anim() ? `많아야 ${n}장 (안 움직이는 곳은 한 장으로 합쳐요)` : `${n}장`}`;
+    est.textContent = anim() ? '' : `예상 약 ${mbOf((mp4Rate(W, H, f, O().q) + (snd ? 160000 : 0)) * T / 8)} · ${(mp4Rate(W, H, f, O().q) / 1e6).toFixed(1)}Mbps${O().mb ? ` · ${O().mb}MB에 맞춰요` : ''}`; };
+  const set = (k, v, redraw) => { O()[k] = v; save(); if (redraw) drawBox(); else info(); };
+  const row = (label, ...kids) => h('label.field', null, h('span.field-name.w', null, label), ...kids);
+  const pickRow = (label, k, list) => row(label, h('select.text', { 'aria-label': label, onchange: e => set(k, +e.target.value, true) }, list.map(([v, t]) => h('option', { value: v, selected: String(O()[k] ?? '') === String(v) }, t))));
+  const range = (label, k, min, max) => { const out = h('span.field-unit', null, String(O()[k])); return row(label, h('input.range', { type: 'range', min, max, step: 1, value: O()[k], 'aria-label': label, oninput: e => { O()[k] = +e.target.value; out.textContent = e.target.value; info(); }, onchange: save }), out); };
+  const tickRow = (label, k, title) => h('label.check', { title }, h('input', { type: 'checkbox', checked: O()[k] !== false, 'aria-label': label, onchange: e => set(k, e.target.checked) }), label);
+  const sizes = [[0, `그대로 (${s.w} × ${s.h})`], [2160, '긴 쪽 2160'], [1440, '긴 쪽 1440'], [1080, '긴 쪽 1080'], [800, anim() ? '긴 쪽 800 (추천)' : '긴 쪽 800'], [640, '긴 쪽 640'], [480, '긴 쪽 480 (가볍게)'], [360, '긴 쪽 360']].filter(([v]) => !v || v < big);
+  // 예상 용량: 작게 그려 보며 실제로 들어갈 장 수를 세고, 세 장만 만들어 재요 (값을 바꾸면 다시 눌러요)
+  const guess = async () => {
+    const my = ++ask, o = opts(); est.textContent = '재는 중이에요…';
     try {
-      await Promise.all([...s.scenes.map(x => x.clip ? clipOf(x.clip).wait : ensureBitmap(x.mediaId)), ...(s.overs || []).filter(o => o.mediaId).map(o => ensureBitmap(o.mediaId))]);
-      const audio = F.fmt === 'mp4' ? await audioBuffer(s, total(s)).catch(() => null) : null;
-      const blob = await encodeRender({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop) throw new Error('stopped'); await clipPrep(s, t); renderSeq(g, s, t, w, hh); } }, F.fmt, { size: F.size, loop: F.loop, quality: 90, audio }, p => { if (stop) return; bar.value = Math.round(p * 100); msg.textContent = `파일을 만드는 중이에요. ${Math.round(p * 100)}%`; });
-      if (stop) throw new Error('stopped');
-      pd.close(); const ok = await download(blob, `${s.name}.${F.fmt}`); if (ok) toast(`'${s.name}.${F.fmt}'로 내보냈어요.`);
-    } catch (e) { pd.close(); const m = String(e && e.message); if (stop || m === 'stopped') toast('내보내기를 멈췄어요.'); else toast(m === 'nomp4' ? '이 컴퓨터에서는 MP4를 만들 수 없어요. WebP나 GIF로 저장해 주세요.' : '파일을 만들지 못했어요. ' + ((e && e.message) || ''), 'err'); }
-    finally { free(); EXPORTING = false; draw(); }
-  })(); } }] });
+      await loadAll(s); GRAB++; let r = null; try { r = await estimate(exportSrc(s), F.fmt, o, () => my !== ask || !box.isConnected, p => { if (my === ask) est.textContent = `재는 중이에요… ${Math.round(p * 100)}%`; }); } finally { GRAB--; draw(); } if (!r || my !== ask) return;
+      const mb = (+O().mb || 0) * 1048576;
+      est.textContent = `예상 약 ${mbOf(r.bytes)} (${r.frames}장)` + (mb && r.bytes > mb ? ` · ${O().mb}MB보다 커서 저장할 때 줄여요` : '');
+    } catch (e) { if (my === ask) est.textContent = '재지 못했어요.'; }
+  };
+  const drawBox = () => {
+    const f = F.fmt, [W, H] = dims();
+    box.replaceChildren(
+      h('p.dlg-text', null, `${s.w} × ${s.h}, 초당 ${s.fps}장, ${T.toFixed(1)}초예요.`),
+      h('label.field.vid-fname', { style: 'margin:10px 0' }, h('span.field-name.w', null, '파일 이름'), h('input.text', { type: 'text', value: F.name, 'aria-label': '파일 이름', spellcheck: 'false', oninput: e => { F.name = e.target.value; }, onkeydown: e => { if (e.key === 'Enter' && !e.isComposing && dlg) { e.preventDefault(); dlg.el.querySelector('.dlg-foot .btn.primary').click(); } } }), h('span.field-unit', null, '.' + f)),
+      h('div.choice', { role: 'radiogroup' }, fmts.map(([v, t, d]) => h('label.choice-item' + (f === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'vfmt', checked: f === v, onchange: () => { F.fmt = v; save(); drawBox(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+      h('div.vid-exp', null,
+        row('크기', h('select.text', { 'aria-label': '크기', onchange: e => set('size', +e.target.value, true) }, sizes.map(([v, t]) => h('option', { value: v, selected: opts().size === v }, t))), h('span.field-unit', null, `${W} × ${H}`)),
+        ...(f === 'mp4' ? [range('화질', 'q', 40, 100)] : [
+          pickRow('초당 장 수', 'fps', [[0, `영상과 같게 (${animFps(f, s.fps)}장)`], ...[8, 10, 12, 15, 20, 24, 25, 30, 50, 60].filter(v => f !== 'gif' || v <= 50).map(v => [v, `${v}장`])]),
+          f === 'gif' ? pickRow('색 수', 'colors', [[256, '256색 (선명)'], [128, '128색'], [64, '64색 (가볍게)'], [32, '32색']]) : range('화질', 'q', 40, 100),
+          h('div.btn-row', null, f === 'gif' ? tickRow('색 경계 부드럽게', 'dither', '색이 바뀌는 곳을 점으로 섞어 계단 무늬를 줄여요 (끄면 조금 가벼워요)') : null, tickRow('계속 되풀이', 'loop'))]),
+        row('용량 맞추기', h('input.num', { type: 'number', min: 0, max: 2000, step: 0.5, value: O().mb || 0, 'aria-label': '용량 맞추기 (MB 이하, 0이면 안 맞춰요)', title: '0이면 안 맞춰요', onchange: e => set('mb', clamp(+e.target.value || 0, 0, 2000)) }), h('span.field-unit', null, 'MB 이하')),
+        h('p.panel-note', null, `0이면 맞추지 않아요. 넘으면 ${f === 'mp4' ? '비트레이트' : f === 'gif' ? '색 수·크기' : '화질·크기'}를 줄여 다시 만들어요 (커뮤니티·SNS 용량 제한에 맞출 때).`),
+        h('div.btn-row', null, anim() ? h('button.btn.small', { onclick: guess, title: '몇 장이 들어가는지 세고, 세 장을 만들어 보고 재요' }, '예상 용량 보기') : null, est),
+        snd && anim() ? h('p.panel-note.warn', null, '소리는 움짤에 들어가지 않아요. 소리까지 넣으려면 MP4로 내보내세요.') : null,
+        f === 'gif' && s.fps > 50 ? h('p.panel-note', null, 'GIF는 초당 50장까지만 돼요(그보다 빠르면 브라우저가 느리게 틀어요). 60장 움짤은 WebP로 저장하세요.') : null,
+        sum));
+    info();
+  };
+  const fmts = [['mp4', '영상 (MP4)', '어디서나 열리고 용량이 작아요. 소리도 들어가요.', canMp4()], ['webp', '움짤 (WebP)', 'GIF보다 선명하고 가벼워요. 초당 60장도 돼요.', true], ['gif', '움짤 (GIF)', '어디에나 올릴 수 있지만 256색이라 사진은 조금 거칠어요.', true]].filter(x => x[3]);
+  drawBox();
+  dlg = dialog({ title: '영상 내보내기', wide: true, body: box, onClose: () => { ask++; }, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => {
+    if (EXPORTING) { toast('이미 내보내는 중이에요. 끝난 뒤에 다시 해 주세요.'); return false; }
+    const n = Math.round(T * fpsNow());
+    if (anim() && n > (F.fmt === 'gif' ? 1500 : 3000) && !F.many) {   // 8.x처럼: 아주 긴 움짤은 먼저 물어봐요
+      confirmBox('장 수가 많아요', `움직이는 곳이 많으면 ${n}장까지 들어가서 오래 걸리고 파일이 아주 커져요. '초당 장 수'를 낮추거나 길이를 줄여 보세요. 긴 것은 MP4가 좋아요. 그래도 만들까요?`, '그래도 만들기').then(ok => { if (ok && dlg) { F.many = true; dlg.el.querySelector('.dlg-foot .btn.primary').click(); } });
+      return false;
+    }
+    (async () => {
+      // 이름을 바꿨으면 이 영상에 기억해 둬요 (작업 이름과 같으면 따로 두지 않아요)
+      const fmt = F.fmt, name = cleanName(F.name) || outName(s), file = `${name}.${fmt}`, o = opts(), max = (+O().mb || 0) * 1048576, want = outSize(s.w, s.h, o.size);
+      if (name !== outName(s)) { if (name === cleanName(state.project.name)) delete s.out; else s.out = name; commit('내보낼 파일 이름'); }
+      // 진행 창이 떠 있는 동안에는 장면을 고칠 수 없어요 (만드는 도중에 장면이 바뀌지 않게). 멈추기를 누르면 그만둬요
+      play(false); EXPORTING = true; let stop = false; const free = hold(), msg = h('p.dlg-text', null, '파일을 만드는 중이에요.'), bar = h('progress', { max: 100, value: 0, style: 'width:100%', 'aria-label': '내보내기 진행' });
+      const pd = dialog({ title: '영상 내보내기', dismiss: false, body: h('div', null, msg, bar), buttons: [{ label: '멈추기', run: () => { stop = true; msg.textContent = '멈추는 중이에요.'; return false; } }] });
+      try {
+        await loadAll(s);
+        const audio = fmt === 'mp4' ? await audioBuffer(s, T).catch(() => null) : null;
+        const blob = await encodeFit(exportSrc(s, () => stop), fmt, { ...o, audio }, max, (p, tries) => { if (stop) return; bar.value = Math.round(p * 100); msg.textContent = (tries ? `용량에 맞추려고 줄여서 다시 만드는 중이에요 (${tries + 1}번째). ` : '파일을 만드는 중이에요. ') + `${Math.round(p * 100)}%`; });
+        if (stop) throw new Error('stopped');
+        pd.close(); const ok = await download(blob, file); if (!ok) return;
+        const less = [blob.tries > 0 && Math.max(blob.W, blob.H) < Math.max(...want) - 2 && `크기를 ${blob.W} × ${blob.H}로`, fmt === 'gif' && blob.colors && blob.colors < (o.colors || 256) && `색 수를 ${blob.colors}색으로`, fmt === 'webp' && blob.quality && blob.quality < o.quality && `화질을 ${blob.quality}로`].filter(Boolean);
+        const au = !allTracks(s).length ? '' : fmt !== 'mp4' ? ' 움짤에는 소리가 들어가지 않아요.' : blob.noAudio ? ' 이 컴퓨터에서는 소리를 넣지 못해서 화면만 저장했어요.' : ' 소리도 넣었어요.';
+        toast(`'${file}'로 내보냈어요 (${mbOf(blob.size)}${fmt !== 'mp4' ? `, ${blob.frames}장` : ''}).` + (less.length ? ` 용량에 맞추려고 ${less.join(', ')} 줄였어요.` : '') + (max && blob.size > max ? ` 그래도 ${O().mb}MB보다 커요. 크기나 초당 장 수를 낮춰 보세요.` : '') + au);
+      } catch (e) { pd.close(); const m = String(e && e.message); if (stop || m === 'stopped') toast('내보내기를 멈췄어요.'); else toast(m === 'nomp4' ? '이 컴퓨터에서는 MP4를 만들 수 없어요. WebP나 GIF로 저장해 주세요.' : '파일을 만들지 못했어요. ' + ((e && e.message) || ''), 'err'); }
+      finally { free(); EXPORTING = false; draw(); }
+    })();
+  } }] });
 }
 
+// 재생 단추·시간 막대에 쓰는 작은 그림 (16칸 선 그림)
+const IC = { start: 'M3.5 3.5v9 M8.5 4l-4 4l4 4 M13 4l-4 4l4 4', back: 'M10 4l-4 4l4 4', play: 'M5 3.2l8 4.8l-8 4.8z', pause: 'M5.5 3.5v9 M10.5 3.5v9', fwd: 'M6 4l4 4l-4 4', end: 'M12.5 3.5v9 M7.5 4l4 4l-4 4 M3 4l4 4l-4 4', minus: 'M3.5 8h9', plus: 'M8 3.5v9 M3.5 8h9' };
+const vicon = d => { const s = icon('', 16); s.firstChild.setAttribute('d', d); return s; };
+let wantFocus = null;   // 다음에 오른쪽 칸을 그릴 때 바로 적을 수 있게 초점을 줄 칸 (방금 넣은 글자·자막)
 export const videoRoom = {
   id: 'video', title: '영상', icon: 'video',
   mount(el) {
     cv = h('canvas.vid-view', { 'aria-label': '미리보기' });
     wrap = h('div.vid-stage', null, cv);
     const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side'), lane = h('div.vid-lane', { 'aria-label': '얹는 그림과 자막이 나오는 때' });
-    el.append(h('div.vid-room', null, h('div.vid-top', null, wrap, side), bar, lane, strip));
-    strip.addEventListener('scroll', () => { lane.scrollLeft = strip.scrollLeft; });
-    // 창이나 패널 크기가 바뀌면 미리 보기를 그 크기에 맞춰 다시 그려요
-    new ResizeObserver(() => draw()).observe(wrap);
-    const ro = new ResizeObserver(draw); ro.observe(wrap);
-    const isClip = f => /^video\//.test(f.type) || /\.(mp4|mkv|mov|m4v|webm|avi|gif|webp)$/i.test(f.name);
-    const drop = e => { e.preventDefault(); strip.classList.remove('over'); const all = [...(e.dataTransfer.files || [])], fs = all.filter(isClip); if (all.length) { e.stopPropagation(); (async () => { for (const f of fs) await clipToScenes(f); await addFilesToVideo(all.filter(f => !isClip(f))); })(); return; } let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) addScenes(ids); };
-    strip.addEventListener('dragover', e => { e.preventDefault(); strip.classList.add('over'); }); strip.addEventListener('dragleave', () => strip.classList.remove('over')); strip.addEventListener('drop', drop);
+    const ruler = h('canvas.vid-ruler', { 'aria-label': '시간 눈금', title: '누르거나 끌면 그 시각으로 가요. Ctrl+휠로 크게·작게 봐요.' });
+    // 시간 막대 크기: 눈금 줄 오른쪽 끝에 (재생 줄이 좁아도 내보내기 단추가 가려지지 않게)
+    const zb = (d, label, keys, id) => h('button.icon-btn.small', { title: `${label} (${keys})`, 'aria-label': label, onclick: () => run(id) }, typeof d === 'string' ? vicon(d) : d);
+    const zoom = h('div.vid-zoom', { role: 'group', 'aria-label': '시간 막대 크기' }, zb(IC.minus, '시간 막대 작게 보기', '-', 'video.zoomOut'), zb(icon('fit', 14), '영상 전체가 한눈에 보이게', '\\', 'video.zoomFit'), zb(IC.plus, '시간 막대 크게 보기', '+, Ctrl+휠', 'video.zoomIn'));
+    const room = h('div.vid-room', null, h('div.vid-top', null, wrap, side), bar, h('div.vid-rulerbox', null, ruler, zoom), lane, strip);
+    el.append(room);
+    strip.addEventListener('scroll', () => { lane.scrollLeft = strip.scrollLeft; drawRuler(); });
+    // 창이나 패널 크기가 바뀌면 미리 보기와 눈금을 그 크기에 맞춰 다시 그려요
+    const ro = new ResizeObserver(() => { draw(); drawRuler(); }); ro.observe(wrap); ro.observe(ruler);
+    // 끌어 놓기: 보관함 그림이나 컴퓨터의 그림·영상·움짤·소리 파일. 장면 줄에 놓으면 가까운 장면 경계에 끼워 넣고, 소리는 놓은 시각에 (미리보기에 놓으면 맨 뒤, 소리는 재생 막대 자리)
+    const dropAt = e => { const s = seqOf(); if (!s || !s.scenes.length || !strip.contains(e.target)) return null; const st = startsOf(s), t = tAt(e); return st.reduce((b, v, j) => (Math.abs(v - t) < Math.abs(st[b] - t) ? j : b), 0); };
+    const dropT = e => { const s = seqOf(); return s && (strip.contains(e.target) || lane.contains(e.target)) ? clamp(tAt(e), 0, Math.max(0, total(s) - 0.05)) : V.t; };
+    const drop = e => { e.preventDefault(); strip.classList.remove('over'); mark(null); const at = dropAt(e), fs = [...(e.dataTransfer.files || [])];
+      if (fs.length) { e.stopPropagation(); addFiles(fs, at, dropT(e)); return; }
+      let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) addScenes(ids, undefined, undefined, at); };
+    strip.addEventListener('dragover', e => { e.preventDefault(); strip.classList.add('over'); const at = dropAt(e), s = seqOf(); mark(at == null || !s ? null : startsOf(s)[at]); });
+    strip.addEventListener('dragleave', e => { if (!strip.contains(e.relatedTarget)) { strip.classList.remove('over'); mark(null); } }); strip.addEventListener('drop', drop);
     wrap.addEventListener('dragover', e => e.preventDefault()); wrap.addEventListener('drop', drop);
+    lane.addEventListener('dragover', e => e.preventDefault()); lane.addEventListener('drop', drop);
+    UI = { room, strip, lane, side, ruler, clock: null, frame: null, paint: () => { paintStrip(); paintLane(); } };
 
-    const update = () => {
-      const s = seqOf(), T = s ? total(s) : 0;
-      if (s) { [...V.sel].forEach(id => { if (!s.scenes.some(x => x.id === id)) V.sel.delete(id); }); V.t = clamp(V.t, 0, Math.max(0, T - 0.0001)); }
-      // 움직임 점 목록: 점마다 시각과 값. '지금 시각에 점 넣기'는 그때의 모습을 그대로 점으로 남겨요
-      const keyRows = (o, fields, what, now) => {
-        if (o.to && !o.keys) { o.keys = [{ t: o.dur, ...o.to }]; delete o.to; }
-        const K = o.keys || [], pct = k => k === 'opacity', shown = (k, v) => (pct(k) ? Math.round(v * 100) : +(+v).toFixed(1)), stored = (k, v) => (pct(k) ? v / 100 : v);
-        return [...[...K].sort((a, b) => a.t - b.t).map(q => h('div.key', null,
-          h('div.field-row', null, num('때', +q.t.toFixed(2), 0.1, 0.05, v => { q.t = clamp(v, 0.05, o.dur); commit(what + ' 움직임 점'); }, '초'), h('button.icon-btn', { title: '이 점 지우기', 'aria-label': `${q.t.toFixed(2)}초 점 지우기`, onclick: () => { o.keys = o.keys.filter(z => z !== q); if (!o.keys.length) delete o.keys; commit(what + ' 움직임 점 지우기'); } }, icon('trash'))),
-          h('div.field-row.wrap', null, fields.map(([k, label, min, max]) => num(label, shown(k, q[k]), 1, min, v => { q[k] = stored(k, clamp(v, min, max)); commit(what + ' 움직임 점'); }, '%'))))),
-          h('button.btn.small', { title: '지금 재생 막대가 있는 시각에, 그때의 모습 그대로 점을 넣어요. 그다음 값을 바꾸면 그 시각에 그 모습이 돼요.', onclick: () => { const t = +clamp(now, 0.05, o.dur).toFixed(2), kk = keysOf(o), q = { t }; fields.forEach(([k, , , , def]) => { q[k] = valAt(o[k] ?? def, kk, t, k); }); o.keys = [...(o.keys || []).filter(z => Math.abs(z.t - t) > 0.01), q]; commit(what + ' 움직임 점 넣기'); } }, '지금 시각에 움직임 점 넣기')];
-      };
-      const one = s && V.sel.size === 1 ? s.scenes.find(x => V.sel.has(x.id)) : null, many = s ? s.scenes.filter(x => V.sel.has(x.id)) : [];
+    // ---- 재생 줄: 처음 · 한 장 뒤 · 재생 · 한 장 앞 · 끝, 시계와 몇 번째 장, 시간 막대 크기 ----
+    const paintBar = () => {
+      const s = seqOf(), T = s ? total(s) : 0; zoom.hidden = !T;
+      const ib = (d, label, keys, id) => h('button.icon-btn', { title: `${label} (${keys})`, 'aria-label': label, disabled: !T, onclick: () => run(id) }, vicon(d));
+      const rate = V.playing && V.rate !== 1 ? (V.rate < 0 ? `거꾸로 ${-V.rate}배` : `${V.rate}배 빠르게`) : '';
       bar.replaceChildren(
-        h('button.btn.small', { disabled: !T, onclick: () => play(!V.playing), title: 'Space' }, V.playing ? '멈춤' : '재생'),
-        h('span.vid-clock', null, fmt(V.t) + ' / ' + fmt(T)),
+        h('div.vid-tr', { role: 'group', 'aria-label': '재생' },
+          ib(IC.start, '처음으로', 'Home', 'video.home'), ib(IC.back, '한 장 뒤로', '←, Shift+←는 5장', 'video.stepBack'),
+          h('button.btn.small.vid-play', { disabled: !T, onclick: () => play(!V.playing), title: '재생·멈춤 (Space). J는 거꾸로, K는 멈춤, L은 빨리 감기예요. 한 번 더 누르면 더 빨라져요.' }, vicon(V.playing ? IC.pause : IC.play), V.playing ? '멈춤' : '재생'),
+          ib(IC.fwd, '한 장 앞으로', '→, Shift+→는 5장', 'video.stepFwd'), ib(IC.end, '끝으로', 'End', 'video.end')),
+        UI.clock = h('span.vid-clock', null, fmt(V.t) + ' / ' + fmt(T)),
+        UI.frame = h('span.vid-frame', { title: '지금 보이는 장 / 전체 장 수 (초당 장 수 기준). ←·→로 한 장씩, ↑·↓로 장면 경계로 가요.' }, s ? frameNo(s).join(' / ') + '장' : ''),
+        h('span.vid-rate', { hidden: !rate }, rate),
         h('span.grow'),
         h('button.btn.small', { onclick: () => run('video.import'), title: '영상 파일은 클립 하나로, 움짤(GIF·WebP)은 장면들로 넣어요. 영상을 한 장씩 풀려면 메뉴 영상 > 영상을 한 장씩 장면으로 풀어 불러오기' }, '영상 불러오기'),
         h('button.btn.small', { onclick: () => run('video.addPicked'), title: '보관함에서 고른 그림을 장면으로 넣어요. 보관함 그림을 아래 줄로 끌어도 돼요.' }, '고른 그림 넣기'),
-        h('button.btn.small.primary', { disabled: !T, onclick: () => run('video.export') }, '내보내기'));
-      // 둘째 줄: 얹는 그림과 자막이 언제 나오는지 막대로 보여요. 누르면 그 시각으로 가요
-      const xOf = tt => { let a = 0, px = 8; for (const x of s.scenes) { if (tt < a + x.dur) return px + (tt - a) / x.dur * widthOf(x); a += x.dur; px += widthOf(x); } return px; };
-      const bars = s && s.scenes.length ? [...(s.overs || []).map(o => [o, 'over', o.text != null ? String(o.text).split('\n')[0] : (state.project.media.find(m => m.id === o.mediaId) || {}).name || '그림']), ...(s.fx || []).map(f => [{ t0: f.t0 || 0, dur: (f.t1 == null ? total(s) : f.t1) - (f.t0 || 0) }, 'fx', (fxLib().FXK[f.kind] || [0, f.kind])[1]]), ...(s.caps || []).map(c => [c, 'cap', String(c.text || '').split('\n')[0]]), ...tracksOf(s).map(a => [{ t0: a.t0 || 0, dur: lenOf(a, AUD.get(a.id)) || 1 }, 'aud', a.name])] : [];
-      const rows = ['over', 'cap', 'fx', 'aud'].filter(k => bars.some(b => b[1] === k));   // 얹는 것·자막·효과·소리를 줄을 나눠 보여요 (겹쳐서 안 읽히지 않게)
-      lane.hidden = !bars.length; lane.style.height = Math.max(1, rows.length) * 20 + 2 + 'px';
-      lane.replaceChildren(h('div.vid-lane-in', { style: `width:${s ? xOf(1e9) + 8 : 0}px` }, bars.map(([o, kind, name]) => h('button.vid-chip.' + kind, { style: `top:${rows.indexOf(kind) * 20 + 3}px;left:${xOf(o.t0)}px;width:${Math.max(10, xOf(o.t0 + o.dur) - xOf(o.t0))}px`, title: `${{ over: '얹는 것', aud: '소리', fx: '효과' }[kind] || '자막'}: ${name}, ${o.t0.toFixed(2)}초부터 ${o.dur.toFixed(2)}초 동안`, onclick: () => { V.t = o.t0; emit(); } }, name))));
+        h('button.btn.small.primary', { disabled: !T, onclick: () => run('video.export'), title: `MP4, WebP, GIF로 저장해요 (${keyOf('video.export') || 'Ctrl+E'})` }, '내보내기'));
+    };
+    // ---- 둘째 줄: 얹는 것·자막·효과·소리가 언제 나오는지 막대로 보여요. 누르면 골라요, 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요 ----
+    const xOf = tt => X0 + tt * V.pps, laneWait = new Set();
+    const paintLane = () => {
+      const s = seqOf(), [items, n] = s && s.scenes.length ? laneRows(s) : [[], 0];
+      for (const it of items) if (it.k === 'aud' && !AUD.get(it.o.id) && !laneWait.has(it.o.id)) { laneWait.add(it.o.id); audOf(it.o).then(() => { if (UI) paintLane(); }).catch(() => {}); }   // 소리 길이를 알면 막대를 다시 그려요
+      lane.hidden = !items.length; lane.style.height = Math.min(5, Math.max(1, n)) * 20 + 2 + 'px'; lane.style.overflowY = n > 5 ? 'auto' : 'hidden';   // 줄이 많으면 위아래로 넘겨 봐요
+      lane.replaceChildren(h('div.vid-lane-in', { style: `width:${s ? X0 * 2 + Math.ceil(total(s) * V.pps) + 48 : 0}px;height:${n * 20 + 2}px` }, items.map(({ k, o, a, b, row }) => { const on = !!V.focus && V.focus.id === o.id, name = nameOf(k, o);
+        return h('button.vid-chip.' + k + (on ? '.on' : ''), { 'data-k': k, 'data-id': o.id, 'aria-pressed': String(on), style: `top:${row * 20 + 3}px;left:${xOf(a)}px;width:${Math.max(6, (b - a) * V.pps)}px`, title: `${kindName(k, o)}: ${name}, ${a.toFixed(2)}~${b.toFixed(2)}초. 누르면 골라요. 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요.${k === 'cap' || o.text != null ? ' 두 번 누르면 글자를 고쳐 적어요.' : ''}`, onclick: e => { if (!e.detail) focusItem(k, o.id); } }, name); }),
+        h('div.vid-head', { style: `left:${headX()}px` }), h('div.vid-ins', { hidden: true }), h('div.vid-tip', { hidden: true })));
       lane.scrollLeft = strip.scrollLeft;
-      strip.replaceChildren(...(s && s.scenes.length ? [
-        ...s.scenes.map((x, i) => h('button.vid-scene' + (V.sel.has(x.id) ? '.on' : ''), { style: `width:${widthOf(x)}px`, title: x.clip ? `${i + 1}번 장면, 영상 '${x.name}', ${x.dur.toFixed(2)}초` : `${i + 1}번 장면, ${x.dur.toFixed(2)}초`, 'aria-pressed': String(V.sel.has(x.id)),
-          onclick: e => { if (e.shiftKey && V.sel.size) { const a = s.scenes.findIndex(y => V.sel.has(y.id)); s.scenes.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(y => V.sel.add(y.id)); } else if (e.ctrlKey || e.metaKey) { V.sel.has(x.id) ? V.sel.delete(x.id) : V.sel.add(x.id); } else { V.sel.clear(); V.sel.add(x.id); } V.t = startOf(s, x.id); emit(); },
-          oncontextmenu: e => { e.preventDefault(); if (!V.sel.has(x.id)) { V.sel.clear(); V.sel.add(x.id); emit(); } showMenu([{ label: '앞으로 옮기기', run: () => run('video.left') }, { label: '뒤로 옮기기', run: () => run('video.right') }, { label: '복제', run: () => run('video.dup') }, '-', { label: '장면 지우기', run: () => run('video.delete') }], e.clientX, e.clientY); },
-        }, h('img', { src: (x.clip ? x.thumb : state.thumbs.get(x.mediaId)) || '', alt: '', draggable: 'false' }), x.clip && h('span.vid-clipname', null, x.name))),
-        h('div.vid-head', { style: `left:${headX(s)}px` }),
-      ] : [h('p.empty', null, '보관함의 그림이나 영상 파일을 이 줄로 끌어다 놓으면 장면이 돼요. 캐릭터 작업실에서 만든 움직임도 여기로 보낼 수 있어요.')]));
-      const num = (label, val, step, min, on, unit) => { const i = h('input.num', { type: 'number', value: val, step, min, 'aria-label': label, onchange: () => { const v = parseFloat(i.value); if (!isNaN(v)) on(v); } }); return h('label.field', null, h('span.field-name.w', null, label), i, unit && h('span.field-unit', null, unit)); };
-      side.replaceChildren(...(!s ? [h('p.empty', null, '장면을 넣으면 영상 설정이 여기 보여요.')] : [
-        h('h3.sec', null, '영상'),
-        h('label.field', null, h('span.field-name.w', null, '크기'), h('select.text', { 'aria-label': '영상 크기', onchange: e => { const v = SIZES[+e.target.value]; if (v) { s.w = v[0]; s.h = v[1]; commit('영상 크기'); } } }, [h('option', { value: -1, selected: true }, `${s.w} × ${s.h}`), ...SIZES.map(([w, hh, t], i) => h('option', { value: i }, `${t} (${w} × ${hh})`))])),
-        h('label.field', null, h('span.field-name.w', null, '빠르기'), h('select.text', { 'aria-label': '초당 장 수', onchange: e => { s.fps = +e.target.value; commit('초당 장 수'); } }, [...new Set([...FPS, s.fps])].sort((a, b) => a - b).map(f => h('option', { value: f, selected: s.fps === f }, `초당 ${f}장`)))),
-        h('label.field', null, h('span.field-name.w', null, '바탕'), h('input', { type: 'color', value: s.bg || '#000000', 'aria-label': '바탕색', onchange: e => { s.bg = e.target.value; commit('바탕색'); } })),
-        h('h3.sec', null, many.length > 1 ? `장면 ${many.length}개` : '장면'),
-        !many.length ? h('p.panel-note', null, '아래 줄에서 장면을 누르면 길이와 맞춤을 바꿀 수 있어요. Shift나 Ctrl로 여러 개를 골라요.') : num('길이', +(one ? one.dur : many[0].dur).toFixed(3), 0.1, 0.02, v => { many.forEach(x => { x.dur = clamp(v, 0.02, x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from || 0)) : 600); }); commit('장면 길이'); }, '초'),
+    };
+    const laneTip = (ev, text) => { const m = lane.querySelector('.vid-tip'); if (!m) return; m.hidden = !text; if (text) { m.textContent = text; m.style.left = (ev.clientX - lane.getBoundingClientRect().left + lane.scrollLeft + 12) + 'px'; m.style.top = (ev.clientY - lane.getBoundingClientRect().top + lane.scrollTop - 22) + 'px'; } };
+    const chipMode = (chip, e) => { const r = chip.getBoundingClientRect(), edge = Math.min(7, r.width / 3); return e.clientX - r.left < edge ? 'l' : r.right - e.clientX < edge ? 'r' : 'm'; };
+    // ---- 장면 줄: 장면 폭 = 길이. 누르면 고르고 그 자리로, 끌면 순서, 오른쪽 끝을 끌면 길이 ----
+    const pick = (i, e) => { const s = seqOf(), x = s.scenes[i]; V.focus = null; if (e.shiftKey && V.sel.size) { const a = s.scenes.findIndex(y => V.sel.has(y.id)); s.scenes.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(y => V.sel.add(y.id)); } else if (e.ctrlKey || e.metaKey) { if (V.sel.has(x.id)) V.sel.delete(x.id); else V.sel.add(x.id); } else V.sel = new Set([x.id]); };
+    const mi = (label, id) => ({ label, keys: keyOf(id), run: () => run(id), disabled: !canRun(cmd(id)) });
+    const sceneMenu = (e, x, i) => {
+      e.preventDefault(); if (!V.sel.has(x.id) || V.focus) { if (!V.sel.has(x.id)) V.sel = new Set([x.id]); V.focus = null; emit(); }
+      const at = clamp(tAt(e), 0, total(seqOf()));
+      const L = picks(seqOf()), multi = L.length > 1, gN = grpScenes(seqOf(), x).length;
+      showMenu([{ label: '누른 자리에서 나누기', run: () => splitAt(at) }, mi('재생 막대 자리에서 나누기', 'video.split'), ...(x.clip && !multi ? [mi('이 영상 장면을 한 장씩 풀기…', 'video.explode')] : []), ...(x.mediaId && !multi ? [mi('AI 영상으로 바꾸기…', 'video.aiVideo')] : []),
+        '-', mi('넘김 고르기…', 'video.trans'), ...(x.rig || x.mediaId ? [mi(x.rig ? '캐릭터 움직이기로 고치기…' : '캐릭터 움직이기…', 'video.rig')] : []), ...(x.seq ? [mi('한 장씩 풀기', 'video.explode')] : []), ...(multi ? [mi('한 장면으로 묶기', 'video.bundle')] : []),
+        '-', mi('복제', 'video.dup'), mi('앞으로 옮기기', 'video.left'), mi('뒤로 옮기기', 'video.right'),
+        '-', mi('모두 고르기', 'video.selectAll'), ...(gN > 1 ? [{ label: `같은 움짤·영상 장면 모두 고르기 (${gN}장)`, run: () => run('video.selectGroup') }] : []),
+        ...(multi ? ['-', { head: `고른 장면 ${L.length}개 한꺼번에` }, mi('빠르기 바꾸기…', 'video.speed'), mi('거꾸로', 'video.reverse'), mi('부메랑', 'video.boomerang'), mi('반으로 솎기', 'video.thin'), mi('효과 없이', 'video.plain')] : []),
+        mi('AI 중간 장면…', 'video.interp'), '-', { label: '장면 지우기', keys: 'Delete', run: () => run('video.delete') }], e.clientX, e.clientY);
+    };
+    const paintStrip = () => {
+      const s = seqOf();
+      if (!s || !s.scenes.length) { strip.replaceChildren(h('p.empty', null, '보관함의 그림이나 영상 파일을 이 줄로 끌어다 놓으면 장면이 돼요. 캐릭터 작업실에서 만든 움직임도 여기로 보낼 수 있어요.')); return; }
+      const st = startsOf(s), pps = V.pps;
+      strip.classList.toggle('item', !!V.focus);   // 자막·글자를 고르고 있으면 장면 테두리는 흐리게
+      strip.replaceChildren(h('div.vid-track', { style: `width:${Math.ceil(st[st.length - 1] * pps) + 48}px` }, s.scenes.map((x, i) => { const w = Math.max(2, x.dur * pps), on = V.sel.has(x.id);
+        return h('button.vid-scene' + (on ? '.on' : ''), { style: `left:${st[i] * pps}px;width:${w}px`, 'data-i': i, 'aria-pressed': String(on),
+          title: `${i + 1}번 장면${x.clip ? `, 영상 '${x.name}'` : x.seq ? `, 움직임 '${x.name || ''}' ${x.seq.length}장${x.loop ? ' (늘이면 되풀이)' : ''}` : ''}, ${x.dur.toFixed(2)}초. 끌어서 순서를, 오른쪽 끝을 끌어서 길이를 바꿔요. 아래 ◇는 넘김이에요.`,
+          onclick: e => { if (e.detail) return; pick(i, e); V.t = st[i]; emit(); },   // 키보드(Enter)로 누를 때만. 마우스는 아래 pointerdown이 맡아요
+          oncontextmenu: e => sceneMenu(e, x, i) },
+          h('img', { src: thumbOf(x), alt: '', draggable: 'false' }), (x.clip || x.seq) && h('span.vid-clipname' + (x.seq ? '.seq' : ''), null, (x.seq ? (x.loop ? '⟳ ' : '▶ ') : '') + (x.name || '움직임')),
+          w > 26 && h('span.vid-sn', null, String(i + 1)), w > 84 && !x.clip && h('span.vid-sd', null, x.dur < 1 ? x.dur.toFixed(2) + '초' : x.dur.toFixed(1) + '초')); }),
+          // 장면 사이 ◇: 누르면 넘김을 골라요 (넘김이 있으면 감자색). 아주 좁은 장(움짤 한 장 등) 사이는 넘김이 있을 때만
+          s.scenes.map((x, i) => { const on = x.fade > 0; if (!i || (!on && (s.scenes[i - 1].dur * pps < 22 || x.dur * pps < 22))) return null;
+            return h('button.vid-trm' + (on ? '.on' : ''), { style: `left:${st[i] * pps}px`, 'data-tr': i, 'aria-label': `${i}번과 ${i + 1}번 장면 사이 넘김: ${trWord(x)}`, title: `${i + 1}번 장면으로 넘어갈 때: ${trWord(x)}. 누르면 넘김을 골라요.`, onclick: e => { if (!e.detail) { V.focus = null; V.sel = new Set([x.id]); emit(); transDialog([x.id]); } } }); })),   // 키보드(Enter)로 누를 때. 마우스는 아래 pointerdown이 맡아요
+        h('div.vid-head', { style: `left:${headX()}px` }), h('div.vid-ins', { hidden: true }), h('div.vid-tip', { hidden: true }));
+    };
+    const tAt = ev => (ev.clientX - strip.getBoundingClientRect().left + strip.scrollLeft - X0) / V.pps;
+    const mark = t => { const m = strip.querySelector('.vid-ins'); if (m) { m.hidden = t == null; if (t != null) m.style.left = t * V.pps + 'px'; } };
+    const tip = (ev, text) => { const m = strip.querySelector('.vid-tip'); if (!m) return; m.hidden = !text; if (text) { m.textContent = text; m.style.left = (ev.clientX - strip.getBoundingClientRect().left + strip.scrollLeft + 12) + 'px'; } };
+    const nudge = ev => { const r = strip.getBoundingClientRect(); if (ev.clientX > r.right - 30) strip.scrollLeft += 16; else if (ev.clientX < r.left + 30) strip.scrollLeft -= 16; };   // 끄는 중 가장자리에 가면 저절로 옆으로
+    const scrub = e => { const s = seqOf(); if (!s || !s.scenes.length) return; if (V.playing) play(false); const go = ev => { V.t = clamp(tAt(ev), 0, Math.max(0, total(s) - 1e-4)); draw(); paintTime(); }; go(e); drag(e, ev => { go(ev); nudge(ev); }, () => emit()); };
+    // 장면 경계 가까이(앞 장면의 오른쪽 끝 6px, 뒤 장면의 왼쪽 3px)를 누르면 앞 장면의 길이를 바꿔요. 몇 번 장면인지 돌려줘요 (아니면 -1)
+    // 아주 좁은 장면(움짤 한 장 등)은 대부분을 누를 수 있게 남겨요
+    const edgeOf = (el, e) => { const r = el.getBoundingClientRect(), i = +el.dataset.i; return r.right - e.clientX <= Math.min(6, r.width / 4) ? i : i > 0 && r.width >= 24 && e.clientX - r.left <= 3 ? i - 1 : -1; };
+    // 길이를 끄는 동안에는 장면 줄을 새로 만들지 않고 자리와 폭만 고쳐요 (장면이 수백 개여도 부드럽게)
+    const relayout = () => { const s = seqOf(), st = startsOf(s), els = strip.querySelectorAll('.vid-scene'), tr = strip.querySelector('.vid-track'); if (!tr || els.length !== s.scenes.length) { UI.paint(); return; }
+      els.forEach((el, i) => { el.style.left = st[i] * V.pps + 'px'; el.style.width = Math.max(2, s.scenes[i].dur * V.pps) + 'px'; }); tr.style.width = Math.ceil(st[st.length - 1] * V.pps) + 48 + 'px';
+      strip.querySelectorAll('.vid-trm').forEach(m => { m.style.left = st[+m.dataset.tr] * V.pps + 'px'; }); };
+    strip.addEventListener('pointerdown', e => {
+      const s = seqOf(); if (!s || e.button !== 0) return;
+      const tm = e.target.closest('.vid-trm'); if (tm) { e.preventDefault(); const x = s.scenes[+tm.dataset.tr]; if (!x) return; if (V.playing) play(false); V.focus = null; V.sel = new Set([x.id]); emit(); transDialog([x.id]); return; }   // 장면 사이 ◇: 넘김 고르기
+      const el = e.target.closest('.vid-scene'); if (!el) { scrub(e); return; }   // 빈 곳: 그 시각으로 (끌면 따라가요)
+      if (V.playing) play(false);
+      const ti = edgeOf(el, e);
+      if (ti >= 0 && s.scenes[ti]) {   // 경계: 끌어서 앞 장면 길이 바꾸기. 재생 막대 가까이 가면 거기에 붙어요 (Alt를 누르면 안 붙어요)
+        const i = ti, x = s.scenes[i], a = startsOf(s)[i], d0 = x.dur, max = maxDur(x);
+        if (!V.sel.has(x.id) || V.focus) { if (!V.sel.has(x.id)) V.sel = new Set([x.id]); V.focus = null; emit(); }
+        strip.classList.add('trim');
+        drag(e, ev => { let d = clamp(d0 + (ev.clientX - e.clientX) / V.pps, 0.02, max); const snap = !ev.altKey && Math.abs(a + d - V.t) * V.pps < 8 && V.t - a >= 0.02 && V.t - a <= max; if (snap) d = V.t - a; x.dur = +d.toFixed(d < 1 ? 3 : 2); relayout(); paintTime(); tip(ev, `${i + 1}번 장면 ${x.dur.toFixed(2)}초${snap ? ' · 재생 막대에 붙음' : ''}`); nudge(ev); },
+          () => { strip.classList.remove('trim'); tip(); if (x.dur !== d0) commit('장면 길이'); else emit(); });
+        return;
+      }
+      const i = +el.dataset.i, x = s.scenes[i]; if (!x) return;
+      const keep = !e.shiftKey && !e.ctrlKey && !e.metaKey && V.sel.has(x.id) && V.sel.size > 1;   // 여러 개 고른 것 중 하나를 누르면 그대로 두고 같이 끌어요
+      if (!keep) pick(i, e); else V.focus = null;
+      V.t = clamp(tAt(e), 0, Math.max(0, total(s) - 1e-4)); emit();
+      if (!V.sel.has(x.id)) return;
+      const ids = new Set(V.sel), rel = V.t - startOf(s, x.id); let to = null;
+      drag(e, ev => { if (to == null && Math.abs(ev.clientX - e.clientX) < 6) return; const st = startsOf(seqOf()), t = tAt(ev); to = st.reduce((b, v, j) => (Math.abs(v - t) < Math.abs(st[b] - t) ? j : b), 0); strip.classList.add('moving'); mark(st[to]); tip(ev, `${to + 1}번째 자리로${ids.size > 1 ? ` (${ids.size}개)` : ''}`); nudge(ev); },
+        () => { strip.classList.remove('moving'); mark(null); tip();
+          if (to == null) { if (keep) { V.sel = new Set([x.id]); emit(); } return; }
+          const q = seqOf(), S = q.scenes, moving = S.filter(y => ids.has(y.id)), rest = S.filter(y => !ids.has(y.id)); let k = to; for (let j = 0; j < to && j < S.length; j++) if (ids.has(S[j].id)) k--;
+          rest.splice(k, 0, ...moving); if (rest.every((y, j) => y === S[j])) return;
+          q.scenes = rest; V.t = clamp(startOf(q, x.id) + rel, 0, Math.max(0, total(q) - 1e-4)); commit(moving.length > 1 ? `장면 ${moving.length}개 옮기기` : '장면 옮기기'); });
+    });
+    strip.addEventListener('pointermove', e => { if (e.buttons) return; const el = e.target.closest && e.target.closest('.vid-scene'); strip.classList.toggle('edge', !!el && edgeOf(el, e) >= 0); });
+    strip.addEventListener('pointerleave', () => strip.classList.remove('edge'));
+    ruler.addEventListener('pointerdown', e => { if (e.button === 0) scrub(e); });
+    // 둘째 줄 막대: 누르면 고르고, 가운데를 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요. 재생 막대·장면 경계·다른 막대 끝에 붙어요 (Alt를 누르면 안 붙어요)
+    // 소리는 왼쪽 끝을 끌면 소리의 시작 자리도 같이 밀려서, 들리는 내용은 제자리에 있어요
+    let tap = {};   // 막대를 마지막으로 누른 것 (두 번 누르기)
+    const laneMark = t => { const m = lane.querySelector('.vid-ins'); if (m) { m.hidden = t == null; if (t != null) m.style.left = t * V.pps + 'px'; } };
+    lane.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const chip = e.target.closest('.vid-chip'); if (!chip) { scrub(e); return; }
+      const s = seqOf(); if (!s) return; const k = chip.dataset.k, id = chip.dataset.id, mode = chipMode(chip, e);
+      if (V.playing) play(false);
+      focusItem(k, id, false);   // 재생 막대는 그대로 (거기에 붙일 수 있게). 끌지 않고 놓으면 그것이 보이는 때로 가요
+      const o = itemOf(s, k, id); if (!o) return;
+      const T = total(s), [a0, b0] = spanItem(s, k, o), len = b0 - a0, A = AUD.get(o.id), file = A && A.len ? A.len : 0, from0 = o.from || 0, dur0 = o.dur, span0 = o.span;
+      const pts = [V.t, 0, T, ...startsOf(s), ...laneRows(s)[0].filter(it => it.o !== o).flatMap(it => [it.a, it.b])];
+      const snap = (t, ev) => { if (ev.altKey) return null; let best = null, d = 8 / V.pps; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; };
+      const r2 = v => Math.round(v * 100) / 100; let moved = false;
+      drag(e, ev => {
+        const dx = ev.clientX - e.clientX; if (!moved && Math.abs(dx) < 3) return; moved = true;
+        const dt = dx / V.pps; let a = a0, b = b0, sn = null;
+        if (mode === 'm') {
+          const hi = k === 'aud' ? Math.max(0, T - 0.1) : Math.max(0, T - len); let na = clamp(a0 + dt, 0, hi); const s1 = snap(na, ev), s2 = s1 == null ? snap(na + len, ev) : null;
+          if (s1 != null) { na = s1; sn = s1; } else if (s2 != null) { na = s2 - len; sn = s2; } a = clamp(na, 0, hi); b = a + len;
+        } else if (mode === 'l') {
+          const lo = k === 'aud' ? Math.max(0, a0 - from0) : 0; a = clamp(a0 + dt, lo, b0 - 0.1); const s1 = snap(a, ev); if (s1 != null && s1 >= lo && s1 <= b0 - 0.1) { a = s1; sn = s1; }
+        } else {
+          const hi = k === 'aud' && !o.loop ? (file ? a0 + file - from0 : b0) : Math.max(T, b0); b = clamp(b0 + dt, a0 + 0.1, hi); const s1 = snap(b, ev); if (s1 != null && s1 >= a0 + 0.1 && s1 <= hi) { b = s1; sn = s1; }
+        }
+        a = r2(a); b = r2(b);
+        if (k === 'cap' || k === 'over') { o.t0 = a; o.dur = Math.max(0.1, r2(b - a)); }
+        else if (k === 'fx') { o.t0 = a; o.t1 = b >= T - 0.005 ? null : b; }
+        else {
+          const d = r2(a - a0); o.t0 = a;
+          if (mode === 'l') { o.from = Math.max(0, r2(from0 + d)); if (dur0 != null) o.dur = Math.max(0.05, r2(dur0 - d)); if (o.loop && span0 != null) o.span = Math.max(0.1, r2(span0 - d)); }
+          else if (mode === 'r') { if (o.loop) { if (b >= T - 0.005) delete o.span; else o.span = r2(b - a); } else o.dur = Math.max(0.05, r2(b - a)); }
+        }
+        const el = lane.querySelector(`.vid-chip[data-id="${id}"]`); if (el) { el.style.left = xOf(a) + 'px'; el.style.width = Math.max(6, (b - a) * V.pps) + 'px'; }   // 끄는 동안에는 이 막대만 옮겨요 (자막이 수백 개여도 부드럽게)
+        laneMark(sn); laneTip(ev, `${KINDS[k]} ${a.toFixed(2)} ~ ${b.toFixed(2)}초${sn != null ? ' · 붙음' : ''}`); draw();
+        const r = lane.getBoundingClientRect(); if (ev.clientX > r.right - 30) strip.scrollLeft += 16; else if (ev.clientX < r.left + 30) strip.scrollLeft -= 16;
+      }, () => { laneMark(null); laneTip(); if (moved) { tap = {}; commit(`${KINDS[k]} ${mode === 'm' ? '시각' : '길이'}`); return; }
+        const twice = tap.id === id && performance.now() - tap.at < 450; tap = { id, at: performance.now() };   // 두 번 누르면 글자를 바로 고쳐 적게 (끌기 때문에 dblclick이 막대에 오지 않아서 직접 세요)
+        if (twice && (k === 'cap' || o.text != null)) { wantFocus = o.id; tap = {}; } focusItem(k, id, !twice); });
+    });
+    lane.addEventListener('pointermove', e => { if (e.buttons) return; const c = e.target.closest && e.target.closest('.vid-chip'); if (c) c.style.cursor = chipMode(c, e) === 'm' ? 'grab' : 'ew-resize'; });
+    lane.addEventListener('contextmenu', e => { const c = e.target.closest('.vid-chip'), s = seqOf(); if (!c || !s) return; e.preventDefault(); focusItem(c.dataset.k, c.dataset.id, false); const o = itemOf(s, c.dataset.k, c.dataset.id); if (o) showMenu(itemMenu(c.dataset.k, o), e.clientX, e.clientY); });
+
+    // ---- 미리보기에서 바로 고치기: 글자·그림을 끌어 옮기고, 모서리로 크기, 위 동그라미로 돌려요 (Shift = 15°씩). 빈 곳을 끌면 장면 그림을 옮겨요 ----
+    const viewAt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, cv.width / Math.max(1, r.width)]; };
+    // 누른 곳에 있는 것: 고른 것의 손잡이 → 자막 → 얹는 것(위에 그린 것부터) → 장면 그림
+    const hitView = (s, px, py, u) => {
+      const w = cv.width, hh = cv.height, G = selGeo(s, w, hh);
+      if (G && G.k !== 'scene') { const how = handleAt(G, px, py, u); if (how) return { ...G, how }; }
+      for (const c of [...(s.caps || [])].reverse()) { if (V.t < c.t0 || V.t >= c.t0 + c.dur || !String(c.text || '').trim()) continue; const g = { ...capGeo(c, w, hh), m: 4 * u, fixed: true }; if (handleAt(g, px, py, u)) return { ...g, k: 'cap', o: c, how: 'move' }; }
+      for (const o of [...(s.overs || [])].reverse()) { if (V.t < o.t0 || V.t >= o.t0 + o.dur) continue; const g = overGeo(o, V.t, w, hh); if (g && handleAt({ ...g, m: 4 * u, fixed: true }, px, py, u)) return { ...g, m: 4 * u, k: 'over', o, how: 'move' }; }
+      if (G && G.k === 'scene') return { ...G, how: handleAt(G, px, py, u) || 'move' };
+      const n = sceneNow(s); if (!n) return null; const b = scenePic(n.x, n.lt / n.x.dur);
+      return { ...(b ? sceneGeo(n.x, b, w, hh, n.lt / n.x.dur) : { cx: w / 2, cy: hh / 2 }), k: 'scene', o: n.x, lt: n.lt, m: 0, how: 'move', fresh: true };   // 아직 고르지 않은 장면: 누르면 골라요
+    };
+    // 휠로 바꾼 크기는 굴리기를 멈춘 뒤 한 번만 기록해요. 그사이 되돌렸으면(작업이 통째로 바뀜) 기록하지 않아요 (다시 하기 목록이 지워지지 않게)
+    let wheelT = 0; const later = label => { clearTimeout(wheelT); const P0 = state.project; wheelT = setTimeout(() => { if (state.project === P0) commit(label); }, 400); };
+    cv.addEventListener('pointerdown', e => {
+      const s = seqOf(); if (!s || !s.scenes.length || e.button !== 0) return;
+      if (V.playing) play(false);
+      const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return; e.preventDefault();
+      const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();   // 막은 누르기 때문에 초점이 보관함 등에 남지 않게 (그 뒤 Delete는 여기서 고른 것 몫이에요)
+      if (H.k === 'scene') { if (V.focus || !V.sel.has(H.o.id)) { V.focus = null; if (!V.sel.has(H.o.id)) V.sel = new Set([H.o.id]); emit(); } }
+      else if (!V.focus || V.focus.id !== H.o.id) focusItem(H.k, H.o.id, false);
+      const w = cv.width, hh = cv.height, d0 = Math.max(1, Math.hypot(px - H.cx, py - H.cy)), a0 = Math.atan2(py - H.cy, px - H.cx), far = ev => { const [qx, qy] = viewAt(ev); return Math.hypot(qx - px, qy - py) >= 3 * u; };
+      let moved = false; const turn = (ev, r0) => { const [qx, qy] = viewAt(ev); return snapAng(r0 + (Math.atan2(qy - H.cy, qx - H.cx) - a0) / DEG, ev); }, grow = ev => { const [qx, qy] = viewAt(ev); return Math.hypot(qx - H.cx, qy - H.cy) / d0; };
+      if (H.k === 'cap') {   // 자막: 위아래로 끌면 자리(위·가운데·아래)가 바뀌어요
+        const c = H.o, p0 = c.pos || 'bottom';
+        drag(e, ev => { if (!moved && !far(ev)) return; moved = true; const f = viewAt(ev)[1] / hh; c.pos = f < 1 / 3 ? 'top' : f < 2 / 3 ? 'middle' : 'bottom'; draw(); }, () => { if (moved && (c.pos || 'bottom') !== p0) commit('자막 자리'); });
+      } else if (H.k === 'over') {
+        const o = H.o, lt = clamp(V.t - o.t0, 0, o.dur), K = keysOf(o), sk = o.text != null ? 'fs' : 'size', at = (k, d) => valAt(o[k] ?? d, K, lt, k), P0 = { x: at('x', 50), y: at('y', 50), rot: at('rot', 0), sz: at(sk, sk === 'fs' ? 8 : 30) };
+        drag(e, ev => {
+          if (!moved && !far(ev)) return; moved = true; let v;
+          if (H.how === 'rot') v = { rot: turn(ev, P0.rot) };
+          else if (H.how === 'scale') v = { [sk]: +clamp(P0.sz * grow(ev), 0.5, sk === 'fs' ? 100 : 400).toFixed(2) };
+          else { const [qx, qy] = viewAt(ev); let nx = P0.x + (qx - px) / w * 100, ny = P0.y + (qy - py) / hh * 100; if (!ev.altKey) { if (Math.abs(nx - 50) < 1.2) nx = 50; if (Math.abs(ny - 50) < 1.2) ny = 50; } v = { x: +clamp(nx, -50, 150).toFixed(2), y: +clamp(ny, -50, 150).toFixed(2) }; }   // 가운데에 붙어요
+          putPose(o, lt, v, {}, overDefs(o)); draw();
+        }, () => { if (moved) commit(H.how === 'rot' ? '얹는 것 돌리기' : H.how === 'scale' ? '얹는 것 크기' : '얹는 것 옮기기'); });
+      } else {   // 장면 그림: 여러 장면을 골랐으면 (움직임 점이 없는 것들은) 같이 움직여요
+        const x = H.o, lt = H.lt ?? 0, P0 = poseOf(x, lt), others = V.sel.has(x.id) && V.sel.size > 1 ? s.scenes.filter(y => y !== x && V.sel.has(y.id) && !(y.keys && y.keys.length)).map(y => [y, sceneBase(y)]) : [];
+        drag(e, ev => {
+          if (!moved && !far(ev)) return; moved = true; let v;
+          if (H.how === 'rot') { v = { rot: turn(ev, P0.rot) }; others.forEach(([y, B]) => { y.rot = +(B.rot + v.rot - P0.rot).toFixed(1); }); }
+          else if (H.how === 'scale') { const f = grow(ev); v = { zoom: +clamp(P0.zoom * f, 5, 2000).toFixed(2) }; others.forEach(([y, B]) => { y.zoom = +clamp(B.zoom * f, 5, 2000).toFixed(2); }); }
+          else { const [qx, qy] = viewAt(ev); let nx = P0.x + (qx - px) / w * 100, ny = P0.y + (qy - py) / hh * 100; if (!ev.altKey) { if (Math.abs(nx) < 1.2) nx = 0; if (Math.abs(ny) < 1.2) ny = 0; } v = { x: +clamp(nx, -200, 200).toFixed(2), y: +clamp(ny, -200, 200).toFixed(2) }; others.forEach(([y, B]) => { y.px = +(B.x + v.x - P0.x).toFixed(2); y.py = +(B.y + v.y - P0.y).toFixed(2); }); }
+          putPose(x, lt, v, SCENE_NAMES, SCENE_DEFS); draw();
+        }, () => { if (moved) commit(H.how === 'rot' ? '그림 돌리기' : H.how === 'scale' ? '그림 크기' : '그림 옮기기'); });
+      }
+    });
+    cv.addEventListener('pointermove', e => { if (e.buttons) return; const s = seqOf(); if (!s || !s.scenes.length || V.playing) { cv.style.cursor = ''; return; } const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); cv.style.cursor = !H || H.fresh ? '' : H.how === 'rot' ? 'grab' : H.how === 'scale' ? 'nwse-resize' : H.k === 'cap' ? 'ns-resize' : 'move'; });
+    // 휠: 고른 글자·그림 위에서 굴리면 크기, 고른 장면 그림 위에서 굴리면 확대
+    cv.addEventListener('wheel', e => {
+      const s = seqOf(); if (!s || !s.scenes.length || V.playing) return; const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return;
+      const f = Math.pow(1.1, -e.deltaY / 100);
+      if (H.k === 'over' && V.focus && V.focus.id === H.o.id) { e.preventDefault(); const o = H.o, lt = clamp(V.t - o.t0, 0, o.dur), k = o.text != null ? 'fs' : 'size'; putPose(o, lt, { [k]: +clamp(valAt(o[k] ?? (k === 'fs' ? 8 : 30), keysOf(o), lt, k) * f, 0.5, k === 'fs' ? 100 : 400).toFixed(2) }, {}, overDefs(o)); draw(); later('얹는 것 크기'); }
+      else if (H.k === 'scene' && !V.focus && V.sel.has(H.o.id)) { e.preventDefault(); const x = H.o, lt = H.lt ?? 0; putPose(x, lt, { zoom: +clamp(poseOf(x, lt).zoom * f, 5, 2000).toFixed(2) }, SCENE_NAMES, SCENE_DEFS); draw(); later('그림 크기'); }
+    }, { passive: false });
+    cv.addEventListener('dblclick', () => { const s = seqOf(), o = focusOf(s); if (o && (V.focus.k === 'cap' || (V.focus.k === 'over' && o.text != null))) { const t = side.querySelector(`[data-k="${o.id}"]`); if (t) { t.focus(); t.select(); } } });
+    cv.addEventListener('contextmenu', e => {
+      const s = seqOf(); if (!s || !s.scenes.length) return; e.preventDefault(); if (V.playing) play(false);
+      const [px, py, u] = viewAt(e), H = hitView(s, px, py, u);
+      if (H && H.k !== 'scene') { focusItem(H.k, H.o.id, false); showMenu(itemMenu(H.k, H.o), e.clientX, e.clientY); return; }
+      if (H) { V.focus = null; if (!V.sel.has(H.o.id)) V.sel = new Set([H.o.id]); emit(); }
+      const xp = +clamp(px / cv.width * 100, 0, 100).toFixed(1), yp = +clamp(py / cv.height * 100, 0, 100).toFixed(1);
+      showMenu([{ label: '여기에 글자 얹기', keys: 'T', run: () => addTextOver({ x: xp, y: yp }) }, mi('꾸민 글자 얹기…', 'video.addStyled'), mi('이모지 얹기…', 'video.addEmoji'), mi('지금 시각에 자막 넣기', 'video.addCap'), '-', mi('그림 가운데로', 'video.picCenter'), mi('그림 원래대로', 'video.picReset'), mi('이 그림 자리를 모든 장면에', 'video.picAll')], e.clientX, e.clientY);
+    });
+    // 휠: Ctrl과 함께면 확대·축소, 그냥 굴리면 옆으로 넘겨요
+    const wheel = e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomTo(V.pps * Math.pow(1.0015, -e.deltaY), e.clientX); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); strip.scrollLeft += e.deltaY; } };
+    for (const x of [strip, lane, ruler]) x.addEventListener('wheel', wheel, { passive: false });
+
+    // ---- 오른쪽 칸: 영상·장면·자막·얹는 것·효과·소리 설정 ----
+    // 적는 중인 칸은 다시 그리지 않아요 (저장·AI 작업 알림이 와도 초점과 한글 조합이 그대로). 바뀐 것이 있을 때만 다시 그리고, 초점은 같은 칸에 돌려줘요
+    let sig = '', sigOf = null, typed = null, pending = false, force = false;
+    const fieldOf = a => (a && a !== side && side.contains(a) && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(a.tagName) ? a : null);
+    const labelOf = x => x && (x.getAttribute('aria-label') || x.textContent);
+    side.addEventListener('input', e => { typed = e.target; }, true);
+    side.addEventListener('change', () => { typed = null; force = true; }, true);
+    side.addEventListener('focusout', () => setTimeout(() => { if (pending) paintSide(); }));
+    side.addEventListener('keydown', e => { if (e.key === 'Escape' && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); e.stopPropagation(); e.target.blur(); } });   // Esc = 다 적었어요
+    let lastFocus = '';
+    const paintSide = () => {
+      const s = seqOf(), now = JSON.stringify([s, [...V.sel], V.focus, picked.size, state.project.media.length, (state.project.fonts || []).length, (settings.get('localFonts') || []).length, (state.project.pages || []).length, state.project.canvases.length]);
+      if (!force && !pending && !wantFocus && now === sig && s === sigOf) return;
+      const f = fieldOf(document.activeElement);
+      if (f && f === typed) { pending = true; return; }   // 칸을 떠나면(focusout) 다시 그려요
+      pending = false; force = false; typed = null; sig = now; sigOf = s;
+      const all = f ? [...side.querySelectorAll('input, textarea, select, button')] : [], at = all.indexOf(f), lab = labelOf(f), fk = JSON.stringify([V.focus, [...V.sel]]), same = fk === lastFocus, top = same ? side.scrollTop : 0;   // 다른 것을 고르면 맨 위부터 보여요
+      let range = null; try { if (f && typeof f.selectionStart === 'number') range = [f.selectionStart, f.selectionEnd]; } catch (_) { /* 고르기 범위가 없는 칸 */ }
+      side.replaceChildren(...sideKids(s)); side.scrollTop = top; lastFocus = fk;
+      if (wantFocus) { const g = side.querySelector(`[data-k="${wantFocus}"]`); wantFocus = null; if (g) { g.focus(); if (g.select) g.select(); return; } }
+      if (!f || !same) return;
+      const now2 = [...side.querySelectorAll('input, textarea, select, button')], g = labelOf(now2[at]) === lab ? now2[at] : now2.find(x => labelOf(x) === lab);
+      if (g) { g.focus({ preventScroll: true }); if (range) try { g.setSelectionRange(range[0], range[1]); } catch (_) { /* 숫자 칸 */ } }
+    };
+    // ---- 칸 만드는 작은 도구 ----
+    const num = (label, val, step, min, on, unit, aria) => { const i = h('input.num', { type: 'number', value: val, step, min, 'aria-label': aria || label, onchange: () => { const v = parseFloat(i.value); if (!isNaN(v)) on(v); else emit(); } }); return h('label.field', null, label && h('span.field-name.w', null, label), i, unit && h('span.field-unit', null, unit)); };
+    const pickOne = (label, val, opts, on) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: String(val ?? '') === String(v) }, t))));
+    const tick = (label, val, on, title) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!val, 'aria-label': label, onchange: e => on(e.target.checked) }), label);
+    const paint = (label, val, on) => h('label.field', null, h('span.field-name', null, label), h('input', { type: 'color', value: val, 'aria-label': label, onchange: e => on(e.target.value) }));
+    const btn = (label, on, title, dis) => h('button.btn.small', { onclick: on, title, disabled: !!dis }, label);
+    const cbtn = (label, id) => { const c = cmd(id), k = keyOf(id); return btn(label, () => run(id), c ? c.title + (k ? ` (${k})` : '') : '', !canRun(c)); };
+    // 접는 칸: 열고 닫은 것을 기억해요 (다시 그려도 그대로)
+    const fold = (key, title, kids, open) => { const d = h('details.sec-fold.vid-fold', { open: V.open.has(key) ? V.open.get(key) : open }, h('summary', { onclick: () => setTimeout(() => V.open.set(key, d.open)) }, title), ...kids); return d; };   // 사람이 열고 닫은 것만 기억해요
+    const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);
+      return h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: e => { const v = e.target.value; if (v === '\u0000file') { e.target.value = cur; addFontFile(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000load') { e.target.value = cur; loadLocalFonts(); return; } if (v) o.font = v; else delete o.font; commit(what + ' 글꼴'); } },
+        FONTS.map(([v, t]) => h('option', { value: v, selected: cur === v }, t)), pf.length ? h('optgroup', { label: '이 작업에 넣은 글꼴' }, pf.map(f => h('option', { value: `"${f.name}"`, selected: cur === `"${f.name}"` }, f.name))) : null,
+        known ? null : h('option', { value: cur, selected: true }, cur.replace(/"/g, '').split(',')[0]), loc.length ? h('optgroup', { label: '내 컴퓨터 글꼴' }, loc.map(n => h('option', { value: `"${n}"`, selected: cur === `"${n}"` }, n))) : null,
+        h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, loc.length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…'))); };
+    // 움직임 점 목록: 점마다 시각, 값, 이어지는 방식. '지금 시각에 점 넣기'는 그때의 모습을 그대로 점으로 남겨요
+    // fields = [이름, 이름표, 최소, 최대, 기본, 단위], now = 장면(얹는 것) 안에서의 지금 시각, base(k) = 점이 없을 때의 값, prep = 점을 넣기 전에 할 일
+    const keyRows = (o, fields, what, now, base, prep) => {
+      if (o.to && !o.keys) { o.keys = [{ t: o.dur, ...o.to }]; delete o.to; }
+      const K = o.keys || [], kk = keysOf(o), pct = k => k === 'opacity', shown = (k, v) => (pct(k) ? Math.round(v * 100) : +(+v).toFixed(1)), stored = (k, v) => (pct(k) ? v / 100 : v);
+      return [...[...K].sort((a, b) => a.t - b.t).map(q => { const out = q.t < -1e-6 || q.t > o.dur + 1e-6; return h('div.key' + (out ? '.out' : ''), out ? { title: '장면을 나눌 때 움직임이 끊기지 않게 장면 밖에 남긴 점이에요. 지우면 움직임이 달라져요.' } : null,
+        h('div.field-row', null, num('때', +q.t.toFixed(2), 0.1, 0.05, v => { q.t = clamp(v, 0.05, o.dur); commit(what + ' 움직임 점'); }, '초'), h('button.icon-btn', { title: '이 점 지우기', 'aria-label': `${q.t.toFixed(2)}초 점 지우기`, onclick: () => { o.keys = o.keys.filter(z => z !== q); if (!o.keys.length) delete o.keys; commit(what + ' 움직임 점 지우기'); } }, icon('trash'))),
+        h('div.field-row.k3', null, fields.map(([k, label, min, max, , unit]) => num(label, shown(k, q[k] ?? valAt(base(k), kk, q.t, k)), 1, min, v => { q[k] = stored(k, clamp(v, min, max)); commit(what + ' 움직임 점'); }, unit))),
+        pickOne('이어지는 방식', q.e || '', EASES, v => { if (v) q.e = v; else delete q.e; commit(what + ' 움직임 점'); })); }),
+        h('button.btn.small', { title: '지금 재생 막대가 있는 시각에, 그때의 모습 그대로 점을 넣어요. 그다음 값을 바꾸거나 미리보기에서 끌면 그 시각에 그 모습이 돼요.', onclick: () => { if (prep) prep(); const t = +clamp(now(), 0.05, o.dur).toFixed(2), k2 = keysOf(o), q = { t }; fields.forEach(([k]) => { q[k] = +valAt(base(k), k2, t, k).toFixed(3); }); o.keys = [...(o.keys || []).filter(z => Math.abs(z.t - t) > 0.01), q]; commit(what + ' 움직임 점 넣기'); } }, '지금 시각에 움직임 점 넣기')];
+    };
+    // 시작·길이 (지금부터·지금까지·끝까지)
+    const timeRows = (s, o, what) => [h('div.field-row', null, num('시작', +(o.t0 || 0).toFixed(2), 0.1, 0, v => { o.t0 = Math.max(0, v); commit(what + ' 시작'); }, '초'), num('길이', +o.dur.toFixed(2), 0.1, 0.1, v => { o.dur = Math.max(0.1, v); commit(what + ' 길이'); }, '초')),
+      h('div.btn-row', null, btn('지금부터', () => { o.t0 = +V.t.toFixed(2); commit(what + ' 시작'); }, '재생 막대가 있는 시각부터 나오게 해요'), btn('지금까지', () => { if (V.t > o.t0 + 0.1) { o.dur = +(V.t - o.t0).toFixed(2); commit(what + ' 길이'); } else toast('재생 막대를 시작보다 뒤에 두고 눌러 주세요.'); }, '재생 막대가 있는 시각에 끝나게 해요'), btn('끝까지', () => { o.dur = Math.max(0.1, +(total(s) - o.t0).toFixed(2)); commit(what + ' 길이'); }, '영상 끝까지 나오게 해요'))];
+    // ---- 영상 ----
+    const seqRows = s => [
+      // 크기: 흔한 크기, 첫 장면 비율(긴 쪽 N), 직접 넣기 (8.x처럼). 한 번 바꿔도 첫 장면 비율로 돌아갈 수 있어요
+      h('label.field', null, h('span.field-name.w', null, '크기'), h('select.text', { 'aria-label': '영상 크기', onchange: e => { const v = e.target.value, fd = firstDims(s);
+        if (v === 'custom') { e.target.value = '-1'; sizeDialog(s); return; }
+        const [w, hh] = v[0] === 'f' && fd ? [even(fd[0] * +v.slice(1) / Math.max(...fd)), even(fd[1] * +v.slice(1) / Math.max(...fd))] : SIZES[+v] || [s.w, s.h];
+        if (w !== s.w || hh !== s.h) { s.w = w; s.h = hh; commit('영상 크기'); } else emit(); } },
+        [h('option', { value: -1, selected: true }, `${s.w} × ${s.h}`), firstDims(s) ? h('optgroup', { label: '첫 장면 비율' }, [720, 1080, 1440, 1920].map(n => h('option', { value: 'f' + n }, `첫 장면 비율 · 긴 쪽 ${n}`))) : null,
+          h('optgroup', { label: '흔한 크기' }, SIZES.map(([w, hh, t], i) => h('option', { value: i }, `${t} (${w} × ${hh})`))), h('option', { value: 'custom' }, '직접 넣기…')])),
+      h('label.field', null, h('span.field-name.w', null, '빠르기'), h('select.text', { 'aria-label': '초당 장 수', onchange: e => { s.fps = +e.target.value; commit('초당 장 수'); } }, [...new Set([...FPS, s.fps])].sort((a, b) => a - b).map(f => h('option', { value: f, selected: s.fps === f }, `초당 ${f}장`)))),
+      h('label.field', null, h('span.field-name.w', null, '바탕'), h('input', { type: 'color', value: s.bg || '#000000', 'aria-label': '바탕색', onchange: e => { s.bg = e.target.value; commit('바탕색'); } })),
+      h('label.field', null, h('span.field-name.w', null, '새 장면 넘김'), h('button.btn.small.vid-trbtn', { 'aria-label': '새 장면 넘김', title: '새로 넣는 장면에 들어갈 넘김이에요 (움짤·영상의 장 사이는 빼요)', onclick: () => transDialog([]) }, (n => n.k === 'none' ? '바로 넘기기' : `${trName(n.k)} ${n.d}초`)(ntrOf(s))))];
+    // ---- 여러 장면 한꺼번에 (8.x처럼): 빠르기 · 거꾸로 · 부메랑 · 반으로 솎기 · 효과 없이 · AI 중간 장면 ----
+    const batchRows = (s, L) => { const tot = L.reduce((a, x) => a + x.dur, 0), gN = grpScenes(s, L[0]).length;
+      return [h('p.panel-note', null, `모두 ${tot.toFixed(2)}초. Shift+클릭으로 범위, Ctrl+클릭으로 하나씩 더 골라요 (Ctrl+A는 모두).`),
+        h('div.vid-brow', null, h('span.field-name', null, '빠르기'), h('div.btn-row', null, SPEEDS.map(([v, t]) => btn(t, () => speedScenes(v), v < 1 ? `${v}배 느리게: 장면마다 길어져요 (서로 다른 길이는 비율대로)` : `${v}배 빠르게: 장면마다 짧아져요 (서로 다른 길이는 비율대로)`)))),
+        h('div.btn-row', null, cbtn('거꾸로', 'video.reverse'), cbtn('부메랑', 'video.boomerang'), cbtn('반으로 솎기', 'video.thin'), cbtn('효과 없이', 'video.plain'), cbtn('한 장면으로 묶기', 'video.bundle')),
+        h('div.vid-brow', null, h('span.field-name', null, 'AI 중간'), h('div.btn-row', null, [2, 4, 8].map(m => btn(`${m}배`, () => interpDialog(m, 'pick'), `고른 장면 사이마다 AI가 ${m - 1}장씩 그려 넣어요. 다음 창에서 '느리게'(슬로모션)도 골라요.`)))),
+        gN > L.length ? btn(`같은 움짤 장면 모두 고르기 (${gN}장)`, () => run('video.selectGroup'), '이 장면들과 같은 움짤·영상에서 나온 장면을 모두 골라요') : null];
+    };
+    // 장면 하나: 같은 움짤·영상에서 나온 장면이 더 있으면 한 번에 고르는 단추
+    const grpRow = (s, x) => { const n = x ? grpScenes(s, x).length : 0; return n > 1 ? [h('div.btn-row', null, btn(`같은 움짤 장면 모두 고르기 (${n}장)`, () => run('video.selectGroup'), '같은 움짤·영상에서 나온 장면을 모두 골라 빠르기·거꾸로·솎기를 한꺼번에 해요'))] : []; };
+    // ---- 장면 (여러 개를 고르면 한꺼번에) ----
+    const SCENE_KF = [['zoom', '확대', 5, 2000, 100, '%'], ['x', '가로 밀기', -200, 200, 0, '%'], ['y', '세로 밀기', -200, 200, 0, '%'], ['rot', '회전', -360, 360, 0, '°']];
+    const scenePanel = (s, one, many) => { const x0 = many[0], all = (fn, label) => { many.forEach(fn); commit(label); };
+      return [
+        h('h3.sec', null, many.length > 1 ? `장면 ${many.length}개` : `${s.scenes.indexOf(one) + 1}번 장면`),
+        ...(many.length > 1 ? batchRows(s, many) : grpRow(s, one)),
+        num(many.length > 1 ? '한 장 길이' : '길이', +(one ? one.dur : x0.dur).toFixed(3), 0.1, 0.02, v => all(x => { x.dur = clamp(v, 0.02, maxDur(x)); }, '장면 길이'), '초'),
         one && one.clip ? h('div.field-row', null, num('시작', +(one.from || 0).toFixed(2), 0.1, 0, v => { one.from = +clamp(v, 0, Math.max(0, (one.cd || 36000) - 0.05)).toFixed(3); one.dur = Math.min(one.dur, +((one.cd || 36000) - one.from).toFixed(3)); commit('영상 시작 자리'); }, '초'), num('소리', Math.round((one.vol ?? 1) * 100), 5, 0, v => { one.vol = clamp(v, 0, 200) / 100; commit('영상 소리 크기'); }, '%')) : null,
         one && one.clip ? h('p.panel-note', null, `영상 '${one.name}' (전체 ${(one.cd || 0).toFixed(1)}초). '시작'은 영상의 몇 초부터 쓸지예요. Ctrl+B로 지금 시각에서 나눌 수 있어요.`) : null,
-        many.length ? h('label.field', null, h('span.field-name.w', null, '맞춤'), h('select.text', { 'aria-label': '맞춤', onchange: e => { many.forEach(x => { x.fit = e.target.value; }); commit('장면 맞춤'); } }, [['contain', '다 보이게'], ['cover', '꽉 채우게']].map(([v, t]) => h('option', { value: v, selected: many[0].fit === v }, t)))) : null,
-        many.length ? h('label.field', null, h('span.field-name.w', null, '화면 움직임'), h('select.text', { 'aria-label': '화면 움직임', onchange: e => { many.forEach(x => { if (e.target.value) x.move = e.target.value; else delete x.move; }); commit('화면 움직임'); } }, MOVES.map(([v, t]) => h('option', { value: v, selected: (many[0].move || '') === v }, t)))) : null,
-        many.length && many[0].move ? num('움직이는 정도', many[0].moveAmt ?? 12, 1, 1, v => { many.forEach(x => { x.moveAmt = clamp(v, 1, 60); }); commit('움직이는 정도'); }, '%') : null,
-        ...(one ? [h('p.panel-note', null, '움직임을 직접 정하려면 점을 넣어요. 점이 있으면 위의 화면 움직임 대신 점대로 움직여요.'), ...keyRows(one, [['zoom', '확대', 10, 800, 100], ['x', '가로 밀기', -100, 100, 0], ['y', '세로 밀기', -100, 100, 0]], '장면', V.t - startOf(s, one.id))] : []),
-        many.length ? h('label.field', null, h('span.field-name.w', null, '넘김 모양'), h('select.text', { 'aria-label': '넘김 모양', onchange: e => { many.forEach(x => { if (e.target.value) { x.trans = e.target.value; if (!x.fade) x.fade = 0.6; } else delete x.trans; }); commit('넘김 모양'); } },
-          [['', '겹쳐 바뀜 (기본)'], ['gl:*', '무작위 (장면마다 다르게)'], ...fxLib().GLT_TOP.map(n => ['gl:' + n, fxLib().GLT_KO[n] || n]), ...fxLib().GL_TRANS.filter(x => !fxLib().GLT_KO[x.name]).map(x => ['gl:' + x.name, x.name])].map(([v, t]) => h('option', { value: v, selected: (many[0].trans || '') === v }, t)))) : null,
-        many.length ? num('겹쳐 바뀜', +(many[0].fade || 0).toFixed(2), 0.1, 0, v => { many.forEach(x => { x.fade = clamp(v, 0, 10); }); commit('겹쳐 바뀜'); }, '초') : null,
-        many.length ? h('div.btn-row', null, h('button.btn.small', { title: '고른 장면과 다음 장면 사이에 AI가 중간 장면을 그려 넣어 부드럽게 이어요', onclick: () => run('video.interp') }, 'AI 중간 장면 넣기')) : null,
-        many.length ? h('div.btn-row', null, h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': '앞으로 옮기기', onclick: () => run('video.left') }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': '뒤로 옮기기', onclick: () => run('video.right') }, icon('down')), h('span.grow'), h('button.icon-btn', { title: '장면 지우기', 'aria-label': '장면 지우기', onclick: () => run('video.delete') }, icon('trash'))) : null,
-        h('h3.sec', null, '자막'),
-        ...(s.caps || []).map(c => h('div.cap', null,
-          h('textarea.text.area', { rows: 2, 'aria-label': '자막', value: c.text, oninput: e => { c.text = e.target.value; draw(); }, onchange: () => commit('자막 고치기') }),
-          h('div.field-row', null, num('시작', +c.t0.toFixed(2), 0.1, 0, v => { c.t0 = Math.max(0, v); commit('자막 시작'); }, '초'), num('길이', +c.dur.toFixed(2), 0.1, 0.1, v => { c.dur = Math.max(0.1, v); commit('자막 길이'); }, '초')),
-          h('div.btn-row', null, h('select.text', { 'aria-label': '자막 자리', style: 'width:auto', onchange: e => { c.pos = e.target.value; commit('자막 자리'); } }, [['bottom', '아래'], ['middle', '가운데'], ['top', '위']].map(([v, t]) => h('option', { value: v, selected: (c.pos || 'bottom') === v }, t))), h('span.grow'), h('button.icon-btn', { title: '자막 지우기', 'aria-label': '자막 지우기', onclick: () => { s.caps = s.caps.filter(x => x !== c); commit('자막 지우기'); } }, icon('trash'))))),
-        h('button.btn.small', { onclick: () => { (s.caps || (s.caps = [])).push({ id: uid('k'), text: '자막', t0: +V.t.toFixed(2), dur: 2, pos: 'bottom', size: 5 }); commit('자막 넣기'); } }, '지금 시각에 자막 넣기'),
-        h('h3.sec', null, '얹는 그림과 글자'),
-        ...(s.overs || []).map(o => { const m = state.project.media.find(x => x.id === o.mediaId); const anim = (label, key, list) => h('div.field-row', null, h('label.field', { style: 'flex:1' }, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { if (e.target.value) o[key] = { n: e.target.value, d: (o[key] && o[key].d) || (key === 'aloop' ? 1.2 : 0.6) }; else delete o[key]; commit('얹는 것 움직임'); } }, [h('option', { value: '' }, '없음'), ...list.map(n => h('option', { value: n, selected: !!o[key] && o[key].n === n }, fxLib().AN_KO[n] || n))])), o[key] ? num('', o[key].d, 0.1, 0.1, v => { o[key].d = clamp(v, 0.1, 20); commit('얹는 것 움직임 길이'); }, '초') : null);
-          return h('div.cap', null, o.text != null ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', value: o.text, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
-          o.text != null ? h('div.field-row', null, h('label.field', null, h('span.field-name', null, '색'), h('input', { type: 'color', value: o.color || '#ffffff', 'aria-label': '글자 색', onchange: e => { o.color = e.target.value; commit('글자 색'); } })), h('label.field', null, h('span.field-name', null, '테두리'), h('input', { type: 'color', value: o.sc || '#000000', 'aria-label': '테두리 색', onchange: e => { o.sc = e.target.value; commit('테두리 색'); } })), num('굵기', o.sw ?? 12, 1, 0, v => { o.sw = clamp(v, 0, 40); commit('테두리 굵기'); }, '')) : null,
-          ...(o.text != null ? [['글자마다', 'per', PER], ['글자 효과', 'tfx', TFX]].map(([label, key, list]) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { if (e.target.value) o[key] = e.target.value; else delete o[key]; commit('글자 움직임'); } }, list.map(([v, tt]) => h('option', { value: v, selected: (o[key] || '') === v }, tt))))) : []),
-          anim('나타날 때', 'ain', fxLib().AN_IN), anim('있는 동안', 'aloop', fxLib().AN_LOOP), anim('사라질 때', 'aout', fxLib().AN_OUT),
-          h('div.field-row', null, num('시작', +o.t0.toFixed(2), 0.1, 0, v => { o.t0 = Math.max(0, v); commit('얹는 그림 시작'); }, '초'), num('길이', +o.dur.toFixed(2), 0.1, 0.1, v => { o.dur = Math.max(0.1, v); commit('얹는 그림 길이'); }, '초')),
-          h('div.field-row', null, num('가로', o.x ?? 50, 1, -50, v => { o.x = clamp(v, -50, 150); commit('얹는 그림 자리'); }, '%'), num('세로', o.y ?? 50, 1, -50, v => { o.y = clamp(v, -50, 150); commit('얹는 그림 자리'); }, '%')),
-          h('div.field-row', null, num('크기', o.size ?? 30, 1, 1, v => { o.size = clamp(v, 1, 400); commit('얹는 그림 크기'); }, '%'), num('진하기', Math.round((o.opacity ?? 1) * 100), 5, 0, v => { o.opacity = clamp(v, 0, 100) / 100; commit('얹는 그림 불투명도'); }, '%')),
-          ...keyRows(o, [['x', '가로', -50, 150, 50], ['y', '세로', -50, 150, 50], ['size', '크기', 1, 400, 30], ['opacity', '진하기', 0, 100, 1]], '얹는 그림', V.t - o.t0),
-          h('div.btn-row', null, h('span.grow'), h('button.icon-btn', { title: '얹는 그림 빼기', 'aria-label': '얹는 그림 빼기', onclick: () => { s.overs = s.overs.filter(x => x !== o); commit('얹는 그림 빼기'); } }, icon('trash')))); }),
-        h('div.btn-row', null, h('button.btn.small', { disabled: !picked.size, title: picked.size ? '' : '보관함에서 얹을 그림을 먼저 골라 주세요', onclick: () => run('video.addOver') }, '고른 그림 얹기'), h('button.btn.small', { onclick: () => run('video.addText') }, '글자 얹기'), h('button.btn.small', { onclick: () => run('video.addEmoji') }, '이모지 얹기')),
-        h('h3.sec', null, '효과'),
-        ...(s.fx || []).map(f => { const K = fxLib().FXK[f.kind] || [f.kind, f.kind, 's']; return h('div.cap', null, h('p.clip-text', null, K[1]),
-          h('div.field-row', null, num('시작', +(f.t0 || 0).toFixed(2), 0.1, 0, v => { f.t0 = Math.max(0, v); commit('효과 시작'); }, '초'), num('끝', f.t1 == null ? +total(s).toFixed(2) : +f.t1.toFixed(2), 0.1, 0, v => { f.t1 = v >= total(s) - 0.01 ? null : Math.max((f.t0 || 0) + 0.1, v); commit('효과 끝'); }, '초')),
-          h('div.field-row', null, K[2] === 'p' ? num('양', f.n ?? 50, 5, 1, v => { f.n = clamp(v, 1, 600); commit('효과 양'); }, '') : num('세기', Math.round((f.amt ?? 1) * 100), 10, 0, v => { f.amt = clamp(v, 0, 400) / 100; commit('효과 세기'); }, '%'), num('빠르기', Math.round((f.speed ?? 1) * 100), 10, 10, v => { f.speed = clamp(v, 10, 500) / 100; commit('효과 빠르기'); }, '%')),
-          h('div.btn-row', null, K[2] !== 'c' ? h('label.field', null, h('span.field-name', null, '색'), h('input', { type: 'color', value: f.color || '#ffffff', 'aria-label': '효과 색', onchange: e => { f.color = e.target.value; commit('효과 색'); } })) : null, h('span.grow'), h('button.icon-btn', { title: '효과 빼기', 'aria-label': `${K[1]} 빼기`, onclick: () => { s.fx = s.fx.filter(x => x !== f); commit('효과 빼기'); } }, icon('trash')))); }),
-        h('select.text', { 'aria-label': '효과 넣기', onchange: e => { const k = e.target.value; if (!k) return; const f = fxLib().FX_DEF(k, +V.t.toFixed(2)); (s.fx || (s.fx = [])).push(f); commit('효과 넣기'); } }, [h('option', { value: '' }, '효과 넣기…'), ...[['p', '날리는 것'], ['s', '화면 효과'], ['c', '카메라 화면']].map(([g2, label]) => h('optgroup', { label }, fxLib().FX_KINDS.filter(x => x[2] === g2).map(x => h('option', { value: x[0] }, x[1]))))]),
-        h('h3.sec', null, '소리'),
-        ...tracksOf(s).map((a0, ti) => { const A = () => ownTracks(s)[ti]; return h('div.cap', null, h('p.clip-text', { title: a0.name }, a0.name), waveBox(new Proxy(a0, { set: (_, k, v) => { A()[k] = v; a0[k] = v; return true; } })),
-          h('div.field-row', null, num('영상의', +(a0.t0 || 0).toFixed(2), 0.1, 0, v => { A().t0 = Math.max(0, v); commit('소리 시작'); }, '초부터'), num('크기', Math.round((a0.vol ?? 1) * 100), 5, 0, v => { A().vol = clamp(v, 0, 200) / 100; commit('소리 크기'); }, '%')),
-          h('div.field-row', null, num('점점 크게', a0.fin || 0, 0.1, 0, v => { A().fin = clamp(v, 0, 30); commit('소리 서서히'); }, '초'), num('점점 작게', a0.fout || 0, 0.1, 0, v => { A().fout = clamp(v, 0, 30); commit('소리 서서히'); }, '초')),
-          h('div.btn-row', null, h('button.btn.small', { onclick: () => { A().t0 = +V.t.toFixed(2); commit('소리 시작'); } }, '지금 시각부터 나오게'), h('span.grow'), h('button.icon-btn', { title: '소리 빼기', 'aria-label': `${a0.name} 빼기`, onclick: () => { ownTracks(s).splice(ti, 1); commit('소리 빼기'); } }, icon('trash')))); }),
-        h('button.btn.small', { onclick: () => run('video.audio') }, '소리 파일 넣기'),
-        tracksOf(s).length ? h('p.panel-note', null, '소리는 MP4로 내보낼 때만 들어가요. 여러 개를 넣으면 겹쳐서 나와요.') : null,
-      ].filter(Boolean)));
-      draw();
+        // 움직임 장면: 어디서부터 쓸지, 길게 늘이면 되풀이할지
+        ...(one && one.seq ? [h('div.field-row', null, num('시작', +(one.from || 0).toFixed(2), 0.1, 0, v => { one.from = +clamp(v, 0, Math.max(0, seqLen(one) - 0.02)).toFixed(3); one.dur = Math.min(one.dur, maxDur(one)); commit('움직임 시작 자리'); }, '초'),
+            tick('늘이면 되풀이', one.loop, v => { if (v) one.loop = true; else { delete one.loop; one.dur = +Math.min(one.dur, maxDur(one)).toFixed(3); } commit('움직임 되풀이'); }, '장면을 움직임보다 길게 늘이면 처음부터 다시 움직여요')),
+          h('p.panel-note', null, `움직임 '${one.name || ''}' (${one.seq.length}장, 한 번에 ${seqLen(one).toFixed(2)}초). 장면 끝을 끌어 길이를 바꿔요. 장 그림은 보관함에 쌓이지 않아요.`),
+          h('div.btn-row', null, btn('한 번 길이로', () => { one.dur = +Math.max(0.02, seqLen(one) - (one.from || 0)).toFixed(3); commit('장면 길이'); }, '움직임이 한 번 끝나는 길이로 맞춰요'), cbtn('한 장씩 풀기', 'video.explode'))] : []),
+        pickOne('맞춤', x0.fit, [['contain', '다 보이게'], ['cover', '꽉 채우게']], v => all(x => { x.fit = v; }, '장면 맞춤')),
+        pickOne('화면 움직임', x0.move || '', MOVES, v => all(x => { if (v) x.move = v; else delete x.move; }, '화면 움직임')),
+        x0.move ? num('움직이는 정도', x0.moveAmt ?? 12, 1, 1, v => all(x => { x.moveAmt = clamp(v, 1, 60); }, '움직이는 정도'), '%') : null,
+        // 넘김: 앞 장면에서 이 장면으로 넘어오는 모양 (누르면 움직이는 미리보기로 골라요)
+        h('h3.sec', null, '넘김'),
+        h('button.btn.small.vid-trbtn', { onclick: () => transDialog(many.map(x => x.id)), title: '앞 장면에서 이 장면으로 넘어오는 모양을 움직이는 미리보기로 골라요. 장면 줄의 ◇를 눌러도 돼요.' }, many.length > 1 && many.some(x => trWord(x) !== trWord(x0)) ? '여러 가지 · 바꾸기…' : trWord(x0) + ' · 바꾸기…'),
+        num('넘김 길이', +(x0.fade || 0).toFixed(2), 0.1, 0, v => all(x => { if (v > 0) x.fade = +clamp(v, 0.05, 10).toFixed(3); else { delete x.fade; delete x.trans; } }, '넘김 길이'), '초'),
+        one && s.scenes[0] === one ? h('p.panel-note', null, '첫 장면은 앞 장면이 없어서 넘김이 보이지 않아요.') : null,
+        h('div.btn-row', null, cbtn('모든 장면 사이에 같게', 'video.transAll'), cbtn('넘김 없애기', 'video.transNone')),
+        // 그림 자리: 미리보기에서 끌어도 돼요
+        h('h3.sec', null, '그림 자리'),
+        h('div.field-row', null, num('가로', +(x0.px ?? 0).toFixed(1), 1, -200, v => all(x => { x.px = clamp(v, -200, 200); }, '그림 자리'), '%'), num('세로', +(x0.py ?? 0).toFixed(1), 1, -200, v => all(x => { x.py = clamp(v, -200, 200); }, '그림 자리'), '%')),
+        h('div.field-row', null, num('크기', +(x0.zoom ?? 100).toFixed(1), 5, 5, v => all(x => { x.zoom = clamp(v, 5, 2000); }, '그림 크기'), '%'), num('회전', +(x0.rot ?? 0).toFixed(1), 1, -360, v => all(x => { x.rot = clamp(v, -360, 360); }, '그림 돌리기'), '°')),
+        h('div.field-row', null, num('진하기', Math.round((x0.op ?? 1) * 100), 5, 0, v => all(x => { if (v >= 100) delete x.op; else x.op = clamp(v, 0, 100) / 100; }, '그림 진하기'), '%'), tick('좌우 뒤집기', x0.flip, v => all(x => { if (v) x.flip = true; else delete x.flip; }, '좌우 뒤집기'))),
+        h('div.btn-row', null, cbtn('가운데로', 'video.picCenter'), cbtn('원래대로', 'video.picReset'), cbtn('모든 장면에 같게', 'video.picAll')),
+        h('p.panel-note', null, '미리보기에서 그림을 끌면 옮겨지고, 모서리를 끌거나 휠을 돌리면 크기, 위쪽 동그라미로 돌려요(Shift를 누르면 15°씩).'),
+        ...(one ? [h('h3.sec', null, '움직임 점'), h('p.panel-note', null, '점이 있으면 위의 화면 움직임 대신 점대로 움직여요. 점을 넣은 뒤 미리보기에서 그림을 끌어도 그 시각의 점이 바뀌어요.'), ...keyRows(one, SCENE_KF, '장면', () => V.t - startOf(s, one.id), k => sceneBase(one)[k], () => movesToKeys(one))] : []),
+        h('div.btn-row', null, btn('AI 중간 장면 넣기…', () => run('video.interp'), '고른 장면과 다음 장면 사이에 AI가 중간 장면을 그려 넣어 부드럽게 이어요 (2·4·8배, 느리게)'), one && one.clip ? cbtn('한 장씩 풀기…', 'video.explode') : null,
+          one && (one.rig || one.mediaId) ? btn(one.rig ? '캐릭터 움직이기로 고치기…' : '캐릭터 움직이기…', () => run('video.rig'), one.rig ? '만들었던 움직임을 이어서 고쳐요. 다 고치면 이 장면이 바뀌어요.' : '이 장면 그림에 뼈대를 넣어 움직이고, 만든 움직임으로 이 장면을 바꿔요') : null,
+          one && one.mediaId ? btn('AI 영상으로…', () => run('video.aiVideo'), '이 장면 그림을 첫 장면으로 제미나이가 짧은 영상을 만들고, 다 되면 이 장면을 그 영상으로 바꿔요') : null),
+        h('div.btn-row', null, h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': '앞으로 옮기기', onclick: () => run('video.left') }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': '뒤로 옮기기', onclick: () => run('video.right') }, icon('down')), h('span.grow'), h('button.icon-btn', { title: '장면 지우기 (Delete)', 'aria-label': '장면 지우기', onclick: () => run('video.delete') }, icon('trash')))];
     };
-    strip.addEventListener('pointerdown', e => {   // 빈 곳을 누르고 끌면 그 시각으로
-      const s = seqOf(); if (!s || e.target.closest('.vid-scene')) return;
-      const seek = ev => { let px = ev.clientX - strip.getBoundingClientRect().left + strip.scrollLeft - 8, a = 0; for (const x of s.scenes) { const w = widthOf(x); if (px < w) { V.t = a + clamp(px / w, 0, 1) * x.dur; break; } px -= w; a += x.dur; V.t = a; } draw(); const head = strip.querySelector('.vid-head'); if (head) head.style.left = headX(s) + 'px'; };
-      seek(e); drag(e, seek, () => emit());
-    });
+    // ---- 고른 것 하나 ----
+    const anim = (o, label, key, list) => h('div.field-row.anim', null, h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { if (e.target.value) o[key] = { n: e.target.value, d: (o[key] && o[key].d) || (key === 'aloop' ? 1.2 : 0.6) }; else delete o[key]; commit('얹는 것 움직임'); } }, [h('option', { value: '' }, '없음'), ...list.map(n => h('option', { value: n, selected: !!o[key] && o[key].n === n }, fxLib().AN_KO[n] || n))])), o[key] ? num('', o[key].d, 0.1, 0.1, v => { o[key].d = clamp(v, 0.1, 20); commit('얹는 것 움직임 길이'); }, '초', `${label} 걸리는 시간`) : null);
+    const capPanel = (s, c) => [
+      h('textarea.text.area', { rows: 2, 'aria-label': '자막', 'data-k': c.id, value: c.text, oninput: e => { c.text = e.target.value; draw(); }, onchange: () => commit('자막 고치기') }),
+      ...timeRows(s, c, '자막'),
+      h('div.field-row', null, pickOne('자리', c.pos || 'bottom', [['bottom', '아래'], ['middle', '가운데'], ['top', '위']], v => { c.pos = v; commit('자막 자리'); }), num('크기', c.size || 5, 0.5, 1, v => { c.size = clamp(v, 1, 30); commit('자막 크기'); }, '%')),
+      fontSel(c, '자막'),
+      h('div.field-row', null, paint('글자', c.color || '#ffffff', v => { c.color = v; commit('자막 색'); }), paint('테두리', c.sc || '#000000', v => { c.sc = v; commit('자막 테두리 색'); })),
+      h('div.field-row', null, num('굵기', c.sw ?? (c.box ? 0 : 16), 1, 0, v => { c.sw = clamp(v, 0, 40); commit('자막 테두리 굵기'); }, '%'), tick('뒤에 상자', c.box, v => { if (v) c.box = true; else delete c.box; commit('자막 상자'); }, '글자 뒤에 반투명 검은 상자를 깔아요')),
+      h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리보기에서 자막을 위아래로 끌면 자리가 바뀌어요.')];
+    const overPanel = (s, o) => { const T = o.text != null, m = !T && state.project.media.find(x => x.id === o.mediaId), what = T ? '글자' : '얹는 그림';
+      return [
+        T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
+        T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요')))], false) : null,
+        T ? fontSel(o, '글자') : null,
+        h('div.field-row', null, T ? num('글자 크기', +(o.fs ?? 8).toFixed(2), 0.5, 0.5, v => { o.fs = clamp(v, 0.5, 100); commit('글자 크기'); }, '%') : num('크기', o.size ?? 30, 1, 1, v => { o.size = clamp(v, 1, 400); commit('얹는 그림 크기'); }, '%'), num('진하기', Math.round((o.opacity ?? 1) * 100), 5, 0, v => { o.opacity = clamp(v, 0, 100) / 100; commit(what + ' 진하기'); }, '%')),
+        T ? h('div.field-row', null, paint('색', o.color || '#ffffff', v => { o.color = v; commit('글자 색'); }), tick('굵게', o.bold !== false, v => { if (v) delete o.bold; else o.bold = false; commit('글자 굵기'); })) : null,
+        T ? h('div.field-row', null, paint('테두리', o.sc || '#000000', v => { o.sc = v; commit('테두리 색'); }), num('굵기', o.sw ?? 12, 1, 0, v => { o.sw = clamp(v, 0, 40); commit('테두리 굵기'); }, '%')) : null,
+        T ? h('div.field-row', null, paint('후광', o.glowColor || '#ffe25c', v => { o.glowColor = v; if (!o.glow) o.glow = 30; commit('후광'); }), num('번짐', o.glow || 0, 5, 0, v => { if (v > 0) o.glow = clamp(v, 0, 150); else delete o.glow; commit('후광'); }, '%')) : null,
+        T ? h('div.field-row', null, tick('뒤에 상자', o.box, v => { if (v) o.box = true; else delete o.box; commit('글자 상자'); }), o.box ? paint('상자', o.boxColor || '#000000', v => { o.boxColor = v; commit('글자 상자'); }) : h('span')) : null,
+        T && o.box ? num('상자 진하기', o.boxA ?? 60, 5, 0, v => { o.boxA = clamp(v, 0, 100); commit('글자 상자'); }, '%') : null,
+        T ? h('p.panel-note', null, '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %예요. 글자 수가 늘어도 크기는 그대로예요.') : null,
+        h('h3.sec', null, '자리'),
+        h('div.field-row', null, num('가로', +(o.x ?? 50).toFixed(1), 1, -50, v => { o.x = clamp(v, -50, 150); commit(what + ' 자리'); }, '%'), num('세로', +(o.y ?? 50).toFixed(1), 1, -50, v => { o.y = clamp(v, -50, 150); commit(what + ' 자리'); }, '%')),
+        h('div.field-row', null, num('회전', +(o.rot || 0).toFixed(1), 1, -360, v => { if (v) o.rot = clamp(v, -360, 360); else delete o.rot; commit(what + ' 돌리기'); }, '°'), !T ? tick('좌우 뒤집기', o.flip, v => { if (v) o.flip = true; else delete o.flip; commit('좌우 뒤집기'); }) : h('span')),
+        h('div.btn-row', null, [['위', 15], ['가운데', 50], ['아래', 85]].map(([n, y]) => btn(n, () => { o.x = 50; o.y = y; commit(what + ' 자리'); }, `가로 가운데, 화면 ${n}에 놓아요`))),
+        h('p.panel-note', null, '미리보기에서 끌어 옮기고, 모서리를 끌거나 휠로 크기, 위쪽 동그라미로 돌려요.'),
+        h('h3.sec', null, '움직임'),
+        ...(T ? [pickOne('글자마다', o.per || '', PER, v => { if (v) o.per = v; else delete o.per; commit('글자 움직임'); }), o.per ? num('글자 사이', o.gap ?? 0.07, 0.01, 0, v => { o.gap = clamp(v, 0, 2); commit('글자 사이 시간'); }, '초') : null, pickOne('글자 효과', o.tfx || '', TFX, v => { if (v) o.tfx = v; else delete o.tfx; commit('글자 효과'); })] : []),
+        anim(o, '나타날 때', 'ain', fxLib().AN_IN), anim(o, '있는 동안', 'aloop', fxLib().AN_LOOP), anim(o, '사라질 때', 'aout', fxLib().AN_OUT),
+        h('h3.sec', null, '시간'), ...timeRows(s, o, what),
+        h('h3.sec', null, '움직임 점'),
+        ...keyRows(o, [['x', '가로', -50, 150, 50, '%'], ['y', '세로', -50, 150, 50, '%'], T ? ['fs', '글자 크기', 0.5, 100, 8, '%'] : ['size', '크기', 1, 400, 30, '%'], ['opacity', '진하기', 0, 100, 1, '%'], ['rot', '회전', -360, 360, 0, '°']], what, () => V.t - o.t0, k => o[k] ?? overDefs(o)[k])];
+    };
+    // 효과: 시간, 양·크기·빠르기·세기·색, 되풀이(번쩍·줌 펀치·색 반전). 카메라 화면은 이름·시작 시간·날짜·격자·레터박스 (8.x처럼)
+    const txt = (label, val, on, ph) => h('label.field', null, h('span.field-name.w', null, label), h('input.text', { type: 'text', value: val ?? '', placeholder: ph || '', 'aria-label': label, spellcheck: 'false', onchange: e => on(e.target.value) }));
+    const fxPanel = (s, f) => { const K = fxLib().FXK[f.kind] || [f.kind, f.kind, 's'], T = total(s), g2 = K[2], tk = f.kind.slice(4), many = g2 === 'p' || f.kind === 'focus' || f.kind === 'speed';
+      return [
+        h('div.field-row', null, num('시작', +(f.t0 || 0).toFixed(2), 0.1, 0, v => { f.t0 = Math.max(0, v); commit('효과 시작'); }, '초'), num('끝', f.t1 == null ? +T.toFixed(2) : +f.t1.toFixed(2), 0.1, 0, v => { f.t1 = v >= T - 0.01 ? null : Math.max((f.t0 || 0) + 0.1, v); commit('효과 끝'); }, '초')),
+        h('div.btn-row', null, btn('지금부터', () => { f.t0 = +V.t.toFixed(2); if (f.t1 != null && f.t1 <= f.t0) f.t1 = null; commit('효과 시작'); }), btn('지금까지', () => { if (V.t > (f.t0 || 0) + 0.1) { f.t1 = +V.t.toFixed(2); commit('효과 끝'); } }), btn('끝까지', () => { f.t1 = null; commit('효과 끝'); })),
+        ...(g2 === 'c' ? [
+          tk !== 'letterbox' && tk !== 'film' ? paint('글자색', f.color || '#ffffff', v => { f.color = v; commit('효과 색'); }) : null,
+          ['rec', 'cctv', 'vhs', 'film'].includes(tk) ? txt('이름', f.txt, v => { f.txt = v; commit('카메라 이름'); }, 'REC') : null,
+          ['vf', 'rec', 'cctv', 'vhs', 'phone'].includes(tk) ? txt('시작 시간', f.time, v => { f.time = /^\d{1,2}:\d{2}(:\d{2})?$/.test(v.trim()) ? v.trim() : '00:00:00'; commit('카메라 시간'); }, '00:00:00') : null,
+          ['rec', 'cctv', 'vhs'].includes(tk) ? h('div.field-row', { style: 'grid-template-columns: minmax(0, 1fr) auto' }, txt('날짜', f.date, v => { f.date = v; commit('카메라 날짜'); }, '2026.11.30'), btn('오늘', () => { f.date = today(); commit('카메라 날짜'); }, '오늘 날짜로 바꿔요')) : null,
+          tk === 'vf' ? tick('3분할 격자', f.grid, v => { f.grid = v; commit('뷰파인더 격자'); }) : null,
+          pickOne('레터박스', String(f.lb ?? '0'), LB, v => { f.lb = v; commit('레터박스'); }),
+          tk !== 'letterbox' ? num('시간 빠르기', Math.round((f.speed ?? 1) * 100), 10, 10, v => { f.speed = clamp(v, 10, 1000) / 100; commit('효과 빠르기'); }, '%') : null,
+          h('p.panel-note', null, '녹화 점이 깜빡이고 시간이 흘러가요. 이름·날짜·시작 시간을 바꿔 장면마다 다른 화면을 만들어요.')] : [
+          h('div.field-row', null, many ? num('양', f.n ?? 50, 5, 1, v => { f.n = clamp(v, 1, f.kind === 'rain' ? 400 : 600); commit('효과 양'); }, '') : num('세기', Math.round((f.amt ?? 1) * 100), 10, 0, v => { f.amt = clamp(v, 0, 400) / 100; commit('효과 세기'); }, '%'), num('빠르기', Math.round((f.speed ?? 1) * 100), 10, 10, v => { f.speed = clamp(v, 10, 500) / 100; commit('효과 빠르기'); }, '%')),
+          g2 === 'p' ? num('크기', Math.round((f.size ?? 1) * 100), 10, 30, v => { f.size = clamp(v, 30, 400) / 100; commit('효과 크기'); }, '%') : many ? num('세기', Math.round((f.amt ?? 1) * 100), 10, 0, v => { f.amt = clamp(v, 0, 400) / 100; commit('효과 세기'); }, '%') : null,
+          FX_COL.has(f.kind) ? h('div.field-row', null, paint('색', f.color || '#ffffff', v => { f.color = v; commit('효과 색'); }), f.kind === 'confetti' ? btn(f.color ? '여러 색으로' : '여러 색이에요', () => { f.color = ''; commit('효과 색'); }, '색종이를 여러 색으로 날려요', !f.color) : h('span')) : null,
+          ['flash', 'invert', 'zoom'].includes(f.kind) ? num('되풀이', f.every || 0, 0.1, 0, v => { f.every = clamp(v, 0, 10); if (f.every > 0 && f.t1 != null && f.t1 - (f.t0 || 0) < f.every * 2) f.t1 = null; commit('효과 되풀이'); }, '초마다') : null,
+          ['flash', 'invert', 'zoom'].includes(f.kind) ? h('p.panel-note', null, '0이면 한 번만 해요. 초를 적으면 그 간격으로 되풀이해요 (끝까지).') : null])];
+    };
+    const audPanel = (s, a) => { const T = total(s), o = AUD.get(a.id);
+      return [
+        h('p.clip-text', { title: a.name }, a.name), waveBox(a),
+        h('div.field-row', null, num('영상의', +(a.t0 || 0).toFixed(2), 0.1, 0, v => { a.t0 = Math.max(0, v); commit('소리 시작'); }, '초부터'), num('크기', Math.round((a.vol ?? 1) * 100), 5, 0, v => { a.vol = clamp(v, 0, 200) / 100; commit('소리 크기'); }, '%')),
+        h('div.field-row', null, num('점점 크게', a.fin || 0, 0.1, 0, v => { a.fin = clamp(v, 0, 30); commit('소리 서서히'); }, '초'), num('점점 작게', a.fout || 0, 0.1, 0, v => { a.fout = clamp(v, 0, 30); commit('소리 서서히'); }, '초')),
+        tick('소리가 짧으면 되풀이', a.loop, v => { if (v) a.loop = true; else { delete a.loop; delete a.span; } commit('소리 되풀이'); }, '밝은 부분을 처음부터 다시 이어 붙여 정한 길이(정하지 않으면 영상 끝)까지 채워요'),
+        a.loop ? num('깔리는 길이', +(a.span ?? Math.max(0.1, T - (a.t0 || 0))).toFixed(2), 0.5, 0.1, v => { if (v >= T - (a.t0 || 0) - 0.01) delete a.span; else a.span = clamp(v, 0.1, 36000); commit('소리 되풀이 길이'); }, '초') : null,
+        h('div.btn-row', null, btn('지금 시각부터 나오게', () => { a.t0 = +V.t.toFixed(2); commit('소리 시작'); }), cbtn('전체 길이에 깔기', 'video.audFit')),
+        h('p.panel-note', null, `${o && o.len ? `파일 길이 ${o.len.toFixed(1)}초. ` : ''}아래 줄의 소리 막대를 끌면 시작이, 양 끝을 끌면 길이가 바뀌어요. 소리는 MP4로 내보낼 때만 들어가요. 여러 개를 넣으면 겹쳐서 나와요.`)];
+    };
+    const itemPanel = (s, k, o) => [
+      h('div.vid-fhead', null, h('button.btn.small', { title: '고른 것을 풀고 장면·영상 설정으로 돌아가요 (Esc)', onclick: () => { V.focus = null; emit(); } }, '‹ 돌아가기'), h('b.clip-text', null, `${kindName(k, o)}: ${nameOf(k, o)}`)),
+      ...(k === 'cap' ? capPanel(s, o) : k === 'over' ? overPanel(s, o) : k === 'fx' ? fxPanel(s, o) : audPanel(s, o)),
+      (k === 'over' && o.text != null) || k === 'cap' ? h('div.btn-row', null, btn('이 글자를 AI 더빙…', () => dubThis(o), '이 대사를 더빙 창으로 보내요. 만든 목소리는 이 글자가 나오는 때에 맞춰 소리 줄에 넣을 수 있어요.')) : null,
+      h('div.btn-row', null, btn('이 부분 재생', playItem, '이것이 나오는 부분만 한 번 재생해요'), cbtn('복제', 'video.dupItem'), k === 'over' ? [btn('맨 위로', () => zItem(true), '다른 얹는 것보다 위에 그려요'), btn('맨 아래로', () => zItem(false), '다른 얹는 것보다 아래에 그려요')] : null,
+        h('span.grow'), h('button.icon-btn', { title: '지우기 (Delete)', 'aria-label': `${kindName(k, o)} 지우기`, onclick: delItem }, icon('trash')))];
+    // ---- 넣기: 어디를 고르고 있어도 늘 아래에 있어요 ----
+    const addPanel = s => [h('h3.sec', null, '넣기'),
+      h('div.btn-row', null, cbtn('지금 시각에 자막 넣기', 'video.addCap'), cbtn('글자 얹기', 'video.addText'), cbtn('꾸민 글자', 'video.addStyled'), cbtn('이모지 얹기', 'video.addEmoji'),
+        h('button.btn.small', { disabled: !picked.size || !s.scenes.length, title: picked.size ? '보관함에서 고른 그림을 지금 시각에 장면 위에 얹어요' : '보관함에서 얹을 그림을 먼저 골라 주세요', onclick: () => run('video.addOver') }, '고른 그림 얹기')),
+      // 효과: 자주 쓰는 빠른 묶음 몇 개는 바로, 나머지는 창에서 그림 단추로 골라요
+      h('div.btn-row', null, cbtn('효과 넣기…', 'video.addFx'), ...[0, 3, 5].map(i => btn(FX_PRE[i][0], () => addFxPre(i), `빠른 묶음: ${FX_PRE[i][1].map(([k]) => (fxLib().FXK[k] || [0, k])[1]).join(' + ')}. 지금 시각부터 넣고 한 번 재생해요`, !s.scenes.length))),
+      h('div.btn-row', null, cbtn('소리 파일 넣기', 'video.audio'), cbtn('AI 더빙…', 'ai.dub'), cbtn('장면마다 자막', 'video.capsPerScene'), cbtn('SRT 불러오기', 'video.srtIn'), cbtn('SRT로 저장', 'video.srtOut')),
+      h('div.btn-row', null, cbtn('파일 넣기…', 'video.open'), cbtn('컷 페이지를 장면으로…', 'video.fromCut'), cbtn('그림판을 장면으로', 'video.fromImage'))];
+    // ---- 넣은 것 모두: 한 줄씩, 누르면 골라요 ----
+    const allList = (s, open) => { const [items] = laneRows(s); if (!items.length) return [];
+      const rows = [...items].sort((p, q) => p.a - q.a).map(({ k, o, a }) => h('button.vid-item' + (V.focus && V.focus.id === o.id ? '.on' : ''), { onclick: () => focusItem(k, o.id), title: '누르면 골라서 오른쪽 칸에 보여요' }, h('span.vid-ik.' + k, null, kindName(k, o)), h('span.vid-in', null, nameOf(k, o)), h('span.vid-it', null, a.toFixed(1) + '초')));
+      return [fold('all', `넣은 것 ${items.length}개 (자막·글자·효과·소리)`, [h('div.vid-items', null, rows)], open)];
+    };
+    const sideKids = s => {
+      if (!s) return [h('p.empty', null, '장면을 넣으면 영상 설정이 여기 보여요.')];
+      const f = focusOf(s), many = s.scenes.filter(x => V.sel.has(x.id)), one = many.length === 1 ? many[0] : null;
+      if (f && V.focus.k === 'over') upText(f, s);   // 예전 작업의 글자 크기를 새 기준으로 (보이는 크기는 그대로)
+      const head = f ? itemPanel(s, V.focus.k, f) : many.length ? scenePanel(s, one, many) : [h('h3.sec', null, '영상'), ...seqRows(s), !s.scenes.length ? null : h('p.panel-note', null, '아래 줄에서 장면을 누르면 길이와 그림 자리를, 둘째 줄의 막대나 미리보기의 글자를 누르면 그것만 고칠 수 있어요. Shift나 Ctrl로 장면을 여러 개 골라요.')];
+      return [...head, ...addPanel(s), ...allList(s, !f && !many.length), ...(f || many.length ? [fold('seq', `영상 설정 · ${s.w} × ${s.h} · 초당 ${s.fps}장`, seqRows(s), false)] : [])].filter(Boolean);
+    };
+    const update = () => {
+      const s = seqOf();
+      if (s) { [...V.sel].forEach(id => { if (!s.scenes.some(x => x.id === id)) V.sel.delete(id); }); V.t = clamp(V.t, 0, Math.max(0, total(s) - 0.0001)); }
+      if (V.focus && !focusOf(s)) V.focus = null;   // 지웠거나 되돌려서 없어진 것
+      paintBar(); paintLane(); paintStrip();
+      // 오른쪽 칸을 고치던 중이면(Tab으로 다음 칸으로 가는 중 등) 초점이 다 옮겨 간 뒤에 그려요
+      const f = fieldOf(document.activeElement); if (force || (f && f.tagName !== 'BUTTON')) setTimeout(paintSide); else paintSide();
+      paintTime(); draw();
+    };
+    loadProjectFonts();   // 이 작업에 넣은 글꼴 파일을 올려 둬요 (컷 작업실을 열지 않았어도)
     update();
-    return { update, destroy: () => { play(false); ro.disconnect(); cv = null; wrap = null; } };
+    return { update, destroy: () => { play(false); ro.disconnect(); cv = null; wrap = null; UI = null; } };
   },
   status() { const s = seqOf(); return s ? [`${s.w} × ${s.h}`, `초당 ${s.fps}장`, `장면 ${s.scenes.length}개`] : []; },
-  hint: () => '보관함 그림을 아래 줄로 끌어 장면을 만들어요. 장면을 눌러 길이를 바꾸고, 내보내기로 MP4, WebP, GIF를 저장해요.',
+  hint: () => '장면과 둘째 줄 막대는 끌어 옮기고 끝을 끌어 길이를 바꿔요. 미리보기의 글자·그림도 끌어 옮기고 모서리로 크기, 동그라미로 돌려요. ←·→ 한 장씩, 내보내기는 Ctrl+E예요.',
 };
 
-// 영상 파일 → 클립 하나. 움짤(GIF·WebP)만 장면들로 풀어요. frames = true면 영상도 한 장씩 풀어요 (움짤처럼 장면마다 손볼 때)
+// 영상 파일 → 클립 하나. 움짤(GIF·WebP)만 장면들로 풀어요. frames = true면 영상도 구간을 골라 한 장씩 풀어요 (움짤처럼 장면마다 손볼 때)
 function importClip(frames) { const inp = h('input', { type: 'file', accept: frames === true ? 'video/*' : 'video/*,.mkv,.mov,.m4v,image/gif,image/webp' }); inp.onchange = () => { if (inp.files[0]) clipToScenes(inp.files[0], frames === true); }; inp.click(); }
 // 영상 파일을 통째로 장면 하나(클립)로 넣어요. 소리도 같이 따라와요
-export async function addClip(f) {
+// o = { at(넣을 자리), drop(이 장면을 바꿔 넣기: AI 영상으로 바꾼 장면 등), label }. 넣은 장면 수를 돌려줘요
+export async function addClip(f, o = {}) {
   const b = busy('영상을 넣는 중이에요.'), v = document.createElement('video'), url = URL.createObjectURL(f);
   try {
     v.muted = true; v.preload = 'auto'; v.src = url;
@@ -453,74 +1313,577 @@ export async function addClip(f) {
     const id = uid('c'); await idb.put('blobs', 'clip:' + id, f);
     const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq();
     if (fresh) { const k = Math.min(1, 1920 / Math.max(W, H)); s.w = Math.round(W * k / 2) * 2; s.h = Math.round(H * k / 2) * 2; s.fps = 30; }
-    const x = { id: uid('s'), clip: id, name: f.name, from: 0, dur: D, cd: D, fit: 'contain', thumb: tc.toDataURL('image/jpeg', 0.7) };
-    s.scenes.push(x); V.sel = new Set([x.id]); clipOf(id); commit('영상 넣기');
-    b.done(`영상 '${f.name}'을 클립 하나로 넣었어요 (${D.toFixed(1)}초).`);
-  } catch (e) { b.done(e.message || '영상을 넣지 못했어요.', 'err'); }
+    const x = { id: uid('s'), clip: id, name: f.name, from: 0, dur: D, cd: D, vw: W, vh: H, fit: 'contain', thumb: tc.toDataURL('image/jpeg', 0.7) };
+    const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1;
+    if (j >= 0) { const y = s.scenes[j]; if (y.fade > 0) setTr(x, y.trans || '', y.fade); s.scenes.splice(j, 1, x); }   // 바꿔 넣으면 넘김은 그대로
+    else { newTr(s, [x]); s.scenes.splice(o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
+    V.sel = new Set([x.id]); V.focus = null; clipOf(id); commit(o.label || '영상 넣기');
+    b.done(j >= 0 ? `장면을 영상 '${f.name}'으로 바꿨어요 (${D.toFixed(1)}초).` : `영상 '${f.name}'을 클립 하나로 넣었어요 (${D.toFixed(1)}초).`); return 1;
+  } catch (e) { b.done(e.message || '영상을 넣지 못했어요.', 'err'); return 0; }
   finally { URL.revokeObjectURL(url); }
 }
-// 영상은 클립 하나로, 움짤 파일은 장면들로 넣어요. frames = true면 영상도 장면들로 풀어요 (긴 쪽 1280까지, 최대 600장)
-export async function clipToScenes(f, frames) {
-  if (!frames && !/^image\//.test(f.type) && !/\.(gif|webp)$/i.test(f.name)) return addClip(f);
-  {
-    const b = busy('파일에서 장면을 꺼내는 중이에요.'), frames = []; let fps = 12;
-    const grab = (src, w, hh) => { const k = Math.min(1, 1280 / Math.max(w, hh)), c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(hh * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c; };
-    try {
-      if (/^image\//.test(f.type)) {
-        if (!window.ImageDecoder) throw new Error('이 브라우저는 움짤 파일을 장면으로 풀 수 없어요');
-        const dec = new ImageDecoder({ data: await f.arrayBuffer(), type: f.type }); await dec.tracks.ready; const n = Math.min(600, dec.tracks.selectedTrack.frameCount); let dur = 0;
-        for (let i = 0; i < n; i++) { const r = await dec.decode({ frameIndex: i }); frames.push(grab(r.image, r.image.displayWidth, r.image.displayHeight)); dur += (r.image.duration || 100000) / 1e6; r.image.close(); b.set(`파일에서 장면을 꺼내는 중이에요. ${i + 1} / ${n}`); }
-        fps = Math.max(1, Math.min(60, Math.round(n / Math.max(0.05, dur))));
-      } else {
-        const v = document.createElement('video'); v.muted = true; v.src = URL.createObjectURL(f); await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('이 영상은 열 수 없어요')); });
-        fps = Math.min(30, (seqOf() && seqOf().scenes.length ? seqOf().fps : 24)); const n = Math.min(600, Math.max(1, Math.floor(v.duration * fps)));
-        for (let i = 0; i < n; i++) { v.currentTime = (i + 0.5) / fps; await new Promise(res => { v.onseeked = res; }); frames.push(grab(v, v.videoWidth, v.videoHeight)); b.set(`파일에서 장면을 꺼내는 중이에요. ${i + 1} / ${n}`); }
-        URL.revokeObjectURL(v.src);
-      }
-      const name = f.name.replace(/\.[a-z0-9]+$/i, ''), n = await addFramesTo('영상 장면/' + name, frames, fps, name, (i, t) => b.set(`장면을 보관함에 넣는 중이에요. ${i} / ${t}`));
-      b.done(`장면 ${n}개를 넣었어요.`);
-    } catch (e) { b.done(e.message || '파일을 읽지 못했어요.', 'err'); }
-  }
+// 영상은 클립 하나로, 움짤 파일(GIF·WebP)은 장면들로 넣어요. frames = true면 영상도 구간·초당 장 수를 물어본 뒤 장면들로 풀어요
+export async function clipToScenes(f, frames, at) {
+  const anim = /^image\//.test(f.type) || /\.(gif|webp)$/i.test(f.name), gif = /gif/i.test(f.type) || /\.gif$/i.test(f.name), name = f.name.replace(/\.[a-z0-9]+$/i, '');
+  if (!anim) return frames ? framesFromVideo(f, name, undefined, { at }) : addClip(f, { at });
+  const b = busy('파일에서 장면을 꺼내는 중이에요.');
+  try {   // 움짤: 장마다 머무는 시간을 그대로 지켜요 (마지막 장 1초 멈춤 같은 맛이 살아요)
+    if (!window.ImageDecoder) throw new Error('이 브라우저는 움짤 파일을 장면으로 풀 수 없어요');
+    const dec = new ImageDecoder({ data: await f.arrayBuffer(), type: f.type || (gif ? 'image/gif' : 'image/webp') }); await dec.tracks.ready; try { await dec.completed; } catch (_) { /* 끝까지 못 읽어도 읽은 데까지 써요 */ }
+    const all = dec.tracks.selectedTrack ? dec.tracks.selectedTrack.frameCount : 1;
+    if (all < 2) { dec.close(); b.done(); return addStill(f, at); }   // 한 장뿐이면 보통 그림처럼 넣어요
+    const n = Math.min(FRAMES_MAX, all), durs = [];
+    const got = await framesIn(n, async i => { const r = await dec.decode({ frameIndex: i }), c = grabFrame(r.image, r.image.displayWidth, r.image.displayHeight, 1280); durs.push(frameDur(r.image.duration, gif)); r.image.close(); b.set(`파일에서 장면을 꺼내는 중이에요. ${i + 1} / ${n}`); return c; }, durs, name, null, { at });
+    dec.close();
+    b.done(`장면 ${got}개를 넣었어요. 넣은 장면은 골라 둬서 빠르기·거꾸로·솎기를 바로 할 수 있어요. 한 칸으로 다루려면 '한 장면으로 묶기'를 눌러요.` + (all > n ? ` 장이 너무 많아서 뒤의 ${all - n}장은 넣지 않았어요.` : '')); return got;
+  } catch (e) { b.done(e.message || '파일을 읽지 못했어요.', 'err'); return 0; }
 }
-// 고른 장면마다 다음 장면과의 사이에 중간 장면 하나를 그려 넣어요 (길이는 반씩 나눠 전체 길이는 그대로)
-async function interp() {
-  const s = seqOf(), pairs = s.scenes.map((x, i) => [x, s.scenes[i + 1]]).filter(([x, y]) => V.sel.has(x.id) && y && !x.clip && !y.clip && y.mediaId !== x.mediaId);
-  if (!pairs.length) { toast('다음 장면이 있는 장면을 골라 주세요.', 'err'); return; }
-  if (!await ensurePacks(['rife'])) return;
+// 한 장을 긴 쪽 max까지 줄여 캔버스로 (max = 0이면 그대로)
+function grabFrame(src, w, hh, max, c) {
+  const k = max ? Math.min(1, max / Math.max(w, hh)) : 1, W = Math.max(2, Math.round(w * k)), H = Math.max(2, Math.round(hh * k));
+  if (!c || c.width !== W || c.height !== H) { c = document.createElement('canvas'); c.width = W; c.height = H; }
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.clearRect(0, 0, W, H); g.drawImage(src, 0, 0, W, H); return c;
+}
+const FRAMES_MAX = 900, ASK_FPS = [6, 8, 10, 12, 15, 20, 24, 25, 30, 50, 60];   // 한 번에 풀 수 있는 장 수 (8.x처럼), 고를 수 있는 초당 장 수
+// 오래 걸리는 일의 진행 창: 멈추기를 누를 수 있고, 도는 동안 되돌리기를 쉬어요
+function progressBox(title, text) {
+  let stop = false; const free = hold(), msg = h('p.dlg-text', null, text), bar = h('progress', { max: 100, value: 0, style: 'width:100%', 'aria-label': title + ' 진행' });
+  const d = dialog({ title, dismiss: false, body: h('div', null, msg, bar), buttons: [{ label: '멈추기', run: () => { stop = true; msg.textContent = '멈추는 중이에요.'; return false; } }] });
+  return { set: (p, t) => { if (stop) return; bar.value = Math.round(p * 100); if (t) msg.textContent = t; }, stopped: () => stop, close: () => { free(); d.close(); } };
+}
+// 영상을 한 장씩 풀기 전에 물어봐요 (8.x처럼): 쓸 구간(시작·끝, 위 영상에서 멈춘 '지금 자리'), 초당 장 수, 크기(긴 쪽), 몇 장이 되는지
+// pre = { start, end } (클립 장면을 풀 때 그 장면이 쓰던 구간). 돌려주는 것 = { start, end, fps, max } 또는 null(취소)
+function framesAsk(v, name, pre = {}) {
+  return new Promise(res => {
+    const D = v.duration, W = v.videoWidth, H = v.videoHeight, big = Math.max(W, H), s = seqOf(), used = !!(s && s.scenes.length), r2 = x => +(+x).toFixed(2);
+    const F = { start: clamp(pre.start || 0, 0, D), end: 0, fps: used ? ASK_FPS.reduce((b, f) => (Math.abs(f - s.fps) < Math.abs(b - s.fps) ? f : b)) : 24, max: big > 1080 ? 1080 : 0 }; F.end = pre.end ? clamp(pre.end, F.start, D) : Math.min(D, F.start + FRAMES_MAX / F.fps);
+    const note = h('p.panel-note', { 'aria-live': 'polite' }), count = () => Math.round(Math.max(0, F.end - F.start) * F.fps);
+    const upd = () => { const n = count(); note.textContent = F.end - F.start < 0.05 ? '끝을 시작보다 뒤로 해 주세요.' : n > FRAMES_MAX ? `${n}장이 돼요. 한 번에 ${FRAMES_MAX}장까지라 앞에서부터 ${FRAMES_MAX}장(${(FRAMES_MAX / F.fps).toFixed(1)}초)만 넣어요. 끝을 당기거나 초당 장 수를 낮춰 보세요.` : `${Math.max(1, n)}장이 장면으로 들어가요 (${(F.end - F.start).toFixed(2)}초).`; };
+    const timeRow = (label, k) => { const i = h('input.num', { type: 'number', min: 0, max: r2(D), step: 0.05, value: r2(F[k]), 'aria-label': `${label} (초)`, oninput: e => { F[k] = clamp(+e.target.value || 0, 0, D); upd(); } });
+      return h('div.vid-trow', null, h('label.field', null, h('span.field-name.w', null, label), i, h('span.field-unit', null, '초')), h('button.btn.small', { title: '위 영상을 멈춘 자리를 넣어요', onclick: () => { F[k] = r2(v.currentTime); i.value = F[k]; upd(); } }, '지금 자리'), h('button.btn.small', { title: '위 영상을 이 자리로 옮겨 보여 줘요', onclick: () => { v.pause(); v.currentTime = F[k]; } }, '보기')); };
+    v.controls = true; v.muted = false; v.className = 'vid-ask-v'; v.currentTime = F.start;
+    let out = null;
+    dialog({ title: '영상을 한 장씩 장면으로', wide: true, onClose: () => { v.pause(); res(out); }, body: h('div.vid-ask', null,
+      h('p.dlg-text', null, `'${name}' · ${W} × ${H} · ${D.toFixed(2)}초. 쓸 구간과 초당 장 수를 골라 주세요. 위 영상을 틀다가 멈추고 '지금 자리'를 눌러도 돼요.`),
+      v, timeRow('시작', 'start'), timeRow('끝', 'end'),
+      h('div.field-row', null,
+        h('label.field', null, h('span.field-name.w', null, '초당 장 수'), h('select.text', { 'aria-label': '초당 장 수', onchange: e => { F.fps = +e.target.value; upd(); } }, ASK_FPS.map(f => h('option', { value: f, selected: f === F.fps }, `${f}장${used && f === s.fps ? ' (지금 영상과 같게)' : ''}`)))),
+        h('label.field', null, h('span.field-name.w', null, '크기'), h('select.text', { 'aria-label': '크기 (긴 쪽)', onchange: e => { F.max = +e.target.value; } }, [[0, `원래 크기 (긴 쪽 ${big})`], ...[2160, 1440, 1080, 800, 640, 480, 360].filter(x => x < big).map(x => [x, `긴 쪽 ${x}`])].map(([x, t]) => h('option', { value: x, selected: x === F.max }, t))))),
+      note, h('p.panel-note', null, '풀어 낸 장은 보관함에 따로 쌓이지 않아요. 영상을 그대로 쓰려면 \'영상·움짤 파일 불러오기\'로 클립 하나로 넣는 것이 가볍고 소리도 같이 와요.')),
+      buttons: [{ label: '취소' }, { label: '불러오기', primary: true, run: () => { if (F.end - F.start < 0.05) { toast('끝을 시작보다 뒤로 해 주세요.'); return false; } out = { ...F }; } }] });
+    upd();
+  });
+}
+// 영상의 한 구간을 한 장씩 장면으로 (구간·초당 장 수·크기는 먼저 물어봐요). o = { drop(바꿔 넣을 클립 장면), label, prep, sound(소리를 소리 줄로 옮길 때 그 이름·크기) }
+async function framesFromVideo(src, name, pre, o = {}) {
+  const url = URL.createObjectURL(src), v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('이 영상은 열 수 없어요. MP4(H.264)나 WebM으로 바꿔서 넣어 주세요.')); setTimeout(() => rej(new Error('영상을 여는 데 너무 오래 걸려요.')), 30000); });
+    if (!v.videoWidth || !isFinite(v.duration)) throw new Error('이 영상은 열 수 없어요. MP4(H.264)나 WebM으로 바꿔서 넣어 주세요.');
+    const F = await framesAsk(v, name, pre); if (!F) return 0;
+    v.controls = false; v.muted = true; v.pause();
+    const n = Math.max(1, Math.min(FRAMES_MAX, Math.round((F.end - F.start) * F.fps))), P = progressBox('영상을 한 장씩 장면으로', '장면을 꺼내는 중이에요.'); let c = null, aid = null;
+    try {
+      // 클립 소리는 소리 줄로 옮겨요 (그 구간만 들리게). 소리가 없는 영상이면 넣지 않아요
+      if (o.sound && await hasSound(src)) { aid = uid('a'); await idb.put('blobs', 'aud:' + aid, src); }
+      const got = await framesIn(n, async i => { await clipSeek(v, Math.min(F.start + (i + 0.5) / F.fps, v.duration - 0.001)); c = grabFrame(v, v.videoWidth, v.videoHeight, F.max, c); return c; }, F.fps, name, (i, t) => P.set(i / t, `장면을 꺼내는 중이에요. ${i} / ${t}`), {
+        type: 'image/webp', stop: P.stopped, drop: o.drop, at: o.at, label: o.label,
+        prep: (s, k) => { if (aid) ownTracks(s).push({ id: aid, name: o.sound.name, vol: o.sound.vol, t0: +o.sound.t0.toFixed(3), from: +F.start.toFixed(3), dur: +(k / F.fps).toFixed(3) }); } });
+      P.close();
+      if (!got && aid) await idb.del('blobs', 'aud:' + aid);
+      if (!got) { toast('장면을 꺼내지 못했어요.'); return 0; }
+      toast((P.stopped() ? `멈췄어요. 꺼낸 ${got}장은 장면으로 넣었어요.` : `장면 ${got}개를 넣었어요.`) + (n < Math.round((F.end - F.start) * F.fps) ? ` 한 번에 ${FRAMES_MAX}장까지라 뒤는 넣지 않았어요.` : '') + (aid ? ' 영상 소리는 아래 소리 줄로 옮겼어요.' : ''));
+      return got;
+    } catch (e) { P.close(); if (aid) await idb.del('blobs', 'aud:' + aid); throw e; }
+  } catch (e) { toast(e.message || '영상을 풀지 못했어요.', 'err'); return 0; }
+  finally { URL.revokeObjectURL(url); }
+}
+// 영상 파일에 소리가 들어 있는지 (풀어 봐서). 아주 큰 파일은 있다고 봐요
+async function hasSound(b) {
+  if (b.size > 300 * 1048576) return true;
+  try { const ac = new (window.AudioContext || window.webkitAudioContext)(), buf = await ac.decodeAudioData(await b.arrayBuffer()); ac.close(); return buf.duration > 0; } catch (_) { return false; }
+}
+// 클립 장면 하나를 한 장씩 장면으로 풀어요: 그 장면이 쓰던 구간으로 시작하고, 그 자리에 바꿔 넣어요. 클립 소리는 소리 줄로 옮겨서 그대로 들려요
+async function explodeClip(x) {
+  const s = seqOf(), b = await idb.get('blobs', 'clip:' + x.clip); if (!b) { toast('영상 파일을 찾지 못했어요.', 'err'); return; }
+  const vol = x.vol ?? 1;
+  return framesFromVideo(b, (x.name || '영상').replace(/\.[a-z0-9]+$/i, ''), { start: x.from || 0, end: (x.from || 0) + x.dur }, { drop: x.id, label: '영상 장면을 한 장씩 풀기', sound: vol > 0 ? { name: x.name || '영상 소리', vol, t0: startOf(s, x.id) } : null });
+}
+// 움직이지 않는 그림 파일(한 장짜리 WebP·GIF 등)은 보관함에 그대로 넣고 보통 길이의 장면 하나로
+async function addStill(f, at) {
+  const { made, failed } = await importItems([{ file: f, dir: '' }]);
+  if (!made.length) { toast(`'${failed[0] || f.name}'은 열 수 없는 그림이에요.`, 'err'); return 0; }
+  return addScenes(made.map(m => m.id), 0, '장면 넣기', at);
+}
+// ---- 움직임 장면: 캐릭터 움직임·입체 움짤을 장면 한 칸으로 (장 그림은 보관함에 쌓이지 않아요) ----
+const toCanvas = b => { if (b.toBlob) return b; const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); return c; };
+const blobOf = (c, type, q) => new Promise(r => toCanvas(c).toBlob(r, type, q));
+// frames = 캔버스들, fps = 초당 장 수(또는 장마다의 길이 목록). o = { rig: { key, src(원본 그림: 다시 고칠 때) }, drop(이 장면을 바꿔 넣기), at, label, loop }
+// 돌려주는 값 = 넣은 장 수. 바꿔 넣으면 넘김·그림 자리·되풀이로 늘린 길이는 그대로 둬요 (8.x '장면 바꾸기'처럼)
+export async function addMotion(frames, fps, name, onStep, o = {}) {
+  const ids = [], N = frames.length, D = Array.isArray(fps) ? fps.slice(0, N) : null, nm = String(name || '움직임').replace(/\.[a-z0-9]+$/i, ''), P0 = state.project;
+  for (let i = 0; i < N && state.project === P0; i++) {
+    const b = await blobOf(frames[i], 'image/webp', 0.95); if (!b || state.project !== P0) break;   // 투명한 곳도 그대로 (WebP)
+    ids.push((await addMedia(new File([b], `${nm} 움직임 ${String(i + 1).padStart(3, '0')}.webp`, { type: 'image/webp' }), null, { hidden: true })).id); if (onStep) onStep(i + 1, N);
+  }
+  if (!ids.length || state.project !== P0) return 0;   // 도는 사이 다른 작업을 열었으면 넣지 않아요
+  let src = null;
+  if (o.rig && o.rig.src) { const hit = [...state.bitmaps].find(([, b]) => b === o.rig.src); src = hit ? hit[0] : (await addMedia(new File([await blobOf(o.rig.src, 'image/png')], `${nm} 원본.png`, { type: 'image/png' }), null, { hidden: true })).id; }
+  const sd = D ? D.slice(0, ids.length).map(d => fine(d)) : fine(1 / fps), L = D ? sd.reduce((a, d) => a + d, 0) : ids.length / fps;
+  const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = state.project.media.find(m => m.id === ids[0]);
+  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = even(m0.w * k); s.h = even(m0.h * k); s.fps = D ? fitFps(D) : Math.round(fps); }
+  const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1, old = j >= 0 ? s.scenes[j] : null;
+  const keep = old ? Object.fromEntries(['fit', 'trans', 'fade', 'px', 'py', 'zoom', 'rot', 'flip', 'op'].filter(k => old[k] != null).map(k => [k, old[k]])) : {};
+  const x = { id: uid('s'), seq: ids, sd, from: 0, dur: fine(L), fit: 'contain', name: nm, ...(o.loop === false ? {} : { loop: true }), ...keep, ...(src ? { rig: { key: o.rig.key, src } } : {}) };
+  if (old && old.seq && old.loop && old.dur > L) x.dur = old.dur;   // 되풀이로 길게 늘려 둔 길이는 그대로
+  if (old) s.scenes.splice(j, 1, x); else { newTr(s, [x]); s.scenes.splice(o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
+  ids.forEach(id => ensureBitmap(id)); V.sel = new Set([x.id]); V.focus = null;
+  commit(o.label || (old ? '움직임 장면으로 바꾸기' : '움직임 장면 넣기')); return ids.length;
+}
+// 움직임 장면 → 한 장씩 장면들로 (장마다 길이·자리를 따로 고칠 때). 쓰던 구간만, 되풀이하던 만큼 풀어요. 움직임 점은 장마다 이어지게 나눠요
+function explodeSeq(x) {
+  const s = seqOf(), i = s.scenes.indexOf(x); if (i < 0) return 0;
+  const D = seqDurs(x), L = seqLen(x), grp = uid('g'), end = (x.from || 0) + x.dur, out = [], y0 = JSON.parse(JSON.stringify(x));
+  if (y0.move) movesToKeys(y0); const K = keysOf(y0), B = sceneBase(y0), look = Object.fromEntries(['fit', ...PIC_KEYS].filter(k => y0[k] != null).map(k => [k, y0[k]]));
+  for (let t = x.from || 0, n = 0; t < end - 1e-6 && n < 5000; n++) {
+    const lt = x.loop && L > 0 ? t % L : Math.min(t, L - 1e-6); let a = 0, k = 0; while (k < D.length - 1 && lt >= a + D[k] - 1e-9) { a += D[k]; k++; }
+    const d = Math.max(0.001, Math.min(k === D.length - 1 && !x.loop ? end - t : a + D[k] - lt, end - t)), o0 = t - (x.from || 0);
+    out.push({ id: uid('s'), mediaId: x.seq[k], dur: fine(d), grp, ...look, ...(K.length ? { keys: [{ t: fine(-o0), ...B }, ...K.map(q => ({ ...q, t: fine(q.t - o0) }))] } : {}) }); t += d;
+  }
+  if (!out.length) return 0;
+  if (x.fade > 0) setTr(out[0], x.trans || '', x.fade);
+  s.scenes.splice(i, 1, ...out); V.sel = new Set(out.map(y => y.id)); V.focus = null; commit('움직임 장면을 한 장씩 풀기');
+  toast(`장면 ${out.length}개로 풀었어요. 다시 한 칸으로 다루려면 '한 장면으로 묶기'를 눌러요.`); return out.length;
+}
+// 고른 그림 장면들(붙어 있는 것) → 움직임 장면 하나로 (움짤 장들을 한 칸으로 옮기고 늘이고 되풀이하게)
+function bundleScenes() {
+  const s = seqOf(), L = picks(s); if (L.length < 2) { toast('묶을 장면을 두 개 이상 골라 주세요.'); return 0; }
+  if (L.some(x => !x.mediaId)) { toast('영상 클립·움직임 장면은 묶을 수 없어요. 그림 장면만 골라 주세요.'); return 0; }
+  const i0 = s.scenes.indexOf(L[0]); if (L.some((x, k) => s.scenes[i0 + k] !== x)) { toast('붙어 있는 장면만 묶을 수 있어요. 사이에 다른 장면이 없게 골라 주세요.'); return 0; }
+  const x0 = L[0], m = state.project.media.find(q => q.id === x0.mediaId), lost = L.slice(1).some(x => x.move || (x.keys && x.keys.length) || x.fade > 0 || PIC_KEYS.some(k => x[k] !== x0[k]));
+  const x = { id: uid('s'), seq: L.map(y => y.mediaId), sd: L.map(y => fine(y.dur)), from: 0, dur: fine(L.reduce((a, y) => a + y.dur, 0)), fit: x0.fit || 'contain', loop: true, name: m ? m.name.replace(/(\s*\d+)?\.[a-z0-9]+$/i, '') : '움직임', ...Object.fromEntries(PIC_KEYS.filter(k => x0[k] != null).map(k => [k, x0[k]])) };
+  if (x0.fade > 0) setTr(x, x0.trans || '', x0.fade);
+  s.scenes.splice(i0, L.length, x); V.sel = new Set([x.id]); V.focus = null; commit(`장면 ${L.length}개를 한 장면으로 묶기`);
+  toast(`장면 ${L.length}개를 움직임 장면 하나로 묶었어요. 끝을 끌어 늘이면 되풀이해요.` + (lost ? ' 장마다 따로 바꾼 자리·움직임·넘김은 첫 장 것으로 맞췄어요.' : '')); return L.length;
+}
+// 장면 그림(또는 움직임 장면의 원본)을 캐릭터 움직이기 창으로 열고, 만든 움직임으로 그 장면을 바꿔요 (8.x '장면 바꾸기'처럼 다시 열면 이어서 고쳐요)
+async function rigScene(x) {
+  const src = x.rig ? x.rig.src : x.mediaId, bmp = src ? await ensureBitmap(src) : null; if (!bmp) { toast(x.clip ? '영상 클립 장면은 캐릭터 움직이기로 열 수 없어요.' : '이 장면의 원래 그림을 찾지 못했어요.', 'err'); return; }
+  const m = state.project.media.find(q => q.id === src), name = x.name || (m ? m.name.replace(/\.[a-z0-9]+$/i, '') : '장면'), key = x.rig ? x.rig.key : state.project.id + ':m' + src, id = x.id;
+  const { rigOpen } = await import('./character.js');
+  rigOpen(bmp, name, key, null, null, async (frames, fps) => {
+    const b = busy(`장면을 움직임으로 바꾸는 중이에요. 0 / ${frames.length}`);
+    try { const n = await addMotion(frames, fps, name, (i, t) => b.set(`장면을 움직임으로 바꾸는 중이에요. ${i} / ${t}`), { rig: { key, src: bmp }, drop: id, label: '캐릭터 움직임으로 바꾸기' }); b.done(n ? `장면을 움직임 ${n}장으로 바꿨어요. 다시 고치려면 이 장면에서 '캐릭터 움직이기로 고치기'를 눌러요.` : ''); }
+    catch (e) { b.done('장면을 바꾸지 못했어요. ' + ((e && e.message) || ''), 'err'); }
+  });
+}
+// ---- 컴퓨터 파일을 장면·소리로 (Ctrl+O, 장면 줄·미리보기에 끌어 놓기) ----
+const fileKind = f => (/^audio\//.test(f.type) || /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus)$/i.test(f.name) ? 'aud' : /^image\/(gif|webp)$/.test(f.type) || /\.(gif|webp)$/i.test(f.name) ? 'anim' : /^video\//.test(f.type) || /\.(mp4|mkv|mov|m4v|webm|avi)$/i.test(f.name) ? 'vid' : /^image\//.test(f.type) || /\.(png|jpe?g|bmp|avif)$/i.test(f.name) ? 'pic' : null);
+// 그림은 보관함에 넣고 장면으로, 영상은 클립 하나로, 움짤은 장면들로, 소리는 소리 줄에. at = 넣을 자리(장면 번호), t = 소리를 놓을 시각
+export async function addFiles(files, at, t) {
+  const L = [...files].sort((x, y) => byName(x.name, y.name)).map(f => [f, fileKind(f)]), bad = L.filter(x => !x[1]).map(x => x[0].name); let pos = at, n = 0, a = 0;
+  const step = k => { n += k; if (pos != null) pos += k; };
+  for (let i = 0; i < L.length; i++) {
+    const [f, k] = L[i]; if (!k) continue;
+    if (k === 'pic') {   // 붙어 있는 그림은 한 번에 (되돌리기 한 번으로)
+      const run = []; while (i < L.length && L[i][1] === 'pic') run.push(L[i++][0]); i--;
+      const { made, failed } = await importItems(run.map(file => ({ file, dir: '' }))); bad.push(...failed);
+      if (made.length) step(addScenes(made.map(m => m.id), 0, made.length > 1 ? `그림 ${made.length}장을 장면으로` : '그림을 장면으로', pos));
+    } else if (k === 'aud') { await addSounds([{ blob: f, name: f.name, t0: t ?? V.t }], '소리 넣기'); a++; }
+    else step(await clipToScenes(f, false, pos) || 0);
+  }
+  if (bad.length) toast(`${bad.slice(0, 3).map(x => `'${x}'`).join(', ')}${bad.length > 3 ? ` 외 ${bad.length - 3}개` : ''}은 넣을 수 없는 파일이에요. 그림·영상·움짤·소리 파일을 넣어 주세요.`, 'err');
+  else if (n && !a && L.every(x => x[1] === 'pic')) toast(`그림 ${n}장을 장면으로 넣었어요. 보관함에도 들어갔어요.`);
+  return n + a;
+}
+// 소리 여러 개를 소리 줄에 (더빙·끌어 놓은 소리 파일). list = [{ blob, name, t0, vol }]. 마지막 것을 골라 둬요
+export async function addSounds(list, label = '소리 넣기') {
+  const s = ensureSeq(), made = [];
+  for (const it of list) { const id = uid('a'); await idb.put('blobs', 'aud:' + id, it.blob); made.push({ id, name: it.name || '소리', vol: it.vol ?? 1, t0: +Math.max(0, it.t0 || 0).toFixed(3), from: 0 }); }
+  if (!made.length) return 0;
+  ownTracks(s).push(...made); V.focus = { k: 'aud', id: made[made.length - 1].id }; commit(label); return made.length;
+}
+// ---- 컷·이미지 작업실에서 만든 것을 장면으로 (8.x '지금 페이지'처럼, 말풍선·글자까지 보이는 그대로) ----
+// 컷 작업실 그림: 페이지의 한 부분(x0, y0, w, h)을 그려서 보이지 않는 그림으로 (긴 쪽 1920까지, 작은 컷은 두 배까지 선명하게)
+async function pageShot(pg, r, name) {
+  const { renderPage, loadProjectFonts: lf } = await import('./cut.js');
+  await Promise.all(pg.els.filter(e => e.mediaId).map(e => ensureBitmap(e.mediaId))); await lf(); try { await document.fonts.ready; } catch (_) { /* 글꼴 기다리기를 못 해도 그려요 */ }
+  const k = Math.min(2, 1920 / Math.max(r.w, r.h)), c = document.createElement('canvas'); c.width = Math.max(2, Math.round(r.w * k)); c.height = Math.max(2, Math.round(r.h * k));
+  const g = c.getContext('2d'); g.setTransform(k, 0, 0, k, -r.x * k, -r.y * k); renderPage(g, pg);
+  return (await addMedia(new File([await canvasBlob(c, 'image/png', 0.92, true)], name + '.png', { type: 'image/png' }), null, { hidden: true })).id;
+}
+const boxOf = L => { const x = Math.min(...L.map(e => e.x)), y = Math.min(...L.map(e => e.y)); return { x, y, w: Math.max(...L.map(e => e.x + e.w)) - x, h: Math.max(...L.map(e => e.y + e.h)) - y }; };
+// 컷마다 장면 하나: 컷 안에 가운데가 들어온 말풍선·글자도 함께 (위에서 아래로, 같은 줄이면 왼쪽부터)
+function panelBoxes(pg) {
+  const P = pg.els.filter(e => e.type === 'panel' && !e.hide), row = Math.max(40, pg.w / 14), T = pg.els.filter(e => !e.hide && (e.type === 'bubble' || e.type === 'text'));
+  P.sort((a, b) => Math.round((a.y + a.h / 2) / row) - Math.round((b.y + b.h / 2) / row) || a.x - b.x);
+  return P.map(p => { const L = [p, ...T.filter(e => { const cx = e.x + e.w / 2, cy = e.y + e.h / 2; return cx >= p.x && cx <= p.x + p.w && cy >= p.y && cy <= p.y + p.h; })], b = boxOf(L); const x = Math.max(0, b.x), y = Math.max(0, b.y); return { x, y, w: Math.min(pg.w, b.x + b.w) - x, h: Math.min(pg.h, b.y + b.h) - y }; }).filter(b => b.w > 4 && b.h > 4);
+}
+async function fromCutDialog() {
+  const C = await import('./cut.js'), pages = state.project.pages || [], pg = C.pageOf(); if (!pg) { toast('컷 작업실에 페이지가 없어요. 먼저 페이지를 만들어 주세요.'); return; }
+  const ids = settings.get('room') === 'cut' ? C.selected() : [], sel = pg.els.filter(e => ids.includes(e.id) && !e.hide), boxes = panelBoxes(pg), tall = pg.h > pg.w * 1.8, mem = settings.get('videoFromCut') || {};
+  const kinds = [...(sel.length ? [['sel', `고른 것만 (${sel.length}개를 한 장면으로)`]] : []), ...(boxes.length ? [['panels', `컷마다 장면 하나 (${boxes.length}컷, 말풍선 포함)`]] : []), ['page', `지금 페이지 한 장 (${pg.name || '페이지'})`], ...(pages.length > 1 ? [['all', `모든 페이지 (${pages.length}쪽, 쪽마다 장면 하나)`]] : [])];
+  const F = { kind: sel.length ? 'sel' : tall && boxes.length ? 'panels' : mem.kind && kinds.some(k => k[0] === mem.kind) ? mem.kind : kinds[0][0], dur: mem.dur || 2 }, note = h('p.panel-note');
+  const upd = () => { note.textContent = F.kind === 'page' && tall ? '세로로 아주 긴 페이지라 한 장면에 넣으면 아주 작게 보여요. 컷마다 장면 하나를 추천해요.' : '말풍선·글자·효과음까지 보이는 그대로 장면이 돼요. 보관함에는 쌓이지 않아요.'; };
+  dialog({ title: '컷 작업실 페이지를 장면으로', body: h('div.vid-ask', null,
+    h('div.choice', { role: 'radiogroup', 'aria-label': '무엇을' }, kinds.map(([v, t]) => h('label.choice-item' + (F.kind === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'vcut', checked: F.kind === v, onchange: e => { F.kind = v; e.target.closest('.choice').querySelectorAll('.choice-item').forEach(x => x.classList.toggle('on', x.contains(e.target))); upd(); } }), h('span', null, h('b', null, t))))),
+    h('label.field', null, h('span.field-name.w', null, '한 장면 길이'), h('input.num', { type: 'number', min: 0.2, max: 60, step: 0.5, value: F.dur, 'aria-label': '한 장면 길이 (초)', oninput: e => { F.dur = clamp(+e.target.value || 2, 0.1, 600); } }), h('span.field-unit', null, '초')), note),
+    buttons: [{ label: '취소' }, { label: '장면으로 넣기', primary: true, run: () => { settings.set('videoFromCut', { kind: F.kind, dur: F.dur }); sendCut(F.kind, F.dur, pg, sel, boxes); } }] });
+  upd();
+}
+async function sendCut(kind, dur, pg, sel, boxes) {
+  const list = kind === 'sel' ? [[pg, boxOf(sel)]] : kind === 'panels' ? boxes.map(b => [pg, b]) : kind === 'all' ? (state.project.pages || []).map(p => [p, { x: 0, y: 0, w: p.w, h: p.h }]) : [[pg, { x: 0, y: 0, w: pg.w, h: pg.h }]];
+  const b = busy('페이지를 장면으로 그리는 중이에요.'), ids = [];
+  try {
+    for (let i = 0; i < list.length; i++) { const [p, r] = list[i]; b.set(`페이지를 장면으로 그리는 중이에요. ${i + 1} / ${list.length}`); ids.push(await pageShot(p, r, `${p.name || '페이지'}${list.length > 1 ? ' ' + (i + 1) : ''}`)); }
+    const n = addScenes(ids, dur, kind === 'panels' ? `컷 ${ids.length}개를 장면으로` : kind === 'all' ? `페이지 ${ids.length}쪽을 장면으로` : '페이지를 장면으로'); if (!n) throw new Error('그리는 사이 다른 작업을 열었어요.');
+    V.sel = new Set(seqOf().scenes.slice(-n).map(x => x.id));
+    if (settings.get('room') !== 'video') settings.set('room', 'video'); b.done(`장면 ${n}개를 영상 작업실에 넣었어요.`);
+  } catch (e) { b.done('장면으로 넣지 못했어요. ' + ((e && e.message) || ''), 'err'); }
+}
+// 이미지 작업실 그림판(흰칠·글자 레이어까지 보이는 그대로)을 장면 하나로
+async function sendImage() {
+  const c = canvasOf(); if (!c) { toast('이미지 작업실에 열린 그림판이 없어요.'); return; }
+  const b = busy('그림판을 장면으로 넣는 중이에요.');
+  try {
+    const { flatten } = await import('./image.js'), f = await flatten(c), m = await addMedia(new File([await canvasBlob(toCanvas(f), 'image/png', 0.92, true)], (c.name || '그림판') + '.png', { type: 'image/png' }), null, { hidden: true });
+    if (!addScenes([m.id], 0, '그림판을 장면으로')) throw new Error('그리는 사이 다른 작업을 열었어요.');
+    V.sel = new Set([seqOf().scenes[seqOf().scenes.length - 1].id]); if (settings.get('room') !== 'video') settings.set('room', 'video'); b.done(`'${c.name}' 그림판을 장면으로 넣었어요.`);
+  } catch (e) { b.done('장면으로 넣지 못했어요. ' + ((e && e.message) || ''), 'err'); }
+}
+// ---- AI 중간 장면 (RIFE): 두 장면 사이에 새 장면을 그려 넣어 부드럽게 이어요. 8.x처럼 2·4·8배, 슬로모션, 그림이 확 바뀌는 곳은 건너뛰기 ----
+// 두 장면이 서로 다른 그림(장면 전환)인지: 작게 줄여 평균 차이와 밝기 모양이 닮은 정도를 봐요 (8.x와 같은 셈)
+export function cutBetween(a, b) {
+  const S = 32, c = document.createElement('canvas'); c.width = S * 2; c.height = S; const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  g.drawImage(a, 0, 0, S, S); g.drawImage(b, S, 0, S, S);
+  const d = g.getImageData(0, 0, S * 2, S).data, n = S * S, ga = new Float32Array(n), gb = new Float32Array(n); let md = 0, ma = 0, mb = 0;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S * 2 + x) * 4, j = i + S * 4, k = y * S + x; md += Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]); ga[k] = d[i] + d[i + 1] + d[i + 2]; gb[k] = d[j] + d[j + 1] + d[j + 2]; ma += ga[k]; mb += gb[k]; }
+  md /= n * 3; ma /= n; mb /= n; let sab = 0, saa = 0, sbb = 0;
+  for (let k = 0; k < n; k++) { const x = ga[k] - ma, y = gb[k] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return md > 24 || (md > 9 && sab / (Math.sqrt(saa * sbb) + 1e-6) < 0.5);
+}
+// 어느 사이를 이을지 → [앞 장면, 뒤 장면] 목록. one = 이 장면과 다음, pick = 고른 장면끼리 붙은 사이, grp = 같은 움짤·영상 장면들, all = 모든 사이 (같은 그림끼리는 빼요)
+function interpPairs(s, kind, x0) {
+  const S = s.scenes, M = mediaMap(), g0 = kind === 'grp' && x0 ? grpOf(x0, M) : null, out = [];
+  for (let i = 0; i + 1 < S.length; i++) {
+    const a = S[i], b = S[i + 1]; if (a.mediaId && a.mediaId === b.mediaId) continue;
+    if (kind === 'one' ? a === x0 : kind === 'pick' ? V.sel.has(a.id) && V.sel.has(b.id) : kind === 'grp' ? !!g0 && grpOf(a, M) === g0 && grpOf(b, M) === g0 : true) out.push([a, b]);
+  }
+  return out;
+}
+// 장면 그림을 그대로 써도 되는 사이: 둘 다 같은 크기의 그림이고 자리·크기·움직임을 바꾸지 않았어요. 아니면 영상 화면 그대로 그려서 이어요
+const plainOf = x => !!x.mediaId && !x.move && !x.flip && !x.px && !x.py && !x.rot && (x.zoom ?? 100) === 100 && (x.op ?? 1) === 1 && !(x.keys && x.keys.length);
+function rawPair(x, y) { const M = mediaMap(), a = M.get(x.mediaId), b = M.get(y.mediaId); return plainOf(x) && plainOf(y) && a && b && a.w === b.w && a.h === b.h && (x.fit || 'contain') === (y.fit || 'contain') ? [a.w, a.h] : null; }
+// 장면의 p(0~1) 때 모습: 그대로 쓰면 그림 자체, 아니면 W×H 화면에 그 순간을 그려요 (영상 클립은 그 화면을 찾은 뒤에)
+async function shotOf(s, x, p, raw, W, H) {
+  if (raw) return ensureBitmap(x.mediaId);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, W, H);
+  if (!x.clip) { await sceneLoad(x, p); drawScene(g, x, W, H, p); return c; }
+  const o = clipOf(x.clip); await o.wait; if (!o.ok) return null;
+  GRAB++; try { o.el.pause(); await clipSeek(o.el, clamp((x.from || 0) + p * x.dur, 0, Math.max(0, (o.el.duration || 1e9) - 0.02))); drawScene(g, x, W, H, p); } finally { GRAB--; }
+  return c;
+}
+let interpBusy = false;
+// 설정 창: 어디를 · 몇 배로 · 길이 · 확 바뀌는 곳도 이을지. kind0·mult0 = 처음 고른 것 (여러 장면 칸의 2배·4배·8배 단추)
+function interpDialog(mult0, kind0) {
+  const s = seqOf(); if (!s || s.scenes.length < 2) { toast('장면이 두 개 넘게 있어야 그 사이를 이을 수 있어요.'); return; }
+  if (interpBusy) { toast('AI 중간 장면을 이미 만드는 중이에요. 끝난 뒤에 다시 해 주세요.'); return; }
+  const S = s.scenes, sel = S.filter(x => V.sel.has(x.id)), at = sel[0] || (sceneNow(s) || {}).x || S[0], x0 = S[S.indexOf(at) + 1] ? at : S[S.indexOf(at) - 1], i0 = S.indexOf(x0);
+  const nG = grpScenes(s, x0).length, nP = interpPairs(s, 'pick').length, mem = settings.get('videoInterp') || {};
+  const kinds = [['one', `${i0 + 1}번 → ${i0 + 2}번 장면 사이`], ...(nG > 2 ? [['grp', `이 움짤·영상 장면들 (${nG}장)`]] : []), ...(nP ? [['pick', `고른 장면들 (${sel.length}장)`]] : []), ['all', `모든 장면 사이 (${S.length}장)`]];
+  const F = { kind: kinds.some(k => k[0] === kind0) ? kind0 : nP ? 'pick' : 'one', mult: mult0 || mem.mult || 2, slow: !!mem.slow, force: false }, info = h('p.panel-note', { 'aria-live': 'polite' }); let dlg = null, ask = 0;
+  const upd = async () => {
+    const P = interpPairs(s, F.kind, x0), my = ++ask, M = mediaMap(), m = P[0] && (P[0][0].mediaId ? M.get(P[0][0].mediaId) : null), px = Math.min(m ? m.w * m.h : s.w * s.h, 1920 * 1080);
+    const go = dlg && dlg.el.querySelector('.dlg-foot .btn.primary'); if (go) go.disabled = !P.length;
+    const base = P.length ? `이을 곳 ${P.length}곳 → 새 장면 약 ${P.length * (F.mult - 1)}장${F.slow ? ' (늘어난 만큼 길어져요)' : ' (길이는 그대로)'} · CPU로 한 장에 약 ${Math.max(1, Math.round(px / 518400 * 0.8))}초 (그래픽카드면 더 빨라요)` : '이을 수 있는 장면 사이가 없어요. 붙어 있는 장면 두 개 이상을 골라 주세요.';
+    info.textContent = base; if (!P.length || F.force) return;
+    // 그림이 확 바뀌는 곳 세기 (앞 60곳, 그림 장면만)
+    let cut = 0; for (const [x, y] of P.slice(0, 60)) { if (!x.mediaId || !y.mediaId) continue; const a = await ensureBitmap(x.mediaId), b = await ensureBitmap(y.mediaId); if (my !== ask) return; if (a && b && cutBetween(a, b)) cut++; }
+    if (my === ask && cut) info.textContent = base + ` · 그림이 확 바뀌는 ${cut}곳은 건너뛰어요 (아래에서 켜면 이어요)`;
+  };
+  const sel1 = (label, list, k) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { F[k] = k === 'kind' ? e.target.value : k === 'slow' ? e.target.value === '1' : +e.target.value; upd(); } }, list.map(([v, t]) => h('option', { value: v, selected: String(F[k] === true ? 1 : F[k] === false ? 0 : F[k]) === String(v) }, t))));
+  dlg = dialog({ title: 'AI 중간 장면', onClose: () => { ask++; }, body: h('div.vid-ask', null,
+    h('p.dlg-text', null, '두 장면 사이에 AI가 새 장면을 그려 넣어 부드럽게 이어요. 조금씩 움직이는 장면(영상·움짤 장, 같은 그림의 살짝 다른 자세)에 잘 맞아요.'),
+    sel1('어디를', kinds, 'kind'), sel1('몇 배로', [2, 4, 8].map(m => [m, `${m}배 (사이에 ${m - 1}장)`]), 'mult'),
+    sel1('길이', [[0, '그대로 두고 더 부드럽게'], [1, '늘어난 만큼 느리게 (슬로모션)']], 'slow'),
+    h('label.check', null, h('input', { type: 'checkbox', 'aria-label': '그림이 확 바뀌는 곳도 잇기', onchange: e => { F.force = e.target.checked; upd(); } }), '그림이 확 바뀌는 곳도 잇기 (서로 다른 그림이면 겹쳐 녹아들듯 바뀌어요)'), info),
+    buttons: [{ label: '취소' }, { label: '만들기', primary: true, run: () => { const P = interpPairs(s, F.kind, x0); if (!P.length) return false; settings.set('videoInterp', { mult: F.mult, slow: F.slow }); interpRun(s, P, F.mult, F.slow, F.force); } }] });
+  upd();
+}
+// 만들기: 사이마다 그린 장을 다 만든 뒤에 한꺼번에 넣어요 (멈춰도 반쯤 들어간 사이가 없게). 도는 동안 되돌리기를 쉬어요 (되돌리면 결과가 사라진 작업에 들어가서)
+// 길이 그대로면 앞 장면 길이를 나눠 쓰고(클립은 끝을 그만큼 당겨요), 느리게면 새 장마다 앞 장면 길이(클립은 한 장 길이)만큼 늘어나요
+async function interpRun(s, pairs, mult, slow, force) {
+  if (interpBusy) return; if (!await ensurePacks(['rife'])) return;
+  const P0 = state.project, fps = fpsOf(s), skipped = []; let made = 0, stopped = false, gone = false, err = null;
+  interpBusy = true; const free = hold();
   try {
     await runJob(`AI 중간 장면 (${pairs.length}곳)`, async (job, say) => {
       say('모델을 불러오는 중'); await aiLoad('rife');
-      const folder = ensureFolder('영상 장면/중간 장면');
-      for (let i = 0; i < pairs.length; i++) {
-        if (job.stop) throw new Error('stop'); say(`${i + 1} / ${pairs.length}번째 사이를 그리는 중`, i / pairs.length);
-        const [x, y] = pairs[i], A = await ensureBitmap(x.mediaId), B = await ensureBitmap(y.mediaId), c = await legacyAi().riRun(A, B, 0.5, A.width, A.height);
-        const m = await addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `중간 ${Date.now().toString(36)}.png`, { type: 'image/png' }), folder);
-        x.dur /= 2; s.scenes.splice(s.scenes.indexOf(x) + 1, 0, { id: uid('s'), mediaId: m.id, dur: x.dur, fit: x.fit }); await ensureBitmap(m.id);
+      const all = pairs.length * (mult - 1), t0 = performance.now(), M = mediaMap(); let done = 0;
+      const halt = () => { if (state.project !== P0) { gone = true; job.stop = true; throw new Error('stop'); } if (job.stop) { stopped = true; throw new Error('stop'); } };   // 다른 작업을 열었으면 작업 목록에도 '멈췄어요'로 (영어 'stop'이 보이지 않게)
+      for (const [x, y] of pairs) {
+        halt(); const i = s.scenes.indexOf(x); if (i < 0 || s.scenes[i + 1] !== y) continue;   // 그사이 옮기거나 지웠으면 건너뛰어요
+        const vid = !!(x.clip || x.seq), here = slow || (vid && x.dur - (mult - 1) / fps < 0.1), step = vid ? 1 / fps : here ? x.dur : x.dur / mult, endP = vid && !here ? (x.dur - (mult - 1) / fps) / x.dur : 1;   // 영상·움직임 장면은 끝을 당겨요
+        const raw = rawPair(x, y), W = raw ? raw[0] : even(s.w * Math.min(1, 1920 / Math.max(s.w, s.h))), H = raw ? raw[1] : even(s.h * Math.min(1, 1920 / Math.max(s.w, s.h)));
+        const A = await shotOf(s, x, endP, raw, W, H), B = await shotOf(s, y, 0, raw, W, H); if (!A || !B) continue;
+        if (!force && cutBetween(A, B)) { skipped.push([x, y]); continue; }
+        const add = [], g = grpOf(x, M), name = raw ? (M.get(x.mediaId) || {}).name || '장면' : `${i + 1}번 장면`;
+        for (let k = 1; k < mult; k++) {
+          halt(); const c = await legacyAi().riRun(A, B, k / mult, W, H);
+          const m = await addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `${name.replace(/\.[a-z0-9]+$/i, '')} AI 중간 ${k}.png`, { type: 'image/png' }), null, { hidden: true });
+          add.push({ id: uid('s'), mediaId: m.id, dur: step, fit: raw ? x.fit || 'contain' : 'contain', ...(g && g === grpOf(y, M) ? { grp: g } : {}) }); ensureBitmap(m.id);
+          done++; const per = (performance.now() - t0) / done; say(`${done} / ${all}장 · 남은 시간 약 ${Math.ceil(per * Math.max(0, all - done - skipped.length * (mult - 1)) / 1000)}초`, done / all);
+        }
+        halt();
+        if (!here) x.dur = vid ? x.dur - (mult - 1) / fps : step;
+        delete y.trans; delete y.fade;   // 이어지는 움직임이 되니 뒤 장면의 넘김 효과는 빼요 (8.x처럼)
+        s.scenes.splice(s.scenes.indexOf(x) + 1, 0, ...add); made += add.length; add.forEach(z => V.sel.add(z.id)); emit();
       }
     });
-    commit('AI 중간 장면'); toast(`중간 장면 ${pairs.length}개를 넣었어요.`);
-  } catch (e) { toast('중간 장면을 만들지 못했어요. ' + (e.message || ''), 'err'); }
+  } catch (e) { err = e; }
+  finally { free(); interpBusy = false; }
+  if (gone) { toast('다른 작업을 열어서 중간 장면 넣기를 그만뒀어요.'); return; }
+  if (made) commit(`AI 중간 장면 ${made}장`);
+  if (err) { toast(`중간 장면을 ${made ? `${made}장까지 넣고 ` : ''}더 만들지 못했어요. ` + (err.message || ''), 'err'); return; }
+  if (stopped) { toast(made ? `멈췄어요. 그때까지 만든 ${made}장은 넣었어요 (다 그리지 못한 사이는 넣지 않았어요).` : '멈췄어요. 다 그리지 못한 사이는 넣지 않았어요.'); return; }
+  if (!made && skipped.length) { if (await confirmBox('그림이 확 바뀌어요', '고른 곳은 그림이 확 바뀌어서(서로 다른 그림) 건너뛰었어요. 그래도 이을까요? 두 그림이 겹쳐 녹아들듯 바뀌어요.', '그래도 잇기')) interpRun(s, skipped, mult, slow, true); return; }
+  if (made) toast(`중간 장면 ${made}장을 넣었어요${slow ? ' (느리게)' : ' (길이는 그대로)'}.` + (skipped.length ? ` 그림이 확 바뀌는 ${skipped.length}곳은 건너뛰었어요('확 바뀌는 곳도 잇기'를 켜면 이어요).` : ''));
+  else toast('이을 장면 사이가 없었어요.');
+}
+// ---- 여러 장면 한꺼번에 (8.x처럼): 빠르기, 거꾸로, 부메랑, 반으로 솎기, 효과 없이, 같은 움짤 장면 모두 고르기 ----
+const picks = s => s.scenes.filter(x => V.sel.has(x.id));
+const fine = v => +(+v).toFixed(6);
+// 빠르기: 장면마다 길이를 f로 나눠요 (서로 다른 길이는 비율대로). 움직임 점·겹쳐 바뀜도 같이 빨라져요. 영상 클립은 길이를 줄이면 뒤가 잘려서 그대로 둬요
+export function speedScenes(f) {
+  const s = seqOf(), L = s ? picks(s) : []; if (!L.length || !(f > 0) || f === 1) return 0;
+  const K = L.filter(x => !x.clip);
+  if (!K.length) { toast('영상 클립 장면은 빠르기를 바꿀 수 없어요. 오른쪽 단추 메뉴의 \'한 장씩 풀기\'로 풀면 바꿀 수 있어요.'); return 0; }
+  for (const x of K) { x.dur = Math.max(0.02, fine(x.dur / f)); if (x.fade) x.fade = fine(x.fade / f); for (const q of x.keys || []) q.t = fine(q.t / f); if (x.seq) { x.sd = Array.isArray(x.sd) ? x.sd.map(d => fine(d / f)) : fine(x.sd / f); if (x.from) x.from = fine(x.from / f); } }   // 움직임 장면은 장 길이도 같이
+  commit(f < 1 ? `${f}배 느리게` : `${f}배 빠르게`);
+  toast(`장면 ${K.length}개를 ${f < 1 ? `${f}배 느리게` : `${f}배 빠르게`} 했어요 (모두 ${K.reduce((a, x) => a + x.dur, 0).toFixed(2)}초).` + (K.length < L.length ? ` 영상 클립 장면 ${L.length - K.length}개는 그대로 뒀어요.` : ''));
+  return K.length;
+}
+// 거꾸로: 고른 자리끼리 순서를 뒤집어요
+function reverseScenes() {
+  const s = seqOf(), idx = s.scenes.map((x, i) => (V.sel.has(x.id) ? i : -1)).filter(i => i >= 0); if (idx.length < 2) return;
+  const rev = idx.map(i => s.scenes[i]).reverse(); idx.forEach((i, k) => { s.scenes[i] = rev[k]; }); commit('장면 거꾸로');
+}
+// 부메랑: 갔다가 거꾸로 돌아와요. 양 끝을 뺀 장면을 거꾸로 복사해서 마지막 고른 장면 뒤에 붙여요 (되풀이하면 끊김 없이 왔다 갔다)
+function boomerang() {
+  const s = seqOf(), L = picks(s); if (L.length < 3) { toast('부메랑은 장면을 세 개 이상 골라 주세요.'); return; }
+  const back = L.slice(1, -1).reverse().map(x => { const y = { ...JSON.parse(JSON.stringify(x)), id: uid('s') }; delete y.trans; delete y.fade; return y; });
+  s.scenes.splice(s.scenes.indexOf(L[L.length - 1]) + 1, 0, ...back); back.forEach(y => V.sel.add(y.id));
+  commit('부메랑'); toast(`거꾸로 돌아오는 장면 ${back.length}개를 뒤에 붙였어요.` + (L.some(x => x.clip || x.seq) ? ' 영상·움직임 장면은 거꾸로 틀 수 없어서 앞으로 다시 나와요.' : ''));
+}
+// 반으로 솎기: 한 장 걸러 하나씩 빼고, 뺀 장의 길이는 앞 장에 더해요 (장 수는 반, 전체 길이는 그대로). 영상 클립 장면은 그대로 둬요
+function thinScenes() {
+  const s = seqOf(), L = picks(s).filter(x => !x.clip && !x.seq), drop = new Set(); if (L.length < 2) { toast('그림 장면을 두 개 이상 골라 주세요.'); return; }
+  for (let k = 0; k + 1 < L.length; k += 2) { L[k].dur = fine(L[k].dur + L[k + 1].dur); drop.add(L[k + 1].id); }
+  s.scenes = s.scenes.filter(x => !drop.has(x.id)); drop.forEach(id => V.sel.delete(id)); commit(`반으로 솎기 (${drop.size}장 빼기)`); toast(`${drop.size}장을 빼고 길이는 앞 장에 더했어요.`);
+}
+// 효과 없이: 화면 움직임과 넘김(겹쳐 바뀜·특수 넘김)을 빼요 (움짤·영상 장에 붙은 효과를 한 번에 지울 때)
+function plainScenes() { const L = picks(seqOf()); L.forEach(x => { delete x.move; delete x.moveAmt; delete x.trans; delete x.fade; }); commit('효과 없이'); }
+// 같은 움짤·영상에서 나온 장면 모두 고르기 (고른 장면, 없으면 지금 보이는 장면의 묶음)
+function selectGroup() {
+  const s = seqOf(), x = picks(s)[0] || (sceneNow(s) || {}).x, L = grpScenes(s, x);
+  if (L.length < 2) { toast('같은 움짤·영상에서 나온 장면이 없어요.'); return; }
+  V.focus = null; V.sel = new Set(L.map(y => y.id)); emit(); toast(`같은 묶음의 장면 ${L.length}개를 골랐어요.`);
+}
+// 빠르기 바꾸기 창 (명령 찾기에서): 0.5배 ~ 3배, 직접 넣기
+function speedDialog() {
+  const s = seqOf(), L = s ? picks(s) : []; if (!L.length) return; let f = 2;
+  const d = dialog({ title: '고른 장면 빠르기', body: h('div', null, h('p.dlg-text', null, `고른 장면 ${L.length}개의 길이를 한꺼번에 바꿔요. 서로 다른 길이는 비율대로 바뀌어요.`),
+    h('div.btn-row', { style: 'margin:10px 0' }, SPEEDS.map(([v, t]) => h('button.btn.small', { title: v < 1 ? '느리게 (길어져요)' : '빠르게 (짧아져요)', onclick: () => { d.close(); speedScenes(v); } }, t))),
+    h('label.field', null, h('span.field-name.w', null, '직접'), h('input.num', { type: 'number', min: 0.1, max: 20, step: 0.05, value: f, 'aria-label': '몇 배 빠르게', oninput: e => { f = +e.target.value; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); d.close(); speedScenes(clamp(f || 1, 0.05, 20)); } } }), h('span.field-unit', null, '배 빠르게'))),
+    buttons: [{ label: '취소' }, { label: '바꾸기', primary: true, run: () => { speedScenes(clamp(f || 1, 0.05, 20)); } }] });
+}
+const SPEEDS = [[0.5, '0.5배'], [0.75, '0.75배'], [1.5, '1.5배'], [2, '2배'], [3, '3배']];
+
+// ---- 넘김 고르기 창 (8.x '넘김' 탭처럼): 앞뒤 장면으로 움직이는 미리보기 칸, 한글 이름, 찾기, 위에서 크게 보기 ----
+// ids = 넘김을 넣을 장면들(그 장면으로 넘어올 때). 비어 있으면 '새 장면 넘김'(앞으로 넣을 장면)을 정해요. 칸을 누르면 바로 들어가요 (되돌리기 됨)
+const sameGrp = (a, b) => { const g = a && grpOf(a); return !!g && g === grpOf(b); };
+const trTargets = s => s.scenes.filter((x, i) => i > 0 && !sameGrp(s.scenes[i - 1], x));   // 모든 장면 사이 (같은 움짤·영상의 장 사이는 빼요)
+function transAll(v, d) {
+  const s = seqOf(), L = s ? trTargets(s) : []; if (!L.length) { toast('장면이 두 개 넘게 있어야 사이에 넘김을 넣어요.'); return 0; }
+  L.forEach(x => setTr(x, v, d)); s.ntr = { k: v, d }; commit(v === 'none' ? '모든 넘김 없애기' : '모든 장면 사이 넘김');
+  toast(v === 'none' ? `장면 사이 ${L.length}곳의 넘김을 없앴어요.` : `장면 사이 ${L.length}곳에 '${trName(v)} ${d}초'를 넣었어요. 새로 넣는 장면에도 들어가요.`); return L.length;
+}
+function transDialog(ids) {
+  const s = seqOf(); if (!s) return;
+  const onlyNew = !ids.length, S = () => s.scenes, x0 = S().find(x => ids.includes(x.id)), i0 = x0 ? S().indexOf(x0) : -1, N = ntrOf(s);
+  const F = { v: x0 ? trOf(x0)[0] : N.k, d: (x0 ? trOf(x0)[1] : N.d) || 0.4, nw: false };
+  const sam = (w, hh, x, p, alt) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; const g = c.getContext('2d'); g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, w, hh);
+    if (x) drawScene(g, x, w, hh, p); else { const gr = g.createLinearGradient(0, 0, w, hh); gr.addColorStop(0, alt ? '#ff8a5b' : '#4b7bec'); gr.addColorStop(1, alt ? '#ffd166' : '#a55eea'); g.fillStyle = gr; g.fillRect(0, 0, w, hh); g.fillStyle = '#fff'; g.font = `bold ${hh * 0.5}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(alt ? 'B' : 'A', w / 2, hh / 2); }
+    return c; };
+  const a = x0 ? S()[i0 - 1] : S()[0], b = x0 || S()[1], TW = 112, TH = clamp(Math.round(TW * s.h / s.w), 40, 84), BW = 300, BH = clamp(Math.round(BW * s.h / s.w), 120, 260);
+  const A = sam(TW, TH, a, 1), B = sam(TW, TH, b, 0, true), A2 = sam(BW, BH, a, 1), B2 = sam(BW, BH, b, 0, true);
+  // 칸 하나 그리기 (p = 0~1)
+  const paintTr = (c, v, p, P, Q) => { const g = c.getContext('2d'), w = c.width, hh = c.height, k = smooth(clamp(p, 0, 1)); g.save(); g.clearRect(0, 0, w, hh);
+    if (v === 'none') g.drawImage(p < 0.5 ? P : Q, 0, 0);
+    else if (!v) { g.drawImage(P, 0, 0); g.globalAlpha = k; g.drawImage(Q, 0, 0); }
+    else if (v === 'push') { g.drawImage(P, -w * k, 0); g.drawImage(Q, w * (1 - k), 0); }
+    else if (v === 'up') { g.drawImage(P, 0, -hh * k); g.drawImage(Q, 0, hh * (1 - k)); }
+    else if (v === 'flash') { g.drawImage(p < 0.5 ? P : Q, 0, 0); g.fillStyle = `rgba(255,255,255,${(1 - Math.abs(p * 2 - 1)).toFixed(3)})`; g.fillRect(0, 0, w, hh); }
+    else { const L = fxLib(), n = v === 'gl:*' ? L.GLT_TOP[Math.floor(performance.now() / 1600) % L.GLT_TOP.length] : v.slice(3); let out = null; try { out = L.gltRender(n, P, Q, clamp(p, 0, 1), w, hh); } catch (_) { L.glt().bad.add(n); } if (out) g.drawImage(out, 0, 0, w, hh); else { const t = c.closest('.vid-trt'); if (t) t.hidden = true; } }
+    g.restore(); };
+  const big = h('canvas.vid-trbig', { width: BW, height: BH, 'aria-label': '고른 넘김 크게 보기' }), nameEl = h('b'), list = trList();
+  const dur = h('input.num', { type: 'number', min: 0.1, max: 5, step: 0.1, value: F.d, 'aria-label': '넘김 길이 (초)', onchange: e => { F.d = +clamp(+e.target.value || 0.4, 0.1, 5).toFixed(2); e.target.value = F.d; if (F.v !== 'none') apply('넘김 길이'); } });
+  const tiles = list.map(([v, t]) => h('button.vid-trt', { 'data-v': v, 'data-q': (t + ' ' + v).toLowerCase(), title: t, 'aria-pressed': String(v === F.v), onclick: () => pick(v), ondblclick: () => d.close() }, h('canvas', { width: TW, height: TH }), h('span', null, t)));
+  const grid = h('div.vid-trg', { role: 'group', 'aria-label': '넘김 모양' }, tiles);
+  const q = h('input.text', { type: 'search', placeholder: '찾기 (예: 밀기, 하트, 큐브, 글리치)', 'aria-label': '넘김 찾기', oninput: () => { const k = q.value.trim().toLowerCase(); tiles.forEach(t => { t.hidden = !!k && !t.dataset.q.includes(k); }); } });
+  const mark = () => { tiles.forEach(t => { const on = t.dataset.v === F.v; t.classList.toggle('on', on); t.setAttribute('aria-pressed', String(on)); }); nameEl.textContent = trName(F.v) + (F.v === 'none' ? '' : ` · ${F.d}초`); };
+  function apply(label) {
+    const L = onlyNew ? [] : S().filter(x => ids.includes(x.id)), was = JSON.stringify([L.map(trOf), s.ntr]);
+    L.forEach(x => setTr(x, F.v, F.d)); if (onlyNew || F.nw) s.ntr = { k: F.v, d: F.d };
+    mark(); if (JSON.stringify([L.map(trOf), s.ntr]) === was) return;   // 같은 것을 또 누르면(두 번 누르기) 기록을 더 쌓지 않아요
+    commit(label || (onlyNew ? '새 장면 넘김' : '장면 넘김'));
+    if (F.v !== 'none' && L.some(x => x.dur < F.d)) toast('장면이 넘김보다 짧아서 넘김이 다 보이지 않아요. 장면을 늘리거나 넘김 길이를 줄여 주세요.');
+  }
+  function pick(v) { F.v = v; if (v.startsWith('gl:') && F.d < 0.6) { F.d = 0.8; dur.value = F.d; } apply(); t0 = performance.now(); }   // 특수 넘김은 짧으면 잘 안 보여서 0.8초로 (8.x처럼)
+  // 크게 보기: 고른 넘김을 실제 길이로 되풀이 (앞뒤로 0.5초 쉬어요). 칸은 마우스를 올린 것만 움직여요
+  let t0 = performance.now(), hov = null, raf = 0;
+  const loop = now => { if (!big.isConnected) return; raf = requestAnimationFrame(loop);
+    const D = F.v === 'none' ? 0.6 : F.d, u = ((now - t0) / 1000) % (D + 1); paintTr(big, F.v, (u - 0.5) / D, A2, B2);
+    if (hov) paintTr(hov.firstChild, hov.dataset.v, ((now / 1000) % 1.6) / 1.2, A, B); };
+  grid.addEventListener('pointerover', e => { const t = e.target.closest('.vid-trt'); if (t === hov) return; if (hov) paintTr(hov.firstChild, hov.dataset.v, 0.42, A, B); hov = t; });
+  grid.addEventListener('pointerleave', () => { if (hov) paintTr(hov.firstChild, hov.dataset.v, 0.42, A, B); hov = null; });
+  const queue = [...tiles], first = () => { if (!grid.isConnected && queue.length < tiles.length) return; const st = performance.now(); while (queue.length && performance.now() - st < 20) { const t = queue.shift(); paintTr(t.firstChild, t.dataset.v, 0.42, A, B); } if (queue.length) setTimeout(first, 0); };   // 칸 그림은 조금씩 (창이 바로 떠요)
+  const d = dialog({ title: onlyNew ? '새 장면 넘김 고르기' : '장면 넘김 고르기', wide: true, onClose: () => cancelAnimationFrame(raf), body: h('div.vid-trd', null,
+    h('div.vid-trtop', null, big, h('div.vid-trside', null,
+      h('p.dlg-text', null, onlyNew ? '앞으로 넣는 장면에 들어갈 넘김이에요. 움짤·영상의 장 사이에는 넣지 않아요.' : x0 && i0 > 0 ? `${i0}번 장면에서 ${i0 + 1}번 장면으로 넘어가는 모양이에요${ids.length > 1 ? ` (고른 장면 ${ids.length}개에 함께)` : ''}. 칸을 누르면 바로 들어가고, 왼쪽에서 크게 움직여 봐요.` : '첫 장면은 앞 장면이 없어서 넘김이 보이지 않아요. 다른 장면을 골라 주세요.'),
+      nameEl, h('label.field', null, h('span.field-name.w', null, '넘김 길이'), dur, h('span.field-unit', null, '초')),
+      onlyNew ? null : h('label.check', { title: '앞으로 넣는 장면에도 이 넘김이 들어가요' }, h('input', { type: 'checkbox', 'aria-label': '새로 넣는 장면에도', onchange: e => { F.nw = e.target.checked; if (F.nw) apply('새 장면 넘김'); } }), '새로 넣는 장면에도'))),
+    q, grid),
+    buttons: [{ label: '넘김 없애기', run: () => { pick('none'); return false; } }, ...(onlyNew ? [] : [{ label: '모든 장면 사이에 같게', run: () => { transAll(F.v, F.d); mark(); return false; } }]), { label: '닫기', primary: true }] });
+  mark(); first(); raf = requestAnimationFrame(loop); q.focus();
 }
 
 export const seek = t => { V.t = t; emit(); };   // 재생 막대를 옮겨요
+// 시험용: 지금 시각·고른 장면·고른 것·시간 막대 크기, 미리보기의 고른 테두리(화면 px: 가운데·반폭·반높이·각도·여백)
+export const view = () => { const s = seqOf(), r = cv && cv.getBoundingClientRect(), G = s && cv ? selGeo(s, cv.width, cv.height) : null, k = r ? r.width / cv.width : 1;
+  return { t: V.t, sel: [...V.sel], focus: V.focus, pps: V.pps, playing: V.playing, rate: V.rate, box: G && { x: r.left + G.cx * k, y: r.top + G.cy * k, hw: G.hw * k, hh: G.hh * k, rot: G.rot || 0, m: (G.m || 0) * k, knob: G.fixed ? null : knobY(G, 1 / k, cv.width, cv.height) * k } }; };
+// 장면의 화면 움직임(다가가기·흐르기)을 같은 모양의 움직임 점 두 개로 바꿔요. 나눌 때 움직임이 이어지게 쓰여요
+function movesToKeys(x) {
+  if ((x.keys && x.keys.length) || !x.move) return;
+  const a = (x.moveAmt ?? 12) / 100, z = 100 * (1 + a), m = a * 50, B = sceneBase(x);   // 그림 자리(옮기기·크기·각도)를 바꿔 둔 장면은 그 자리에서 움직여요
+  const P = { in: [[100, 0, 0], [z, 0, 0]], out: [[z, 0, 0], [100, 0, 0]], left: [[z, m, 0], [z, -m, 0]], right: [[z, -m, 0], [z, m, 0]], up: [[z, 0, m], [z, 0, -m]], down: [[z, 0, -m], [z, 0, m]] }[x.move];
+  if (!P) return;
+  x.keys = P.map(([zoom, kx, ky], i) => ({ t: i ? x.dur : 0, zoom: +(B.zoom * zoom / 100).toFixed(3), x: B.x + kx, y: B.y + ky, rot: B.rot })); delete x.move; delete x.moveAmt;
+}
+// 장면을 d1초에서 둘로: 뒤 조각은 앞 조각이 끝난 모습에서 그대로 이어서 움직여요 (처음부터 다시 시작하지 않게)
+// 점은 같은 곡선을 쓰도록 나눠 가져요. 앞 조각은 다음 점 하나를, 뒤 조각은 바로 앞 점 하나를 장면 밖에 남겨요
+function splitKeys(x, y, d1) {
+  const K = keysOf(x); if (!K.length) return;
+  const base = sceneBase(x), next = K.find(q => q.t > d1 + 1e-6), sh = K.map(q => ({ ...q, t: +(q.t - d1).toFixed(4) }));
+  x.keys = [...K.filter(q => q.t <= d1 + 1e-6), ...(next ? [next] : [])].map(q => ({ ...q }));
+  const before = sh.filter(q => q.t < -1e-6), anchor = before.length ? before[before.length - 1] : { t: -d1, ...base };
+  for (const k of ['zoom', 'x', 'y', 'rot']) if (anchor[k] == null) anchor[k] = +valAt(base[k], K, anchor.t + d1, k).toFixed(3);
+  y.keys = [anchor, ...sh.filter(q => q.t >= -1e-6)];
+}
+function splitAt(t) {
+  const s = seqOf(); if (!s) return false; let a = 0;
+  for (const x of s.scenes) {
+    if (t < a + x.dur) {
+      const d1 = +(t - a).toFixed(3); if (d1 < 0.05 || x.dur - d1 < 0.05) { toast('장면 경계와 너무 가까워서 나누지 않았어요.'); return false; }
+      movesToKeys(x);
+      const i = s.scenes.indexOf(x), y = { ...JSON.parse(JSON.stringify(x)), id: uid('s'), dur: +(x.dur - d1).toFixed(3), fade: 0 }; delete y.trans;
+      splitKeys(x, y, d1); if (x.clip || x.seq) y.from = +((x.from || 0) + d1).toFixed(3); if (x.seq && x.loop && y.from >= seqLen(x)) y.from = +(y.from % seqLen(x)).toFixed(3);
+      x.dur = d1; s.scenes.splice(i + 1, 0, y); V.sel = new Set([y.id]); commit('장면 나누기'); return true;
+    }
+    a += x.dur;
+  }
+  return false;
+}
 export function registerVideoCmds() {
-  const inRoom = () => !!cv, has = () => inRoom() && !!seqOf() && V.sel.size > 0;
+  const inRoom = () => !!cv, has = () => inRoom() && !!seqOf() && V.sel.size > 0, any = () => inRoom() && !!seqOf() && seqOf().scenes.length > 0;
+  // Space·화살표 키는 고르는 칸(목록·슬라이더)을 만지는 중이면 그 칸에 양보해요
+  const noForm = () => { const a = document.activeElement; return !(a && (a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.type === 'range'))); }, keyOk = () => any() && noForm();
   const shift = d => { const s = seqOf(), ids = s.scenes.filter(x => V.sel.has(x.id)); (d < 0 ? ids : ids.reverse()).forEach(x => { const i = s.scenes.indexOf(x), j = i + d; if (j >= 0 && j < s.scenes.length && !V.sel.has(s.scenes[j].id)) { s.scenes.splice(i, 1); s.scenes.splice(j, 0, x); } }); commit('장면 옮기기'); };
-  addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(); [...picked].forEach(id => { (s.overs || (s.overs = [])).push({ id: uid('o'), mediaId: id, t0: +V.t.toFixed(2), dur: 2, x: 50, y: 50, size: 30, opacity: 1 }); ensureBitmap(id); }); commit('그림 얹기'); } });
-  addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(); (s.overs || (s.overs = [])).push({ id: uid('o'), text: '글자를 적어 주세요', color: '#ffffff', sc: '#000000', sw: 12, t0: +V.t.toFixed(2), dur: Math.min(3, Math.max(0.5, total(s) - V.t)), x: 50, y: 50, size: 50, opacity: 1, ain: { n: 'bounceIn', d: 0.6 } }); commit('글자 얹기'); } });
-  addCmd({ id: 'video.addEmoji', title: '지금 시각에 이모지 얹기…', menu: '영상', words: '스티커 하트 emoji', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const d = dialog({ title: '이모지 얹기', body: h('div.emoji-grid', null, fxLib().EMOJIS.map(em => h('button.emoji', { 'aria-label': em, onclick: () => { const s = seqOf(); (s.overs || (s.overs = [])).push({ id: uid('o'), text: em, color: '#ffffff', sw: 0, bold: false, t0: +V.t.toFixed(2), dur: Math.min(3, Math.max(0.5, total(s) - V.t)), x: 50, y: 40, size: 18, opacity: 1, ain: { n: 'bounceIn', d: 0.6 }, aloop: { n: 'pulse', d: 1.2 } }); commit('이모지 얹기'); d.close(); } }, em))), buttons: [{ label: '닫기' }] }); } });
-  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 그림을 장면으로', menu: '영상', enabled: () => picked.size > 0, run: () => { const n = addScenes([...picked]); if (n) toast(`장면 ${n}개를 넣었어요.`); } });
-  addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
-  addCmd({ id: 'video.play', title: '재생·멈춤', menu: '영상', group: 'play', enabled: () => inRoom() && !!seqOf(), run: () => play(!V.playing) });
-  addCmd({ id: 'video.left', title: '장면을 앞으로', menu: '영상', group: 'scene', enabled: has, run: () => shift(-1) });
-  addCmd({ id: 'video.right', title: '장면을 뒤로', menu: '영상', group: 'scene', enabled: has, run: () => shift(1) });
-  addCmd({ id: 'video.split', title: '지금 시각에서 장면 나누기', menu: '영상', group: 'scene', keys: 'Ctrl+B', words: '자르기 컷 split', enabled: () => { const s = seqOf(); return !!s && V.t > 0.05 && V.t < total(s) - 0.05; }, run: () => { const s = seqOf(); let a = 0; for (const x of s.scenes) { if (V.t < a + x.dur) { const d1 = +(V.t - a).toFixed(3); if (d1 < 0.05 || x.dur - d1 < 0.05) return; const i = s.scenes.indexOf(x), y = { ...x, id: uid('s'), dur: +(x.dur - d1).toFixed(3), fade: 0 }; delete y.keys; if (x.clip) y.from = +((x.from || 0) + d1).toFixed(3); x.dur = d1; s.scenes.splice(i + 1, 0, y); V.sel = new Set([y.id]); commit('장면 나누기'); return; } a += x.dur; } } });
-  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); const { download } = await import('../core/files.js'); download(await new Promise(r => c.toBlob(r, 'image/png')), `${s.name} ${V.t.toFixed(2)}초.png`); } });
-  addCmd({ id: 'video.dup', title: '장면 복제', menu: '영상', group: 'scene', enabled: has, run: () => { const s = seqOf(); [...s.scenes].forEach(x => { if (V.sel.has(x.id)) s.scenes.splice(s.scenes.indexOf(x) + 1, 0, { ...x, id: uid('s') }); }); commit('장면 복제'); } });
-  addCmd({ id: 'video.delete', title: '장면 지우기', menu: '영상', group: 'scene', enabled: has, run: () => { const s = seqOf(); s.scenes = s.scenes.filter(x => !V.sel.has(x.id)); V.sel.clear(); commit('장면 지우기'); } });
+  const step = n => { const s = seqOf(), f = fpsOf(s); seekTo(clamp((Math.floor(V.t * f + 1e-6) + n) / f, 0, lastFrameT(s))); };
+  const cutTo = d => { const s = seqOf(), st = startsOf(s); seekTo(d > 0 ? (st.find(v => v > V.t + 1e-3) ?? total(s)) : ([...st].reverse().find(v => v < V.t - 1e-3) ?? 0)); };
+  // J·K·L: 거꾸로 감기·멈춤·빨리 감기. 같은 쪽을 또 누르면 2배, 4배로 빨라져요
+  // (J·K·L과 크게·작게 보기는 메뉴가 길어지지 않게 명령 찾기·단축키·단추로만 둬요)
+  const shuttle = d => { if (!d) { if (V.playing) play(false); return; } if (V.playing && Math.sign(V.rate) === d) { V.rate = d * Math.min(4, Math.abs(V.rate) * 2); syncAudio(seqOf(), true); emit(); } else play(true, d); };
+  // 영상 메뉴는 넣기 → 글자·자막 → 재생 → 장면 → 내보내기 순서예요 (자주 쓰는 '파일 넣기'가 맨 위에)
+  // 컴퓨터 파일·다른 작업실에서 장면으로 (8.x '사진·움짤·영상 넣기', '지금 페이지'처럼)
+  const pickFiles = () => { if (settings.get('room') !== 'video') settings.set('room', 'video'); const i = h('input', { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*,.gif,.webp,.mkv,.mov,.m4v,.mp3,.wav,.m4a' }); i.onchange = () => { if (i.files.length) addFiles([...i.files], (() => { const s = seqOf(), L = s ? picks(s) : []; return L.length ? s.scenes.indexOf(L[L.length - 1]) + 1 : null; })()); }; i.click(); };
+  addCmd({ id: 'video.open', title: '파일을 장면으로 넣기… (그림·영상·움짤·소리)', menu: '영상', group: 'in', keys: 'Ctrl+O', words: '열기 불러오기 추가 png jpg 사진 mp4 gif mp3 소리', run: pickFiles });
+  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 그림을 장면으로', menu: '영상', group: 'in', enabled: () => picked.size > 0, run: () => { const n = addScenes([...picked]); if (n) toast(`장면 ${n}개를 넣었어요.`); } });
   addCmd({ id: 'video.import', title: '영상·움짤 파일 불러오기… (영상은 클립 하나로)', menu: '영상', group: 'in', words: 'mp4 gif webp 불러오기 클립', run: () => importClip() });
   addCmd({ id: 'video.importFrames', title: '영상을 한 장씩 장면으로 풀어 불러오기…', menu: '영상', group: 'in', words: 'mp4 프레임 움짤처럼 장면 나누기', run: () => importClip(true) });
-  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
-  addCmd({ id: 'video.interp', title: 'AI 중간 장면 넣기', menu: '영상', group: 'scene', words: '보간 부드럽게 rife', enabled: has, run: interp });
-  addEventListener('keydown', e => { if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; if (e.code === 'Space') { e.preventDefault(); e.stopImmediatePropagation(); if (seqOf()) play(!V.playing); } else if (e.key === 'Delete' && V.sel.size) { e.preventDefault(); e.stopImmediatePropagation(); run('video.delete'); } }, true);
+  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
+  addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
+  addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
+  addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); let last = null; [...picked].forEach((id, i) => { last = { id: uid('o'), mediaId: id, t0, dur: +Math.min(2, Math.max(0.5, T - t0)).toFixed(2), x: 50 + i * 3, y: 50 + i * 3, size: 30, opacity: 1 }; (s.overs || (s.overs = [])).push(last); ensureBitmap(id); }); if (last) V.focus = { k: 'over', id: last.id }; commit('그림 얹기'); } });
+  addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
+  addCmd({ id: 'video.addStyled', title: '꾸민 글자 얹기… (빠른 꾸미기 16가지)', menu: '영상', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
+  addCmd({ id: 'video.addEmoji', title: '지금 시각에 이모지 얹기…', menu: '영상', words: '스티커 하트 emoji', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const d = dialog({ title: '이모지 얹기', body: h('div.emoji-grid', null, fxLib().EMOJIS.map(em => h('button.emoji', { 'aria-label': em, onclick: () => { d.close(); addTextOver({ text: em, sw: 0, bold: false, y: 40, fs: 14, aloop: { n: 'pulse', d: 1.2 } }, '이모지 얹기'); wantFocus = null; } }, em))), buttons: [{ label: '닫기' }] }); } });
+  addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
+  addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'cap', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
+  addCmd({ id: 'video.capsPerScene', title: '장면마다 자막 한 줄씩 만들기', menu: '영상', group: 'cap', words: '자막 한꺼번에 장면별', enabled: any, run: capsPerScene });
+  addCmd({ id: 'video.srtIn', title: 'SRT 자막 파일 불러오기…', menu: '영상', group: 'cap', words: 'srt vtt 자막 파일 열기', enabled: () => inRoom() || !!seqOf(), run: srtIn });
+  addCmd({ id: 'video.srtOut', title: '자막을 SRT 파일로 저장', menu: '영상', group: 'cap', words: 'srt 자막 파일 내보내기', enabled: () => !!seqOf() && (seqOf().caps || []).length > 0, run: srtOut });
+  addCmd({ id: 'video.play', title: '재생·멈춤', menu: '영상', group: 'play', keys: 'Space', enabled: () => inRoom() && !!seqOf() && noForm(), run: () => play(!V.playing) });
+  addCmd({ id: 'video.home', title: '처음으로', menu: '영상', group: 'play', keys: 'Home', enabled: keyOk, run: () => seekTo(0) });
+  addCmd({ id: 'video.end', title: '끝으로 (마지막 장)', menu: '영상', group: 'play', keys: 'End', enabled: keyOk, run: () => seekTo(lastFrameT(seqOf())) });
+  addCmd({ id: 'video.stepBack', title: '한 장 뒤로', menu: '영상', group: 'play', keys: 'ArrowLeft', words: '프레임 이전', enabled: keyOk, run: () => step(-1) });
+  addCmd({ id: 'video.stepFwd', title: '한 장 앞으로', menu: '영상', group: 'play', keys: 'ArrowRight', words: '프레임 다음', enabled: keyOk, run: () => step(1) });
+  addCmd({ id: 'video.stepBack5', title: '다섯 장 뒤로', menu: null, keys: 'Shift+ArrowLeft', words: '프레임 5', enabled: keyOk, run: () => step(-5) });
+  addCmd({ id: 'video.stepFwd5', title: '다섯 장 앞으로', menu: null, keys: 'Shift+ArrowRight', words: '프레임 5', enabled: keyOk, run: () => step(5) });
+  addCmd({ id: 'video.prevCut', title: '앞 장면 경계로', menu: '영상', group: 'play', keys: 'ArrowUp', words: '이전 장면 처음', enabled: keyOk, run: () => cutTo(-1) });
+  addCmd({ id: 'video.nextCut', title: '다음 장면 경계로', menu: '영상', group: 'play', keys: 'ArrowDown', words: '다음 장면 처음', enabled: keyOk, run: () => cutTo(1) });
+  addCmd({ id: 'video.shuttleBack', title: '거꾸로 감기 (또 누르면 더 빨리)', menu: null, keys: 'J', words: '되감기 jkl', enabled: any, run: () => shuttle(-1) });
+  addCmd({ id: 'video.shuttleStop', title: '멈추기', menu: null, keys: 'K', words: 'jkl 정지', enabled: any, run: () => shuttle(0) });
+  addCmd({ id: 'video.shuttleFwd', title: '빨리 감기 (또 누르면 더 빨리)', menu: null, keys: 'L', words: '재생 jkl 2배', enabled: any, run: () => shuttle(1) });
+  addCmd({ id: 'video.zoomIn', title: '시간 막대 크게 보기', menu: null, keys: '=', words: '확대 타임라인', enabled: any, run: () => zoomTo(V.pps * 1.5) });
+  addCmd({ id: 'video.zoomOut', title: '시간 막대 작게 보기', menu: null, keys: '-', words: '축소 타임라인', enabled: any, run: () => zoomTo(V.pps / 1.5) });
+  addCmd({ id: 'video.zoomFit', title: '시간 막대 전체 보기', menu: '영상', group: 'view', keys: '\\', words: '맞추기 타임라인', enabled: any, run: () => { zoomTo(fitPps()); if (UI) UI.strip.scrollLeft = 0; } });
+  addCmd({ id: 'video.selectAll', title: '장면 모두 고르기', menu: '영상', group: 'scene', keys: 'Ctrl+A', enabled: any, run: () => { V.focus = null; V.sel = new Set(seqOf().scenes.map(x => x.id)); emit(); } });
+  addCmd({ id: 'video.deselect', title: '고르기 풀기', menu: '영상', group: 'scene', keys: 'Escape', words: '선택 해제', enabled: () => inRoom() && (V.sel.size > 0 || !!V.focus), run: () => { if (V.focus) V.focus = null; else V.sel = new Set(); emit(); } });   // 자막·글자를 고르고 있으면 그것부터 풀어요
+  addCmd({ id: 'video.left', title: '장면을 앞으로', menu: '영상', group: 'scene', enabled: has, run: () => shift(-1) });
+  addCmd({ id: 'video.right', title: '장면을 뒤로', menu: '영상', group: 'scene', enabled: has, run: () => shift(1) });
+  addCmd({ id: 'video.split', title: '지금 시각에서 장면 나누기', menu: '영상', group: 'scene', keys: 'Ctrl+B', words: '자르기 컷 split 8.x ctrl+k', enabled: () => { const s = seqOf(); return !!s && V.t > 0.05 && V.t < total(s) - 0.05; }, run: () => splitAt(V.t) });
+  // 넘김: 고른 장면(없으면 재생 막대가 있는 장면)으로 넘어올 때
+  const trIds = () => { const s = seqOf(), L = picks(s); if (L.length) return L.map(x => x.id); const n = sceneNow(s), i = n ? s.scenes.indexOf(n.x) : -1; return i > 0 ? [n.x.id] : s.scenes[1] ? [s.scenes[1].id] : []; };
+  addCmd({ id: 'video.trans', title: '장면 넘김 고르기…', menu: '영상', group: 'scene', words: '전환 트랜지션 페이드 서서히 밀기 번쩍 특수 넘기기', enabled: any, run: () => transDialog(trIds()) });
+  addCmd({ id: 'video.transAll', title: '모든 장면 사이에 같은 넘김', menu: null, group: 'trans', words: '전환 한꺼번에 페이드 서서히', enabled: () => any() && seqOf().scenes.length > 1, run: () => { const s = seqOf(), x = picks(s)[0], [v, d] = x && x.fade > 0 ? trOf(x) : [ntrOf(s).k, ntrOf(s).d]; transAll(v, d || 0.4); } });
+  addCmd({ id: 'video.transNone', title: '고른 장면 넘김 없애기', menu: null, group: 'trans', words: '전환 없애기 바로 넘기기 컷', enabled: () => has() && picks(seqOf()).some(x => x.fade > 0), run: () => { picks(seqOf()).forEach(x => setTr(x, 'none')); commit('넘김 없애기'); } });
+  addCmd({ id: 'video.aiVideo', title: '고른 장면을 AI 영상으로 바꾸기… (제미나이)', menu: null, group: 'scene', words: '움직이는 영상 omni 장면 바꾸기', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!L[0].mediaId; }, run: async () => { const x = picks(seqOf())[0], b = await ensureBitmap(x.mediaId); if (!b) return; const m = state.project.media.find(q => q.id === x.mediaId); (await import('../ui/geminitools.js')).videoFrom({ pic: toCanvas(b), name: m ? m.name.replace(/\.[a-z0-9]+$/i, '') : '장면', scene: x.id }); } });
+  const item = () => inRoom() && !!curItem();
+  addCmd({ id: 'video.dupItem', title: '고른 자막·글자·효과·소리 복제', menu: null, group: 'item', keys: 'Ctrl+D', words: '얹는 것 복사', enabled: item, run: dupItem });
+  addCmd({ id: 'video.delItem', title: '고른 자막·글자·효과·소리 지우기', menu: null, group: 'item', words: '얹는 것 빼기 삭제 delete', enabled: item, run: delItem });
+  addCmd({ id: 'video.playItem', title: '고른 것이 나오는 부분만 재생', menu: null, group: 'item', words: '미리 보기 한 번', enabled: item, run: playItem });
+  addCmd({ id: 'video.audFit', title: '고른 소리를 전체 길이에 깔기', menu: null, group: 'item', words: '배경음 반복 되풀이 bgm loop', enabled: () => inRoom() && !!curItem() && V.focus.k === 'aud', run: audFit });
+  addCmd({ id: 'video.dup', title: '장면 복제', menu: '영상', group: 'scene', keys: 'Ctrl+D', enabled: () => has() && !V.focus, run: () => { const s = seqOf(), made = []; [...s.scenes].forEach(x => { if (!V.sel.has(x.id)) return; const y = { ...JSON.parse(JSON.stringify(x)), id: uid('s') }; s.scenes.splice(s.scenes.indexOf(x) + 1, 0, y); made.push(y.id); }); V.sel = new Set(made); commit(made.length > 1 ? `장면 ${made.length}개 복제` : '장면 복제'); } });   // 움직임 점까지 따로 복사해요 (복제본을 고쳐도 원본은 그대로)
+  addCmd({ id: 'video.picCenter', title: '장면 그림 가운데로', menu: null, group: 'pic', words: '위치 가운데 정렬', enabled: any, run: () => picSet('center') });
+  addCmd({ id: 'video.picReset', title: '장면 그림 원래대로 (자리·크기·회전)', menu: null, group: 'pic', words: '초기화 위치 크기 회전 뒤집기', enabled: any, run: () => picSet('reset') });
+  addCmd({ id: 'video.picAll', title: '장면 그림 자리를 모든 장면에 같게', menu: null, group: 'pic', words: '위치 크기 회전 한꺼번에', enabled: any, run: () => picSet('all') });
+  addCmd({ id: 'video.delete', title: '장면 지우기', menu: '영상', group: 'scene', enabled: has, run: () => { const s = seqOf(); s.scenes = s.scenes.filter(x => !V.sel.has(x.id)); V.sel.clear(); commit('장면 지우기'); } });
+  addCmd({ id: 'video.interp', title: 'AI 중간 장면 넣기…', menu: '영상', group: 'scene', words: '보간 부드럽게 rife 2배 4배 8배 슬로모션 프레임', enabled: () => any() && seqOf().scenes.length > 1, run: () => interpDialog() });
+  // 여러 장면 한꺼번에 (메뉴가 길어지지 않게 명령 찾기·장면 오른쪽 단추 메뉴·오른쪽 칸에 둬요)
+  const many = () => has() && V.sel.size > 1;
+  addCmd({ id: 'video.speed', title: '고른 장면 빠르기 바꾸기…', menu: null, group: 'batch', words: '속도 배속 느리게 빠르게 0.5배 2배 슬로모션', enabled: has, run: speedDialog });
+  addCmd({ id: 'video.reverse', title: '고른 장면 거꾸로 (순서 뒤집기)', menu: null, group: 'batch', words: '역재생 뒤집기 reverse', enabled: many, run: reverseScenes });
+  addCmd({ id: 'video.boomerang', title: '부메랑 (갔다가 거꾸로 돌아오기)', menu: null, group: 'batch', words: '왕복 핑퐁 boomerang 되돌아오기', enabled: many, run: boomerang });
+  addCmd({ id: 'video.thin', title: '반으로 솎기 (장 수는 반, 길이는 그대로)', menu: null, group: 'batch', words: '프레임 줄이기 솎아내기 가볍게', enabled: many, run: thinScenes });
+  addCmd({ id: 'video.plain', title: '고른 장면 효과 없이 (화면 움직임·넘김 빼기)', menu: null, group: 'batch', words: '움직임 넘김 지우기 초기화', enabled: has, run: plainScenes });
+  addCmd({ id: 'video.selectGroup', title: '같은 움짤·영상 장면 모두 고르기', menu: '영상', group: 'scene', words: 'gif 묶음 프레임 고르기 선택', enabled: () => { const s = seqOf(); return any() && grpScenes(s, picks(s)[0] || (sceneNow(s) || {}).x).length > 1; }, run: selectGroup });
+  addCmd({ id: 'video.explode', title: '이 영상·움직임 장면을 한 장씩 풀기…', menu: null, group: 'scene', words: '클립 프레임 나누기 풀기 장면들로 움직임', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!(L[0].clip || L[0].seq); }, run: () => { const x = picks(seqOf())[0]; return x.seq ? explodeSeq(x) : explodeClip(x); } });
+  addCmd({ id: 'video.bundle', title: '고른 장면을 한 장면으로 묶기 (움직임 장면)', menu: null, group: 'batch', words: '움짤 프레임 합치기 묶음 하나로 gif', enabled: many, run: bundleScenes });
+  addCmd({ id: 'video.rig', title: '고른 장면을 캐릭터 움직이기로 고치기…', menu: '영상', group: 'scene', words: '리깅 뼈대 움직임 캐릭터 애니메이션 장면 바꾸기', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!(L[0].rig || L[0].mediaId); }, run: () => rigScene(picks(seqOf())[0]) });
+  addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', group: 'out', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
+  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
+  addCmd({ id: 'video.sendCut', title: '영상 작업실로 보내기… (페이지·컷을 장면으로)', menu: '컷', group: 'send', words: '영상 장면 움짤 쇼츠 홍보', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
+  addCmd({ id: 'video.sendImage', title: '그림판을 영상 작업실 장면으로 보내기', menu: '레이어', group: 'send', words: '영상 장면 움짤', enabled: () => !!canvasOf(), run: sendImage });
+  addEventListener('keydown', e => {
+    if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return;
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyM') { stop(); run('video.export'); return; }   // 8.x의 내보내기 키도 그대로 받아요
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    const here = e.target === document.body || !!(UI && UI.room.contains(e.target));   // 보관함·기록 같은 옆 패널을 만지는 중이면 Delete는 그 패널 몫이에요 (보관함 그림 지우기)
+    if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && keyOf('video.play') === 'Space') { stop(); if (seqOf()) play(!V.playing); }
+    else if (e.key === 'Delete' && here && V.focus && curItem()) { stop(); delItem(); }   // 자막·글자를 고르고 있으면 그것을 지워요
+    else if (e.key === 'Delete' && here && V.sel.size) { stop(); run('video.delete'); }
+    else if (e.key === '+' && !e.ctrlKey && !e.metaKey && !e.altKey) { stop(); run('video.zoomIn'); }
+  }, true);
 }

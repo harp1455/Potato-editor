@@ -11,7 +11,7 @@ import { dialog, toast, busy } from '../ui/overlay.js';
 import { download } from '../core/files.js';
 import { sel } from '../core/select.js';
 import { encodeFrames, canMp4 } from '../core/encode.js';
-import { addFrames } from './video.js';
+import { addMotion } from './video.js';
 
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
 const mediaOf = l => state.project.media.find(m => m.id === l.mediaId);
@@ -29,7 +29,7 @@ async function toWebm(frames, fps) {
   rec.stop(); await done;
   return new Blob(parts, { type: 'video/webm' });
 }
-function framesDialog(frames, fps, name) {
+function framesDialog(frames, fps, name, rig) {
   const secs = (frames.length / fps).toFixed(1), W = frames[0].width, H = frames[0].height;
   const F = { fmt: canMp4() ? 'mp4' : 'webp', size: 0, loop: true };
   const box = h('div');
@@ -51,8 +51,8 @@ function framesDialog(frames, fps, name) {
   dialog({ title: '움직임 내보내기', body: box, buttons: [
     { label: '닫기' },
     { label: '영상 작업실로 보내기', run: () => { (async () => {
-      const b = busy(`장면을 영상 작업실로 보내는 중이에요. 0 / ${frames.length}`);
-      try { const n = await addFrames(frames, fps, name, (i, t) => b.set(`장면을 영상 작업실로 보내는 중이에요. ${i} / ${t}`)); b.done(`장면 ${n}개를 영상 작업실에 넣었어요.`); settings.set('room', 'video'); }
+      const b = busy(`장면을 영상 작업실로 보내는 중이에요. 0 / ${frames.length}`);   // 움직임 장면 한 칸으로 (보관함에 쌓이지 않고, 영상 작업실에서 다시 고칠 수 있어요)
+      try { const n = await addMotion(frames, fps, name, (i, t) => b.set(`장면을 영상 작업실로 보내는 중이에요. ${i} / ${t}`), { rig }); b.done(`움직임 ${n}장을 영상 작업실에 장면 하나로 넣었어요. 그 장면에서 '캐릭터 움직이기로 고치기'로 이어서 고쳐요.`); settings.set('room', 'video'); }
       catch (e) { b.done('영상 작업실로 보내지 못했어요. ' + ((e && e.message) || ''), 'err'); }
     })(); } },
     { label: '파일로 저장', primary: true, run: save },
@@ -73,10 +73,11 @@ function pickOutside() {
   });
 }
 // src = 그림(캔버스·비트맵), key = 이어서 하기용 이름, from = 레이어에서 열었으면 { c: 그림판 id, l: 레이어 id } ('자세를 레이어로'가 그 레이어 자리에 놓여요)
-export async function rigOpen(src, name, key, selMask, from) {
+// done = 만든 움직임을 받을 곳 (영상 작업실의 장면 바꾸기. 없으면 내보내기 창)
+export async function rigOpen(src, name, key, selMask, from, done) {
   const c0 = canvasOf();
-  await openRig({ src, W: src.width, H: src.height, name, key, goLabel: '내보내기', selMask, pickOutside, findParts: async rig => (await import('../ui/aitools.js')).censorSegments(rig.src),
-    onFrames: async (frames, fps) => { if (frames && frames.length) framesDialog(frames, fps, name); },
+  await openRig({ src, W: src.width, H: src.height, name, key, goLabel: done ? '장면 바꾸기' : '내보내기', selMask, pickOutside, findParts: async rig => (await import('../ui/aitools.js')).censorSegments(rig.src),
+    onFrames: async (frames, fps) => { if (frames && frames.length) (done ? done(frames, fps) : framesDialog(frames, fps, name, { key, src })); },
     onStill: async cv => {
       // 레이어에서 열었으면 그 레이어 바로 위, 같은 자리·크기·돌리기로 (8.x처럼). 뒤집기·보정·가림막은 그림에 이미 들어가 있어요
       const fc = from && state.project.canvases.find(x => x.id === from.c), fl = fc && fc.layers.find(x => x.id === from.l);

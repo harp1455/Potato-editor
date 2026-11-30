@@ -19,7 +19,7 @@ const LAYOUTS = [['1', '한 컷', [[0, 0, 1, 1]]], ['2', '위아래 2컷', [[0, 
 const FONTS = [['', '기본 (고딕)'], ['"Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif', '또렷한 고딕'], ['"NanumSquareRound", "나눔스퀘어라운드", "Nanum Gothic", "Malgun Gothic", sans-serif', '둥근 고딕'], ['"Batang", "Nanum Myeongjo", "Noto Serif KR", serif', '명조'], ['"Gungsuh", serif', '궁서'], ['"Nanum Pen Script", "나눔손글씨 펜", "Comic Sans MS", cursive', '손글씨 (펜)'], ['"Nanum Brush Script", "나눔손글씨 붓", "Gungsuh", cursive', '손글씨 (붓)']];
 // 글꼴 파일(TTF·OTF·WOFF): 작업에 같이 저장하고, 작업을 열 때마다 다시 올려요. 다른 컴퓨터에서 열어도 같은 글꼴로 보여요
 const fontsLoaded = new Map();   // 글꼴 id → 올리는 중인 일 (내보내기 전에 다 올라올 때까지 기다려요)
-function loadProjectFonts() {
+function loadProjectFonts() {   // 아래 export로 영상·이미지 작업실도 이것으로 글꼴을 올려요
   return Promise.all((state.project.fonts || []).map(f => { if (!fontsLoaded.has(f.id)) fontsLoaded.set(f.id, (async () => { try { const { idb } = await import('../core/store.js'), b = await idb.get('blobs', 'font:' + f.id); if (!b) return; const ff = new FontFace(f.name, await b.arrayBuffer()); await ff.load(); document.fonts.add(ff); emit(); } catch (_) { /* 못 읽는 글꼴은 기본 글꼴로 보여요 */ } })()); return fontsLoaded.get(f.id); }));
 }
 function addFontFile(then) {

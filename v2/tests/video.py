@@ -40,9 +40,9 @@ with sync_playwright() as pw:
     # 내보내기
     page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=움짤 (WebP)'); shot(page, '72-export')
     with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
-    d = open(dl.value.path(), 'rb').read(); assert d[:4] == b'RIFF' and d[8:12] == b'WEBP' and b'ANMF' in d and dl.value.suggested_filename == '영상 1.webp'
+    d = open(dl.value.path(), 'rb').read(); assert d[:4] == b'RIFF' and d[8:12] == b'WEBP' and b'ANMF' in d and dl.value.suggested_filename == P(page, "__potato.state.project.name") + '.webp'   # 파일 이름은 작업 이름 (8.x처럼)
     if P(page, "__potato.enc.canMp4()"):
-        page.click('.vid-bar >> text=내보내기')
+        page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=영상 (MP4)')   # 지난번에 고른 형식(WebP)을 기억해서 MP4를 다시 골라요
         with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
         d = open(dl.value.path(), 'rb').read(); assert d[4:8] == b'ftyp' and len(d) > 2000, len(d)
     # 겹쳐 바뀜: 둘째 장면 0.5초 → 바뀌는 중간 시각의 색이 두 장면 사이
@@ -70,7 +70,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('.vid-side >> text=소리 파일 넣기')
     fc.value.set_files(wav); page.wait_for_function("__potato.state.project.sequences[0].audios.length === 2"); assert page.locator('.vid-chip.aud').count() == 2
     if P(page, "__potato.enc.canMp4() && typeof AudioEncoder !== 'undefined'"):
-        page.click('.vid-bar >> text=내보내기')
+        page.click('.vid-bar >> text=내보내기'); page.click('.choice-item >> text=영상 (MP4)')
         with page.expect_download() as dl: page.click('.dlg-foot >> text=내보내기')
         d = open(dl.value.path(), 'rb').read(); assert b'mp4a' in d or b'Opus' in d or b'opus' in d, '소리 줄이 없어요'
     # 움짤 파일을 장면으로 불러오기 (방금 만든 것과 같은 WebP 움짤)
@@ -123,7 +123,7 @@ with sync_playwright() as pw:
     P(page, "(() => { const s = __potato.state.project.sequences[0]; __potato.video.seek(0.2); })()"); P(page, "__potato.run('video.addText')")
     o = P(page, "__potato.state.project.sequences[0].overs[0]"); assert o['text'] and o['ain']['n'] == 'bounceIn'; assert P(page, R + "(0.25)") != P(page, R + "(0.75)")   # 나타나는 동안과 다 나타난 뒤가 달라요
     base = P(page, R + "(0.9)"); P(page, "(() => { const s = __potato.state.project.sequences[0]; s.fx = [__potato.video.fxLib().FX_DEF('snow', 0)]; __potato.emit(); })()"); assert P(page, R + "(0.9)") != base
-    assert page.locator('.vid-chip.fx').count() == 1 and page.locator('select[aria-label="효과 넣기"]').count() == 1; shot(page, '77-fx')
+    assert page.locator('.vid-chip.fx').count() == 1 and page.locator('.vid-side button:text-is("효과 넣기…")').count() == 1; shot(page, '77-fx')
     # 한 글자씩: 타자기는 앞 글자부터 찍히고, 물결은 시간에 따라 모양이 달라요. 이모지 얹기
     P(page, "(() => { const s = __potato.state.project.sequences[0]; s.fx = []; s.overs = [{ id: 'tt', text: '가나다라마바', color: '#ffffff', sc: '#000000', sw: 10, t0: 0, dur: 3, x: 50, y: 50, size: 80, opacity: 1, per: 'type', gap: 0.2 }]; __potato.emit(); })()")
     a1, a2, a3 = P(page, R + "(0.05)"), P(page, R + "(0.5)"), P(page, R + "(2.5)"); assert len({a1, a2, a3}) == 3, (a1, a2, a3)

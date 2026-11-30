@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     # AI 중간 장면: 원래 그림과 흐린 그림 사이에 한 장
     ids = P(page, "(() => { const p = __potato.state.project; return [p.media[0].id, p.canvases[0].layers[1].mediaId]; })()")
     P(page, "__potato.run('room.video')"); page.wait_for_selector('.vid-room'); P(page, "__potato.video.addScenes(%s)" % ids)
-    page.click('.vid-scene >> nth=0'); P(page, "__potato.run('video.interp')")
+    page.click('.vid-scene >> nth=0'); P(page, "__potato.run('video.interp')"); page.click('.dlg-foot >> text=만들기')   # 설정 창 (2배, 길이 그대로)
     page.wait_for_selector('.dlg >> text=AI 팩 받기'); page.click('.dlg-foot >> text=받기')
     page.wait_for_function("__potato.state.project.sequences[0].scenes.length === 3", timeout=TIME)
     sc = P(page, "__potato.state.project.sequences[0].scenes"); assert sc[0]['dur'] == 1 and sc[1]['dur'] == 1 and sc[1]['mediaId'] not in ids

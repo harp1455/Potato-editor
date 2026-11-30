@@ -71,7 +71,7 @@ export function icon(name, size = 16) {
 }
 
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-export const fmtKeys = k => k.replace(/\+/g, ' + ');
+export const fmtKeys = k => k.replace(/\+/g, ' + ').replace(/Arrow(Left|Right|Up|Down)/g, (_, d) => ({ Left: '←', Right: '→', Up: '↑', Down: '↓' })[d]).replace(/^Escape$/, 'Esc');   // 화살표 키는 그림으로
 
 // 끌기: 누른 뒤 움직임과 놓기를 한곳에서
 export function drag(e, onMove, onUp) {
