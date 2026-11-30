@@ -7,7 +7,7 @@ import { flatten, layerFromBlob } from '../rooms/image.js';
 import { NAI_MODELS, NAI_SAMPLERS, NAI_SIZES, NAI_UC, NAI_SPOTS, fitSize, naiGenerate, naiAccount, naiVibe, naiNow, naiCost, naiMeta, naiFields } from '../api/nai.js';
 import { run } from '../core/cmd.js';
 import { toast, showMenu } from './overlay.js';
-import { linkState, startWatch, stopWatch, sendOut } from '../core/link.js';
+import { linkState, startWatch, stopWatch, sendOut, resumeClick } from '../core/link.js';
 import { aiHooks } from '../core/ai.js';
 
 // place: '그림 만들기' 결과를 넣을 곳 (new = 새 그림판, layer = 지금 그림판에 레이어로, bin = 보관함에만). n = 한 번에 뽑을 장수. custom = 목록에 없는 크기 [가로, 세로]
@@ -193,7 +193,7 @@ export const naiPanel = {
     const K = linkState();
     el.append(h('div.link-box', null, h('h3.sec', null, 'NAIS3와 잇기'),
       h('p.panel-note', null, K.on ? `'${K.name}' 폴더를 지켜보는 중이에요. 새 그림 ${K.got}장을 가져왔어요. 상태 줄에서도 켜고 꺼요.` : K.resume ? `지난번에 '${K.name}' 폴더를 지켜보던 채로 닫았어요. 한 번 눌러 이어서 지켜봐요.` : 'NAIS3에서 뽑은 그림이 저절로 보관함에 들어오게 할 수 있어요. NAIS3 설정의 메인 저장 폴더를 골라 주세요.'),
-      h('div.btn-row', null, K.on ? h('button.btn.small', { onclick: () => stopWatch() }, '지켜보기 멈추기') : h('button.btn.small.primary', { disabled: !K.can, onclick: () => startWatch(!K.name) }, K.resume ? '이어서 지켜보기' : K.name ? `'${K.name}' 지켜보기` : '저장 폴더 고르고 지켜보기'), K.name && !K.on ? h('button.btn.small', { onclick: () => startWatch(true) }, '다른 폴더') : null),
+      h('div.btn-row', null, K.on ? h('button.btn.small', { onclick: () => stopWatch() }, '지켜보기 멈추기') : h('button.btn.small.primary', { disabled: !K.can, onclick: () => (K.resume ? resumeClick() : startWatch(!K.name)) }, K.resume ? '이어서 지켜보기' : K.name ? `'${K.name}' 지켜보기` : '저장 폴더 고르고 지켜보기'), K.name && !K.on ? h('button.btn.small', { onclick: () => startWatch(true) }, '다른 폴더') : null),
       h('label.field', null, h('span.field-name', null, '넣을 폴더'), h('select.text', { 'aria-label': '가져온 그림을 넣을 폴더', onchange: e => settings.set('linkInto', e.target.value) }, [['one', `'${settings.get('linkFolder') || 'NAIS3에서 온 그림'}' 한 곳에`], ['date', '그 안에 날짜별 폴더로']].map(([v, t]) => h('option', { value: v, selected: (settings.get('linkInto') || 'one') === v }, t)))),
       h('label.check', null, h('input', { type: 'checkbox', checked: !!settings.get('linkToCanvas'), onchange: e => settings.set('linkToCanvas', e.target.checked) }), '가져온 그림을 지금 작업실에 바로 놓기 (이미지는 레이어로, 컷은 고른 컷에)'),
       h('div.btn-row', null, h('button.btn.small', { disabled: !c || !K.can, title: '고른 레이어(없으면 그림판 전체)를 PNG로 저장해요. 그 파일을 NAIS3의 인페인트·디렉터·메타데이터 칸에 끌어다 놓으면 돼요.', onclick: () => sendOut(!K.out) }, K.out ? `'${K.out}' 폴더로 보내기` : '지금 그림을 NAIS3로 보내기'), K.out ? h('button.btn.small', { onclick: () => sendOut(true) }, '다른 폴더') : null),

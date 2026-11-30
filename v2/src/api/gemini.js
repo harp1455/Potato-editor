@@ -161,7 +161,7 @@ export function buildInteraction(kind, body = {}, { safety = true, system = true
   if (safety) out.safety_settings = SAFETY_TYPES.map(type => ({ type, threshold: 'off' }));
   return out;
 }
-const sleep = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new ApiError('stop', '멈췄어요.')); }, { once: true }); });
+const sleep = (ms, signal) => new Promise((res, rej) => { if (signal && signal.aborted) return rej(new ApiError('stop', '멈췄어요.')); const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new ApiError('stop', '멈췄어요.')); }, { once: true }); });   // 기다리기 전에 이미 멈췄어도 알아봐요
 // 답 어디에 있든 원하는 종류(audio·video)의 조각과 글을 찾아요
 function find(o, type, out = { hits: [], texts: [] }, d = 0) {
   if (!o || d > 8 || typeof o !== 'object') return out;

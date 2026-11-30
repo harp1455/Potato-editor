@@ -28,9 +28,8 @@ function send(tool, extra = {}) {
     const w = Math.max(64, Math.round(bmp.width * k)), hh = Math.max(64, Math.round(bmp.height * k));
     const t = document.createElement('canvas'); t.width = w; t.height = hh; t.getContext('2d').drawImage(bmp, 0, 0, w, hh);
     const blob = await naiAugment({ tool, image: await b64(t), width: w, height: hh, ...extra }, j.signal), out = await createImageBitmap(blob), ow = out.width; out.close();
-    if (j.stop) return;
-    // 그 사이 그림판이나 레이어가 없어졌으면 Anlas를 쓴 그림이라 보관함의 NovelAI 폴더에 넣어 둬요
-    if (!state.project.canvases.includes(c) || !c.layers.includes(l)) { await addMedia(new File([blob], `${l.name} ${label}.png`, { type: 'image/png' }), ensureFolder('NovelAI')); commit('NovelAI 그림 받기'); toast(`${label}: 그 사이 레이어가 바뀌어서, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.`); return; }
+    // 멈추기를 누르기 전에 이미 받았거나, 그 사이 그림판이나 레이어가 없어졌으면: Anlas를 쓴 그림이라 버리지 않고 보관함의 NovelAI 폴더에 넣어 둬요
+    if (j.stop || !state.project.canvases.includes(c) || !c.layers.includes(l)) { await addMedia(new File([blob], `${l.name} ${label}.png`, { type: 'image/png' }), ensureFolder('NovelAI')); commit('NovelAI 그림 받기'); toast(`${label}: ${j.stop ? '멈추기 전에 이미 그림이 와서' : '그 사이 레이어가 바뀌어서'}, 받은 그림은 보관함의 NovelAI 폴더에만 넣어 뒀어요.`); return; }
     const nl = await overlay(c, l, blob, `${l.name} ${label}`, 'nai.' + tool, { keep: true, hidden: false, w: ow });
     state.project.sel = nl.id; commit('NovelAI ' + label);
     toast(k < 1 ? `${label}: 새 레이어로 올렸어요. 그림이 커서 줄여 보냈어요.` : `${label}: 새 레이어로 올렸어요.`);
@@ -58,11 +57,12 @@ async function up2() {
   if (!await confirmBox('NovelAI로 화질 2배 키우기', `${b0.width} × ${b0.height} 그림을 ${b0.width * 2} × ${b0.height * 2}로 키워요. Anlas가 ${cost}쯤 들어요. 실제로 드는 양은 NovelAI가 정해요.`, '키우기')) return;
   return job('NovelAI 화질 키우기', null, async (j, say, c, l) => {
     say('NovelAI가 화질을 키우는 중', 0.2);
+    const m = state.project.media.find(x => x.id === l.mediaId) || { name: l.name, folder: null };   // 받는 사이 다른 작업을 열어도 이름·폴더를 알게 미리
     const bmp = await layerPic(l), t = document.createElement('canvas'); t.width = bmp.width; t.height = bmp.height; t.getContext('2d').drawImage(bmp, 0, 0);
-    const blob = await naiUpscale(await b64(t), bmp.width, bmp.height, j.signal), m = state.project.media.find(x => x.id === l.mediaId);
-    if (j.stop) return;
-    const nm = await addMedia(new File([blob], `${m.name.replace(/\.[a-z0-9]+$/i, '')} NAI 2배.png`, { type: 'image/png' }), m.folder || null), nb = await ensureBitmap(nm.id);
-    if (!state.project.canvases.includes(c) || !c.layers.includes(l)) { commit('NovelAI 그림 받기'); toast('그 사이 레이어가 바뀌어서, 키운 그림은 보관함에만 넣어 뒀어요.'); return; }
+    const blob = await naiUpscale(await b64(t), bmp.width, bmp.height, j.signal);
+    const live = state.project.canvases.includes(c), nm = await addMedia(new File([blob], `${m.name.replace(/\.[a-z0-9]+$/i, '')} NAI 2배.png`, { type: 'image/png' }), live ? m.folder || null : ensureFolder('NovelAI')), nb = await ensureBitmap(nm.id);
+    // 멈추기 전에 이미 받았거나 그 사이 레이어가 바뀌었으면 Anlas를 쓴 그림이라 보관함에 남겨 둬요. 다른 일이 이 레이어 그림을 먼저 바꿨으면 덮어쓰지 않아요
+    if (j.stop || !state.project.canvases.includes(c) || !c.layers.includes(l) || l.mediaId !== j.m0) { commit('NovelAI 그림 받기'); toast(j.stop ? '멈추기 전에 이미 키운 그림이라, 보관함에 넣어 뒀어요.' : '그 사이 레이어가 바뀌어서, 키운 그림은 보관함에만 넣어 뒀어요.'); return; }
     const k = nb.width / bmp.width; l.scale /= k; l.mediaId = nm.id; grown(c, l, k, 'NovelAI 화질 2배', nb);
   }, { c: canvasOf(), l: l0 });
 }
@@ -157,8 +157,8 @@ function costChip() {
   const gem = !!String(settings.get('apiKey') || '').trim(), M = monthNow(), b = budget(), over = b > 0 && M.usd * krw() > b;
   if (!gem && !M.usd && !M.anlas && !b) return null;   // 제미나이 키가 없고 이번 달에 쓴 것도 없으면 숨겨요
   if (over && settings.get('apiBudgetWarned') !== M.key) { settings.set('apiBudgetWarned', M.key); setTimeout(() => toast(`이번 달 API 금액이 예산(${b.toLocaleString('ko-KR')}원)을 넘었어요: ${won(M.usd)}. 상태 줄의 API를 눌러 예산을 바꿀 수 있어요.`, 'err'), 300); }
-  return h('button.st-cell.st-btn.st-api', { title: `이번 달 제미나이 API 금액(요금표로 어림)${b ? ` / 예산 ${b.toLocaleString('ko-KR')}원` : ''}${M.nai ? `, NovelAI ${M.nai}번 요청에 ${M.anlas.toLocaleString('ko-KR')} Anlas` : ''}. 눌러서 예산 정하기`, style: over ? 'color:var(--bad)' : '', onclick: budgetDialog },
-    [gem || M.usd || b ? `API ${won(M.usd)}${b ? ' / ' + b.toLocaleString('ko-KR') + '원' : ''}` : '', M.anlas ? `${M.anlas.toLocaleString('ko-KR')} Anlas` : ''].filter(Boolean).join(' · '));
+  return h('button.st-cell.st-btn.st-api', { title: `이번 달 제미나이 API 금액(요금표로 어림)${b ? ` / 예산 ${b.toLocaleString('ko-KR')}원` : ''}${M.nai ? `, NovelAI ${M.nai}번 요청에 ${M.anlas.toLocaleString('ko-KR')} Anlas` : ''}. 눌러서 예산 정하기`, style: 'min-width:0;overflow:hidden' + (over ? ';color:var(--bad)' : ''), onclick: budgetDialog },   // 좁은 창에서는 줄여 보여요
+    h('span', { style: 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, [gem || M.usd || b ? `API ${won(M.usd)}${b ? ' / ' + b.toLocaleString('ko-KR') + '원' : ''}` : '', M.anlas ? `${M.anlas.toLocaleString('ko-KR')} Anlas` : ''].filter(Boolean).join(' · ')));
 }
 export function budgetDialog() {
   const M = monthOf(usageLog());

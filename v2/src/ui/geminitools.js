@@ -28,6 +28,7 @@ async function makeDub() {
   busyDub = true; dubCtl = new AbortController(); emit(); const t0 = Date.now();
   try {
     const made = await runJob('더빙', async (job, say) => {
+      const ctl = dubCtl; job.signal.addEventListener('abort', () => ctl.abort(), { once: true });   // 상태 줄의 멈추기: 읽고 있던 대사도 바로 끊어요
       for (let i = 0; i < lines.length; i++) {
         if (job.stop) { dubCtl.abort(); throw new Error('stop'); }
         say(`${i + 1} / ${lines.length}번째 대사를 읽는 중`, i / lines.length);
@@ -37,7 +38,7 @@ async function makeDub() {
         emit();
       }
       return lines.length;
-    });
+    }, { hold: false, ai: false });   // 작업 내용을 건드리지 않아서 도는 동안에도 되돌리기가 돼요
     if (made) toast(`대사 ${made}개를 소리로 만들었어요. 쓴 금액 약 ${money(spentSince(usageLog(), t0, 'dub'))}`);
   } catch (e) { toast(e.message || '소리를 만들지 못했어요.', 'err'); }
   busyDub = false; dubCtl = null; emit();
@@ -84,10 +85,11 @@ async function makeVideo(c, V, ratio) {
   const ctl = new AbortController(), t0 = Date.now(); it.stop = () => ctl.abort();
   try {
     const r = await runJob('AI 영상', async (job, say) => {
+      job.signal.addEventListener('abort', () => ctl.abort(), { once: true });
       const f = firstFrame(await flatten(c), ratio[1], V.fit || 'crop');
       it.text = '제미나이에 보냈어요. 보통 1~3분 걸려요.'; say('제미나이가 영상을 만드는 중', 0.1); if (vidPaint) vidPaint();
       return animate(V.model, f.toDataURL('image/jpeg', 0.93).split(',')[1], V.prompt, ratio[0], V.res, { signal: ctl.signal, onWait: n => { if (job.stop) ctl.abort(); say(`제미나이가 영상을 만드는 중 (${(n + 1) * 5}초째)`, Math.min(0.95, 0.1 + n * 0.02)); } });
-    });
+    }, { hold: false, ai: false });   // 다 되면 그때의 작업에 넣어요. 만드는 1~3분 동안에도 되돌리기가 돼요
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
     const usd = spentSince(usageLog(), t0, 'video');   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
@@ -178,7 +180,7 @@ function editDialog() {
     settings.set('editByText', O); const c = canvasOf(), l = layerOf(), b = busy('제미나이가 그림을 고치는 중이에요.');
     try {
       const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), O.model.trim() || settings.get('imageModel')), bmp = await createImageBitmap(blob);
-      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기');   // 원래 레이어처럼 돌리고 뒤집어요 b.done('고친 그림을 새 레이어로 올렸어요.'); return nl;
+      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기'); b.done('고친 그림을 새 레이어로 올렸어요.'); return nl;   // 원래 레이어처럼 돌리고 뒤집어요
     } catch (e) { b.done(e.message || '고치지 못했어요.', 'err'); }
   };
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,

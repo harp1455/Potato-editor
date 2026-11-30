@@ -74,7 +74,7 @@ function getFile(f, onBytes, signal) {
       for (let tries = 0; tries < 2; tries++) {   // 깨져서 오면 한 번 더 받아요
         const t = await store.fetch(f.file, b => e.subs.forEach(s => s(b)), e.ctl.signal);
         if (t.u8.length === f.size && await sha(t.u8) === f.sha256) { await t.keep(); return; }
-        await t.drop();
+        await t.drop(); if (e.ctl.signal.aborted) throw abortErr();   // 그만 받았으면 깨진 파일을 다시 받지 않아요 (설치판은 받던 파일이 끝까지 와요)
       }
       throw new Error(f.file + ' 파일이 깨져서 왔어요');
     })();
@@ -132,7 +132,7 @@ export async function packBytes(id) {
   const gz = await store.read(f.file);
   // 풀다가 실패하면 내용이 깨진 팩이에요 (크기는 맞는데 디스크가 망가졌거나 다른 파일을 덮어쓴 경우)
   try { return await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
-  catch (e) { throw Object.assign(new Error('badpack:' + id), { detail: String((e && e.message) || e) }); }
+  catch (e) { const m = String((e && e.message) || e); if (/memory|alloc/i.test(m)) throw e; throw Object.assign(new Error('badpack:' + id), { detail: m }); }   // 메모리가 모자란 것은 깨진 팩이 아니에요 (멀쩡한 팩을 지우지 않게)
 }
 
 // AI 팩 저장 폴더 바꾸기 (설치판). 이미 받은 팩 파일은 새 폴더로 옮겨요(복사 → 확인 → 지우기). to가 ''이면 기본 자리로

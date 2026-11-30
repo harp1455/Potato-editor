@@ -81,19 +81,30 @@ export async function ensureModels(packs, why = '', own = false) {
 // AI 작업 패널 보이기 (없으면 붙이고, 있으면 그 탭으로)
 export function showJobs() { const t = document.querySelector('.zone-tab[data-panel="jobs"]'); if (t) t.click(); else run('panel.jobs'); }
 // 결과를 넣기 직전: 멈췄으면 그만두고, 그 사이 그림판·레이어가 없어졌거나 다른 작업을 열었으면 넣지 않아요 (엉뚱한 곳에 들어가지 않게)
-const ready = (j, c, l) => { check(j); if (!c || !state.project.canvases.includes(c) || (l && !c.layers.includes(l))) throw new Error('그 사이 그림판이나 레이어가 바뀌어서 결과를 넣지 않았어요. 다시 해 주세요.'); };
+// swap: 레이어 그림을 바꿔 끼우는 일. 그 사이 다른 일(배경 지우기·화질 키우기 등)이 이 레이어 그림을 먼저 바꿨으면, 옛 그림으로 만든 결과로 덮어쓰지 않아요
+export const ready = (j, c, l, swap) => {
+  check(j); if (!c || !state.project.canvases.includes(c) || (l && !c.layers.includes(l))) throw new Error('그 사이 그림판이나 레이어가 바뀌어서 결과를 넣지 않았어요. 다시 해 주세요.');
+  if (swap && l && j.m0 && l.mediaId !== j.m0) throw new Error('그 사이 다른 일이 이 레이어 그림을 먼저 바꿔서, 예전 그림으로 만든 결과는 넣지 않았어요. 다시 해 주세요.');
+};
+// 팩을 기다리는 중인 일 (받는 사이 같은 명령을 또 눌러도 두 번 돌지 않게)
+const waiting = new Set();
 // AI 일 하나: 팩 확인 → 작업 줄에서 돌리기. 같은 대상에 같은 일이 도는 중이면 다시 시작하지 않고 그 작업을 보여 줘요
 // fn(j, say, c, l): c·l은 명령을 누른 때의 그림판과 레이어예요 (팩을 받는 사이 다른 레이어를 골라도 처음 것에 해요)
+// at: 정해 둔 대상 { c, l } ('다시 하기', 창에서 고른 레이어). 되돌리기로 작업이 새로 읽혔어도 같은 id로 찾고, 없어졌으면 다른 레이어에 하지 않아요
 // many: 겹쳐 돌아도 되는 일 ('AI로 고르기'는 점을 찍을 때마다 새로 따고, 마지막 것이 남아요). packs가 null이면 AI 팩을 안 쓰는 일 (NovelAI)
 // own: 이 일이 만드는 결과 레이어의 종류. 그 결과(또는 흰칠) 레이어를 고른 채 하면 그 아래 원래 그림에 해요 (다시 하면 그 결과를 바꿔요)
 export async function job(title, packs, fn, at, many, own) {
-  const live = at && alive(at.c, at.l);
-  const c = live ? at.c : canvasOf(), l0 = live ? at.l : layerOf(), k0 = !live && l0 && l0.link && !l0.link.free && l0.link, under = k0 && (k0.kind === 'censor' || k0.kind === own) && c.layers.find(x => x.id === k0.of);
+  let c, l0;
+  if (at) {
+    c = (at.c && state.project.canvases.find(x => x.id === at.c.id)) || null; l0 = at.l ? (c && c.layers.find(x => x.id === at.l.id)) || null : null;
+    if (!c || (at.l && !l0)) { toast(`${title}: 할 그림판이나 레이어가 없어졌어요. 레이어를 골라서 다시 해 주세요.`, 'err'); return; }
+  } else { c = canvasOf(); l0 = layerOf(); }
+  const k0 = !at && l0 && l0.link && !l0.link.free && l0.link, under = k0 && (k0.kind === 'censor' || k0.kind === own) && c.layers.find(x => x.id === k0.of);
   const l = under || l0, key = title + ':' + (l ? l.id : c ? c.id : ''), again = () => job(title, packs, fn, { c, l }, many);
-  const now = !many && jobs.find(o => o.state === 'run' && o.key === key);
-  if (now) { toast(`'${title}'을 벌써 하고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.`); showJobs(); return; }
-  if (packs && !await ensurePacks(packs)) return;
-  try { await runJob(title, (j, say) => fn(j, say, c, l), { key, retry: again, ai: !!packs }); const n = takeAiNote(); if (n) toast(n); }
+  const now = !many && (jobs.find(o => o.state === 'run' && o.key === key) || waiting.has(key));
+  if (now) { toast(`'${title}' 작업이 벌써 돌고 있어요. 진행은 아래 상태 줄이나 AI 작업 패널에서 봐요.`); showJobs(); return; }
+  if (packs) { if (!many) waiting.add(key); try { if (!await ensurePacks(packs)) return; } finally { waiting.delete(key); } }
+  try { await runJob(title, (j, say) => { j.m0 = l && l.mediaId; return fn(j, say, c, l); }, { key, retry: again, ai: !!packs }); const n = takeAiNote(); if (n) toast(n); }
   catch (e) {
     const code = String(e.orig || e.message || '');
     if (/memory|allocation/i.test(code)) aiReset();
@@ -206,14 +217,14 @@ export function registerAiCmds(openPacks) {
   }) });
   addCmd({ id: 'ai.bgCut', title: '배경 지우기', menu: 'AI', words: '누끼 투명', enabled: hasLayer, run: () => job('배경 지우기', ['isnet'], async (j, say, c, l) => {
     const bmp = await layerPic(l), mask = await charMask(bmp, j, say);
-    ready(j, c, l); await swapImage(l, cut(bmp, mask), '배경 지움'); commit('배경 지우기');
+    ready(j, c, l, true); await swapImage(l, cut(bmp, mask), '배경 지움'); commit('배경 지우기');
   }) });
   addCmd({ id: 'ai.people', title: '사람별로 나누기 (조각 골라서)…', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인물 겹친', enabled: hasLayer, run: () => job('사람별로 나누기', ['isnet', 'samE', 'samD', 'detP', 'detH', 'detN'], async (j, say, c, l) => {
     const bmp = await layerPic(l), name = l.name, S = await splitPieces(bmp, j, say);
     if (!S.pieces.length) { toast('인물을 찾지 못했어요.'); return; }
     ready(j, c, l);
     openSplit(S, '사람별로 나누기', async masks => {
-      if (!state.project.canvases.includes(c) || !c.layers.includes(l)) { toast('그 사이 그림판이나 레이어가 바뀌어서 나누지 않았어요. 다시 해 주세요.', 'err'); return; }
+      if (!state.project.canvases.includes(c) || !c.layers.includes(l) || l.mediaId !== j.m0) { toast('그 사이 그림판이나 레이어가 바뀌어서 나누지 않았어요. 다시 해 주세요.', 'err'); return; }
       const all = document.createElement('canvas'); all.width = S.W; all.height = S.H; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
       for (const [i, m] of masks.entries()) { ag.drawImage(m, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 사람 ${i + 1}` }; await swapImage(n, cut(bmp, m), '사람'); c.layers.splice(++at, 0, n); }
       await swapImage(l, cut(bmp, all, true), '배경'); l.name = name + ' 배경'; commit('사람별로 나누기'); toast(`사람 ${masks.length}명을 따로 레이어로 나눴어요.`);
@@ -221,7 +232,7 @@ export function registerAiCmds(openPacks) {
   }) });
   addCmd({ id: 'ai.peopleAuto', title: '인물별로 레이어 나누기 (전신 그림, 자동)', menu: 'AI', words: '사람 캐릭터 분리 두 명 여러 명 인스턴스', enabled: hasLayer, run: () => job('인물별로 나누기', ['isnet', 'people'], async (j, say, c, l) => {
     const bmp = await layerPic(l), name = l.name, ppl = await peopleMasks(bmp, j, say);
-    ready(j, c, l);
+    ready(j, c, l, true);
     if (ppl.length < 2) { toast('인물을 두 명 이상 찾지 못했어요. 몸 전체가 보이는 그림에서 잘 되고, 얼굴이나 몸 일부만 크게 나온 그림은 못 찾는 일이 많아요.'); return; }
     const all = document.createElement('canvas'); all.width = bmp.width; all.height = bmp.height; const ag = all.getContext('2d'); let at = c.layers.indexOf(l);
     for (const [i, p] of ppl.entries()) { ag.drawImage(p.mask, 0, 0); const n = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: `${name} 인물 ${i + 1}` }; await swapImage(n, cut(bmp, p.mask), '인물'); c.layers.splice(++at, 0, n); }
@@ -229,7 +240,7 @@ export function registerAiCmds(openPacks) {
   }) });
   addCmd({ id: 'ai.bgSplit', title: '인물과 배경을 레이어로 나누기', menu: 'AI', words: '누끼 분리 캐릭터', enabled: hasLayer, run: () => job('인물과 배경 나누기', ['isnet'], async (j, say, c, l) => {
     const bmp = await layerPic(l), mask = await charMask(bmp, j, say), name = l.name;
-    ready(j, c, l);
+    ready(j, c, l, true);
     const front = { ...l, ...(l.adj ? { adj: { ...l.adj } } : {}), id: uid('l'), name: name + ' 인물' };
     await swapImage(front, cut(bmp, mask), '인물'); await swapImage(l, cut(bmp, mask, true), '배경'); l.name = name + ' 배경';
     c.layers.splice(c.layers.indexOf(l) + 1, 0, front);
@@ -238,7 +249,7 @@ export function registerAiCmds(openPacks) {
   for (const [k, model, label] of [[2, 'sr6', '화질 2배로 키우기'], [4, 'sr6', '화질 4배로 키우기'], [2, 'sr4', '화질 2배로 키우기 (빠르게)']]) {
     addCmd({ id: `ai.up${k}${model === 'sr4' ? 'f' : ''}`, title: label, menu: 'AI', group: 'sr', words: '업스케일 해상도 선명', enabled: hasLayer, run: () => job(label, [model], async (j, say, c, l) => {
       const bmp = await layerPic(l), up = await upscale(bmp, k, model, j, say);
-      ready(j, c, l); await swapImage(l, up, `${k}배`, { hidden: false, rescale: k }); grown(c, l, k, label, up);
+      ready(j, c, l, true); await swapImage(l, up, `${k}배`, { hidden: false, rescale: k }); grown(c, l, k, label, up);
     }) });
   }
   // ---- 8.x에서 가져온 계산을 쓰는 도구들 ----
@@ -315,6 +326,7 @@ function lineDialog() {
     const put = async () => {
       settings.set('lineArt', { model: L.model, gain: L.gain, mode: L.mode });
       if (!alive(c, l)) { toast('그 사이 그림판이나 레이어가 바뀌어서 넣지 않았어요. 다시 해 주세요.', 'err'); return; }
+      if (L.mode === 'replace' && l.mediaId !== j.m0) { toast('그 사이 다른 일이 이 레이어 그림을 바꿔서, 예전 그림으로 딴 선화로 바꾸지 않았어요. 선화 레이어로 넣거나 다시 해 주세요.', 'err'); return; }
       const out = lineOut(raws[L.model], L.gain, L.mode, bmp);
       if (L.mode === 'replace') { await swapImage(l, out, '선화'); commit('그림을 선화로'); toast('그림을 흰 바탕 선화로 바꿨어요. 원래 그림은 Ctrl+Z로 돌아와요.'); }
       else { const n = await overlay(c, l, out, l.name + ' 선화', 'line'); commit('선화 추출'); toast(`'${n.name}' 레이어로 넣었어요. 아래 그림을 끄면 선만 보여요.`); }
@@ -433,8 +445,9 @@ export function jobChip() {
 function runChip() {
   const run0 = jobs.filter(j => j.state === 'run'); if (!run0.length) return null;
   const j = run0[0], more = run0.length > 1 ? ` 외 ${run0.length - 1}개` : '';
-  return h('span.st-job', { style: 'display:flex' },
-    h('button.st-cell.st-btn', { title: `${j.title}: ${j.text}. 눌러서 AI 작업 패널 열기`, style: 'color:var(--text)', onclick: showJobs }, `${j.title}${more} ${j.stop ? '멈추는 중' : Math.round(j.p * 100) + '%'}`, jobBar(j, 'width:56px;margin-left:8px')),
+  return h('span.st-job', { style: 'display:flex;min-width:0' },
+    // 좁은 창에서도 상태 줄이 넘치지 않게 긴 이름은 줄여 보여요 (전체는 풍선 도움말에)
+    h('button.st-cell.st-btn', { title: `${j.title}${more}: ${j.text}. 눌러서 AI 작업 패널 열기`, style: 'color:var(--text);display:flex;align-items:center;min-width:0;overflow:hidden', onclick: showJobs }, h('span', { style: 'max-width:180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, j.title + more), h('span', { style: 'margin-left:5px;white-space:nowrap' }, j.stop ? '멈추는 중' : Math.round(j.p * 100) + '%'), jobBar(j, 'width:56px;margin-left:8px;flex:none')),
     !j.stop && j.canStop && h('button.st-cell.st-btn', { title: `${j.title} 멈추기`, onclick: () => stopJob(j) }, '멈추기'));
 }
 
@@ -566,7 +579,7 @@ async function iopaintDialog() {
 }
 async function runIop(c, l, cfg) {
   await runJob('IOPaint로 그려 넣기', async (j, say) => {
-    say('그림을 준비하는 중', 0.05);
+    j.m0 = cfg.mode === 'layer' && l && l.mediaId; say('그림을 준비하는 중', 0.05);
     let src, M;
     if (cfg.mode === 'layer') { src = await layerPic(l); M = await selInLayer(l); }
     else { src = await flatten(c); M = sel.cv; }
@@ -587,9 +600,9 @@ async function runIop(c, l, cfg) {
     check(j);
     const out = await createImageBitmap(await r.blob()); say('받은 그림을 넣는 중', 0.9);
     // 고른 곳만 가져와요 (가장자리는 살짝 부드럽게)
-    const piece = mk(W, H), pg = piece.getContext('2d'); pg.drawImage(out, 0, 0, W, H); pg.globalCompositeOperation = 'destination-in'; pg.filter = 'blur(2px)'; pg.drawImage(m, 0, 0); pg.filter = 'none';
+    const piece = mk(W, H), pg = piece.getContext('2d'); pg.drawImage(out, 0, 0, W, H); out.close(); pg.globalCompositeOperation = 'destination-in'; pg.filter = 'blur(2px)'; pg.drawImage(m, 0, 0); pg.filter = 'none';
     { const t = mk(W, H), tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(m, 0, 0); const d = tg.getImageData(0, 0, W, H); for (let i = 0; i < W * H; i++) d.data[i * 4 + 3] = d.data[i * 4]; tg.putImageData(d, 0, 0); pg.globalCompositeOperation = 'destination-in'; pg.filter = 'blur(2px)'; pg.drawImage(t, 0, 0); pg.filter = 'none'; }
-    ready(j, c, cfg.mode === 'layer' ? l : null);
+    ready(j, c, cfg.mode === 'layer' ? l : null, true);
     if (cfg.mode === 'layer') {
       const full = mk(W0, H0), fg = full.getContext('2d'); fg.drawImage(src, 0, 0); fg.drawImage(piece, x0, y0);
       await swapImage(l, full, '채움', { hidden: true }); commit('IOPaint로 채우기');
@@ -657,7 +670,7 @@ function partsDialog() {
 }
 async function runParts(c, l, mergeFace) {
   await runJob('부위별로 나누기', async (j, say) => {
-    const bmp = await layerPic(l), name = l.name, W = bmp.width, H0 = bmp.height, k = Math.min(1, 1600 / Math.max(W, H0));
+    j.m0 = l.mediaId; const bmp = await layerPic(l), name = l.name, W = bmp.width, H0 = bmp.height, k = Math.min(1, 1600 / Math.max(W, H0));
     const send = mk(Math.round(W * k), Math.round(H0 * k)), sg = send.getContext('2d'); sg.fillStyle = '#ffffff'; sg.fillRect(0, 0, send.width, send.height); sg.drawImage(bmp, 0, 0, send.width, send.height);   // 투명한 곳은 흰 바탕으로
     say('부위 서버가 나누는 중 (그래픽카드면 수십 초, CPU면 몇 분 걸려요)', 0.2);
     const r = await (await partsFetch('/parts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: await b64(send) }), signal: j.signal }, 30 * 60 * 1000)).json();
@@ -669,7 +682,7 @@ async function runParts(c, l, mergeFace) {
     for (let i = 0; i < N; i++) { if (ad[i * 4 + 3] < 8) continue; let p = ld[i * 4] - 1; if (p >= 0 && mergeFace && FACE_IN.has(p)) p = 2; groups.set(p, (groups.get(p) || 0) + 1); }
     const keep = [...groups].filter(([p, n]) => p >= 0 && n > N * 0.002).map(([p]) => p).sort((a, b) => a - b);
     if (!keep.length) { toast('나눌 부위를 찾지 못했어요.'); return; }
-    ready(j, c, l); say('레이어를 만드는 중', 0.9); let at = c.layers.indexOf(l); const made = [];
+    ready(j, c, l, true); say('레이어를 만드는 중', 0.9); let at = c.layers.indexOf(l); const made = [];
     for (const p of [...keep, -1]) {
       const m = mk(W, H0), mg = m.getContext('2d'), md = mg.createImageData(W, H0); let any = 0;
       for (let i = 0; i < N; i++) { let q = ld[i * 4] - 1; if (q >= 0 && mergeFace && FACE_IN.has(q)) q = 2; if (p === -1 ? (q < 0 || !keep.includes(q)) : q === p) { md.data[i * 4 + 3] = 255; any++; } }

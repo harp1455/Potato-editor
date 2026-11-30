@@ -108,7 +108,7 @@ with sync_playwright() as pw:
     shot(page, '01-status-job')
     P(page, "document.activeElement && document.activeElement.blur()"); h0 = P(page, "__potato.store.history.at")
     page.keyboard.press('Control+z'); wait_toast(page, '끝난 뒤에 되돌릴 수 있어요'); assert P(page, "__potato.store.history.at") == h0
-    P(page, "__potato.run('ai.up2f')"); wait_toast(page, '벌써 하고 있어요')
+    P(page, "__potato.run('ai.up2f')"); wait_toast(page, '벌써 돌고 있어요')
     assert P(page, "__potato.ai.jobs.filter(j => j.state === 'run').length") == 1
     page.click('.status .st-job button >> nth=0'); page.wait_for_selector('.zone-tab[data-panel="jobs"].on')   # 누르면 AI 작업 패널이 열려요
     page.wait_for_selector('.job.run')
@@ -486,6 +486,12 @@ with sync_playwright() as pw:
     page.click('.st-link'); page.click('.menu >> text=방금 들어온 그림 고르기'); assert len(P(page, "[...__potato.picked]")) == 2
     # 편집기를 새로 켠 것처럼: 허락이 그대로면 저절로, 허락을 다시 받아야 하면 상태 줄 단추 한 번으로 이어서 지켜봐요
     P(page, "__potato.link.stopWatch()"); assert chip() is None and P(page, "__potato.settings.get('linkOn')") is False
+    # 닫혀 있던 동안 NAIS3가 만든 그림도, 이어서 지켜볼 때 가져와요
+    m3 = P(page, "__potato.state.project.media.length"); P(page, "window.__put('n3.png', 52)"); page.wait_for_timeout(900)
+    P(page, "__potato.settings.set('linkOn', true)"); assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is True
+    wait_toast(page, '닫혀 있던 동안 생긴 그림 1장도'); page.wait_for_function("__potato.state.project.media.length === %d" % (m3 + 1), timeout=10000)
+    assert P(page, "__potato.state.project.media.at(-1).name") == 'n3.png'
+    P(page, "__potato.link.stopWatch()")
     P(page, "__potato.settings.set('linkOn', true)"); assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is True and P(page, "__potato.link.linkState().on")
     P(page, "__potato.link.stopWatch(); __potato.settings.set('linkOn', true); __dir.queryPermission = async () => (window.__ok ? 'granted' : 'prompt'); __dir.requestPermission = async () => { window.__ok = true; return 'granted'; }; 0")
     assert P(page, "__potato.ai.aiHooks.link.resumeWatch()") is False
@@ -493,6 +499,59 @@ with sync_playwright() as pw:
     page.click('.st-link'); page.wait_for_function("__potato.link.linkState().on")
     page.click('.st-link'); page.click('.menu >> text=지켜보기 멈추기'); page.wait_for_function("!document.querySelector('.st-link')"); assert P(page, "__potato.settings.get('linkOn')") is False
     srv.shutdown()
+    assert not errs, errs
+
+    # 22) 겹쳐 누르기·다시 하기 (검토에서 찾은 것)
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.packs && __potato.store && __potato.image")
+    P(page, PUT % "['czWasm', 'czM_sr4', 'czM_isnet']"); P(page, FAKE); P(page, "__potato.ai.AI_LIMIT.grace = 400")
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files(SRC); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
+    MW = "__potato.state.project.media.find(m => m.id === %s[0].mediaId)" % L0
+    # 팩을 기다리는 사이(넣기 창이 떠 있는 동안) 같은 명령을 또 눌러도 두 번 돌지 않아요
+    P(page, "__potato.run('ai.line')"); page.wait_for_selector('.dlg >> text=AI 팩 넣기')
+    P(page, "__potato.run('ai.line')"); wait_toast(page, '벌써 돌고 있어요'); assert page.locator('.dlg').count() == 1
+    page.keyboard.press('Escape'); page.wait_for_selector('.dlg', state='detached')
+    P(page, "__potato.run('ai.line')"); page.wait_for_selector('.dlg >> text=AI 팩 넣기'); page.keyboard.press('Escape'); page.wait_for_selector('.dlg', state='detached')   # 창을 닫으면 다시 누를 수 있어요
+    # 같은 레이어 그림을 바꾸는 일 두 개가 겹치면: 먼저 끝난 것(배경 지우기)을 나중 것(옛 그림으로 키운 것)이 덮어쓰지 않아요. 다시 하기는 지운 그림을 키워요
+    P(page, "F.delay = 300; F.calls = []; __potato.run('ai.bgCut')"); page.wait_for_function("F.calls.some(c => c.key === 'isnet')")
+    P(page, "__potato.run('ai.up2f')"); page.wait_for_function("__potato.ai.jobs.filter(j => j.state === 'run').length === 0", timeout=20000)
+    st = P(page, "__potato.ai.jobs.slice(0, 2).map(j => [j.title, j.state, j.text])")
+    assert st[0][0].startswith('화질') and st[0][1] == 'err' and '먼저 바꿔서' in st[0][2] and st[1] == ['배경 지우기', 'done', '끝났어요'], st
+    assert '배경 지움' in P(page, MW + ".name") and P(page, MW + ".w") == 256 and P(page, "__potato.state.project.canvases[0].w") == 256
+    P(page, "F.delay = 0; document.querySelector('.zone-tab[data-panel=\"jobs\"]') || __potato.run('panel.jobs')"); page.click('.zone-tab[data-panel="jobs"]'); page.locator('.job.err >> text=다시 하기').first.click()
+    page.wait_for_function("__potato.ai.jobs[0].state === 'done'", timeout=20000)
+    assert P(page, MW + ".w") == 512 and '배경 지움 2배' in P(page, MW + ".name"), P(page, MW + ".name")
+    # 다시 하기는 되돌리기로 작업이 새로 읽혀도 같은 레이어(id)에 하고, 그 레이어가 없어졌으면 다른 레이어에 하지 않아요
+    lid = P(page, L0 + "[0].id"); P(page, "F.fail['run:sr4'] = 'boom'; __potato.run('ai.up2f')"); page.wait_for_function("__potato.ai.jobs[0].state === 'err'")
+    P(page, "%s[0].name = '이름 바꿈'; __potato.store.commit('이름'); __potato.store.undo()" % L0); P(page, "delete F.fail['run:sr4']")
+    page.locator('.job.err >> text=다시 하기').first.click(); page.wait_for_function("__potato.ai.jobs[0].state === 'done'", timeout=20000)
+    assert P(page, L0 + "[0].id") == lid and P(page, MW + ".w") == 1024
+    P(page, "F.fail['run:sr4'] = 'boom'; __potato.run('ai.up2f')"); page.wait_for_function("__potato.ai.jobs[0].state === 'err'"); P(page, "delete F.fail['run:sr4']")
+    P(page, "__potato.run('layer.delete')"); page.locator('.job.err >> text=다시 하기').first.click(); wait_toast(page, '할 그림판이나 레이어가 없어졌어요')
+    assert P(page, "__potato.ai.jobs.filter(j => j.state === 'run').length") == 0; P(page, "__potato.store.undo()"); assert P(page, L0 + ".length") == 1
+    # NovelAI 디렉터 도구: 멈추기를 누르기 전에 그림이 이미 왔으면(Anlas를 쓴 그림) 버리지 않고 보관함의 NovelAI 폴더에 넣어요
+    P(page, """(() => { __potato.settings.set('naiToken', 'test'); const zip = Uint8Array.from(atob('%s'), c => c.charCodeAt(0)), of = window.fetch;
+      window.fetch = (u, o = {}) => String(u).includes('augment-image') ? new Promise(r => setTimeout(() => r(new Response(zip)), 900)) : String(u).includes('subscription') ? Promise.resolve(new Response('{}')) : of(u, o); })()""" % NAI_ZIP)
+    n0 = P(page, L0 + ".length"); m0 = P(page, "__potato.state.project.media.length")
+    P(page, "__potato.run('nai.lineart')"); page.wait_for_selector('.status .st-job'); page.click('.status .st-job button >> text=멈추기')
+    wait_toast(page, '멈추기 전에 이미 그림이 와서'); assert P(page, "__potato.ai.jobs[0].text") == '멈추기 전에 끝났어요'
+    assert P(page, L0 + ".length") == n0 and P(page, "__potato.state.project.media.length") == m0 + 1
+    assert P(page, "(() => { const m = __potato.state.project.media.at(-1), f = __potato.state.project.folders.find(f => f.id === m.folder); return f && f.name; })()") == 'NovelAI'
+    # 말로 그림 고치기(제미나이): 끝나면 진행 알림이 닫히고 되돌리기도 바로 돼요
+    png8 = P(page, "new Promise(r => { const c = document.createElement('canvas'); c.width = c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8); r(c.toDataURL().split(',')[1]); })")
+    P(page, """(png => { __potato.settings.set('apiKey', 'k'); const of = window.fetch; window.fetch = (u, o = {}) => String(u).includes('generateContent') ? Promise.resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] }, finishReason: 'STOP' }], usageMetadata: {} }))) : of(u, o); })(%r)""" % png8)
+    n0 = P(page, L0 + ".length"); P(page, "__potato.run('ai.editByText')"); page.fill('textarea[aria-label="어떻게 고칠지"]', 'make it blue'); page.click('.dlg-foot >> text=고치기')
+    wait_toast(page, '고친 그림을 새 레이어로 올렸어요'); assert page.locator('.toast.busy').count() == 0 and P(page, L0 + ".length") == n0 + 1
+    P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); assert P(page, L0 + ".length") == n0
+    # 더빙: 도는 동안에도 되돌리기가 되고(작업 내용을 건드리지 않아요), 상태 줄의 멈추기로 기다리던 대사도 바로 끊어요
+    P(page, """(() => { const of = window.fetch; window.__polls = 0; window.fetch = (u, o = {}) => { u = String(u); if (!u.includes('/interactions')) return of(u, o); if (!/\\/interactions\\//.test(u)) return Promise.resolve(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))); __polls++; return new Promise(r => setTimeout(() => r(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))), 150)); }; })()""")
+    P(page, "%s[0].name = '더빙 전'; __potato.store.commit('이름 바꾸기')" % L0); h0 = P(page, "__potato.store.history.at")
+    page.click('.zone-tab >> text=더빙'); page.fill('textarea[aria-label="대사"]', '안녕\n잘 가'); page.click('.zone-body button >> text=소리 만들기')
+    page.wait_for_selector('.status .st-job'); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z')
+    assert P(page, "__potato.store.history.at") == h0 - 1, '더빙 중에도 되돌리기가 돼요'
+    page.wait_for_function("__polls >= 1", timeout=8000); page.click('.status .st-job button >> text=멈추기')
+    page.wait_for_function("__potato.ai.jobs[0].title === '더빙' && __potato.ai.jobs[0].state === 'stop'", timeout=5000)
     assert not errs, errs
     br.close()
 print('통과')

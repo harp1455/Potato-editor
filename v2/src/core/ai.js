@@ -134,7 +134,7 @@ export function aiLoad(key) {
           return;
         } catch (e) {
           const m = String((e && e.message) || '');
-          if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
+          if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m) && !/memory|alloc/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
           // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU
           if (tries >= 2 || stopLike(m)) throw e;
           if (A.mt) { A.noThreads = true; A.note = '여러 스레드로 준비하지 못해서 한 스레드로 바꿨어요.'; }

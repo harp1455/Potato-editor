@@ -232,7 +232,9 @@ export function naiMeta(blob, key) {
   const p = (async () => {
     if (!blob) return null;
     const u = new Uint8Array(await blob.arrayBuffer());
-    return infoOf(await pngTexts(u), 'text') || (u[0] === 0xff && u[1] === 0xd8 ? null : infoOf(await stealthTexts(blob), 'stealth'));
+    // JPG와 투명도 없는 손실 WebP는 끝 비트가 남지 않아서 그림을 풀어 보지 않아요 (보관함 전체를 찾을 때 빨리)
+    const lossy = (u[0] === 0xff && u[1] === 0xd8) || String.fromCharCode(...u.subarray(8, 16)) === 'WEBPVP8 ';
+    return infoOf(await pngTexts(u), 'text') || (lossy ? null : infoOf(await stealthTexts(blob), 'stealth'));
   })().catch(() => null);
   if (key) metaCache.set(key, p);
   return p;

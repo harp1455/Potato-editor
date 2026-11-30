@@ -42,7 +42,7 @@ async function listPics(dir, depth = 2, path = '') {
 async function allow(h, mode) { if (!h) return false; const o = { mode }; return (await h.queryPermission(o)) === 'granted' || (await h.requestPermission(o)) === 'granted'; }
 
 async function tick() {
-  if (!L.on || L.busy || !(L.dir || L.path)) return; L.busy = true;
+  if (!L.on || L.busy || !(L.dir || L.path)) return; L.busy = true; const t0 = Date.now();
   try {
     const T = app(), added = T ? await tickApp(T) : [];
     const fresh = T ? [] : (await listPics(L.dir)).filter(p => !L.seen.has(p.key)); if (!T && !fresh.length) return;
@@ -53,6 +53,7 @@ async function tick() {
       try { added.push(await addMedia(f, folder, { meta: await hasMeta(f) })); } catch (_) { /* 그림이 아니거나 깨진 파일은 건너뜀 */ }
     }
     if (!added.length) return;
+    settings.set('linkAt', t0);   // 여기까지 봤어요. 다음에 켤 때 이보다 나중에 생긴 그림은 닫혀 있던 동안 생긴 것이에요
     L.got += added.length; L.fresh = [...added.map(m => m.id), ...L.fresh].slice(0, 50);
     const put = settings.get('linkToCanvas') ? await placeHere(added.map(m => m.id)) : '';
     commit(`가져오기: 그림 ${added.length}장`); toast(`${linkState().name}에서 새 그림 ${added.length}장을 보관함에 넣었어요.${put}`);
@@ -76,13 +77,14 @@ function flash(ids) {
   }, 60);
 }
 // 지켜보기 시작: pick = 폴더를 새로 고름. 이미 있는 그림은 가져오지 않고, 켠 뒤에 생기는 그림만 가져와요
-export async function startWatch(pick) {
+// resume = 지난번에 지켜보던 폴더를 이어서 (상태 줄의 '이어서 지켜보기'): 닫혀 있던 동안 생긴 그림도 가져와요
+export async function startWatch(pick, resume) {
   const T = app();
   if (T) {
     try {
       if (pick || !L.path) { const d = await T.dialog.open({ directory: true, recursive: true, defaultPath: settings.get('linkPath') || undefined, title: 'NAIS3의 메인 저장 폴더 고르기' }); if (!d) return false; L.path = d; settings.set('linkPath', d); }
-      L.seen = new Set((await listPicsApp(T, L.path)).map(p => p.key)); begin();
-      toast(`'${base(L.path)}' 폴더를 지켜보기 시작했어요. 이제부터 새로 생기는 그림이 보관함에 들어와요.`); return true;
+      const r = await seenOf(await listPicsApp(T, L.path), mtimeApp(T), resume && !pick); L.seen = r.seen; begin();
+      toast(resume && !pick ? `'${base(L.path)}' 폴더를 다시 지켜봐요.${lateText(r)}` : `'${base(L.path)}' 폴더를 지켜보기 시작했어요. 이제부터 새로 생기는 그림이 보관함에 들어와요.`); return true;
     } catch (e) { toast('폴더를 읽지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
   }
   if (!window.showDirectoryPicker) { toast('이 브라우저에서는 폴더를 지켜볼 수 없어요. 설치판이나 크롬·엣지에서 써 주세요.', 'err'); return false; }
@@ -90,13 +92,29 @@ export async function startWatch(pick) {
     if (pick || !L.dir) L.dir = pick ? await window.showDirectoryPicker({ id: 'potato-link-in', mode: 'read' }) : (await idb.get('blobs', 'link:dir')) || await window.showDirectoryPicker({ id: 'potato-link-in', mode: 'read' });
     if (!await allow(L.dir, 'read')) { toast('폴더를 읽어도 된다고 허락해 주셔야 해요.', 'err'); return false; }
     await idb.put('blobs', 'link:dir', L.dir); settings.set('linkName', L.dir.name);
-    L.seen = new Set((await listPics(L.dir)).map(p => p.key)); begin();
-    toast(`'${L.dir.name}' 폴더를 지켜보기 시작했어요. 이제부터 새로 생기는 그림이 보관함에 들어와요.`);
+    const r = await seenOf(await listPics(L.dir), mtimeWeb, resume && !pick); L.seen = r.seen; begin();
+    toast(resume && !pick ? `'${L.dir.name}' 폴더를 다시 지켜봐요.${lateText(r)}` : `'${L.dir.name}' 폴더를 지켜보기 시작했어요. 이제부터 새로 생기는 그림이 보관함에 들어와요.`);
     return true;
   } catch (e) { if (e && e.name !== 'AbortError') toast('폴더를 열지 못했어요.', 'err'); return false; }
 }
 // 켜짐을 기억해 두고, 다음에 편집기를 켜면 이어서 지켜봐요 (브라우저는 허락을 다시 받아야 해서 상태 줄의 단추를 한 번 눌러요)
-function begin() { L.on = true; L.got = 0; L.fresh = []; L.resume = L.repick = false; clearInterval(L.timer); L.timer = setInterval(tick, 2000); settings.set('linkOn', true); emit(); }
+function begin() { L.on = true; L.got = 0; L.fresh = []; L.resume = L.repick = false; clearInterval(L.timer); L.timer = setInterval(tick, 2000); settings.set('linkOn', true); settings.set('linkAt', Date.now()); emit(); }
+// 이어서 지켜볼 때: 지난번에 본 시각(linkAt)보다 나중에 생긴 그림(편집기가 닫혀 있던 동안 NAIS3가 만든 것)은 '안 본 것'으로 남겨서 곧 가져와요.
+// 너무 많으면(60장 넘게) 한꺼번에 가져오지 않고 알려요. → { seen, late(나중에 생긴 장 수), many(너무 많아서 안 가져옴) }
+const LATE_MAX = 60;
+async function seenOf(list, mtimeOf, late) {
+  const t = late ? +settings.get('linkAt') || 0 : 0, seen = new Set(), miss = [];
+  if (!t) return { seen: new Set(list.map(p => p.key)), late: 0, many: false };
+  for (let i = 0; i < list.length; i += 32) {   // 그림이 수천 장인 폴더도 빨리: 32개씩 한꺼번에 시각을 읽어요
+    const ms = await Promise.all(list.slice(i, i + 32).map(p => mtimeOf(p).catch(() => 0)));   // 시각을 모르면 본 것으로
+    ms.forEach((m, k) => { const key = list[i + k].key; if (m > t) miss.push(key); else seen.add(key); });
+  }
+  const many = miss.length > LATE_MAX; if (many) miss.forEach(k => seen.add(k));
+  return { seen, late: miss.length, many };
+}
+const lateText = r => (!r.late ? ' 지금부터 생기는 그림을 가져와요.' : r.many ? ` 닫혀 있던 동안 생긴 그림이 ${r.late}장이라 한꺼번에 가져오지 않았어요. 필요하면 파일 메뉴의 폴더째 넣기로 넣어 주세요.` : ` 닫혀 있던 동안 생긴 그림 ${r.late}장도 가져와요.`);
+const mtimeApp = T => async p => { const st = await T.fs.stat(p.path); return st.mtime ? new Date(st.mtime).getTime() : 0; };
+const mtimeWeb = async p => (await p.hnd.getFile()).lastModified;
 function halt() { L.on = false; clearInterval(L.timer); emit(); }
 export function stopWatch() { halt(); L.resume = false; settings.set('linkOn', false); }
 // 편집기를 켤 때: 지난번에 켜 둔 채 닫았으면 이어서 지켜봐요. 허락이 필요하면 상태 줄에 '이어서 지켜보기'를 띄워요
@@ -106,18 +124,18 @@ export async function resumeWatch() {
   try {
     if (T) {
       L.path = L.path || settings.get('linkPath'); if (!L.path) return false;
-      L.seen = new Set((await listPicsApp(T, L.path)).map(p => p.key)); begin();
-      toast(`'${base(L.path)}' 폴더를 다시 지켜봐요. 지금부터 생기는 그림을 가져와요. 끄려면 상태 줄의 NAIS3를 눌러요.`); return true;
+      const r = await seenOf(await listPicsApp(T, L.path), mtimeApp(T), true); L.seen = r.seen; begin();
+      toast(`'${base(L.path)}' 폴더를 다시 지켜봐요.${lateText(r)} 끄려면 상태 줄의 NAIS3를 눌러요.`); return true;
     }
     const d = L.dir || await idb.get('blobs', 'link:dir'); if (!d || !d.queryPermission) return false;
     L.dir = d;
     if ((await d.queryPermission({ mode: 'read' })) !== 'granted') { L.resume = true; emit(); return false; }
-    L.seen = new Set((await listPics(L.dir)).map(p => p.key)); begin();
-    toast(`'${L.dir.name}' 폴더를 다시 지켜봐요. 지금부터 생기는 그림을 가져와요. 끄려면 상태 줄의 NAIS3를 눌러요.`); return true;
+    const r = await seenOf(await listPics(L.dir), mtimeWeb, true); L.seen = r.seen; begin();
+    toast(`'${L.dir.name}' 폴더를 다시 지켜봐요.${lateText(r)} 끄려면 상태 줄의 NAIS3를 눌러요.`); return true;
   } catch (_) { L.resume = true; L.repick = !!T; emit(); return false; }   // 설치판에서 폴더를 읽지 못하면 단추를 눌러 폴더를 다시 골라요
 }
 // 상태 줄의 '이어서 지켜보기': 브라우저는 그 폴더에 허락만 다시 받고, 설치판에서 읽지 못했던 폴더는 고르는 창을 그 자리에서 열어요
-export const resumeClick = () => startWatch(!!L.repick);
+export const resumeClick = () => startWatch(!!L.repick, true);
 // 보내기: 고른 레이어(없으면 그림판 전체)를 '보낼 폴더'에 PNG로 저장해요. 그 폴더를 탐색기에 띄워 두고 상대 프로그램으로 끌어다 놓으면 돼요
 export async function sendOut(pickDir) {
   const T = app();
