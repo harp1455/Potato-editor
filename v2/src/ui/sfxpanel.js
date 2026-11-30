@@ -1,4 +1,4 @@
-// 효과음 패널: 내장 효과음 글자(8.x에서 가져온 묶음)와 내가 넣은 효과음 팩을 묶음마다 접고 펴며 찾아서, 눌러서 페이지에 스티커로 놓아요.
+// 효과음 패널: 내장 효과음 글자(8.x에서 가져온 묶음)와 내가 넣은 효과음 팩을 묶음마다 접고 펴며 찾아서, 눌러서 컷 페이지(스티커)나 그림판(효과음 레이어)에 놓아요.
 // 내장 묶음은 화면에 같이 실려 있고(#cutSfxPacks) 처음 쓸 때 읽어요. 내가 넣은 팩은 작업과 따로 이 컴퓨터에 남아서(8.x처럼) 모든 작업에서 써요.
 // 놓은 그림은 작업의 보이지 않는 그림으로 들어가고, 스티커는 어느 팩의 몇째 글자인지 기억해서 오른쪽에서 먹선·흰 테두리·흰펜으로 바꿀 수 있어요.
 import { h, icon } from './dom.js';
@@ -35,10 +35,15 @@ async function mediaFor(pk, i, want = variant()) {
   if (!m) { const blob = await wordBlob(pk, i, v); if (!blob) throw new Error('효과음 그림을 찾지 못했어요.'); m = await addMedia(new File([blob], `효과음 ${w.t}.${(blob.type.split('/')[1] || 'png')}`, { type: blob.type || 'image/png' }), null, { hidden: true, sfx: key }); }
   return { m, look: lookOf(v, want) };
 }
+// 컷 작업실은 페이지에 스티커로, 이미지 작업실은 그림판에 효과음 레이어로 (8.x처럼 그림 한 장에 바로). at = 놓을 자리
 export async function placeSfx(pkId, i, at) {
-  const pk = await findPack(pkId); if (!pk || !pk.words[i]) return;
-  if (settings.get('room') !== 'cut') { toast('효과음은 컷 작업실의 페이지에 놓아요. 왼쪽에서 컷 작업실로 가 주세요.'); return; }
-  try { const want = variant(), { m, look } = await mediaFor(pk, i, want), cut = await import('../rooms/cut.js'); if (!cut.placeSticker(m.id, at, { ...look, sfx: `${pk.id}|${i}`, sv: want })) toast('먼저 페이지를 만들어 주세요.'); }
+  const pk = await findPack(pkId); if (!pk || !pk.words[i]) return; const room = settings.get('room');
+  if (room !== 'cut' && room !== 'image') { toast('효과음은 컷 작업실의 페이지나 이미지 작업실의 그림판에 놓아요.'); return; }
+  try {
+    const want = variant(), { m, look } = await mediaFor(pk, i, want), tag = { ...look, sfx: `${pk.id}|${i}`, sv: want };
+    if (room === 'image') { const E = await import('../rooms/imgels.js'); if (!await E.placeSfxPic(m.id, { ...tag, word: pk.words[i].t }, at)) toast('먼저 그림을 열어 주세요.'); return; }
+    const cut = await import('../rooms/cut.js'); if (!cut.placeSticker(m.id, at, tag)) toast('먼저 페이지를 만들어 주세요.');
+  }
   catch (e) { toast('효과음을 놓지 못했어요. ' + ((e && e.message) || ''), 'err'); }
 }
 // 놓은 스티커가 어느 팩의 몇째 글자인지 (예전에 놓은 것은 그림에 적어 둔 표로 알아내요)
@@ -100,6 +105,7 @@ export async function importSfx(files, white = settings.get('sfxWhite') !== fals
   return n;
 }
 export function pickSfxFiles() { const i = h('input', { type: 'file', accept: '.zip,image/*', multiple: true }); i.onchange = () => { if (i.files.length) importSfx([...i.files]); }; i.click(); }
+export const showSfxTab = () => showTab();
 async function showTab() { const t = document.querySelector('.zone-tab[data-panel="sfx"]'); if (t) { if (!t.classList.contains('on')) t.click(); return; } const { togglePanel } = await import('./dock.js'); togglePanel('sfx'); }
 // 내가 넣은 효과음 하나 빼기 (우클릭): 번호가 밀리지 않게 표시만 하고 그림을 지워요
 async function removeWord(pk, i) {
@@ -127,7 +133,7 @@ export const sfxPanel = {
           h('span', null, (shut ? '▸ ' : '▾ ') + p.name), h('small', { style: 'opacity:.6;font-weight:400' }, `${q ? items.length + ' / ' : ''}${p.words.filter(w => !w.off).length}개`), h('span', { style: 'flex:1' }),
           p.mine ? h('button.icon-btn', { title: '이 효과음 팩 빼기', 'aria-label': `${p.name} 빼기`, onclick: ev => { ev.stopPropagation(); removePack(p); } }, icon('close')) : null));
         if (shut) continue;
-        out.push(...items.map(({ w, i }) => h('button.sfx-item', { title: `${w.t}\n눌러서 페이지 가운데에 놓거나, 끌어서 원하는 자리에 놓아요${w.v[want] ? '' : '\n이 모양이 없어서 먹선으로 비슷하게 만들어요'}${p.mine ? '\n우클릭하면 이 효과음을 빼요' : ''}`, 'aria-label': `효과음 ${w.t}`, draggable: 'true',
+        out.push(...items.map(({ w, i }) => h('button.sfx-item', { title: `${w.t}\n눌러서 가운데에 놓거나, 끌어서 원하는 자리에 놓아요${w.v[want] ? '' : '\n이 모양이 없어서 먹선으로 비슷하게 만들어요'}${p.mine ? '\n우클릭하면 이 효과음을 빼요' : ''}`, 'aria-label': `효과음 ${w.t}`, draggable: 'true',
           onclick: () => placeSfx(p.id, i), oncontextmenu: p.mine ? ev => { ev.preventDefault(); removeWord(p, i); } : null, ondragstart: e => { e.dataTransfer.setData('application/x-potato-sfx', p.id + '|' + i); e.dataTransfer.effectAllowed = 'copy'; } }, h('img', { src: w.th, alt: '', loading: 'lazy', draggable: 'false' }), h('span', null, w.t))));
       }
       grid.replaceChildren(...out, ...(out.length ? [] : [h('p.empty', null, all.length ? '맞는 효과음이 없어요.' : '아직 효과음이 없어요. 아래 효과음 팩 넣기로 ZIP이나 그림을 넣어요.')]));
@@ -143,7 +149,7 @@ export const sfxPanel = {
       grid, h('div', { style: 'display:grid;gap:6px;padding:0 8px 8px' },
       h('div.btn-row', null, h('button.btn.small', { title: '효과음 팩 ZIP(index.json의 세 모양도 읽어요)이나 그림 여러 장을 넣어요. 이 컴퓨터에 남아서 모든 작업에서 써요.', onclick: pickSfxFiles }, '효과음 팩 넣기…')),
       h('label.check', { title: '투명한 곳이 없는 흰 바탕 그림은 흰 곳을 지워서 넣어요' }, h('input', { type: 'checkbox', checked: settings.get('sfxWhite') !== false, onchange: e => settings.set('sfxWhite', e.target.checked) }), '흰 배경은 지우고 넣기'),
-      h('p.panel-note', null, all0.length ? '눌러서 놓은 뒤 오른쪽에서 모양(먹선·흰 테두리·흰펜)과 색 입히기·테두리·뒤집기를 바꿔요. 글자로 직접 만들려면 위쪽 줄의 효과음을 눌러요.' : '이 판에는 내장 효과음이 들어 있지 않아요. 효과음 팩을 넣어 써요.')));
+      h('p.panel-note', null, all0.length ? '눌러서 컷 페이지나 그림판에 놓은 뒤, 속성에서 모양(먹선·흰 테두리·흰펜)과 색 입히기·테두리를 바꿔요. 글자로 직접 만들려면 위쪽 줄의 효과음을 눌러요.' : '이 판에는 내장 효과음이 들어 있지 않아요. 효과음 팩을 넣어 써요.')));
     paint();
   },
 };

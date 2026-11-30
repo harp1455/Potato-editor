@@ -389,6 +389,10 @@ function drawFrame(g, e) {
   else if (e.kind === 'film') { g.fillStyle = e.color2 || '#000000'; const b = w * 0.08, n = Math.max(4, Math.round(hh / (b * 1.1))); g.fillRect(x, y, b, hh); g.fillRect(x + w - b, y, b, hh); g.fillStyle = col; for (let i = 0; i < n; i++) { const yy = y + (i + 0.25) * hh / n, sh = hh / n * 0.5; g.fillRect(x + b * 0.25, yy, b * 0.5, sh); g.fillRect(x + w - b * 0.75, yy, b * 0.5, sh); } }
   else if (e.kind === 'vhs') { g.save(); g.globalAlpha *= 0.1; for (let yy = y; yy < y + hh; yy += u * 1.6) g.fillRect(x, yy, w, u * 0.5); g.restore(); txt('PLAY ▶', x + u * 6, y + u * 8, u * 6.5); txt(e.text || 'AM 12:00  JAN. 01 2026', x + u * 6, y + hh - u * 8, u * 5.5); txt('SP', x + w - u * 6, y + u * 8, u * 5.5, 'right'); }
   else if (e.kind === 'rec') { rec(x + u * 7, y + u * 8); txt(e.text || '00:00:12:05', x + w - u * 6, y + u * 8, u * 5.5, 'right'); }
+  else if (e.kind === 'cctv') {   // CCTV: 얇은 모서리, 위에 카메라 이름과 날짜·시각, 아래에 녹화 점 (8.x 카메라 템플릿처럼)
+    const m = u * 5, L = u * 9; g.lineWidth = Math.max(1, u * 0.45); for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const px = x + (sx ? w - m : m), py = y + (sy ? hh - m : m); g.beginPath(); g.moveTo(px + (sx ? -L : L), py); g.lineTo(px, py); g.lineTo(px, py + (sy ? -L : L)); g.stroke(); }
+    txt(e.text || 'CAM 01  2026-01-01  23:41:07', x + u * 9, y + u * 9.5, u * 4.2); rec(x + u * 10, y + hh - u * 10);
+  }
   else {   // 뷰파인더
     const m = u * 5, L = u * 12; for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const px = x + (sx ? w - m : m), py = y + (sy ? hh - m : m); g.beginPath(); g.moveTo(px + (sx ? -L : L), py); g.lineTo(px, py); g.lineTo(px, py + (sy ? -L : L)); g.stroke(); }
     const cx = x + w / 2, cy = y + hh / 2; g.beginPath(); g.moveTo(cx - u * 4, cy); g.lineTo(cx + u * 4, cy); g.moveTo(cx, cy - u * 4); g.lineTo(cx, cy + u * 4); g.stroke();
@@ -916,7 +920,7 @@ function aiTextDialog() {
 const TYPE_NAME = { panel: '컷', bubble: '말풍선', text: '글자', lines: '집중선', pic: '스티커', cover: '가리기', draw: '손그림', shape: '도형', frame: '카메라 틀' };
 const nameOf = e => e.name || (e.cz ? '자동 흰칠' : e.type === 'bubble' || e.type === 'text' ? (String(e.text || '').split('\n')[0].slice(0, 12) || TYPE_NAME[e.type]) : e.type === 'panel' ? (e.mediaId ? ((mediaOf(e.mediaId) || {}).name || '컷').replace(/\.[a-z0-9]+$/i, '').slice(0, 14) : '빈 컷') : TYPE_NAME[e.type]);
 const SHAPE_KINDS = [['rect', '네모'], ['round', '둥근 네모'], ['ellipse', '동그라미'], ['tri', '세모'], ['diamond', '마름모'], ['star', '별'], ['burst', '폭발'], ['heart', '하트'], ['arrow', '화살표']];
-const FRAME_KINDS = [['viewfinder', '뷰파인더'], ['rec', '녹화 중 (REC)'], ['letterbox', '영화 띠 (위아래 검은 띠)'], ['vhs', '비디오테이프'], ['film', '필름']];
+const FRAME_KINDS = [['viewfinder', '뷰파인더'], ['rec', '녹화 중 (REC)'], ['cctv', 'CCTV (감시 카메라)'], ['letterbox', '영화 띠 (위아래 검은 띠)'], ['vhs', '비디오테이프'], ['film', '필름']];
 function addShape(kind) {
   const pg = pageOf(); if (!pg) return; const c = viewCenter(), sel0 = elOf(); let n;
   if (kind === 'screen') { const b = sel0 && sel0.type === 'panel' ? sel0 : { x: 0, y: 0, w: pg.w, h: pg.h }; n = { id: uid('e'), type: 'shape', kind: 'rect', x: b.x, y: b.y, w: b.w, h: b.h, fill: '#000000', op: 0.5, bw: 0, screen: true }; }
@@ -1011,8 +1015,9 @@ function applyLook(props) {
   commit('말풍선 종류');
 }
 // 글자에 맞추기: 대사가 넉넉히 들어가게 말풍선 크기를 바꿔요 (가운데는 그대로)
-function fitText(e) {
-  const g = ctx; if (!g || !isB(e)) return; const [fw, fh, p] = insetOf(e), size = e.size || 32, lh = size * 1.3, cx = e.x + e.w / 2, cy = e.y + e.h / 2; let w, hh;
+let fitG = null;
+export function fitText(e) {   // 이미지 작업실의 말풍선 레이어도 이것으로 맞춰요 (컷 화면이 없을 때는 따로 만든 판으로 재요)
+  const g = ctx || fitG || (fitG = document.createElement('canvas').getContext('2d')); if (!isB(e)) return; const [fw, fh, p] = insetOf(e), size = e.size || 32, lh = size * 1.3, cx = e.x + e.w / 2, cy = e.y + e.h / 2; let w, hh;
   if (e.vert) { const cols = String(e.text || '').split('\n'); w = cols.length * size * 1.25; hh = Math.max(1, ...cols.map(c => [...c].length)) * size * 1.08; }
   else {
     g.font = fontOf(e); let ls = wrapText(g, e, null); const tw = Math.max(1, ...ls.map(t => g.measureText(t).width));
@@ -1399,7 +1404,7 @@ export const cutRoom = {
         ...(e.type === 'frame' ? [h('label.field', null, h('span.field-name.w', null, '틀'), h('select.text', { 'aria-label': '틀 종류', onchange: ev => { setAll('kind', ev.target.value); commit('틀 종류'); } }, FRAME_KINDS.map(([v, t]) => h('option', { value: v, selected: e.kind === v }, t)))),
           h('div.field-row', null, col('색', 'color', '#ffffff'), e.kind === 'letterbox' || e.kind === 'film' ? col('띠 색', 'color2', '#000000') : h('span')),
           e.kind === 'letterbox' ? num('띠 높이 %', 'bar', e, 1, { min: 2, max: 40, def: 12 }) : null,
-          ['viewfinder', 'rec', 'vhs'].includes(e.kind) ? h('label.field', null, h('span.field-name.w', null, '적힌 글'), h('input.text', { type: 'text', value: e.text || '', placeholder: e.kind === 'vhs' ? 'AM 12:00  JAN. 01 2026' : '00:00:12:05', 'aria-label': '틀에 적힌 글', onchange: ev => { e.text = ev.target.value; commit('틀 글'); } })) : null,
+          ['viewfinder', 'rec', 'vhs', 'cctv'].includes(e.kind) ? h('label.field', null, h('span.field-name.w', null, '적힌 글'), h('input.text', { type: 'text', value: e.text || '', placeholder: e.kind === 'vhs' ? 'AM 12:00  JAN. 01 2026' : e.kind === 'cctv' ? 'CAM 01  2026-01-01  23:41:07' : '00:00:12:05', 'aria-label': '틀에 적힌 글', onchange: ev => { e.text = ev.target.value; commit('틀 글'); } })) : null,
           h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((e.op ?? 1) * 100), 'aria-label': '진하기', onchange: ev => { setAll('op', clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1)); commit('진하기'); } }))] : []),
         ...(e.type === 'draw' ? [h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '색'), h('input', { type: 'color', value: e.color || '#111111', 'aria-label': '펜 색', onchange: ev => { setAll('color', ev.target.value); settings.set('cutPen', { ...(settings.get('cutPen') || {}), color: e.color }); commit('펜 색'); } })), h('label.field', null, h('span.field-name.w', null, '굵기'), h('input.num', { type: 'number', min: 1, max: 200, value: e.size || 6, 'aria-label': '펜 굵기', onchange: ev => { setAll('size', clamp(parseFloat(ev.target.value) || 6, 1, 200)); settings.set('cutPen', { ...(settings.get('cutPen') || {}), size: e.size }); commit('펜 굵기'); } }))),
           h('div.field-row', null, num('테두리', 'ol', e, 1, { min: 0, max: 60 }), col('테두리색', 'olc', '#ffffff')),
@@ -1595,4 +1600,6 @@ export function registerCutCmds() {
   addEventListener('change', e => { if (down && down === e.target) up(); }, true);
 }
 // 이미지 작업실의 글자 레이어도 같은 글꼴 목록·내 글꼴을 써요
-export { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts };
+export { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, lastOf, defLook, styles };
+// 요소 하나 그리기 (이미지 작업실의 요소 레이어가 이것으로 구워요): 말풍선은 몸통·꼬리와 대사를, 그 밖에는 컷 페이지에서처럼
+export const renderEl = (g, e) => { if (e.type !== 'bubble') return drawEl(g, e); drawBubbles(g, [e]); bubbleText(g, e); };

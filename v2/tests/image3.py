@@ -1,0 +1,244 @@
+# 이미지 작업실 시험 3 (그림판 만화): 그림 한 장 위에 말풍선·효과음·도형·카메라 틀을 얹고 나중에 고치기 (IMG-5)
+# 말풍선 넣기(Ctrl+B·메뉴·우클릭)와 그 자리에서 대사 고치기, 속성 칸(종류·모양·꼬리), 꼬리 끌기, 옮기기·키우기·돌리기, 되돌리기,
+# 도형(메뉴·도형 도구)·색 화면·집중선, 카메라 틀(CCTV 등)과 틀 글, 효과음(글자·효과음 탭·끌어 놓기·모양 바꾸기), 뒤집기,
+# 그림 크기 바꾸기, 지우면 그림으로, 복사·붙여넣기, AI 대상, 내보낸 그림, 다시 열기, 컷 페이지로 열기  (python3 -I tests/image3.py)
+import base64, os, struct, sys, tempfile, zlib
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAGE = 'file://' + os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html')
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+
+
+def png_bytes(w, h, f):
+    rows = b''.join(b'\x00' + b''.join(bytes(f(x, y)) for x in range(w)) for y in range(h))
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+
+
+tmp = tempfile.mkdtemp(); A = os.path.join(tmp, '장면.png')
+open(A, 'wb').write(png_bytes(800, 600, lambda x, y: (40, 70, 140, 255) if y < 300 else (90, 40, 40, 255)))
+P = lambda page, js: page.evaluate(js)
+shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
+AC = "__potato.state.project.canvases.find(c => c.id === __potato.state.project.activeCanvas)"
+LAST = "(__potato.store.history.items.at(-1).s || 0)"
+TOP = AC + ".layers.at(-1)"
+E = "__potato.image.els"
+FLAT = "(async (x, y) => { const f = await __potato.image.flatten(%s); return [...f.getContext('2d').getImageData(x, y, 1, 1).data]; })" % AC
+# 요소 자리 → 그림판 자리 (말풍선 몸통 가운데·꼬리 끝)
+MID = "(() => { const l = %s; return %s.elToCanvas(l, { x: l.el.x + l.el.w / 2, y: l.el.y + l.el.h / 2 }); })()"
+TAIL = "(() => { const l = %s; return %s.tailAt(l); })()"
+near = lambda a, b, tol: abs(a['x'] - b['x']) <= tol and abs(a['y'] - b['y']) <= tol
+
+with sync_playwright() as pw:
+    br = pw.chromium.launch(channel='chrome')
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
+    errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
+    fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
+    box = page.locator('.viewport').bounding_box()
+
+    def S(x, y):
+        v = P(page, "(() => { const v = __potato.image.view; return [v.zoom, v.ox, v.oy]; })()"); return box['x'] + v[1] + x * v[0], box['y'] + v[2] + y * v[0]
+
+    def rec(fn):   # 일을 하고 새 기록이 남을 때까지 기다려요
+        s0 = P(page, LAST); fn(); page.wait_for_function(LAST + " > %d" % s0, timeout=15000); page.wait_for_timeout(60)
+
+    def drag(a, b, steps=6, mods=()):
+        for m in mods: page.keyboard.down(m)
+        page.mouse.move(*S(*a)); page.mouse.down(); page.mouse.move(*S(*b), steps=steps); page.mouse.up()
+        for m in mods: page.keyboard.up(m)
+
+    key = lambda k: (page.keyboard.press(k), page.wait_for_timeout(120))
+    label = lambda: P(page, "__potato.store.history.items[__potato.store.history.at].label")
+    labels = lambda n: P(page, "__potato.store.history.items.slice(-%d).map(i => i.label)" % n)
+    names = lambda: P(page, AC + ".layers.map(l => l.name)")
+    isel = lambda js='': P(page, "%s.isEl(%s)" % (E, js or TOP))
+    pt = lambda js: P(page, js)
+
+    # ---- 말풍선 넣기 (Ctrl+B): 보이는 곳 가운데에 넣고 곧바로 대사를 적어요. 글자에 맞춰 크기가 맞춰지고 레이어 이름이 대사가 돼요 ----
+    page.locator('.viewport').focus(); key('Control+b'); page.wait_for_selector('textarea.cut-edit')
+    assert len(names()) == 2 and isel() and P(page, TOP + ".el.type") == 'bubble' and P(page, TOP + ".el.auto") is True
+    w0 = P(page, TOP + ".el.w"); page.keyboard.type('안녕하세요, 오늘은\n여기까지예요'); page.wait_for_timeout(150)
+    assert P(page, "__potato.image.view.live && __potato.image.view.live.el.w") > w0   # 적는 동안 말풍선이 글자에 맞춰 커져요 (화면에 바로)
+    rec(lambda: key('Control+Enter'))
+    assert P(page, TOP + ".el.text") == '안녕하세요, 오늘은\n여기까지예요' and names()[-1] == '안녕하세요, 오늘은' and labels(2) == ['말풍선 넣기', '대사 고치기'], (names(), labels(2))
+    assert P(page, TOP + ".elm === " + TOP + ".mediaId") and P(page, "__potato.image.view.live") is None
+    assert page.locator('.layer.on svg').count() >= 1   # 레이어 목록에 말풍선 표시
+    bid = P(page, TOP + ".id"); m0 = P(page, MID % (TOP, E))
+    # 그 자리 (내보낸 그림에도): 몸통 안쪽은 바탕색(흰색), 밖은 그림
+    inside = (round(m0['x'] - P(page, TOP + ".el.w") * 0.36), round(m0['y']))
+    px = P(page, FLAT + "(%d, %d)" % inside); assert px[0] > 235 and px[1] > 235 and px[2] > 235, px
+    shot(page, '01-bubble')
+
+    # ---- 두 번 누르기·Enter로 그 자리에서 고치기 (빈 대사를 지우지 않아요). 바깥을 눌러 끝내요 ----
+    page.mouse.dblclick(*S(m0['x'], m0['y'])); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Control+a'); page.keyboard.type('고친 대사')
+    rec(lambda: page.mouse.click(*S(30, 30)))
+    assert P(page, TOP + ".el.text") == '고친 대사' and label() == '대사 고치기' and names()[-1] == '고친 대사'
+    P(page, "__potato.image.pickLayer('%s')" % bid); page.locator('.viewport').focus(); key('Enter'); page.wait_for_selector('textarea.cut-edit'); key('Escape')
+    page.wait_for_selector('textarea.cut-edit', state='detached'); assert label() == '대사 고치기'   # 안 바꾸면 기록하지 않아요
+
+    # ---- 속성 칸: 종류 견본·모양·선 굵기를 바꾸면 다시 구워요 (몸통 가운데는 그대로). 고친 설정은 다음 말풍선에도 ----
+    page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('.bub-pre[aria-label="외침 말풍선"]')
+    mid0 = P(page, TOP + ".mediaId"); rec(lambda: page.click('.bub-pre[aria-label="외침 말풍선"]'))
+    assert P(page, TOP + ".el.shape") == 'shout' and P(page, TOP + ".mediaId") != mid0 and label() == '말풍선 종류' and near(P(page, MID % (TOP, E)), m0, 1)
+    rec(lambda: page.select_option('select[aria-label="모양"]', 'cloud')); assert P(page, TOP + ".el.shape") == 'cloud' and label() == '모양'
+    rec(lambda: (page.fill('input[aria-label="굵기"]', '6'), page.keyboard.press('Tab'))); assert P(page, TOP + ".el.bw") == 6
+    rec(lambda: page.select_option('select[aria-label="종류"]', 'dots')); assert P(page, TOP + ".el.tailKind") == 'dots'
+    assert P(page, "__potato.settings.get('cutLast').bubble.shape") == 'cloud'
+    assert near(P(page, MID % (TOP, E)), m0, 1), (P(page, MID % (TOP, E)), m0)
+    shot(page, '02-props')
+
+    # ---- 꼬리 끌기: 노란 점을 끌면 꼬리 끝이 마우스를 따라가고 몸통은 제자리 ----
+    page.click('.zone-tab[data-panel="layers"]'); key('v')
+    t0 = P(page, TAIL % (TOP, E)); want = {'x': t0['x'] + 160, 'y': t0['y'] + 40}
+    rec(lambda: drag((t0['x'], t0['y']), (want['x'], want['y'])))
+    assert label() == '말풍선 꼬리' and near(P(page, TAIL % (TOP, E)), want, 1.5) and near(P(page, MID % (TOP, E)), m0, 1), (P(page, TAIL % (TOP, E)), want)
+    key('Control+z'); assert near(P(page, TAIL % (TOP, E)), t0, 1.5)
+    key('Control+Shift+z'); assert near(P(page, TAIL % (TOP, E)), want, 1.5)
+
+    # ---- 옮기기·모서리로 키우기·돌리기: 키운 만큼 글자 크기와 선 굵기도 커져서 또렷하게 다시 구워요 ----
+    rec(lambda: drag((m0['x'], m0['y']), (m0['x'] - 60, m0['y'] - 30), mods=('Alt',)))   # Alt: 안내선에 달라붙지 않게
+    assert label() == '레이어 옮기기' and near(P(page, MID % (TOP, E)), {'x': m0['x'] - 60, 'y': m0['y'] - 30}, 1.5), (label(), P(page, MID % (TOP, E)), m0)
+    size0, bw0 = P(page, TOP + ".el.size"), P(page, TOP + ".el.bw")
+    b = P(page, "(() => { const l = %s, m = __potato.state.project.media.find(m => m.id === l.mediaId); return [l.x, l.y, m.w * l.scale, m.h * l.scale]; })()" % TOP)
+    cx, cy = b[0] + b[2] / 2, b[1] + b[3] / 2
+    rec(lambda: drag((b[0], b[1]), (cx - b[2], cy - b[3])))   # 왼쪽 위 모서리를 두 배 거리로 (꼬리 끝과 먼 쪽)
+    k = P(page, TOP + ".el.size") / size0
+    assert label() == '크기 바꾸기' and 1.8 < k < 2.2 and abs(P(page, TOP + ".el.bw") / bw0 - k) < 0.15 and abs(P(page, "%s.elScale(%s)" % (E, TOP)) - 1) < 1e-6, (k, P(page, TOP + ".el.bw"))
+    mw = P(page, "(() => { const l = %s; return __potato.state.project.media.find(m => m.id === l.mediaId).w; })()" % TOP); assert abs(mw - b[2] * k) < b[2] * 0.25, (mw, b[2])   # 큰 그림으로 다시 구웠어요
+    z = P(page, "__potato.image.view.zoom"); b = P(page, "(() => { const l = %s, m = __potato.state.project.media.find(m => m.id === l.mediaId); return [l.x, l.y, m.w * l.scale, m.h * l.scale]; })()" % TOP)
+    rec(lambda: drag((b[0] + b[2] / 2, b[1] - 22 / z), (b[0] + b[2] + 300, b[1] + b[3] / 2)))
+    assert label() == '돌리기' and abs(P(page, TOP + ".rot") - 90) < 1, P(page, TOP + ".rot")
+    t1 = P(page, TAIL % (TOP, E)); want = {'x': t1['x'] - 40, 'y': t1['y'] + 90}
+    rec(lambda: drag((t1['x'], t1['y']), (want['x'], want['y']))); assert near(P(page, TAIL % (TOP, E)), want, 1.5)   # 돌린 말풍선도 꼬리가 마우스를 따라가요
+    shot(page, '03-rotate')
+    for _ in range(3): key('Control+z')
+    assert abs(P(page, TOP + ".el.size") - size0) < 0.01 and not P(page, TOP + ".rot")
+    key('Control+Shift+z'); assert P(page, TOP + ".el.size") > size0 * 1.8
+    key('Control+Shift+z'); key('Control+Shift+z'); assert abs(P(page, TOP + ".rot") - 90) < 1
+
+    # ---- 뒤집기: 말풍선은 대사를 그대로 두고 꼬리만 반대쪽으로 ----
+    DX = "(%s.el.tx - %s.el.x - %s.el.w / 2)" % (TOP, TOP, TOP); dx = P(page, DX); c1 = P(page, MID % (TOP, E))
+    rec(lambda: P(page, "__potato.run('layer.flipX')")); assert abs(P(page, DX) + dx) < 0.01 and not P(page, TOP + ".flipX") and label() == '꼬리 좌우로 뒤집기' and near(P(page, MID % (TOP, E)), c1, 1)
+    key('Control+z'); assert abs(P(page, DX) - dx) < 0.01
+    # 크게 본 화면(확대)에서도 꼬리 점이 마우스를 따라가요
+    t2 = P(page, TAIL % (TOP, E)); sx, sy = S(t2['x'], t2['y']); P(page, "__potato.image.zoomAt(1.8, %f, %f)" % (sx - box['x'], sy - box['y'])); page.wait_for_timeout(150)   # 꼬리 끝을 두고 확대
+    want = {'x': t2['x'] + 25, 'y': t2['y'] - 15}
+    rec(lambda: drag((t2['x'], t2['y']), (want['x'], want['y']))); assert near(P(page, TAIL % (TOP, E)), want, 1) and label() == '말풍선 꼬리'
+    key('Control+z'); P(page, "__potato.run('view.fit')"); page.wait_for_timeout(150)
+
+    # ---- 말풍선 메뉴(위쪽 줄): 종류를 골라 넣어요. 우클릭 '여기에 말풍선 넣기'는 누른 자리에 ----
+    page.click('.optbar >> text=말풍선'); page.click('.menu-item >> text=해설'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('그날 밤')
+    rec(lambda: page.keyboard.press('Control+Enter')); assert P(page, TOP + ".el.shape") == 'box' and P(page, TOP + ".el.tail") is False
+    page.mouse.click(*S(150, 450), button='right'); page.click('.menu-item >> text=여기에 말풍선 넣기'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('여기')
+    rec(lambda: page.keyboard.press('Control+Enter')); assert near(P(page, MID % (TOP, E)), {'x': 150, 'y': 450}, 3) and P(page, TOP + ".el.shape") == 'cloud'   # 마지막에 쓴 모양으로
+    page.mouse.click(*S(600, 120), button='right'); page.click('.menu-item >> text=여기에 글자 넣기'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('글자')
+    rec(lambda: page.keyboard.press('Control+Enter')); assert P(page, TOP + ".text.text") == '글자'
+
+    # ---- 도형: 메뉴로 별·하트·폭발, 칠 색 바꾸기. 도형 도구(U)로 끌면 도형 레이어 (나중에 고쳐요) ----
+    n = len(names())
+    for kind, nm in [('star', '별'), ('heart', '하트'), ('burst', '폭발')]:
+        page.click('.optbar >> text=도형'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and names()[-1] == nm and label() == '도형 넣기'
+    assert len(names()) == n + 3
+    page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('input[aria-label="칠 색"]')
+    rec(lambda: P(page, "(() => { const i = document.querySelector('input[aria-label=\"칠 색\"]'); i.value = '#ff0000'; i.dispatchEvent(new Event('change')); })()"))
+    assert P(page, TOP + ".el.fill") == '#ff0000' and label() == '칠 색'
+    c = P(page, MID % (TOP, E)); assert P(page, FLAT + "(%d, %d)" % (round(c['x']), round(c['y'])))[:3] == [255, 0, 0]
+    rec(lambda: page.select_option('select[aria-label="모양"]', 'round')); assert P(page, TOP + ".el.kind") == 'round' and names()[-1] == '둥근 네모'   # 이름도 따라가요
+    page.click('.zone-tab[data-panel="layers"]')
+    P(page, "__potato.settings.set('paint', { ...(__potato.settings.get('paint') || {}), shape: 'heart', color: '#00ff00', size: 6, alpha: 80, fill: true })"); key('u')
+    assert page.locator('.optbar select[aria-label="도형 모양"] option[value="star"]').count() == 1
+    rec(lambda: drag((500, 380), (660, 520)))
+    e = P(page, TOP + ".el"); assert e['type'] == 'shape' and e['kind'] == 'heart' and e['fill'] == '#00ff00' and abs(P(page, TOP + ".opacity") - 0.8) < 1e-6 and label() == '도형 넣기', e
+    hm = P(page, MID % (TOP, E)); assert abs(hm['x'] - 580) < 2 and abs(hm['y'] - 450) < 2, hm
+    P(page, "__potato.settings.set('paint', { ...__potato.settings.get('paint'), shape: 'rect', shapeEl: false })"); n = len(names())
+    rec(lambda: drag((20, 320), (80, 360))); assert names()[-1] == '그리기' and len(names()) == n + 1   # 끄면 예전처럼 그리기 레이어에
+    key('Control+z'); P(page, "__potato.settings.set('paint', { ...__potato.settings.get('paint'), shapeEl: true })"); key('v')
+    page.click('.optbar >> text=도형'); rec(lambda: page.click('.menu-item >> text=색 화면'))
+    assert P(page, TOP + ".el.screen") is True and abs(P(page, TOP + ".opacity") - 0.5) < 1e-6 and P(page, TOP + ".x") == 0 and P(page, "%s.mediaId" % TOP)
+    page.mouse.click(*S(400, 100)); page.wait_for_timeout(100)   # 반만 비치는 색 화면은 눌러도 밑의 것이 골라져요
+    assert P(page, "__potato.state.project.sel") != P(page, TOP + ".id")
+    key('Control+z'); key('Escape')
+
+    # ---- 카메라 틀: CCTV·녹화 중·영화 띠·뷰파인더·비디오테이프를 그림판 전체에. 빈 곳을 누르면 밑의 그림이 골라져요 ----
+    for kind, nm in [('rec', '녹화 중'), ('letterbox', '영화 띠'), ('viewfinder', '뷰파인더'), ('vhs', '비디오테이프'), ('cctv', 'CCTV')]:
+        page.click('.optbar >> text=카메라 틀'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and label() == '카메라 틀 넣기'
+    assert P(page, "[%s.x, %s.y, %s.el.w, %s.el.h]" % (TOP, TOP, TOP, TOP)) == [0, 0, 800, 600]
+    fid = P(page, TOP + ".id"); page.mouse.click(*S(400, 300)); assert P(page, "__potato.state.project.sel") != fid
+    P(page, "__potato.image.pickLayer('%s')" % fid); page.locator('.viewport').focus(); key('Enter'); page.wait_for_selector('textarea.cut-edit[aria-label="틀 글 바로 고치기"]')
+    page.keyboard.press('Control+a'); page.keyboard.type('CAM 07  2026-11-30'); rec(lambda: page.keyboard.press('Enter'))
+    assert P(page, TOP + ".el.text") == 'CAM 07  2026-11-30' and label() == '틀 글 고치기'
+    page.click('.zone-tab[data-panel="props"]'); rec(lambda: page.select_option('select[aria-label="틀"]', 'rec')); assert P(page, TOP + ".el.kind") == 'rec' and names()[-1] == '녹화 중'
+    rec(lambda: (page.fill('input[aria-label="틀에 적힌 글"]', '00:01:02:03'), page.keyboard.press('Tab'))); assert P(page, TOP + ".el.text") == '00:01:02:03'
+    shot(page, '04-frames')
+    page.click('.zone-tab[data-panel="layers"]')
+
+    # ---- 효과음: 글자 효과음은 글자 레이어로, 효과음 탭의 그림 효과음은 이미지 작업실에서도 바로 놓여요 (모양 바꾸기·끌어 놓기) ----
+    page.click('.optbar >> text=효과음'); rec(lambda: page.click('.menu-item >> text=쾅! 충격')); assert P(page, TOP + ".text.text") == '쾅!' and label() == '글자 넣기'
+    page.click('.optbar >> text=효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
+    w0 = page.locator('.sfx-item').first.get_attribute('aria-label').replace('효과음 ', '')
+    rec(lambda: page.locator('.sfx-item').first.click()); e = P(page, TOP + ".el")
+    assert e['type'] == 'pic' and e['sv'] in ('ink', 'outline', 'white') and e.get('word') == w0 and names()[-1] == '효과음 ' + w0 and label() == '효과음 넣기', e
+    page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('select[aria-label="효과음 모양"]')
+    rec(lambda: page.select_option('select[aria-label="효과음 모양"]', 'outline')); assert P(page, TOP + ".el.sv") == 'outline' and label() == '효과음 모양'
+    key('Control+z'); assert P(page, TOP + ".el.sv") == e['sv']
+    page.click('.zone-tab[data-panel="sfx"]') if page.locator('.zone-tab[data-panel="sfx"]').count() else None
+    n = len(names()); rec(lambda: page.drag_and_drop('.sfx-item >> nth=1', '.viewport', target_position={'x': S(200, 150)[0] - box['x'], 'y': S(200, 150)[1] - box['y']}))
+    assert len(names()) == n + 1 and P(page, TOP + ".el.type") == 'pic' and near(P(page, MID % (TOP, E)), {'x': 200, 'y': 150}, 2)
+    shot(page, '05-sfx')
+
+    # ---- AI 대상: 아무것도 안 골랐으면 말풍선·도형·틀이 아니라 그림 ----
+    P(page, "__potato.image.pickLayer(null)"); assert P(page, "__potato.image.picLayer().name") == '장면'
+    P(page, "__potato.image.pickLayer('%s')" % bid); assert P(page, "__potato.image.picLayer().id") == bid   # 직접 고르면 그것
+
+    # ---- 복사·붙여넣기·복제한 말풍선도 고쳐요. 고른 곳을 지우면 그림이 돼요 (되돌리면 다시 말풍선) ----
+    SEL = AC + ".layers.find(l => l.id === __potato.state.project.sel)"
+    P(page, "__potato.image.pickLayer('%s')" % bid); rec(lambda: P(page, "__potato.run('layer.dup')")); assert isel(SEL) and P(page, SEL + ".el.text") == '고친 대사' and P(page, SEL + ".id") != bid
+    rec(lambda: P(page, "%s.reEl(%s.id, { text: '복제본' }, '대사 고치기')" % (E, SEL))); assert P(page, SEL + ".el.text") == '복제본' and P(page, "%s.layers.find(l => l.id === '%s').el.text" % (AC, bid)) == '고친 대사'
+    P(page, "__potato.sel.selRect('new', 0, 0, 800, 600)"); rec(lambda: P(page, "__potato.run('sel.erase')")); assert not isel(SEL); key('Control+z'); assert isel(SEL); key('Control+d')
+    P(page, "__potato.run('layer.copy')"); rec(lambda: P(page, "__potato.run('layer.paste')")); assert isel(SEL) and P(page, SEL + ".el.text") == '복제본'   # 붙여 넣은 것도 말풍선
+    key('Control+z'); key('Control+z')
+
+    # ---- 그림 크기 바꾸기(2배): 말풍선은 글자 크기까지 그 크기로 다시 구워요 ----
+    sz = P(page, "%s.layers.find(l => l.id === '%s').el.size" % (AC, bid)); bm = P(page, "(() => { const l = %s.layers.find(l => l.id === '%s'); return %s.elToCanvas(l, { x: l.el.x + l.el.w / 2, y: l.el.y + l.el.h / 2 }); })()" % (AC, bid, E))
+    rec(lambda: (P(page, "__potato.run('canvas.size')"), page.click('.dlg >> text=2배'), page.click('.dlg-foot >> text=바꾸기')))
+    l2 = "%s.layers.find(l => l.id === '%s')" % (AC, bid)
+    assert P(page, AC + ".w") == 1600 and abs(P(page, l2 + ".el.size") / sz - 2) < 0.05 and abs(P(page, "%s.elScale(%s)" % (E, l2)) - 1) < 1e-6
+    assert near(P(page, "%s.elToCanvas(%s, { x: %s.el.x + %s.el.w / 2, y: %s.el.y + %s.el.h / 2 })" % (E, l2, l2, l2, l2, l2)), {'x': bm['x'] * 2, 'y': bm['y'] * 2}, 2)
+    key('Control+z'); assert P(page, AC + ".w") == 800 and abs(P(page, l2 + ".el.size") - sz) < 0.01
+
+    # ---- 내보낸 그림(원래 이름)에도 말풍선·틀이 들어가요 ----
+    P(page, "__potato.image.pickLayer(null)")
+    with page.expect_download() as dl: P(page, "__potato.run('file.export')")
+    d = dl.value; assert d.suggested_filename == '장면.png', d.suggested_filename
+    data = base64.b64encode(open(d.path(), 'rb').read()).decode()
+    m1 = P(page, "(() => { const l = %s; return [%s.elToCanvas(l, { x: l.el.x + l.el.w / 2, y: l.el.y + l.el.h / 2 }), Math.min(l.el.w, l.el.h) * 0.3]; })()" % (l2, E))
+    # 말풍선 몸통 가운데 둘레는 대부분 흰 바탕(그림에는 흰 곳이 없어요), 녹화 틀의 빨간 점(왼쪽 위)도 있어요
+    got = P(page, "(async ([b, x, y, r]) => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b)).blob()), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const g = c.getContext('2d'); g.drawImage(bm, 0, 0); const d = g.getImageData(Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2)).data; let w = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) w++; return [bm.width, w / (d.length / 4), ...g.getImageData(42, 48, 1, 1).data]; })(%s)" % ('["%s", %f, %f, %f]' % (data, m1[0]['x'], m1[0]['y'], m1[1])))
+    assert got[0] == 800 and got[1] > 0.12 and got[2] > 200 and got[3] < 90 and got[4] < 90, got
+
+    # ---- 저장하고 다시 열어도 요소 레이어는 그대로 고쳐요 ----
+    before = P(page, AC + ".layers.map(l => [l.name, !!l.el && l.el.type, %s.isEl(l)])" % E)
+    page.wait_for_function("__potato.state.saved", timeout=10000); page.wait_for_timeout(300); page.reload()
+    page.wait_for_function("window.__potato && __potato.image && __potato.image.els && __potato.state.project.canvases.length === 1", timeout=20000); page.wait_for_timeout(500)
+    assert P(page, AC + ".layers.map(l => [l.name, !!l.el && l.el.type, %s.isEl(l)])" % E) == before
+    P(page, "__potato.image.pickLayer('%s')" % bid); page.locator('.viewport').focus(); key('Enter'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Control+a'); page.keyboard.type('다시 열어도')
+    rec(lambda: page.keyboard.press('Control+Enter')); assert P(page, l2 + ".el.text") == '다시 열어도' and P(page, "%s.isEl(%s)" % (E, l2))
+    shot(page, '06-reload')
+
+    # ---- 컷 페이지로 열기: 그림은 꽉 찬 컷 하나, 말풍선·틀·글자는 컷 요소로 같은 자리에 ----
+    bm = P(page, "(() => { const l = %s; return [%s.elToCanvas(l, { x: l.el.x + l.el.w / 2, y: l.el.y + l.el.h / 2 }), %s.tailAt(l)]; })()" % (l2, E, E))
+    rec(lambda: P(page, "__potato.run('canvas.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
+    pg = P(page, "__potato.state.project.pages.at(-1)"); els = pg['els']
+    assert pg['w'] == 800 and pg['h'] == 600 and els[0]['type'] == 'panel' and els[0]['w'] == 800 and els[0]['bw'] == 0
+    cb = [e for e in els if e['type'] == 'bubble' and e['text'] == '다시 열어도'][0]
+    assert abs(cb['x'] + cb['w'] / 2 - bm[0]['x']) < 1 and abs(cb['y'] + cb['h'] / 2 - bm[0]['y']) < 1 and abs(cb['tx'] - bm[1]['x']) < 1 and abs(cb['rot'] - 90) < 1, (cb, bm)
+    assert any(e['type'] == 'frame' and e['kind'] == 'rec' for e in els) and any(e['type'] == 'text' and e['text'] == '쾅!' for e in els) and any(e['type'] == 'pic' for e in els)
+    shot(page, '07-cut')
+    page.click('.cut-bar >> text=도형·틀'); assert page.locator('.menu-item >> text=CCTV (감시 카메라)').count() == 1; page.keyboard.press('Escape')   # 컷 작업실에도 CCTV 틀
+    key('Control+z'); assert not P(page, "(__potato.state.project.pages || []).length")
+    assert not errs, errs
+    br.close()
+print('통과')

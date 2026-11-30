@@ -4,6 +4,7 @@ import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/s
 import { run, canRun } from '../core/cmd.js';
 import { draw, view, ADJ, TONE, CURVE0, curveAt, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn } from '../rooms/image.js';
 import { isText, retext, presetPatch, textScale } from '../rooms/paint.js';
+import { isEl, editEl, elSec, reEl, EL_ICON, EL_NAME, FRAME_TEXT } from '../rooms/imgels.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 import { askText, toast } from './overlay.js';
@@ -44,7 +45,7 @@ export const PANELS = {
             // 누를 때마다 목록을 다시 그리기 때문에, 두 번 누르기는 시간으로 직접 재요
             if (e.ctrlKey || e.metaKey || e.shiftKey) { lastClick = { id: null, t: 0 }; return pickLayer(l.id, e.shiftKey ? 'range' : 'add'); }   // Ctrl은 넣고 빼기, Shift는 이어서
             const twice = lastClick.id === l.id && Date.now() - lastClick.t < 450; lastClick = { id: l.id, t: Date.now() };
-            if (twice && e.target.closest('.layer-name')) return isText(l) ? editText(l) : rename(e.target.closest('.layer-name'), l);   // 글자 레이어는 그림판에서 바로 고쳐요
+            if (twice && e.target.closest('.layer-name')) return isText(l) ? editText(l) : isEl(l) && (l.el.type === 'bubble' || FRAME_TEXT.includes(l.el.kind)) ? editEl(l) : rename(e.target.closest('.layer-name'), l);   // 글자·말풍선 레이어는 그림판에서 바로 고쳐요
             if (state.project.sel !== l.id || ps.length > 1) pickLayer(l.id, 'one');
           },
           onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { if (!ps.includes(l) || ps.length > 1) pickLayer(l.id, 'one'); } },
@@ -63,7 +64,8 @@ export const PANELS = {
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
           h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '', draggable: 'false' }),
           isText(l) ? h('span', { title: '글자 레이어 (두 번 누르면 고쳐요)', style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon('text', 12)) : null,
-          h('span.layer-name', { title: isText(l) ? '두 번 눌러 글자 고치기' : '두 번 눌러 이름 바꾸기' }, l.name),
+          isEl(l) ? h('span', { title: `${EL_NAME[l.el.type] || '요소'} 레이어 (속성에서 모양을 고쳐요)`, style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon(EL_ICON[l.el.type] || 'shape', 12)) : null,
+          h('span.layer-name', { title: isText(l) ? '두 번 눌러 글자 고치기' : isEl(l) && l.el.type === 'bubble' ? '두 번 눌러 대사 고치기' : '두 번 눌러 이름 바꾸기' }, l.name),
           l.opacity < 1 ? badge(Math.round(l.opacity * 100) + '%') : null, l.maskId ? badge('가림막') : null, l.blend ? badge('섞기') : null,
           h('button.icon-btn.small' + (l.locked ? '.on' : ''), { title: l.locked ? '잠금 풀기' : '잠그기', 'aria-label': l.locked ? '잠금 풀기' : '잠그기', 'aria-pressed': String(l.locked), onclick: e => { e.stopPropagation(); l.locked = !l.locked; commit(l.locked ? '레이어 잠그기' : '잠금 풀기'); } }, icon('lock', 14)));
         list.append(row);
@@ -110,13 +112,14 @@ export const PANELS = {
           h('p.panel-note', null, '전체 보정은 모든 레이어 위에 한 번에 입혀져요. 레이어를 고르면 그 레이어만 보정할 수 있어요.'));
       }
       if (isText(l)) el.append(...textSec(c, l).filter(Boolean));   // 빈 칸(null)이 글자로 찍히지 않게
+      else if (isEl(l)) el.append(...elSec(c, l));   // 말풍선·도형·카메라 틀·효과음: 컷 작업실의 요소 칸과 같은 값들
       else if (l.text) el.append(h('p.panel-note', null, '예전 판에서 넣은 글자라 그림으로 되어 있어요. 고치려면 지우고 글자 도구(T)로 새로 넣어 주세요.'));
       const op = h('input.range', { type: 'range', min: '0', max: '100', value: Math.round(l.opacity * 100), 'aria-label': '불투명도',
         oninput: e => { l.opacity = e.target.value / 100; opv.textContent = e.target.value + '%'; draw(); }, onchange: () => commit('불투명도') });
       const opv = h('span.field-unit', null, Math.round(l.opacity * 100) + '%');
       el.append(h('h3.sec', null, '위치와 크기'),
         h('div.field-row', null, num('X', l.x, 1, v => { l.x = Math.round(v); commit('위치'); }, 'px'), num('Y', l.y, 1, v => { l.y = Math.round(v); commit('위치'); }, 'px')),
-        h('div.field-row', null, num('크기', +(l.scale * 100).toFixed(1), 1, v => { l.scale = Math.min(50, Math.max(0.01, v / 100)); if (isText(l)) retext(l.id, {}, '글자 크기 바꾸기', true); else commit('크기'); }, '%'), num('회전', l.rot, 1, v => { l.rot = v; commit('회전'); }, '°')),
+        h('div.field-row', null, num('크기', +(l.scale * (isEl(l) ? l.ek || 1 : 1) * 100).toFixed(1), 1, v => { l.scale = Math.min(50, Math.max(0.01, v / 100)) / (isEl(l) ? l.ek || 1 : 1); if (isText(l)) retext(l.id, {}, '글자 크기 바꾸기', true); else if (isEl(l)) reEl(l.id, {}, '크기 바꾸기', { fold: true }); else commit('크기'); }, '%'), num('회전', l.rot, 1, v => { l.rot = v; commit('회전'); }, '°')),
         h('h3.sec', null, '보이기'),
         h('label.field', null, h('span.field-name', null, '불투명도'), op, opv),
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))),

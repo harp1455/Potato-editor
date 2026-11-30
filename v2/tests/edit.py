@@ -134,7 +134,7 @@ with sync_playwright() as pw:
     PX = "(async (x, y) => { const cv = %s, c = await __potato.image.flatten(cv, cv.layers.find(l => l.paint).id); return [...c.getContext('2d').getImageData(x, y, 1, 1).data]; })" % C0
     D2S = "((x, y) => { const v = __potato.image.view; return [x * v.zoom + v.ox, y * v.zoom + v.oy]; })"
     P(page, "__potato.run('view.fit')"); page.wait_for_timeout(200)
-    P(page, "__potato.settings.set('paint', { color: '#ff0000', size: 20, alpha: 100, shape: 'rect', fill: true })"); page.keyboard.press('p')
+    P(page, "__potato.settings.set('paint', { color: '#ff0000', size: 20, alpha: 100, shape: 'rect', fill: true, shapeEl: false })"); page.keyboard.press('p')   # 도형을 그리기 레이어에 굽는 쪽 (기본은 도형 레이어, image3.py)
     a = P(page, D2S + "(60, 60)"); b = P(page, D2S + "(160, 60)")
     page.mouse.move(vb['x'] + a[0], vb['y'] + a[1]); page.mouse.down(); page.mouse.move(vb['x'] + b[0], vb['y'] + b[1], steps=5); page.mouse.up()
     page.wait_for_function(C0 + ".layers.length === %d && %s.layers.some(l => l.paint)" % (nl + 1, C0)); page.wait_for_timeout(300)
