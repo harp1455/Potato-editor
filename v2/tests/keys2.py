@@ -394,6 +394,63 @@ with sync_playwright() as pw:
     assert '영상 작업실은 맨 끝 장면으로' not in help_text
     ctx.close()
 
+    # ---- 합친 뒤 검수: 다른 작업실 명령은 어느 작업실에서나 꺼지고(메뉴 끝 '○○ 작업실에서 ▸'·명령 찾기) 그 키도 적지 않아요. 메뉴는 메뉴 줄 바로 아래에 열리고
+    #      다시 누르면 닫혀요(720px에 들어가요). 캐릭터 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 몰래 되돌리지 않아요 ----
+    ctx = br.new_context(viewport={'width': 1280, 'height': 720}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([A]); page.wait_for_function("__potato.state.project.media.length === 1")
+    MID = P(page, "__potato.state.project.media[0].id"); P(page, "__potato.image.openMedias(['%s'])" % MID); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    PICK = "(id => { __potato.picked.clear(); __potato.picked.add(id); __potato.emit(); })('%s')" % MID
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(200); P(page, PICK); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(200)
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, PICK); P(page, "__potato.run('video.addPicked')"); page.wait_for_timeout(200)
+    ELS = lambda: P(page, "(__potato.state.project.pages || []).reduce((n, g) => n + g.els.length, 0)")
+    OV = lambda: P(page, "(__potato.state.project.sequences[0].overs || []).length")
+    els0 = ELS(); assert els0 >= 1 and OV() == 0
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(200); P(page, PICK)
+    # 이미지 작업실의 컷 메뉴: 컷 나누기·고른 그림으로 컷 채우기 등은 '컷 작업실에서 ▸'에 꺼진 채로, 키 없이
+    page.click('.mb-item >> text=컷'); rows = page.locator('.menu > .menu-item').all_inner_texts()
+    assert [r.split('\n')[0] for r in rows] == ['컷 작업실에서'], rows
+    page.click('.menu-more >> text=컷 작업실에서'); page.wait_for_selector('.menu-sub')
+    sub = P(page, "[...document.querySelectorAll('.menu-sub > .menu-item:not(.menu-more)')].map(b => [b.querySelector('.menu-label').textContent, b.disabled, b.querySelector('.menu-keys').textContent])")
+    assert sub and all(d for _, d, _ in sub) and not any(k for _, _, k in sub) and any('컷 채우기' in t for t, _, _ in sub), sub
+    page.keyboard.press('Escape'); page.keyboard.press('Escape')
+    # 영상 메뉴: 'T 지금 시각에 글자 얹기'가 이 작업실에 켜져 있지 않아요 (T는 여기서 글자 도구)
+    page.click('.mb-item >> text=영상'); assert not any('글자 얹기' in r for r in page.locator('.menu > .menu-item').all_inner_texts()); page.keyboard.press('Escape')
+    # 명령 찾기: 다른 작업실 명령은 꺼져 있고 키가 없어요. Enter로 보이지 않는 영상·컷을 고치지 않아요
+    for room in ['Alt+1', 'Alt+2', 'Alt+4']:
+        page.keyboard.press(room); page.wait_for_timeout(150); page.keyboard.press('Control+k'); page.keyboard.type('지금 시각에 글자 얹기'); page.wait_for_timeout(80)
+        it = page.locator('.pal-item:has-text("지금 시각에 글자 얹기")').first; assert it.is_disabled() and it.locator('.menu-keys').inner_text() == '', it.inner_text()
+        page.keyboard.press('Enter'); page.wait_for_timeout(100); page.keyboard.press('Escape'); assert OV() == 0
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); page.keyboard.press('Control+k'); page.keyboard.type('고른 그림으로 컷 채우기'); page.wait_for_timeout(80); page.keyboard.press('Enter'); page.wait_for_timeout(100); page.keyboard.press('Escape')
+    assert ELS() == els0
+    # 메뉴는 메뉴 줄 바로 아래에 열리고 화면 안에서 굴러요(컷 메뉴는 720px 화면에 다 들어가요). 메뉴 이름을 다시 누르면 닫혀요 (첫 줄 '말풍선 넣기'가 눌리지 않아요)
+    MB = "(() => { const m = document.querySelector('.menu'), r = m.getBoundingClientRect(); return [r.top >= document.querySelector('.menubar').getBoundingClientRect().bottom - 1 && r.bottom <= innerHeight, m.scrollHeight <= m.clientHeight + 1, [...m.querySelectorAll(':scope > .menu-item .menu-label')].map(e => e.textContent)]; })()"
+    L0 = P(page, "__potato.state.project.canvases[0].layers.length")
+    page.click('.mb-item >> text=레이어'); below, fits, labels = P(page, MB); assert below and len(labels) <= 26, labels   # 31줄이던 것을 접었어요 (넘치면 그 안에서 굴러요)
+    page.click('.mb-item >> text=레이어'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and P(page, "__potato.state.project.canvases[0].layers.length") == L0
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(200)
+    page.click('.mb-item >> text=컷'); below, fits, labels = P(page, MB); assert below and fits, labels
+    assert {'컷 나누기', '말풍선'} <= set(labels[:6]), labels   # 자주 쓰는 컷 나누기·말풍선이 위쪽에
+    page.click('.mb-item >> text=컷'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and page.locator('.dlg').count() == 0
+    # 캐릭터 작업실: 이미지 작업실 그림판의 뒤집기를 몰래 되돌리지 않고 어디서 되돌리는지 알려요
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "(p => { p.sel = p.canvases[0].layers[0].id; __potato.emit(); })(__potato.state.project)"); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150)
+    FX = lambda: P(page, "!!__potato.state.project.canvases[0].layers[0].flipX"); assert FX()
+    page.keyboard.press('Alt+4'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    assert FX() and any('이미지 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)
+    # 그림판이 하나도 없는 이미지 작업실: 컷 일은 몰래 되돌리지 않고, 그림판을 지운 일은 되돌려요
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 0")
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(150); P(page, PICK); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(200); els1 = ELS(); assert els1 > els0
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    assert ELS() == els1 and any('컷 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(150); page.keyboard.press('Control+z'); page.wait_for_timeout(150); assert ELS() == els0
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); page.keyboard.press('Control+z'); page.wait_for_timeout(200)
+    assert P(page, "__potato.state.project.canvases.length") == 1 and FX()
+    help_text = P(page, "__potato.keys.help().flat(2).join(' ')")
+    for w in ['메뉴 줄 바로 아래에', '캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도', '무엇을 먼저 되돌릴지']:
+        assert w in help_text, w
+    ctx.close()
+
     # 설치판: 작업 바꾸기는 8.x처럼 Ctrl+Tab, 브라우저 키도 단축키로 고를 수 있어요
     ctx = br.new_context(viewport={'width': 1200, 'height': 800}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     page.add_init_script("window.__TAURI__ = {};"); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys")

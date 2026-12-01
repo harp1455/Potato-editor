@@ -703,6 +703,37 @@ with sync_playwright() as pw:
     assert P(page, H + ".at(-1).snap.media === " + H + ".at(-2).snap.media") is True
     P(page, "__potato.store.patchMedia(%s, { meta: true })" % json.dumps(MID(page, 'k1.png')))
     assert P(page, H + ".every(x => x.snap.media.filter(m => m.name === 'k1.png').every(m => m.meta === true))")
+    # (합친 뒤 검수) 쓰는 곳에서도 뺀 그림: 되돌린 뒤 탭을 넘겨도 컷·장면이 다시 빠지지 않아요 (다시 하기가 몰래 다시 해지지 않게)
+    def remove2():
+        page.click('.bin-tree .media[data-id="%s"]' % m2); page.keyboard.press('Delete'); page.wait_for_selector('.dlg >> text=보관함에서 빼기'); page.click('.dlg button >> text=쓰는 곳에서도 지우기'); page.wait_for_timeout(200)
+        assert P(page, USES) == [False, 0, 0, 0], P(page, USES)
+    remove2(); page.locator('.viewport').focus(); page.keyboard.press('Control+z'); page.wait_for_timeout(200); assert P(page, USES) == before, P(page, USES)
+    page.keyboard.press('PageDown'); page.wait_for_timeout(150); page.keyboard.press('PageUp'); page.wait_for_timeout(150)
+    assert P(page, USES) == before and P(page, "__potato.state.project.activeCanvas") == cv[0], P(page, USES)
+    assert P(page, H + ".at(-1).label") == '그림 빼기' and not P(page, H + ".some(x => x.label === '되돌리기 · 그림 빼기')")
+    # 맨 위가 아니어도: 뺀 뒤 그림판 A를 뒤집고, 컷 작업실에서 Ctrl+Z → 그림판 B·컷·장면·보관함이 한 번에 (뒤집기는 그대로). 다시 하기도 한 번에
+    remove2(); FX = "!!__potato.state.project.canvases[0].layers[0].flipX"; fx0 = P(page, FX)
+    P(page, "(p => { p.sel = p.canvases[0].layers[0].id; __potato.emit(); })(__potato.state.project)"); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150); assert P(page, FX) != fx0
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()")
+    page.keyboard.press('Control+z'); page.wait_for_timeout(200)
+    assert P(page, USES) == before and P(page, FX) != fx0 and P(page, H + ".at(-1).label") == '되돌리기 · 그림 빼기' and P(page, H + ".at(-1).wu"), P(page, USES)
+    assert P(page, "__potato.state.project.media.findIndex(m => m.id === %s)" % json.dumps(m2)) == P(page, H + ".at(-4).snap.media.findIndex(m => m.id === %s)" % json.dumps(m2))   # 보관함 원래 자리에
+    page.keyboard.press('Control+Shift+z'); page.wait_for_timeout(200); assert P(page, USES) == [False, 0, 0, 0] and P(page, H + ".at(-1).label") == '다시 하기 · 그림 빼기'
+    page.keyboard.press('Control+z'); page.wait_for_timeout(200); assert P(page, USES) == before
+    # 그림판 B에서도 (이미지 작업실의 Ctrl+Z): 다시 빼고 A를 뒤집은 뒤 B로 가서 Ctrl+Z
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(200); P(page, "(id => { __potato.state.project.activeCanvas = id; __potato.emit(); })(%s)" % json.dumps(cv[0])); page.wait_for_timeout(100)
+    remove2(); P(page, "(p => { p.sel = p.canvases[0].layers[0].id; __potato.emit(); })(__potato.state.project)"); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150)
+    page.locator('.viewport').focus(); page.keyboard.press('PageDown'); page.wait_for_timeout(150); assert P(page, "__potato.state.project.activeCanvas") == cv[1]
+    page.keyboard.press('Control+z'); page.wait_for_timeout(200); assert P(page, USES) == before, P(page, USES)
+    # 그 뒤에 영상에서 장면을 더 넣었으면: 한쪽만 돌아오지 않고, 무엇을 먼저 되돌릴지 알려요. 영상에서 그 장면을 되돌리면 컷에서 한 번에 돌아와요
+    remove2(); m1 = MID(page, 'k1.png')
+    P(page, "(id => { __potato.settings.set('room', 'video'); __potato.picked.clear(); __potato.picked.add(id); __potato.run('video.addPicked'); })(%s)" % json.dumps(m1)); page.wait_for_timeout(300)
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()")
+    page.keyboard.press('Control+z'); page.wait_for_timeout(200)
+    assert P(page, USES) == [False, 0, 0, 0] and any("먼저 영상 작업실에서 그 뒤에 한 '장면 넣기'" in t for t in P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)")), P(page, USES)
+    P(page, "__potato.settings.set('room', 'video')"); page.wait_for_timeout(200); page.keyboard.press('Control+z'); page.wait_for_timeout(200)
+    P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_timeout(200); page.keyboard.press('Control+z'); page.wait_for_timeout(200); assert P(page, USES) == before, P(page, USES)
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(200)
     # 일괄 처리 작업실: 기다리는 일이 없을 때 'null' 글자가 찍히지 않아요
     page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.wait_for_timeout(200)
     assert 'null' not in page.locator('.batch-room').inner_text()

@@ -1,7 +1,7 @@
 // 위에 뜨는 것들: 메뉴, 대화 창, 알림, 명령 찾기
 import { logErr, takeDetail } from '../core/errlog.js';
 import { h, icon, fmtKeys } from './dom.js';
-import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES } from '../core/cmd.js';
+import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES, blind } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
 import { hold } from '../core/store.js';
 
@@ -43,9 +43,12 @@ export function showMenu(items, x, y, owner) {
   fillMenu(m, items);
   document.body.append(m);
   if (owner || lastKeyboard) { const first = m.querySelector('.menu-item:not(:disabled)'); if (first) first.focus({ preventScroll: true }); }
+  // 메뉴 줄에서 연 메뉴는 늘 메뉴 줄 바로 아래에 열고, 길면 그 안에서 굴려요 (메뉴 이름을 덮지 않아서 다시 눌러 닫거나 옆 메뉴로 옮겨 갈 수 있게)
+  const bar = owner && owner.classList && owner.classList.contains('mb-item');
+  if (bar) m.style.maxHeight = Math.max(120, innerHeight - y - 4) + 'px';
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
-  m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
+  m.style.top = (bar ? y : Math.max(4, Math.min(y, innerHeight - r.height - 4))) + 'px';
   m.addEventListener('keydown', e => {
     const box = e.target.closest('.menu') || m, a = document.activeElement, bs = [...box.querySelectorAll(':scope > .menu-item:not(:disabled)')], i = bs.indexOf(a);   // 펼친 작은 메뉴 안에서는 그 안에서만 오르내려요
     if (/^(Arrow|Enter$|Home$|End$)/.test(e.key)) e.stopPropagation();   // 메뉴를 고르는 키가 작업실 단축키(영상의 ← → ↑ ↓·Home·End 등)로 가서 메뉴를 닫지 않게
@@ -60,7 +63,7 @@ export function showMenu(items, x, y, owner) {
   openMenu = m;
   return m;
 }
-export const cmdItem = c => ({ label: c.title, keys: c.showKeys ? c.showKeys() : keysOf(c.id), run: () => run(c.id), disabled: !canUse(c), checked: c.checked && c.checked() });   // 다른 작업실의 그림판을 몰래 고치는 명령은 꺼요 (canUse)
+export const cmdItem = c => ({ label: c.title, keys: blind(c) ? '' : c.showKeys ? c.showKeys() : keysOf(c.id), run: () => run(c.id), disabled: !canUse(c), checked: c.checked && c.checked() });   // 다른 작업실 것을 몰래 고치는 명령은 꺼요 (canUse). 그 키는 이 작업실에서 다른 일을 해서 적지 않아요
 // 메뉴는 어디에 초점이 있든 Esc로 닫혀요. 키보드로 열었으면 첫 줄을 붙잡아 화살표로 고를 수 있어요
 let lastKeyboard = false;
 addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); const s = document.activeElement && document.activeElement.closest('.menu-sub'); if (s && openMenu.contains(s)) { subClose(openMenu); s.owner.focus(); } else closeMenu(); } }, true);   // 펼친 작은 메뉴 안이면 그것만 닫아요
@@ -123,7 +126,7 @@ export function palette() {
     at = Math.min(at, Math.max(0, items.length - 1));
     const where = c => { const r = awayRoom(c) || roomOf(c); return r && r !== room ? `${c.menu || ''} · ${ROOM_NAMES[r] || r} 작업실` : c.menu || ''; };   // 다른 작업실 것은 어디서 하는지 같이 보여요
     listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canUse(c), onclick: () => { d.close(); run(c.id); } },
-      h('span.pal-menu', null, where(c)), h('span.pal-title', null, c.title), h('span.menu-keys', null, fmtKeys(c.showKeys ? c.showKeys() : keysOf(c.id))))));
+      h('span.pal-menu', null, where(c)), h('span.pal-title', null, c.title), h('span.menu-keys', null, blind(c) ? '' : fmtKeys(c.showKeys ? c.showKeys() : keysOf(c.id))))));   // 다른 작업실 키는 여기서 다른 일을 해서 적지 않아요
     if (!items.length) listEl.append(h('p.empty', null, '맞는 명령이 없어요. 다른 말로 찾아보세요.'));
     const on = listEl.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   };

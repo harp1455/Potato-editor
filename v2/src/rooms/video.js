@@ -121,8 +121,13 @@ let picRaf = 0;
 const picLoad = id => ensureBitmapQuiet(id).then(b => { if (b && !picRaf && !EXPORTING) picRaf = requestAnimationFrame(() => { picRaf = 0; if (!V.playing && !EXPORTING) draw(); }); return b; });
 // 풀어 둔 장면 그림이 많아지면 재생 막대(내보낼 때는 그 시각)에서 먼 것부터 내려요. 그림판·컷·얹은 그림이 쓰는 그림은 그대로 둬요.
 // AI 중간 장면이나 예상 용량 재기처럼 그림을 들고 기다리는 일이 도는 동안에는 내리지 않아요 (내린 그림은 보일 때 다시 풀어요)
-// 재생 막대 다음 장면 두 개도 미리 풀어 둬요 (재생하다 장면이 바뀔 때 빈 화면이 끼지 않게)
-function warmAhead(s) { let a = 0, i = 0; for (; i < s.scenes.length - 1 && V.t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur; for (const x of s.scenes.slice(i + 1, i + 3)) { const id = x.clip ? null : picId(x); if (id && !state.bitmaps.has(id)) picLoad(id); } }
+// 재생 막대(내보낼 때는 그 시각 t) 다음 장면 n개도 미리 풀어 둬요 (재생하다 장면이 바뀔 때 빈 화면이 끼지 않게, 내보낼 때 장면마다 풀기를 기다리지 않게).
+// span = 그 시각부터 몇 초 안에 시작하는 장면까지만 (긴 장면이면 바로 다음 하나만. 짧은 장면이 많을 때만 여럿을 함께 풀어요)
+function warmAhead(s, t = V.t, n = 2, span = Infinity) {
+  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
+  a += (s.scenes[i] || { dur: 0 }).dur;
+  for (const x of s.scenes.slice(i + 1, i + 1 + n)) { const id = x.clip ? null : picId(x); if (id && !state.bitmaps.has(id)) picLoad(id); if ((a += x.dur) - t > span) break; }
+}
 const PIC_BUDGET = 384 * 1048576; let trimT = 0;
 function trimPics(t = V.t, force) {
   if (interpBusy || GRAB > 0) return; const now = Date.now(); if (!force && now - trimT < 400) return; trimT = now;
@@ -864,7 +869,7 @@ const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90,
 const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
 const mbOf = b => (b / 1048576 < 0.1 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1048576).toFixed(1)}MB`);
 // 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
-const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); await loadAt(s, t); await clipPrep(s, t); renderSeq(g, s, t, w, hh); trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게)
+const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t); renderSeq(g, s, t, w, hh); trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
 // 내보내기 전에 다 올려 둬요: 장면 그림·영상 클립·얹는 그림, 그리고 글자·자막에 쓴 글꼴 파일 (처음 몇 장이 기본 글꼴로 나오지 않게)
 async function fontsLoad(s) {
   const L = [...(s.overs || []).filter(o => o.text != null && o.font), ...(s.caps || []).filter(c => c.font)]; if (!L.length || !document.fonts) return;
@@ -872,11 +877,13 @@ async function fontsLoad(s) {
   await Promise.all([...new Set(L.map(o => fontStr(o, 40)))].map(f => document.fonts.load(f).catch(() => {})));
   textCache.clear(); glyphCache.clear();   // 기본 글꼴로 그려 둔 것이 남지 않게
 }
-// t초에 보이는 것만 올려 둬요 (지금 화면 저장): 그 장면과 넘어오는 중인 앞 장면, 그때 얹은 그림, 글꼴
+// t초에 보이는 것만 올려 둬요 (지금 화면 저장·내보내기): 그 장면과 넘어오는 중인 앞 장면, 그때 얹은 그림, 글꼴.
+// 조용히 풀어요: 부르는 쪽이 바로 그려서, 장면마다 화면 전체(시간 막대 수백 칸)를 다시 그리라고 알리지 않아요 (내보내는 동안 멈칫하지 않게)
+const quietLoad = (x, p) => (x.clip ? clipOf(x.clip).wait : ensureBitmapQuiet(x.seq ? seqAt(x, p) : x.mediaId));
 function loadAt(s, t) {
   let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i], L = x ? [[x, clamp((t - a) / x.dur, 0, 1)], ...(i > 0 ? [[s.scenes[i - 1], 1]] : [])] : [];
-  return Promise.all([...L.map(([y, p]) => sceneLoad(y, p)), ...(s.overs || []).filter(o => o.mediaId && t >= o.t0 && t < o.t0 + o.dur).map(o => ensureBitmap(o.mediaId)), fontsLoad(s)]);
+  return Promise.all([...L.map(([y, p]) => quietLoad(y, p)), ...(s.overs || []).filter(o => o.mediaId && t >= o.t0 && t < o.t0 + o.dur).map(o => ensureBitmapQuiet(o.mediaId)), fontsLoad(s)]);
 }
 // 내보내기 전에: 영상 클립·얹는 그림·글꼴만 미리 올려요. 장면 그림은 장마다 그 시각에 올려요 (loadAt)
 const loadAll = s => Promise.all([...s.scenes.filter(x => x.clip).map(x => clipOf(x.clip).wait), ...(s.overs || []).filter(o => o.mediaId).map(o => ensureBitmap(o.mediaId)), fontsLoad(s)]);

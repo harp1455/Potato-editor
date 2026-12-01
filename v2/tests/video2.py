@@ -496,7 +496,10 @@ with sync_playwright() as pw:
 
     # 30. 컷 작업실 페이지를 장면으로 (컷마다 하나, 말풍선·글자까지 보이는 그대로) · 이미지 작업실 그림판을 장면으로
     P(page, "(() => { const p = __potato.state.project; p.pages = [{ id: 'pg1', name: '1화', w: 800, h: 1200, bg: '#ffffff', els: [{ id: 'e1', type: 'panel', x: 20, y: 20, w: 760, h: 500, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }, { id: 'e2', type: 'panel', x: 20, y: 560, w: 760, h: 600, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }, { id: 'e3', type: 'text', x: 600, y: 480, w: 300, h: 80, text: '안녕', size: 40, color: '#000000' }] }]; p.activePage = 'pg1'; __potato.emit(); })()")
-    page.click('.mb-item >> text=컷'); assert '영상 작업실로 보내기' in page.locator('.menu').inner_text(); page.keyboard.press('Escape')
+    # (합친 뒤 검수로 바뀜) 영상 작업실에서는 컷 메뉴의 '영상 작업실로 보내기'가 '컷 작업실에서 ▸'에 꺼진 채 있고, 같은 일은 영상 메뉴의 '컷 작업실 페이지를 장면으로 넣기…'로 해요
+    page.click('.mb-item >> text=컷'); assert '영상 작업실로 보내기' not in page.locator('.menu').inner_text(); page.click('.menu-more >> text=컷 작업실에서'); page.wait_for_selector('.menu-sub')
+    assert page.locator('.menu-sub .menu-item:has-text("영상 작업실로 보내기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
+    page.click('.mb-item >> text=영상'); assert '컷 작업실 페이지를 장면으로 넣기' in page.locator('.menu').inner_text(); page.keyboard.press('Escape')
     page.click('.vid-side >> text=컷 페이지를 장면으로…'); page.wait_for_selector('.dlg >> text=컷 작업실 페이지를 장면으로')
     page.click('.dlg >> text=컷마다 장면 하나 (2컷, 말풍선 포함)'); page.fill('.dlg input[aria-label="한 장면 길이 (초)"]', '1.5'); page.click('.dlg-foot >> text=장면으로 넣기')
     page.wait_for_function(SQ + ".scenes.length === 6"); cs = P(page, SQ + ".scenes.filter(x => __potato.video.view().sel.includes(x.id)).map(x => { const m = __potato.state.project.media.find(q => q.id === x.mediaId); return [x.dur, m.name, m.w, m.h, !!m.hidden]; })")

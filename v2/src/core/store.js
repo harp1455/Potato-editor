@@ -163,59 +163,154 @@ export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1)) && !a
 export const canUndo = () => { if (pend.size) return true; const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
 export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 || areaRedoable() : r; };
 
-// ---- 컷·영상·일괄 처리 작업실의 되돌리기: 그 작업실에서 보이는 일만 (8.x처럼 작업실마다 따로) ----
+// ---- 컷·영상·일괄 처리·캐릭터 작업실의 되돌리기: 그 작업실에서 보이는 일만 (8.x처럼 작업실마다 따로) ----
 // 이미지 작업실 그림판의 일(자동 흰칠·뒤집기…)은 다른 작업실의 Ctrl+Z로 보이지 않게 되돌아가지 않아요. 그 너머의 이 작업실 일을 되돌리고,
 // 이 작업실 일이 없으면 어디서 되돌리는지 알려요. 보관함·작업 이름처럼 어느 작업실에서나 보이는 일은 그대로 한 칸씩 되돌려요.
 // 이 작업실 것만 되돌린 기록 = { ru: 작업실 }, 다시 한 기록 = { rr: 작업실 } (이미지 작업실의 cu·cr과 같은 방식)
+// 쓰는 곳에서도 뺀 일(whole)을 맨 위가 아닐 때 한꺼번에 되돌린 기록 = { wu: 그 일의 s }, 다시 한 기록 = { wr: 그 일의 s }
 const AREA = { cut: 'pages', video: 'sequences' }, ROOM_KO = { image: '이미지', cut: '컷', video: '영상' };
-const OWNS = { cut: 'cut', video: 'video', batch: null };   // 작업실 → 제 일로 치는 칸 (캐릭터 작업실은 그림판에 자세를 올려서 예전처럼 한 칸씩)
+// 작업실 → 제 일로 치는 칸. 일괄 처리·캐릭터 작업실은 제 칸이 없어서 보관함 일만 되돌려요 ('자세를 레이어로'는 이미지 작업실에서).
+// 이미지 작업실은 그림판이 하나도 없을 때만 여기로 와요 (그림판을 닫은 일·보관함 일은 되돌리고, 컷·영상 일은 그 작업실에서)
+const OWNS = { cut: 'cut', video: 'video', batch: null, character: null, image: 'image' };
+export const marked = it => !!(it && (it.cu || it.cr || it.ru || it.rr || it.wu || it.wr));   // 작업실·그림판 하나만(또는 쓰는 곳까지 뺀 일만) 되돌리거나 다시 한 기록
 let tell = () => {};
 export const setTellHandler = f => { tell = f; };
 // 기록 i가 바꾼 작업실들 (앞 기록과 견줘서 한 번만 세고 기록에 적어 둬요). 'whole' = 여러 작업실에 걸친 한 일 (보관함에서 쓰는 곳까지 빼기)
 let areaLast = null;   // 바로 앞에 글로 바꾼 기록 (차례로 훑을 때 기록마다 한 번만 글로 바꿔요)
-const areaText = q => { if (areaLast && areaLast.q === q) return areaLast.t; const t = Object.fromEntries(Object.values(AREA).map(k => [k, JSON.stringify(q[k] || null)])); areaLast = { q, t }; return t; };
-function areasOf(i) {
+const none = v => v == null || (Array.isArray(v) && !v.length);   // 아직 안 만든 칸과 빈 칸은 같아요 (컷 작업실을 열기만 해도 빈 페이지 목록이 생겨요)
+const areaJson = (q, k) => JSON.stringify(none(q[k]) ? null : q[k]);
+const areaText = q => { if (areaLast && areaLast.q === q) return areaLast.t; const t = Object.fromEntries(Object.values(AREA).map(k => [k, areaJson(q, k)])); areaLast = { q, t }; return t; };
+export function areasOf(i) {
   const it = hist.items[i]; if (!it || i < 1) return [];
   if (!it.ar) { const a = areaText(hist.items[i - 1].snap), b = areaText(it.snap); it.ar = [...((it.cv || []).length || it.cu || it.cr ? ['image'] : []), ...Object.entries(AREA).filter(([, k]) => a[k] !== b[k]).map(([r]) => r)]; }
   return it.ar;
 }
 // 다른 작업실에서만 보이는 일인지 (r이 제 일로 치는 칸은 안 건드리고, 다른 작업실 칸만 바꾼 일)
 const foreign = (i, r) => { const it = hist.items[i], A = areasOf(i); return !it.whole && A.length > 0 && !A.includes(OWNS[r]); };
+// 쓰는 곳까지 뺀 일을 한꺼번에 되돌리거나(wu) 다시 한(wr) 기록: 그 일을 줄에서 찾아 옮겨요 (맨 위가 아니어도). 줄 = 기록 번호 목록, at = 줄 칸에서 번호 꺼내기
+export function wholeMove(it, undo, redo, at = x => x, mk = x => x) {
+  const [from, to, s] = it.wu ? [undo, redo, it.wu] : [redo, undo, it.wr], k = from.findLastIndex(x => hist.items[at(x)].s === s);
+  if (k >= 0) to.push(mk(from.splice(k, 1)[0]));
+}
 export function areaStack(r) {
   const undo = [], redo = [];
   for (let i = 1; i <= hist.at; i++) {
     const it = hist.items[i];
     if (it.ru === r) { const e = undo.pop(); if (e) redo.push(e); }
     else if (it.rr === r) { const e = redo.pop(); if (e) undo.push(e); }
-    else if (OWNS[r] && areasOf(i).includes(OWNS[r])) { undo.push(i); redo.length = 0; }
+    else if (it.wu || it.wr) wholeMove(it, undo, redo);
+    else if (AREA[r] && !marked(it) && areasOf(i).includes(OWNS[r])) { undo.push(i); redo.length = 0; }
   }
   return { undo, redo };
 }
 // 이 작업실 칸만 기록 속 모양으로 (다른 작업실 것은 그대로). 그사이 보관함에서 지운 그림이면 다시 넣어요
-function putArea(r, from) {
-  const p = state.project, k = AREA[r], ak = { cut: 'activePage', video: 'activeSeq' }[r];
+function putArea(r, from, p = state.project) {
+  const k = AREA[r], ak = { cut: 'activePage', video: 'activeSeq' }[r];
   p[k] = JSON.parse(JSON.stringify(from[k] || []));
   if (ak && !p[k].some(x => x.id === p[ak])) p[ak] = from[ak];
   const have = new Set(p.media.map(m => m.id)), want = quoted(JSON.stringify(p[k]));
   for (const m of from.media || []) if (want.has(m.id) && !have.has(m.id)) p.media.push({ ...m });
 }
+// 그림판 하나만 기록(from = 그 기록의 작업 모양) 속 모양으로 바꿔요 (다른 그림판은 그대로). 그사이 보관함에서 지운 그림이면 다시 넣어요
+export function putCanvas(from, id, p = state.project) {
+  const k = p.canvases.findIndex(x => x.id === id), was = from.canvases.find(x => x.id === id); if (k < 0 || !was) return;
+  const n = JSON.parse(JSON.stringify(was)); p.canvases[k] = n;
+  const have = new Set(p.media.map(m => m.id));
+  for (const l of n.layers) for (const mid of [l.mediaId, l.maskId]) if (mid && !have.has(mid)) { const m = from.media.find(m => m.id === mid); if (m) { p.media.push({ ...m }); have.add(mid); } }
+  if (!n.layers.some(l => l.id === p.sel)) p.sel = n.layers.some(l => l.id === from.sel) ? from.sel : null;
+}
 const whereKo = i => ROOM_KO[areasOf(i)[0]] || '';
 const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '는' : '은'; };   // 받침이 없으면 '는'
+// 다른 작업실에서 한 일이라 여기서는 안 되돌린다는 말 (dir < 0 = 마지막 일, 아니면 다음 일)
+export const awayText = (i, dir) => { const l = hist.items[i].label; return `${dir < 0 ? '마지막' : '다음'} 일 '${l}'${eun(l)} ${whereKo(i)} 작업실에서 한 일이라 그 작업실에서 ${dir < 0 ? '되돌려요' : '다시 해요'}.`; };
+const eul = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '를' : '을'; };
+
+// ---- 다시 하기 남기기 ----
+// 한 칸씩 뒤로 간 기록(다시 할 일)이 모두 한 곳만 바꾼 일(그림판 하나, 컷, 영상)이면, 뒤에 쌓일 기록에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요
+// (그림판 것은 { cu: 그림판 }, 컷·영상 것은 { ru: 작업실 }). 그러면 다시 하기는 그 작업실·그림판에서 그대로 돼요 (8.x처럼 작업실·그림판마다 따로).
+// 여러 곳에 걸친 일(쓰는 곳에서도 빼기, 컷으로 돌려보내기, 그림판 열기·닫기, 보관함 일)이 하나라도 있으면 아무것도 바꾸지 않아요
+// (그 일을 한 곳만 되돌린 것으로 적으면 나머지 곳에는 다시 해진 채 남아요). 아직 기록하지 않은 것이 있거나 되돌리기를 쉬는 동안에도 그대로 둬요.
+// 작업실·그림판 것만 되돌리기 전에 불러요 (all). 그림판 탭을 바꿀 때는 그림판 일만 바꿔 둬요 (all = false: 컷·영상 일까지 표시 기록으로 덮으면
+// 그 밑의 보관함 일을 Ctrl+Z로 못 돌려요)
+const VIEW = ['sel', 'activeCanvas', 'activePage', 'activeSeq'];
+const SKIP = new Set([...VIEW, 'at', 'media', 'pages', 'sequences', 'canvases']);
+const restText = q => JSON.stringify([Object.keys(q).filter(k => !SKIP.has(k) && !none(q[k])).sort().map(k => [k, q[k]]), (q.canvases || []).map(c => c.id)]);   // 그림판은 차례만
+const sameMedia = (a, b) => a.media === b.media || mediaText(a.media) === mediaText(b.media);
+// 그 일이 보관함에 그림을 더하기만 했는지 (붓질·가림막·AI 결과처럼 그 그림판·컷이 가리키는 그림). 있던 그림을 빼거나 고친 일은 보관함 일이에요
+const grows = (a, b) => { if (a.media === b.media) return true; const ids = new Set(a.media.map(m => m.id)); return mediaText(a.media) === mediaText(b.media.filter(m => ids.has(m.id))); };
+function scopeOf(i) {
+  const it = hist.items[i], a = hist.items[i - 1].snap, b = it.snap, A = areasOf(i);
+  if (marked(it) || it.whole || A.length !== 1 || restText(a) !== restText(b) || !grows(a, b)) return null;
+  if (A[0] === 'image') return it.cv.length === 1 ? { cv: it.cv[0] } : null;
+  return AREA[A[0]] ? { r: A[0] } : null;
+}
+let busyNow = () => false;
+export const setFutureBusy = f => { busyNow = f; };   // 작업실이 따로 바쁜 때 (이미지 작업실: 글자를 고치는 중)
+export function keepFuture(all = true) {
+  const H = hist, from = H.at, end = H.items.length - 1;
+  if (from < 0 || from >= end || end - from > 100 || busyNow() || pend.size || stays().length) return false;
+  const steps = [];
+  for (let i = from + 1; i <= end; i++) { const s = scopeOf(i); if (!s || (!all && !s.cv)) return false; steps.push({ ...s, snap: H.items[i - 1].snap, label: H.items[i].label }); }
+  // 아직 기록하지 않은 것(그림을 넣는 중 등)이 있으면 기록째 옮기다 잃을 수 있어서 그대로 둬요 (보는 곳·저장한 때는 빼고 견줘요)
+  const p = state.project, q = H.items[from].snap, cs = cvStr(H.items[from]);
+  if (restText(p) !== restText(q) || !sameMedia(p, q) || Object.values(AREA).some(k => areaJson(p, k) !== areaJson(q, k)) || p.canvases.some(c => JSON.stringify(c) !== cs[c.id])) return false;
+  const view = Object.fromEntries(VIEW.map(k => [k, p[k]]));
+  jump(end); if (H.at !== end) return false;
+  const n = state.project; Object.assign(n, view);   // 보던 탭·페이지·영상은 그대로
+  for (const s of steps.reverse()) { if (s.cv) putCanvas(s.snap, s.cv); else putArea(s.r, s.snap); commit('되돌리기 · ' + s.label, s.cv ? { cu: s.cv } : { ru: s.r }); }
+  Object.assign(n, view); return true;
+}
+
+// ---- 쓰는 곳에서도 뺀 일(whole)이 맨 위가 아닐 때 ----
+// 그 일이 바꾼 곳(그림판들·컷·영상)이 그 뒤로 그대로면 그 일만 한꺼번에 되돌려요/다시 해요 (보관함·그림판·컷·장면 모두). 그 뒤에 그곳에서 한 일이 있으면
+// 아무것도 바꾸지 않고, 어느 작업실에서 무엇을 먼저 되돌릴지 알려요 (한 곳만 돌아와서 보관함만 보고 다 돌아온 줄 알지 않게). 처리했으면 true
+export function wholeStep(e, dir) {
+  if (stays().length) { onHeld(); return true; }
+  const H = hist, it = H.items[e], pre = H.items[e - 1].snap, post = it.snap, [want, base] = dir < 0 ? [pre, post] : [post, pre], p = state.project;
+  const cvOf = (q, id) => JSON.stringify(q.canvases.find(c => c.id === id) || null), rs = areasOf(e).filter(r => AREA[r]);
+  const moved = [...it.cv.filter(id => cvOf(p, id) !== cvOf(base, id)).map(id => x => (x.cv || []).includes(id)), ...rs.filter(r => areaJson(p, AREA[r]) !== areaJson(base, AREA[r])).map(r => (x, i) => areasOf(i).includes(r))];
+  const what = `'${it.label}'${eun(it.label)} 그림판·컷·영상에 함께 걸친 일이라 한꺼번에 ${dir < 0 ? '되돌려요' : '다시 해요'}.`;
+  if (moved.length) {
+    let i = H.at; while (i > 0 && !(H.items[i] !== it && !marked(H.items[i]) && moved.some(f => f(H.items[i], i)))) i--;
+    const later = i > e ? H.items[i] : null, cv = later && later.cv.length ? p.canvases.find(c => later.cv.includes(c.id)) : null;
+    tell(what + (later ? ` 먼저 ${whereKo(i)} 작업실${cv ? ` '${cv.name}' 그림판` : ''}에서 그 뒤에 한 '${later.label}'${eul(later.label)} 되돌려 주세요.` : ' 그 뒤에 바뀐 곳을 먼저 되돌려 주세요.'));
+    return true;
+  }
+  keepFuture();   // 한 칸씩 뒤로 간 다른 일은 다시 하기로 남겨요
+  const q = state.project, n = JSON.parse(JSON.stringify({ ...q, media: [] })), kept = new Set(post.media.map(m => m.id)), gone = new Set(pre.media.filter(m => !kept.has(m.id)).map(m => m.id));
+  n.media = q.media.slice();
+  if (dir < 0) { const had = new Set(n.media.map(m => m.id)); pre.media.forEach((m, k) => { if (gone.has(m.id) && !had.has(m.id)) n.media.splice(Math.min(k, n.media.length), 0, { ...m }); }); }   // 뺀 그림을 보관함 원래 자리에
+  for (const id of it.cv) putCanvas(want, id, n);
+  for (const r of rs) putArea(r, want, n);
+  if (dir > 0) {   // 다시 빼기: 그사이 다른 곳에서 쓰기 시작한 그림이면 빼지 않아요 (가리키는 것이 사라지지 않게)
+    const still = quoted(JSON.stringify({ ...n, media: [] })), left = quoted(JSON.stringify({ ...post, media: [] }));   // 뺀 뒤에도 남던 이름표(그림판을 연 그림 등)는 괜찮아요
+    if ([...gone].some(id => still.has(id) && !left.has(id))) { tell(`'${it.label}'에서 뺀 그림을 그 뒤에 다른 곳에서 쓰고 있어서 다시 빼지 않았어요. 보관함에서 다시 빼 주세요.`); return true; }
+    n.media = n.media.filter(m => !gone.has(m.id));
+  }
+  if (n.sel && !n.canvases.some(c => c.layers.some(l => l.id === n.sel))) n.sel = null;
+  state.project = n; commit((dir < 0 ? '되돌리기 · ' : '다시 하기 · ') + it.label, dir < 0 ? { wu: it.s } : { wr: it.s }); return true;
+}
 function areaUndo(dir) {
   const r = settings.get('room'); if (!(r in OWNS)) return false;
   if (stays().length) { onHeld(); return true; }
   const at = hist.at, top = hist.items[at];
   if (dir < 0) {
     if (at < 1) return false;
-    if (!top.ru && !top.rr && !top.cu && !top.cr && !foreign(at, r)) return false;   // 이 작업실 일이나 어디서나 보이는 일: 보통대로 한 칸
-    const e = areaStack(r).undo.at(-1);
-    if (e == null) { tell('이 작업실에서는 더 되돌릴 게 없어요.' + (foreign(at, r) ? ` 마지막 일 '${top.label}'${eun(top.label)} ${whereKo(at)} 작업실에서 한 일이라 그 작업실에서 되돌려요.` : '')); return true; }
-    putArea(r, hist.items[e - 1].snap); commit('되돌리기 · ' + hist.items[e].label, { ru: r }); return true;
+    if (!marked(top) && !foreign(at, r)) return false;   // 이 작업실 일이나 어디서나 보이는 일: 보통대로 한 칸
+    const e0 = areaStack(r).undo.at(-1);
+    if (e0 == null) { tell('이 작업실에서는 더 되돌릴 게 없어요.' + (foreign(at, r) ? ' ' + awayText(at, -1) : '')); return true; }
+    if (hist.items[e0].whole) return wholeStep(e0, -1);
+    const it = hist.items[e0], from = hist.items[e0 - 1].snap;
+    keepFuture(); putArea(r, from); commit('되돌리기 · ' + it.label, { ru: r }); return true;   // 한 칸씩 뒤로 간 일(다른 작업실 것도)은 다시 하기로 남겨요
   }
-  const S = areaStack(r), e = S.redo.at(-1), next = at < hist.items.length - 1 ? at + 1 : -1;
+  const next = at < hist.items.length - 1 ? at + 1 : -1; let e = areaStack(r).redo.at(-1);
   if (next >= 0 && !foreign(next, r)) return false;   // 한 칸씩 뒤로 간 이 작업실 일(또는 어디서나 보이는 일): 보통대로 한 칸 앞으로
-  if (e != null) { putArea(r, hist.items[e].snap); commit('다시 하기 · ' + hist.items[e].label, { rr: r }); return true; }
-  if (next >= 0) { tell(`다음 일 '${hist.items[next].label}'${eun(hist.items[next].label)} ${whereKo(next)} 작업실에서 한 일이라 그 작업실에서 다시 해요.`); return true; }
+  if (e == null && next >= 0 && AREA[r] && hist.items.some((x, i) => i > at && areasOf(i).includes(r)) && keepFuture()) e = areaStack(r).redo.at(-1);   // 한 칸씩 뒤로 간 일 가운데 이 작업실 일이 있으면 (다른 작업실 것 뒤에 있어도) 표시 기록으로 바꾼 뒤 그것부터
+  if (e != null) {
+    if (hist.items[e].whole) return wholeStep(e, 1);
+    const it = hist.items[e]; keepFuture(); putArea(r, it.snap); commit('다시 하기 · ' + it.label, { rr: r }); return true;
+  }
+  if (next >= 0) { tell(awayText(next, 1)); return true; }
   return false;
 }
 const areaRedoable = () => { const r = settings.get('room'); return !!(AREA[r] && areaStack(r).redo.length); };
