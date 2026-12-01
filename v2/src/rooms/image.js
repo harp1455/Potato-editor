@@ -1603,6 +1603,16 @@ function wholeJump(i, show) {
 }
 // 이미지 작업실에서 보이는 '그림판 밖의 것'(보관함·폴더·작업 이름)이 바뀌었는지
 const outside = q => JSON.stringify([q.name, q.folders, q.media.filter(m => !m.hidden)]);
+// 기록 i가 컷·영상 작업실의 것(페이지·장면)을 바꿨으면 그 작업실 이름('컷'·'영상'), 아니면 '' (한 번만 견주고 기록에 적어 둬요).
+// 그림판을 안 바꾼 그런 일(컷 자동 배치, 컷에서 그림 열기, 그 작업실의 '되돌리기 · …')은 그 작업실에서 되돌리고 다시 해요 (보관함만 바꾼 일은 여기서도)
+const AREAS = [['pages', '컷'], ['sequences', '영상']];
+function areaAt(i) {
+  const H = history, it = H.items[i]; if (!it || i < 1) return '';
+  if (it.ak == null) { const a = H.items[i - 1].snap, b = it.snap, f = AREAS.find(([k]) => JSON.stringify(a[k] || null) !== JSON.stringify(b[k] || null)); it.ak = f ? f[1] : ''; }
+  return it.ak;
+}
+const away = i => { const it = history.items[i]; return !!it && !it.whole && !it.cu && !it.cr && !(it.cv || []).length && areaAt(i); };   // 다른 작업실에서 한 일이면 그 이름
+const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '는' : '은'; };   // 받침이 없으면 '는'
 // 되돌리기 앞에 먼저 볼 것 (검토 줄: Enter로 확인 끝을 누르고 저절로 넘어간 바로 뒤의 Ctrl+Z는 그 그림판으로 돌아가서 확인 끝을 풀어요)
 let undoPre = null; export const setUndoPre = f => { undoPre = f; };
 function roomUndo(dir) {
@@ -1613,12 +1623,12 @@ function roomUndo(dir) {
   if (dir < 0) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일
     const plain = H.at > 0 && !top.cu && !top.cr, gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
-    const whole = plain && (gone.length || top.whole || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;   // whole = 그림판·컷·장면에 걸친 보관함 일 (쓰는 곳에서도 빼기)
+    const whole = plain && (gone.length || top.whole || (!top.cv.length && !away(H.at) && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;   // whole = 그림판·컷·장면에 걸친 보관함 일 (쓰는 곳에서도 빼기)
     // 이 그림판을 연 일은 그것이 정말 마지막에 한 일일 때만 되돌려요: 붓질 따위를 되돌린 뒤나 고른 곳을 되돌린 뒤에 Ctrl+Z를 더 눌러도
     // 함께 연 그림판들이 한꺼번에 닫히지 않게 (8.x처럼 '더 되돌릴 게 없어요')
     let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && (e.i !== H.at || H.at !== H.items.length - 1 || selRedoAt() > Math.max(top.s, top.rs || 0))) e = null;
     const sAt = selUndoAt(), best = Math.max(sAt, whole, e ? e.s : 0);
-    if (!best) { toast('이 그림판에서는 더 되돌릴 게 없어요. 다른 탭에서 한 일은 그 탭에서 되돌려요.'); return true; }
+    if (!best) { const w = away(H.at); toast('이 그림판에서는 더 되돌릴 게 없어요. ' + (w ? `마지막 일 '${top.label}'${eun(top.label)} ${w} 작업실에서 한 일이라 그 작업실에서 되돌려요.` : '다른 탭에서 한 일은 그 탭에서 되돌려요.')); return true; }
     if (best === sAt) { selUndo(); return true; }
     if (best === whole) { top.u = stamp(); wholeJump(H.at - 1, gone.length === 1 ? gone[0].id : null); return true; }   // u = 한 칸 뒤로 되돌린 때 (다시 하기 차례를 맞춰요)   // 지운 탭 하나면 그 탭을, 여럿이면(다른 그림판 모두 지우기) 보던 탭 그대로
     if (e.i === H.at && (plainOf(top, c.id) || !snapCv(e.i - 1, c.id))) {
@@ -1634,9 +1644,11 @@ function roomUndo(dir) {
   // 고른 곳 다시 하기는 그 뒤로 새로 한 일이 없을 때만 ('되돌리기 · …'·'다시 하기 · …' 기록은 새로 한 일이 아니에요)
   const last = H.items.findLast(it => !it.cu && !it.cr) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
   // 한 칸씩 뒤로 간 기록에 이 그림판 일이 있으면 그것이 먼저예요: 그 일은 '되돌리기 · …' 기록보다 나중에 한 일이라, 그걸 두고 앞의 것을 다시 하면 방금 되돌린 일이 사라져요
-  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, mine = !!(next && (next.whole || (next.cv && (next.cv.includes(c.id) || !next.cv.length)))), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저
+  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, w = away(H.at + 1), mine = !!(next && !w && (next.whole || (next.cv && (next.cv.includes(c.id) || !next.cv.length)))), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저 (컷·영상 작업실 일은 빼요)
   if (sAt && sAt > (rr ? rr.s : 0) && sAt > (next && next.u || 0)) { selRedo(); return true; }   // 되돌린 차례의 거꾸로: 고른 곳을 기록보다 나중에 되돌렸을 때만 고른 곳부터 (u = 그 기록을 되돌린 때)
   if (rr) { putCanvas(H.items[rr.i].snap, c.id); commit('다시 하기 · ' + H.items[rr.i].label, { cr: c.id }); return true; }
+  // 컷·영상 작업실에서 한 일은 몰래 다시 하지 않고 어디서 하는지 알려요 (그 작업실의 Ctrl+Shift+Z처럼)
+  if (w) { toast(`다음 일 '${next.label}'${eun(next.label)} ${w} 작업실에서 한 일이라 그 작업실에서 다시 해요.`); return true; }   // 컷·영상 작업실의 Ctrl+Z와 같은 말
   if (next) {   // 한 칸씩 뒤로 간 기록 (기록 패널이나 다른 작업실에서 되돌린 것도)
     const other = !next.whole && next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
     next.rs = stamp(); wholeJump(H.at + 1, other); if (other) toast(`'${canvasOf().name}' 그림판에서 다시 했어요: ${next.label}`);
