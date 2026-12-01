@@ -47,7 +47,7 @@ FAKE = """(() => { window.F = { calls: [], hang: {}, fail: {}, delay: 0 };
   }); })()"""
 # 시험용 팩: 크기만 맞춘 빈 파일 (흉내 낸 AI는 팩을 읽지 않아요)
 PUT = "(async ids => { const P = __potato.packs; for (const f of P.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(%s)"
-toasts = lambda page: [t.inner_text() for t in page.locator('.toast').all()]
+toasts = lambda page: P(page, "[...document.querySelectorAll('.toast')].map(t => t.innerText)")   # 한 번에 읽어요 (읽는 사이 알림이 사라져도 멈추지 않게)
 def scr(page, x, y):   # 그림판 좌표 → 화면 좌표
     return P(page, "(() => { const r = document.querySelector('canvas.viewport').getBoundingClientRect(), v = __potato.image.view; return [r.left + v.ox + %f * v.zoom, r.top + v.oy + %f * v.zoom]; })()" % (x, y))
 def drag(page, a, b):
