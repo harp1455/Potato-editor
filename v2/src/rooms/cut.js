@@ -120,7 +120,7 @@ const panelLook = pg => ({ bw: 4, bc: '#111111', ...(pg ? lastOf('panel', pg) : 
 const imgK = (e, m, is = e.is) => Math.max(e.w / m.w, e.h / m.h) * (is || 1);
 // 복사본의 이름표 새로 매기기: id, 이어 붙이기(join), 묶음(gid), 자동 흰칠이 가리키는 컷(cz)을 복사본끼리만 이어요 (원본과 엉키지 않게)
 function renumber(list) {
-  const ids = {}, jm = {}, gm = {}; for (const n of list) { const o = n.id; n.id = uid('e'); ids[o] = n.id; delete n.fromCv; }   // 복사본은 그림판에서 다시 보낼 때 바뀌지 않아요
+  const ids = {}, jm = {}, gm = {}; for (const n of list) { const o = n.id; n.id = uid('e'); ids[o] = n.id; delete n.fromCv; delete n.sent; }   // 복사본은 그림판에서 다시 보낼 때 바뀌지 않아요
   for (const n of list) { if (n.join) n.join = jm[n.join] || (jm[n.join] = uid('j')); if (n.gid) n.gid = gm[n.gid] || (gm[n.gid] = uid('g')); if (n.cz) { if (ids[n.cz]) n.cz = ids[n.cz]; else { delete n.cz; delete n.lock; } } }   // 컷 없이 흰칠만 왔으면 보통 스티커가 돼요
   for (const k of ['join', 'gid']) for (const n of list) if (n[k] && list.filter(o => o[k] === n[k]).length < 2) delete n[k];
   return list;
@@ -652,24 +652,28 @@ async function putInPanel(pg, e, id, at, force) {
 }
 // 빈 컷(그림 없는 컷)을 읽는 차례로: 위에서 아래로, 같은 줄이면 왼쪽부터. 숨긴 것·잠근 것은 빼요
 const blankPanels = pg => pg.els.filter(e => e.type === 'panel' && !e.mediaId && !e.hide && !e.lock).sort((a, b) => (a.y < b.y + b.h / 2 && b.y < a.y + a.h / 2 ? a.x - b.x : a.y - b.y));
-// 그림 여러 장 놓기: 빈 컷부터 번호 차례대로 채우고(from = 이 빈 컷부터, fill = false면 채우지 않아요), 남는 그림은 at(없으면 화면 가운데)에서 아래로 차례로 새 컷 (겹치지 않게).
-// 새 컷이 페이지 아래로 넘치면 grow면 페이지를 늘리고, 아니면 알려요. 돌려주는 것: { filled: 채운 빈 컷, made: 새 컷 }
+// 그림 여러 장 놓기: 빈 컷부터 번호 차례대로 채우고(from = 이 빈 컷부터, fill = false면 채우지 않아요), 남는 그림은 아래로 차례로 새 컷 (겹치지 않게).
+// 놓은 자리(at)가 있으면 거기서부터, 없으면(Ctrl+O·Enter·빈 컷에 놓기) 지금 페이지에 보이는 것 맨 아래에서부터 놓고 페이지를 늘려요 (방금 채운 컷 위에 겹치거나 페이지 밖으로 나가 내보내기에서 빠지지 않게).
+// 놓은 자리에서 시작한 새 컷이 페이지 아래로 넘치면 grow면 페이지를 늘리고, 아니면 알려요. 돌려주는 것: { filled: 채운 빈 컷, made: 새 컷, grew: 늘린 페이지 높이 }
 function placeMany(pg, ids, at, { from = null, fill = true, grow = false } = {}) {
-  const bl = fill ? blankPanels(pg) : [], slots = from ? bl.slice(Math.max(0, bl.indexOf(from))) : bl, filled = [], made = [];
+  const bl = fill ? blankPanels(pg) : [], slots = from ? bl.slice(Math.max(0, bl.indexOf(from))) : bl, filled = [], made = [], gap = Math.round(pg.w * 0.04), h0 = pg.h;
   ids.forEach((id, i) => { if (i < slots.length) { setBase(pg, slots[i], id); filled.push(slots[i]); } });
-  const rest = ids.slice(filled.length), c = at || viewCenter(); let y = c.y;
-  for (const [i, id] of rest.entries()) { const n = newImagePanel(pg, id, { x: c.x, y }); if (!n) continue; if (i) n.y = Math.round(y); y = n.y + n.h + Math.round(pg.w * 0.04); made.push(n); }
+  const rest = ids.slice(filled.length), low = !at && fill, vis = pg.els.filter(e => !e.hide), c = at || viewCenter();
+  let y = low ? (vis.length ? Math.max(...vis.flatMap(e => cornersOf(e).map(q => q[1]))) + gap : gap) : c.y;   // 맨 아래 것(돌린 모양 그대로) 밑에서부터
+  for (const id of rest) { const n = newImagePanel(pg, id, { x: low ? pg.w / 2 : c.x, y }); if (!n) continue; if (made.length || low) n.y = Math.round(y); y = n.y + n.h + gap; made.push(n); }
   const end = made.length ? Math.max(...made.map(n => n.y + n.h)) : 0;
-  if (end > pg.h) { if (grow) { pg.h = Math.ceil(end + pg.w * 0.04); V.fitted = null; } else toast('새 컷이 페이지 아래로 넘쳤어요. 페이지 속성의 \'아래로 1000px 늘리기\'나 \'세로로 자동 배치\'로 맞춰요.'); }
-  return { filled, made };
+  if (end > pg.h) { if (grow || low) { pg.h = Math.ceil(end + gap); V.fitted = null; } else toast('새 컷이 페이지 아래로 넘쳤어요. 페이지 속성의 \'아래로 1000px 늘리기\'나 \'세로로 자동 배치\'로 맞춰요.'); }
+  return { filled, made, grew: pg.h > h0 && !grow ? pg.h - h0 : 0 };
 }
+// 남는 그림을 아래에 붙이며 페이지를 늘렸으면 알려요 (Ctrl+O로 방금 만든 페이지는 빼요)
+const grewSay = r => { if (r.grew) toast(`${r.filled.length ? `빈 컷 ${r.filled.length}개를 채우고 ` : ''}남는 그림 ${r.made.length}장은 맨 아래에 새 컷으로 붙이며 페이지를 ${r.grew}px 늘렸어요. 페이지 속성의 '세로로 자동 배치'로 다시 맞추거나 Ctrl+Z로 되돌려요.`); };
 const manyLabel = r => (r.filled.length && r.made.length ? '빈 컷 채우기 · 그림으로 컷 만들기' : r.filled.length ? '빈 컷 채우기' : '그림으로 컷 만들기');
 // 보관함 그림 놓기: 컷을 골라 뒀으면 그 컷에 담고(투명한 그림은 겹쳐요), 여러 장이면 빈 컷부터 채우고 남는 것은 화면 가운데에서 아래로 새 컷으로
 export async function placeInCut(ids) {
   const pg = pageOf(); if (!pg) { toast('먼저 페이지를 만들어 주세요.'); return false; } const e = elOf(), list = [].concat(ids).filter(mediaOf); if (!list.length) return false;
   for (const id of list) await alphaOf(id);
   if (list.length === 1 && e && e.type === 'panel') { const r = await putInPanel(pg, e, list[0]); if (r) commit(r === 'layer' ? '그림 겹치기' : '컷에 그림 담기'); return !!r; }
-  const r = placeMany(pg, list, null, { from: e && e.type === 'panel' && !e.mediaId ? e : null, fill: list.length > 1 }); setSel([...r.filled, ...r.made].map(n => n.id)); commit(manyLabel(r)); return true;   // 한 장은 예전처럼 새 컷으로
+  const r = placeMany(pg, list, null, { from: e && e.type === 'panel' && !e.mediaId ? e : null, fill: list.length > 1 }); setSel([...r.filled, ...r.made].map(n => n.id)); commit(manyLabel(r)); grewSay(r); return true;   // 한 장은 예전처럼 새 컷으로
 }
 // 스티커 놓기(효과음 등): 페이지 폭의 3분의 1쯤 되는 넓이로
 export function placeSticker(id, at, look = {}) {
@@ -686,7 +690,7 @@ export async function placeFiles(files, at, o = {}) {
   // 빈 컷은 여러 장을 그 위에 놓았거나 Ctrl+O로 여러 장을 열었을 때 채워요 (빈 곳에 놓으면 그 자리에, 한 장은 예전처럼 새 컷으로)
   const blank = !!(over && !over.mediaId), fill = ids.length > 1 && (!at || blank), r = placeMany(pg, ids, fill ? null : at, { from: blank ? over : null, fill, grow: !!o.grow }), made = r.made.map(n => n.id), got = [...r.filled.map(n => n.id), ...made];
   if (lay) { setSel([...got, over.id]); commit(got.length ? '그림 넣기' : '그림 겹치기'); toast(`배경이 투명한 그림 ${lay}장을 그 컷 위에 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.`); }
-  else if (got.length) { setSel(got); commit(manyLabel(r)); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }
+  else if (got.length) { setSel(got); commit(manyLabel(r)); grewSay(r); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }
   else toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err');
   return got.length + lay;
 }
@@ -1253,7 +1257,7 @@ export const cutRoom = {
       // 빈 곳에 놓으면 그림 비율대로 새 컷이 생겨요 (여러 장이면 아래로 차례로). 투명한 그림은 테두리·바탕 없이
       // 여러 장을 빈 컷 위에 놓으면 그 빈 컷부터 번호 차례대로 채우고, 남는 그림만 아래로 새 컷이 돼요
       const blank = over && !over.mediaId, put = placeMany(pg, ids.slice(0, 20).filter(mediaOf), blank ? null : p, { from: blank ? over : null, fill: blank });
-      if (put.filled.length || put.made.length) { setSel([...put.filled, ...put.made].map(n => n.id)); commit(manyLabel(put)); }
+      if (put.filled.length || put.made.length) { setSel([...put.filled, ...put.made].map(n => n.id)); commit(manyLabel(put)); grewSay(put); }
     });
 
     const update = () => {
@@ -1565,11 +1569,34 @@ export function aiMap(t, w, hh) {
   const at = q => { const x = (q.x - w / 2) * k * (T.ifx ? -1 : 1), y = (q.y - hh / 2) * k, r = rotPt({ x, y }, 0, 0, ir), p = { x: c.x + (T.ix || 0) + r.x, y: c.y + (T.iy || 0) + r.y }; return e.rot ? rotPt(p, c.x, c.y, e.rot) : p; };
   return { at, k, turn: ir + (e.rot || 0), mirror: !!T.ifx };
 }
-// 그림판에서 보낸 요소들을 그 컷 바로 위(컷의 자동 흰칠보다 위)에 넣어요. 같은 그림판에서 예전에 보낸 요소는 새것으로 바꿔요 (보낼 때마다 쌓이지 않게)
-export function aiEls(t, els, cvId) {
-  const pg = t.pg, n0 = pg.els.length; pg.els = pg.els.filter(o => o.fromCv !== cvId); const gone = n0 - pg.els.length;
+// 그림판에서 보낸 요소들을 그 컷 바로 위(컷의 자동 흰칠보다 위)에 넣어요. 다시 보내면 같은 레이어에서 예전에 보낸 요소를 새것으로 바꿔요 (보낼 때마다 쌓이지 않게).
+// 다만 컷 작업실에서 고친 것(번역·옮기기·꾸미기)은 그대로 둬요: 요소마다 sent = { lay: 그림판 레이어, cv: 그림판 쪽 모양, pg: 컷에 넣은 때의 모양 }을 적어 두고 견줘요
+// 글자는 컷 작업실이 그릴 때 크기를 다시 재니(넓이·높이가 조금 달라져요) 가운데 자리로 견줘요
+const elShape = o => { const { id, fromCv, sent, ...r } = o; if (r.type === 'text') { r.x += r.w / 2; r.y += r.h / 2; delete r.w; delete r.h; } return r; };
+export const aiSig = o => JSON.stringify(elShape(o));
+// 컷에서 고쳤는지: 보낸 때의 모양과 견줘요. 자리·크기는 1px 안쪽 차이는 같은 것으로 (그 밖의 수는 거의 같아야 해요)
+const GEO = new Set(['x', 'y', 'w', 'h', 'tx', 'ty']);
+const near = (a, b, k) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < (GEO.has(k) ? 1 : 1e-3) : a && b && typeof a === 'object' && typeof b === 'object' ? [...new Set([...Object.keys(a), ...Object.keys(b)])].every(j => near(a[j], b[j], j)) : a === b);
+const cutEdited = o => !!(o.sent && o.sent.pg) && !near(elShape(o), JSON.parse(o.sent.pg));
+// 예전에 보낸 요소마다: n = 이번에 보낼 같은 레이어의 것(그림판에서 지우거나 숨겼으면 없음), cut = 컷에서 고쳤는지, cv = 그림판에서 고쳤는지
+function elPlan(pg, els, cvId) {
+  const by = new Map(els.map(n => [n.sent && n.sent.lay, n])), used = new Set();
+  return pg.els.filter(o => o.fromCv === cvId).map(o => { let n = o.sent && by.get(o.sent.lay); if (n && used.has(n)) n = null; if (n) used.add(n); return { o, n, cut: cutEdited(o), cv: !n || n.sent.cv !== o.sent.cv }; });
+}
+export const aiClash = (t, els, cvId) => elPlan(t.pg, els, cvId).filter(x => x.cut && x.n && x.cv).length;   // 컷에서도 그림판에서도 고친 것 (보내기 전에 물어요)
+// take = 양쪽에서 다 고친 것을 그림판 것으로 바꿀지, was = 지난번에 보낸 레이어 → 그림판 쪽 모양 (컷에서 지운 것은 그림판에서 안 고쳤으면 다시 넣지 않아요)
+// 돌려주는 것: { add: 새로 넣음, upd: 그림판에서 고쳐 바꿈, kept: 컷에서 고쳐서 둠, gone: 그림판에 없어서 뺌, skip: 컷에서 지워서 안 넣음 }
+export function aiEls(t, els, cvId, take = false, was = {}) {
+  const pg = t.pg, r = { add: 0, upd: 0, kept: 0, gone: 0, skip: 0 }, used = new Set(), tag = (n, id) => ({ ...n, id: id || n.id, fromCv: cvId, sent: { ...n.sent, pg: aiSig(n) } });
+  for (const { o, n, cut, cv } of elPlan(pg, els, cvId)) {
+    if (n) used.add(n);
+    if (cut && !(n && cv && take)) { r.kept++; if (n) o.sent = { ...o.sent, cv: n.sent.cv }; else { delete o.fromCv; delete o.sent; } continue; }   // 컷에서 고친 것: 그대로 (그림판에서 지운 것이면 보통 요소가 돼요)
+    if (!n) { pg.els.splice(pg.els.indexOf(o), 1); r.gone++; continue; }   // 그림판에서 지우거나 숨긴 것 (컷에서 안 고친 것만)
+    if (cv) r.upd++; pg.els[pg.els.indexOf(o)] = tag(n, o.id);   // 제자리(앞뒤 차례 그대로)에서 바꿔요. 그림판이 그대로면 컷이 옮겨진 만큼만 따라가요
+  }
+  const add = els.filter(n => !used.has(n) && !(was[n.sent.lay] === n.sent.cv && ++r.skip)); r.add = add.length;
   let i = pg.els.indexOf(t.e); pg.els.forEach((o, j) => { if (o.cz === t.e.id && j > i) i = j; });
-  pg.els.splice(i + 1, 0, ...els.map(o => ({ ...o, fromCv: cvId }))); return gone;
+  pg.els.splice(i + 1, 0, ...add.map(n => tag(n))); return r;
 }
 export function aiShow(t) { state.project.activePage = t.pg.id; V.sel = t.e.id; V.more = null; V.lay = t.T === t.e ? null : t.T.id; if (settings.get('room') !== 'cut') settings.set('room', 'cut'); emit(); }
 // 속성 칸의 AI: 그림이 든 컷 하나를 골랐을 때

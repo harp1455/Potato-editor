@@ -8,7 +8,7 @@ import { addCmd } from '../core/cmd.js';
 import { runJob, check, charMask, upscale, aiErrText, takeAiNote, jobs } from '../core/ai.js';
 import { toast, confirmBox, dialog } from './overlay.js';
 import { flatten, showCanvas, exportGuard } from '../rooms/image.js';
-import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow, aiMap, aiEls } from '../rooms/cut.js';
+import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow, aiMap, aiEls, aiSig, aiClash } from '../rooms/cut.js';
 import { isEl, elsToCut, moveEls } from '../rooms/imgels.js';
 import { isText } from '../rooms/paint.js';
 import { ensurePacks, showJobs, lineDialog, cut as maskCut } from './aitools.js';
@@ -104,14 +104,22 @@ export async function toCut() {
   if (!t) { toast('보낼 컷이 없어요. 그 컷이나 겹친 그림을 지웠나 봐요. 그림판은 그대로예요. 내보내거나 보관함에 넣어 컷에 다시 놓아 주세요.', 'err'); return; }
   if (t.T.mediaId !== f.mid && !await confirmBox('컷으로 돌려보내기', '이 그림판을 연 뒤에 컷 속 그림이 다른 그림으로 바뀌었어요. 그래도 이 그림판으로 바꿀까요?', '바꾸기')) return;
   if (exportGuard.ask && !await exportGuard.ask([c], '그래도 컷으로 보내기')) return;   // 자동 흰칠 검토를 마치지 않았으면 내보낼 때처럼 물어요 (컷에는 검토 표시가 없고 흰칠이 그림에 굳어요)
-  const sep = sepOf(c), els = elsToCut(c, sep), sent = f.sent;
+  const sep = sepOf(c), els = elsToCut(c, sep).map((e, i) => Object.assign(e, { sent: { lay: sep[i].id, cv: aiSig(e) } })), sent = f.sent;   // 어느 레이어에서 온 어떤 모양인지 (다시 보낼 때 견줘요)
+  // 다시 보낼 때 컷 작업실에서 고친 말풍선을 그림판에서도 고쳤으면 어느 쪽을 둘지 물어요 (한쪽만 고친 것은 고친 쪽이 남아요)
+  const clash = aiClash(t, els, c.id), take = clash ? await new Promise(res => dialog({ title: '컷으로 돌려보내기', onClose: res,
+    body: h('p.dlg-text', null, `컷 작업실에서 고친(번역·옮기기 등) 말풍선·글자 ${clash}개를 그림판에서도 고쳤어요. 컷에는 어느 쪽을 둘까요? 그림은 어느 쪽이든 새것으로 바뀌어요.`),
+    buttons: [{ label: '취소' }, { label: '그림판 것으로 바꾸기', value: 'cv' }, { label: '컷에서 고친 것 두기', primary: true, value: 'cut' }] })) : 'cut';
+  if (!take) return;
   const m = await addMedia(new File([await png(await flatten({ ...c, layers: c.layers.filter(l => !sep.includes(l)) }))], `${base(t.m.name)} 고침.png`, { type: 'image/png' }), t.m.folder || null); await ensureBitmap(m.id);
   if (!aiAlive(t) || !state.project.canvases.includes(c)) { toast('그 사이 컷이나 그림판이 없어져서 보내지 않았어요.', 'err'); return; }
   const same = aiSwap(t, m.id); f.mid = m.id; f.sent = m.id;
   const P = state.project, old = sent && sent !== m.id && P.media.find(x => x.id === sent), used = old && JSON.stringify([P.pages, P.canvases, P.sequences]).includes('"' + old.id + '"');
   if (old && !old.hidden && !used) old.hidden = true;   // 예전에 보낸 '고침' 그림은 이제 아무 데도 안 쓰면 보관함에서 숨겨요 (보낼 때마다 쌓이지 않게. 되돌리면 다시 보여요)
-  const gone = aiEls(t, moveEls(els, aiMap(t, c.w, c.h)), c.id); commit('컷으로 돌려보내기');
-  toast(`'${t.pg.name}'의 컷에 넣었어요. ${same ? '컷에 보이는 자리는 그대로예요.' : '그림 모양이 바뀌어서 컷을 꽉 채우게 다시 맞췄어요.'}${els.length ? ` 말풍선·글자 ${els.length}개는 컷 요소로 따로 넣었어요${gone ? ' (예전에 보낸 것은 새것으로 바꿨어요)' : ''}. 컷 작업실에서 대사를 고치고 번역해요.` : ''} Ctrl+Z로 되돌려요. 그림판은 남겨 두었으니 더 고쳐서 또 보낼 수 있어요.`);
+  const r = aiEls(t, moveEls(els, aiMap(t, c.w, c.h)), c.id, take === 'cv', f.lays || {}); f.lays = Object.fromEntries(els.map(n => [n.sent.lay, n.sent.cv])); commit('컷으로 돌려보내기');
+  // 말풍선·글자가 어떻게 됐는지 다 알려요 (컷에서 고친 것을 두었는지, 그림판에서 지운 것을 컷에서도 뺐는지)
+  const said = [r.add && `말풍선·글자 ${r.add}개는 컷 요소로 따로 넣었어요. 컷 작업실에서 대사를 고치고 번역해요.`, r.upd && `그림판에서 고친 말풍선·글자 ${r.upd}개는 컷에서도 바꿨어요.`,
+    r.kept && `컷 작업실에서 고친 말풍선·글자 ${r.kept}개는 그대로 두었어요.`, r.gone && `그림판에서 지우거나 숨긴 말풍선·글자 ${r.gone}개는 컷에서도 뺐어요.`, r.skip && `컷 작업실에서 지운 말풍선·글자 ${r.skip}개는 다시 넣지 않았어요.`].filter(Boolean).join(' ');
+  toast(`'${t.pg.name}'의 컷에 넣었어요. ${same ? '컷에 보이는 자리는 그대로예요.' : '그림 모양이 바뀌어서 컷을 꽉 채우게 다시 맞췄어요.'}${said ? ' ' + said : ''} Ctrl+Z로 되돌려요. 그림판은 남겨 두었으니 더 고쳐서 또 보낼 수 있어요.`);
   aiShow(t);
 }
 // 컷에서 연 그림판이면 탭 줄 아래에 어디서 왔는지와 돌려보내기 단추를 보여요

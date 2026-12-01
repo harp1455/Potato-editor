@@ -588,11 +588,26 @@ with sync_playwright() as pw:
       cv.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: r.left + v.ox + x * v.zoom, clientY: r.top + v.oy + y * v.zoom, dataTransfer: dt })); })"""
     P(page, DROP + "(%s)" % json.dumps([[mids[0], mids[1]], 400, 600])); page.wait_for_function(ELS + ".filter(e => e.mediaId).length === 2")
     assert P(page, "['b1', 'b2', 'b3'].map(i => %s.find(e => e.id === i).mediaId)" % ELS) == [None, mids[0], mids[1]] and P(page, ELS + ".length") == 3
+    # (합친 뒤 검수) 빈 컷보다 그림이 많으면 남는 것은 지금 있는 것 맨 아래에서부터 새 컷으로 붙고 페이지가 늘어나요 (방금 채운 컷 위에 겹치거나 페이지 밖으로 나가 내보내기에서 빠지지 않게)
+    def apart():
+        bs = P(page, ELS + ".map(e => [e.x, e.y, e.w, e.h])")
+        return all(not (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]) for i, a in enumerate(bs) for b in bs[i + 1:])
+    LT = lambda: P(page, "[...document.querySelectorAll('.toast')].at(-1).textContent"); BOT = "Math.max(...%s.map(e => e.y + e.h))" % ELS; h0 = P(page, PG + ".h")
+    P(page, DROP + "(%s)" % json.dumps([[mids[2], mids[0], mids[1]], 400, 200])); page.wait_for_function(ELS + ".length === 5")
+    assert P(page, "%s.find(e => e.id === 'b1').mediaId" % ELS) == mids[2] and apart(), P(page, ELS + ".map(e => [e.id, e.x, e.y, e.w, e.h])")
+    assert P(page, ELS + ".slice(3).every(e => e.y >= 1240)") and P(page, PG + ".h") >= P(page, BOT) > h0 and '빈 컷 1개를 채우고 남는 그림 2장은 맨 아래에' in LT(), (P(page, PG + ".h"), LT())
+    page.locator('canvas.viewport').focus(); page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert P(page, ELS + ".length") == 3 and P(page, PG + ".h") == h0
     # Ctrl+O로 여러 장을 열면 아래로 차례로 놓여요 (24px씩 겹친 더미가 아니에요)
     P(page, "(() => { const pg = %s; pg.els = []; __potato.store.commit('시험: 비우기'); })()" % PG)
     with page.expect_file_chooser() as fc: page.locator('canvas.viewport').focus(); page.keyboard.press('Control+o')
     fc.value.set_files([A, B, C]); page.wait_for_function(ELS + ".length === 3"); page.wait_for_timeout(100)
     bx = sorted(P(page, ELS + ".map(e => [e.y, e.h])")); assert all(bx[i][0] >= bx[i - 1][0] + bx[i - 1][1] for i in range(1, 3)), bx
+    assert P(page, PG + ".h") >= P(page, BOT)   # 페이지 안에 다 들어요
+    # 빈 컷 둘에 Ctrl+O로 세 장: 둘은 빈 컷에, 남는 하나는 그 아래에 (채운 컷 위에 겹치지 않게)
+    P(page, "(() => { const pg = %s, bl = (id, y) => ({ id, type: 'panel', x: 40, y, w: 720, h: 380, mediaId: null, ix: 0, iy: 0, is: 1, bw: 3 }); pg.h = 1280; pg.els = [bl('o1', 40), bl('o2', 450)]; __potato.store.commit('시험: 빈 컷 둘'); __potato.cut.pick(null); })()" % PG)
+    with page.expect_file_chooser() as fc: page.locator('canvas.viewport').focus(); page.keyboard.press('Control+o')
+    fc.value.set_files([A, B, C]); page.wait_for_function(ELS + ".length === 3 && %s.every(e => e.mediaId)" % ELS); page.wait_for_timeout(100)
+    assert apart() and P(page, ELS + "[2].y") >= 830 and P(page, PG + ".h") >= P(page, BOT), P(page, ELS + ".map(e => [e.id, e.y, e.h])")
     # 그림 열기(Ctrl+O)의 키 표시: 컷 작업실에서는 그 키가 '그림 파일 열어 페이지에 놓기'라서 파일 메뉴의 그림 열기에는 키를 보이지 않아요
     FO = "__potato.cmds().find(c => c.id === 'file.open').showKeys()"; assert P(page, FO) == ''
     # 다른 작업에 붙여 넣은 컷의 그림도 그 작업의 보관함에 들어가요 (이미지 작업실에서 고치기·AI가 돼요)

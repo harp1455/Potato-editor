@@ -630,6 +630,31 @@ with sync_playwright() as pw:
     P(page, "__rel()"); key('PageUp'); page.locator('.viewport').focus()
     key('Control+Shift+z'); key('Control+Shift+z'); assert XF() == [True, True], (XF(), labels(5))
     key('Control+z'); assert XF() == [True, False]; key('Control+Shift+z'); assert XF() == [True, True]   # 다시 하기가 되돌리기처럼 거꾸로 가지 않아요
+    # (합친 뒤 검수) 컷·영상 작업실에서 되돌린 그 작업실 일을 이미지 작업실의 Ctrl+Shift+Z가 몰래 다시 하지 않아요: 어디서 하는지 알려요
+    LT = lambda: P(page, "[...document.querySelectorAll('.toast')].at(-1).textContent")
+    AREA = lambda: P(page, "[(__potato.state.project.pages || []).reduce((n, p) => n + p.els.length, 0), (__potato.state.project.sequences || []).reduce((n, s) => n + (s.scenes || []).length, 0), __potato.state.project.media.length]")
+    PICK = "(ids => { const B = __potato.picked; B.clear(); ids.forEach(i => B.add(i)); __potato.emit(); })(%s)" % json.dumps(P(page, "__potato.state.project.media.map(m => m.id)")[:1])
+    def room(r, fx=None): P(page, "__potato.settings.set('room', '%s')" % r); page.wait_for_timeout(200); fx and page.locator(fx).first.focus()
+    room('video'); P(page, PICK); rec(lambda: P(page, "__potato.run('video.addPicked')"))
+    room('cut'); P(page, PICK); rec(lambda: P(page, "__potato.run('cut.auto')")); a0 = AREA(); assert a0[:2] == [1, 1], a0
+    room('cut', 'main.center[data-room="cut"] canvas'); key('Control+z'); assert AREA()[:2] == [0, 1]
+    room('video'); P(page, "__potato.run('edit.undo')"); page.wait_for_timeout(150); assert AREA()[:2] == [0, 0]
+    room('image', '.viewport'); at0 = P(page, "__potato.store.history.at")
+    for _ in range(2):
+        key('Control+Shift+z'); assert AREA()[:2] == [0, 0] and XF() == [True, True] and P(page, "__potato.store.history.at") == at0, (AREA(), labels(3))
+    assert "다음 일 '장면 넣기'는 영상 작업실에서 한 일이라 그 작업실에서 다시 해요" in LT(), LT()
+    room('video'); P(page, "__potato.run('edit.redo')"); page.wait_for_timeout(150); room('cut'); P(page, "__potato.run('edit.redo')"); page.wait_for_timeout(150)
+    assert AREA() == a0, AREA()   # 제 작업실에서는 그대로 다시 돼요
+    room('image', '.viewport'); key('Control+z'); assert XF() == [True, False] and AREA() == a0; key('Control+Shift+z'); assert XF() == [True, True] and AREA() == a0   # 그 너머의 이 그림판 일만
+    # 컷 작업실에서 그림을 보관함에 넣으며 컷으로 놓은 일도 컷 작업실 일이에요: 이미지 작업실의 Ctrl+Z·Ctrl+Shift+Z가 그림과 컷을 몰래 빼거나 되살리지 않아요
+    fresh('검수 작업실 되돌리기', [['하나.png', 200, 150, '#808080']])
+    PICK = "(ids => { const B = __potato.picked; B.clear(); ids.forEach(i => B.add(i)); __potato.emit(); })(%s)" % json.dumps(P(page, "__potato.state.project.media.map(m => m.id)")[:1])
+    room('cut'); P(page, PICK); rec(lambda: P(page, "__potato.run('cut.auto')")); P(page, "__potato.picked.clear()")
+    rec(lambda: P(page, """(async () => { const c = document.createElement('canvas'); c.width = 120; c.height = 90; c.getContext('2d').fillRect(0, 0, 60, 45);
+      const b = await new Promise(r => c.toBlob(r, 'image/png')); await __potato.cut.placeFiles([new File([b], '둘.png', { type: 'image/png' })]); })()""")); a1 = AREA(); assert a1 == [2, 0, 2], a1
+    room('image', '.viewport'); key('Control+z'); assert AREA() == a1 and "마지막 일 '그림으로 컷 만들기'는 컷 작업실에서 한 일이라 그 작업실에서 되돌려요" in LT(), (AREA(), LT())
+    room('cut', 'main.center[data-room="cut"] canvas'); key('Control+z'); a2 = AREA(); assert a2 == [1, 0, 1], a2
+    room('image', '.viewport'); key('Control+Shift+z'); assert AREA() == a2 and "다음 일 '그림으로 컷 만들기'는 컷 작업실에서 한 일이라 그 작업실에서 다시 해요" in LT(), (AREA(), LT())
 
     # ---- 자동 흰칠 검토 줄: Enter(확인 끝)로 저절로 넘어간 바로 뒤의 Ctrl+Z는 방금 한 확인 끝을 풀고 그 그림판으로 돌아가요 ----
     PUT = "(async ids => { const K = __potato.packs; for (const f of K.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(%s)"
@@ -709,6 +734,37 @@ with sync_playwright() as pw:
     P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image'"); page.wait_for_timeout(150)
     rec(lambda: P(page, "__potato.run('ai.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
     assert [k['t'] for k in sent()] == ['panel', 'bubble'] and P(page, "__potato.state.project.media.filter(m => m.name.endsWith('고침.png') && !m.hidden).length") == 1   # 다시 보내도 말풍선·'고침' 그림이 쌓이지 않아요
+    # (합친 뒤 검수) 다시 보낼 때 컷 작업실에서 고친 말풍선(번역·옮기기)은 그대로 둬요. 그림판에서 고친 것만 바꾸고, 양쪽에서 고쳤으면 물어요. 그림판에서 지운 것을 뺄 때는 알려요
+    LT = lambda: P(page, "[...document.querySelectorAll('.toast')].at(-1).textContent")
+    KB = "__potato.state.project.pages.at(-1).els.find(e => e.type === 'bubble')"; KBL = AC + ".layers.find(l => l.el && l.el.type === 'bubble')"
+    assert '말풍선' not in LT(), LT()   # 아무것도 안 고치고 다시 보내면 말풍선은 그대로 (고쳤다고 하지 않아요)
+    def back(): P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image' && %s && %s.from" % (AC, AC)); page.wait_for_timeout(150)
+    def resend(ask=None):
+        if not ask: rec(lambda: P(page, "__potato.run('ai.toCut')"))
+        else: P(page, "__potato.run('ai.toCut')"); page.wait_for_selector('.dlg >> text=그림판에서도 고쳤어요'); rec(lambda: page.click('.dlg-foot >> text=' + ask))
+        page.wait_for_function("__potato.settings.get('room') === 'cut'"); page.wait_for_timeout(100); return LT()
+    rec(lambda: P(page, "(() => { const b = %s; b.text = 'EN line'; b.x += 30; __potato.store.commit('시험: 컷에서 번역·옮기기'); })()" % KB)); x0 = P(page, KB + ".x")
+    back(); rec(lambda: P(page, "(() => { %s.layers[0].opacity = 0.9; __potato.store.commit('시험: 그림 조금 고치기'); })()" % AC))
+    t = resend(); assert P(page, "[%s.text, %s.x]" % (KB, KB)) == ['EN line', x0] and '컷 작업실에서 고친 말풍선·글자 1개는 그대로 두었어요' in t, (P(page, KB), t)
+    back(); rec(lambda: P(page, "%s.reEl(%s.id, { text: '그림판에서 고친 대사' }, '대사 고치기')" % (E, KBL)))
+    resend('컷에서 고친 것 두기'); assert P(page, KB + ".text") == 'EN line' and len(sent()) == 2
+    back(); resend(); assert page.locator('.dlg').count() == 0 and P(page, KB + ".text") == 'EN line'   # 한 번 고른 것은 또 묻지 않아요
+    back(); rec(lambda: P(page, "%s.reEl(%s.id, { text: '두 번째 고침' }, '대사 고치기')" % (E, KBL)))
+    t = resend('그림판 것으로 바꾸기'); assert P(page, KB + ".text") == '두 번째 고침' and len(sent()) == 2 and '그림판에서 고친 말풍선·글자 1개는 컷에서도 바꿨어요' in t, t
+    back(); P(page, "__potato.image.pickLayer(%s.id)" % KBL); page.wait_for_timeout(100); page.locator('.viewport').focus(); rec(lambda: key('Delete'))
+    t = resend(); assert [k['t'] for k in sent()] == ['panel'] and '그림판에서 지우거나 숨긴 말풍선·글자 1개는 컷에서도 뺐어요' in t, t   # 말없이 빼지 않아요
+    page.locator('main.center[data-room="cut"] canvas').first.focus(); key('Control+z'); assert [k['t'] for k in sent()] == ['panel', 'bubble']
+    rec(lambda: P(page, "(() => { %s.text = 'EN again'; __potato.store.commit('시험: 컷에서 번역'); })()" % KB)); P(page, "__potato.cut.pick('kp')"); page.wait_for_timeout(100)
+    back(); t = resend(); ks = sent(); assert [k['t'] for k in ks] == ['panel', 'bubble'] and ks[1]['text'] == 'EN again' and not ks[1]['from'] and '그대로 두었어요' in t, (ks, t)   # 그림판에서 지웠어도 컷에서 고친 것은 남고 보통 요소가 돼요
+    # 컷 작업실에서 지운 것은 그림판에서 고치지 않았으면 다시 보내도 되살리지 않아요 (고쳤으면 다시 들어가요)
+    NB = "__potato.state.project.pages.at(-1).els.filter(e => e.type === 'bubble' && e.fromCv).map(e => e.text)"
+    back(); rec(lambda: P(page, "%s.addBubble({ x: 120, y: 220 })" % E)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('새 대사'); rec(lambda: key('Control+Enter'))
+    t = resend(); assert P(page, NB) == ['새 대사'] and len(sent()) == 3 and '말풍선·글자 1개는 컷 요소로 따로 넣었어요' in t, (sent(), t)
+    rec(lambda: P(page, "(() => { const pg = __potato.state.project.pages.at(-1); pg.els = pg.els.filter(e => !e.fromCv); __potato.store.commit('시험: 컷에서 지우기'); __potato.cut.pick('kp'); })()"))
+    back(); t = resend(); assert P(page, NB) == [] and len(sent()) == 2 and '컷 작업실에서 지운 말풍선·글자 1개는 다시 넣지 않았어요' in t, (sent(), t)
+    back(); rec(lambda: P(page, "%s.reEl(%s.id, { text: '고친 새 대사' }, '대사 고치기')" % (E, KBL))); t = resend(); assert P(page, NB) == ['고친 새 대사'], (sent(), t)
+    back(); rec(lambda: P(page, "%s.addSfxText(0, { x: 380, y: 120 })" % E)); t = resend(); assert '말풍선·글자 1개는 컷 요소로 따로 넣었어요' in t, t
+    page.wait_for_timeout(300); back(); t = resend(); assert '말풍선' not in t, t   # 컷 작업실이 그리며 크기를 다시 잰 글자를 컷에서 고친 것으로 세지 않아요
     # ---- 작업을 다시 열면 보던 그림판만 미리 풀어요 (탭이 백 개여도 한꺼번에 풀지 않게). 다른 탭은 넘겨 볼 때 풀어요 ----
     fresh('검수 다시 열기', [['일.png', 120, 90, '#a03030'], ['이.png', 120, 90, '#30a030'], ['삼.png', 120, 90, '#3030a0']])
     P(page, "__potato.image.showCanvas(%s[1].id)" % CV); P(page, "__potato.store.saveNow()"); page.wait_for_function("__potato.state.saved", timeout=10000); page.wait_for_timeout(300); page.reload()
