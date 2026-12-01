@@ -86,7 +86,7 @@ with sync_playwright() as pw:
         assert b'tEXt' not in chunks(z.read(n)), n
     data = list(z.read('캐릭터A/표정/웃음.png'))
     alphas = P(page, "(async d => { const bmp = await createImageBitmap(new Blob([new Uint8Array(d)])); const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return [...new Set(g.getImageData(0, 0, bmp.width, bmp.height).data.filter((v, i) => i % 4 === 3))]; })(DATA)".replace('DATA', str(data)))
-    assert alphas == [255], alphas
+    assert sorted(alphas) == [254, 255], alphas   # 숨은 정보의 첫머리(서명)가 없는 투명도는 그대로예요 (가장자리가 부드러운 보통 그림을 다시 굽지 않게). 서명이 있는 그림은 shell3.py에서 봐요
     assert sum(1 for m in P(page, "__potato.state.project.media") if m['meta']) == 2
 
     # 보관함 파일 자체에서 지우기
@@ -97,8 +97,8 @@ with sync_playwright() as pw:
 
     # 일괄 처리: 폴더 하나를 긴 쪽 48로 줄여 WebP로 → 폴더 모양 그대로 ZIP
     page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-row')
-    page.select_option('select[aria-label="from"]', label='폴더: 작업 › 캐릭터A')
-    page.select_option('select[aria-label="size"]', 'long'); page.fill('input[aria-label="sv"]', '48'); page.locator('input[aria-label="sv"]').dispatch_event('change'); page.select_option('select[aria-label="fmt"]', 'image/webp')
+    page.select_option('select[data-k="from"]', label='폴더: 작업 › 캐릭터A')
+    page.select_option('select[data-k="size"]', 'long'); page.fill('input[data-k="sv"]', '48'); page.locator('input[data-k="sv"]').dispatch_event('change'); page.select_option('select[data-k="fmt"]', 'image/webp')
     page.keyboard.press('Alt+1'); page.keyboard.press('Alt+5')
     n = P(page, "__potato.state.project.media.filter(m => !m.hidden).length")
     with page.expect_download() as dl: page.click('.btn.primary >> text=처리해서 저장')
@@ -109,7 +109,7 @@ with sync_playwright() as pw:
     has = P(page, "__potato.state.project.canvases.length")
     if has:
         P(page, "(() => { const c = __potato.state.project.canvases[0]; c.w = 100; c.h = 80; c.adj = { sat: -100 }; __potato.emit(); })()")
-        page.select_option('select[aria-label="size"]', ''); page.select_option('select[aria-label="fmt"]', 'image/png'); page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
+        page.select_option('select[data-k="size"]', ''); page.select_option('select[data-k="fmt"]', 'image/png'); page.click('label:has-text("지금 그림판에서 한 일 따라 하기")')
         with page.expect_download() as dl: page.click('.btn.primary >> text=처리해서 저장')
         z2 = zipfile.ZipFile(dl.value.path()); d0 = z2.read(z2.namelist()[0]); import struct as _s; assert len(z2.namelist()) == len(zn) and _s.unpack('>II', d0[16:24]) == (100, 80), _s.unpack('>II', d0[16:24])
         page.click('label:has-text("지금 그림판에서 한 일 따라 하기")'); page.keyboard.press('Control+z')

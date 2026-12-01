@@ -130,7 +130,7 @@ export function removeMedia(ids, how = 'all') {
     }
   }
   if (p.sel && !p.canvases.some(c => c.layers.some(l => l.id === p.sel))) p.sel = null;
-  commit(ids.length > 1 ? `그림 ${ids.length}장 빼기` : '그림 빼기');
+  commit(ids.length > 1 ? `그림 ${ids.length}장 빼기` : '그림 빼기', used ? null : { whole: true });   // whole = 그림판·컷·장면에 걸친 한 일: 어느 작업실에서든 Ctrl+Z 한 번에 모두 돌아와요
 }
 // 그림 이름 바꾸기: 확장자를 안 적으면 원래 것을 붙여요
 export function renameMedia(id, name) {

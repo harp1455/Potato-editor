@@ -19,14 +19,14 @@ const titleOf = (c, d) => { const v = d.get ? d.get.call(c) : d.value; return v;
 export function imgOnly(c, rooms = ['image']) {
   const d = Object.getOwnPropertyDescriptor(c, 'title'), en = c.enabled, here = () => rooms.includes(room());
   Object.defineProperty(c, 'title', { configurable: true, enumerable: true, get: () => { const v = titleOf(c, d); return here() || !v ? v : v + ' (이미지 작업실에서)'; } });
-  c.enabled = () => here() && (!en || !!en()); return c;
+  c.enabled = () => here() && (!en || !!en()); c.homes = rooms; return c;   // homes = 이 명령을 하는 작업실 (다른 작업실 메뉴에서는 끝의 '○○ 작업실에서 ▸'로 접어요)
 }
 // 컷 작업실에서는 고른 컷의 그림에 하는 명령: cutRun = 컷에서 할 일, ok = 컷에서 할 수 있는지, cutTitle = 컷에서 보이는 이름
 export function cutToo(c, cutRun, ok = () => !!aiPanel(), cutTitle) {
   const d = Object.getOwnPropertyDescriptor(c, 'title'), en = c.enabled, run0 = c.run;
   Object.defineProperty(c, 'title', { configurable: true, enumerable: true, get: () => { const v = titleOf(c, d); return room() === 'cut' ? cutTitle || v + ' (고른 컷 그림)' : room() === 'image' ? v : v + ' (이미지·컷 작업실에서)'; } });
   c.enabled = () => (room() === 'cut' ? !!ok() : room() === 'image' && (!en || !!en()));
-  c.run = a => (room() === 'cut' ? cutRun(a) : run0(a)); return c;
+  c.run = a => (room() === 'cut' ? cutRun(a) : run0(a)); c.homes = ['image', 'cut']; return c;
 }
 
 // ---- 고른 컷의 그림에 하는 AI 일 ----

@@ -1,7 +1,8 @@
 // 위에 뜨는 것들: 메뉴, 대화 창, 알림, 명령 찾기
 import { logErr, takeDetail } from '../core/errlog.js';
 import { h, icon, fmtKeys } from './dom.js';
-import { cmds, canRun, keysOf, run } from '../core/cmd.js';
+import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES } from '../core/cmd.js';
+import { settings } from '../core/settings.js';
 import { hold } from '../core/store.js';
 
 let openMenu = null;
@@ -13,7 +14,7 @@ function fillMenu(m, items) {
     if (it === '-') return m.append(h('div.menu-sep'));
     if (it.head) return m.append(h('div.menu-head', null, it.head));
     if (it.sub) {   // 마우스를 올리거나 누르면 펼쳐져요. 키보드는 → 나 Enter로 열고 ← 로 닫아요
-      const b = h('button.menu-item.menu-more', { role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false', disabled: !it.sub.some(x => x.run && !x.disabled), onclick: () => subMenu(m, b, it.sub, true), onpointerenter: () => subMenu(m, b, it.sub) },
+      const b = h('button.menu-item.menu-more' + (it.peek ? '.menu-away' : ''), { role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false', disabled: !it.peek && !it.sub.some(x => x.run && !x.disabled), onclick: () => subMenu(m, b, it.sub, true), onpointerenter: () => subMenu(m, b, it.sub) },
         h('span.menu-check'), h('span.menu-label', null, it.label), h('span.menu-keys', null, '▸'));
       return m.append(b);
     }
@@ -59,7 +60,7 @@ export function showMenu(items, x, y, owner) {
   openMenu = m;
   return m;
 }
-export const cmdItem = c => ({ label: c.title, keys: keysOf(c.id), run: () => run(c.id), disabled: !canRun(c), checked: c.checked && c.checked() });
+export const cmdItem = c => ({ label: c.title, keys: c.showKeys ? c.showKeys() : keysOf(c.id), run: () => run(c.id), disabled: !canUse(c), checked: c.checked && c.checked() });   // 다른 작업실의 그림판을 몰래 고치는 명령은 꺼요 (canUse)
 // 메뉴는 어디에 초점이 있든 Esc로 닫혀요. 키보드로 열었으면 첫 줄을 붙잡아 화살표로 고를 수 있어요
 let lastKeyboard = false;
 addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); const s = document.activeElement && document.activeElement.closest('.menu-sub'); if (s && openMenu.contains(s)) { subClose(openMenu); s.owner.focus(); } else closeMenu(); } }, true);   // 펼친 작은 메뉴 안이면 그것만 닫아요
@@ -115,11 +116,14 @@ export function palette() {
   d.el.classList.add('pal-dlg');
   const draw = () => {
     const q = input.value.trim().toLowerCase().replace(/\s+/g, '');
-    items = cmds().filter(c => c.title && (!q || (c.title + (c.menu || '') + (c.words || '')).toLowerCase().replace(/\s+/g, '').includes(q)));
-    items.sort((a, b) => (canRun(b) ? 1 : 0) - (canRun(a) ? 1 : 0));
+    items = cmds().filter(c => c.title && !c.nopal && (!q || (c.title + (c.menu || '') + (c.words || '')).toLowerCase().replace(/\s+/g, '').includes(q)));
+    // 지금 작업실 것 → 어디서나 쓰는 것 → 다른 작업실 것 차례로, 그 안에서는 지금 할 수 있는 것부터 ('글자'를 찾으면 이 작업실의 글자 도구가 먼저)
+    const room = settings.get('room'), rank = c => { const r = roomOf(c); return (r === room ? 0 : r || awayRoom(c) ? 4 : 2) + (canUse(c) ? 0 : 1); };
+    items = items.map((c, i) => [c, i, rank(c)]).sort((a, b) => a[2] - b[2] || a[1] - b[1]).map(x => x[0]);
     at = Math.min(at, Math.max(0, items.length - 1));
-    listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canRun(c), onclick: () => { d.close(); run(c.id); } },
-      h('span.pal-menu', null, c.menu || ''), h('span.pal-title', null, c.title), h('span.menu-keys', null, fmtKeys(keysOf(c.id))))));
+    const where = c => { const r = awayRoom(c) || roomOf(c); return r && r !== room ? `${c.menu || ''} · ${ROOM_NAMES[r] || r} 작업실` : c.menu || ''; };   // 다른 작업실 것은 어디서 하는지 같이 보여요
+    listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canUse(c), onclick: () => { d.close(); run(c.id); } },
+      h('span.pal-menu', null, where(c)), h('span.pal-title', null, c.title), h('span.menu-keys', null, fmtKeys(c.showKeys ? c.showKeys() : keysOf(c.id))))));
     if (!items.length) listEl.append(h('p.empty', null, '맞는 명령이 없어요. 다른 말로 찾아보세요.'));
     const on = listEl.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   };
@@ -127,7 +131,7 @@ export function palette() {
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); draw(); }
-    else if (e.key === 'Enter' && items[at] && canRun(items[at])) { d.close(); run(items[at].id); }
+    else if (e.key === 'Enter' && items[at] && canUse(items[at])) { d.close(); run(items[at].id); }
   });
   draw(); input.focus();
 }

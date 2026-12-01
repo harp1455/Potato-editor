@@ -76,20 +76,25 @@ async function makeLine(l, force) {
 async function makeAll() {
   if (DUB.run) { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); if (DUB.job) stopJob(DUB.job); return; }   // 더빙 칸의 멈추기도 상태 줄의 멈추기와 같아요
   const todo = D.lines.filter(l => String(l.text || '').trim() && !isReady(l)); if (!todo.length) return;
-  DUB.run = true; DUB.stop = false; DUB.ctl = new AbortController(); paintDub(); let ok = 0, bad = 0; const cr = costRun('dub', D.model, dubEst(todo), 'dub');   // 쓴 금액을 재서 다음 어림을 보정해요
+  DUB.run = true; DUB.stop = false; DUB.ctl = new AbortController(); paintDub(); let ok = 0, bad = 0, setup = null; const cr = costRun('dub', D.model, dubEst(todo), 'dub');   // 쓴 금액을 재서 다음 어림을 보정해요
   try {
     await runJob('더빙', async (job, say) => {
       DUB.job = job; job.signal.addEventListener('abort', () => { DUB.stop = true; if (DUB.ctl) DUB.ctl.abort(); }, { once: true });   // 상태 줄의 멈추기: 읽고 있던 대사도 바로 끊어요
       for (let i = 0; i < todo.length && !DUB.stop; i++) {
         if (job.stop) { DUB.stop = true; DUB.ctl.abort(); break; }
         say(`${i + 1} / ${todo.length}번째 대사를 읽는 중`, i / todo.length);
-        try { await makeLine(todo[i]); ok++; } catch (e) { if (DUB.stop || e.name === 'AbortError') break; bad++; if (bad === 1) toast(e.message || '소리를 만들지 못했어요.', 'err'); if (/키|key|quota|한도|model|모델/i.test(e.message || '')) break; }
+        try { await makeLine(todo[i]); ok++; } catch (e) {
+          if (DUB.stop || e.name === 'AbortError') break;
+          if (/^(adult|key|quota|model)$/.test(e.code || '')) { DUB.errs.delete(todo[i].id); setup = e; break; }   // 성인 확인·API 키·한도·모델 같은 설정 문제: 대사 줄은 빨갛게 하지 않고 고칠 설정만 한 번 알려요
+          bad++; if (bad === 1) toast(e.message || '소리를 만들지 못했어요.', 'err'); if (/키|key|quota|한도|model|모델/i.test(e.message || '')) break; }
       }
+      if (setup) throw setup;   // 설정 문제나 하나도 못 만들었으면 AI 작업에도 '안 됐어요'로 남아요 ('끝났어요'가 아니라)
+      if (bad && !ok) throw Object.assign(new Error('대사를 하나도 만들지 못했어요.'), { quiet: true });
       if (DUB.stop) throw new Error('stop');   // 멈췄으면 상태 줄·AI 작업 목록에도 '멈췄어요'로 남아요 ('멈추기 전에 끝났어요'가 아니라)
     }, { hold: false, ai: false });   // 작업 내용을 건드리지 않아서 도는 동안에도 되돌리기가 돼요
-  } catch (e) { if (!DUB.stop) toast(e.message || '소리를 만들지 못했어요.', 'err'); }
+  } catch (e) { if (!DUB.stop && !e.quiet) toast(e.code === 'key' || e.code === 'adult' ? `${e.message} 그런 다음 '모두 만들기'를 다시 눌러요.` : e.message || '소리를 만들지 못했어요.', 'err'); }
   const stopped = DUB.stop; DUB.run = false; DUB.stop = false; DUB.ctl = null; DUB.job = null; const used = spentText(cr.end(!stopped && !bad && ok === todo.length)), u = used ? ` ${used}.` : ''; paintDub(true);
-  if (stopped) toast(`멈췄어요. ${ok}개는 만들어 뒀어요.${u}`); else if (!bad && ok) toast(`대사 ${ok}개를 만들었어요.${u} '이어서 듣기'로 들어 보거나 '영상에 넣기'로 소리 줄에 넣어요.`); else if (bad) toast(`${ok}개 만들었고 ${bad}개는 못 만들었어요. 빨간 줄을 고쳐서 다시 해 보세요.${u}`, 'err');
+  if (stopped) toast(`멈췄어요. ${ok}개는 만들어 뒀어요.${u}`); else if (!bad && ok) toast(`대사 ${ok}개를 만들었어요.${u} '이어서 듣기'로 들어 보거나 '영상에 넣기'로 소리 줄에 넣어요.`); else if (bad && !setup) toast(`${ok}개 만들었고 ${bad}개는 못 만들었어요. 빨간 줄을 고쳐서 다시 해 보세요.${u}`, 'err');
 }
 const doneLines = () => D.lines.filter(isReady);
 const safeName = t => String(t || '').replace(/<[^>]*>/g, '').replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 24).replace(/[.\s]+$/, '') || '대사';

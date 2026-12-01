@@ -22,7 +22,7 @@ with sync_playwright() as pw:
     page.click('.media >> nth=0'); page.click('.media >> nth=2', modifiers=['Shift'])
     page.click('.vid-bar >> text=고른 그림 넣기')
     seq = P(page, "__potato.state.project.sequences[0]")
-    assert len(seq['scenes']) == 3 and (seq['w'], seq['h']) == (300, 200) and all(s['dur'] == 2 for s in seq['scenes']), seq
+    assert len(seq['scenes']) == 3 and (seq['w'], seq['h']) == (1080, 720) and all(s['dur'] == 2 for s in seq['scenes']), seq   # 8.x처럼 첫 장면 비율에 긴 쪽 1080 (작은 첫 그림이 영상을 손톱만 하게 만들지 않게)
     # 보관함 그림을 줄로 끌어 넣기
     page.click('.media >> nth=1'); page.drag_and_drop('.media >> nth=1', '.vid-strip'); assert len(P(page, "__potato.state.project.sequences[0].scenes")) == 4
     # 장면 길이 바꾸기, 뒤로 옮기기, 지우기, 되돌리기

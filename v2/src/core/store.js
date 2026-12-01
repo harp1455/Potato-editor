@@ -3,6 +3,7 @@
 // 되돌리기도 여기 하나뿐이라, 어느 작업실에서 고쳤든 같은 기록에 쌓여요.
 
 import { stealthIn } from './files.js';
+import { settings } from './settings.js';
 
 const DB = 'potato2';
 let dbp = null;
@@ -77,10 +78,17 @@ export const history = hist;
 let seq = 0;
 export const stamp = () => ++seq;   // 고른 곳 바꾸기와 기록 가운데 무엇이 나중인지 견줄 때 써요
 const cvStr = it => it.cs || (it.cs = Object.fromEntries(it.snap.canvases.map(c => [c.id, JSON.stringify(c)])));
+// 보관함 목록이 앞 기록과 같으면 그 목록을 같이 써요 (그림이 수천 장이어도 되돌리기 한 칸마다 목록을 통째로 복사하지 않게). 기록 속 목록은 고치지 않고 바꿔 끼우기만 해요
+const mediaText = ms => JSON.stringify((ms || []).map(m => (m && m.prompt ? { ...m, prompt: m.prompt.length } : m)));
+function snapOf(p, prev) {
+  const ms = mediaText(p.media);
+  if (prev && prev.ms === ms && Array.isArray(prev.snap.media)) { const c = JSON.parse(JSON.stringify({ ...p, media: [] })); c.media = prev.snap.media; return [c, prev.ms]; }
+  return [clone(p), ms];
+}
 export function commit(label, mark) {
   const prev = hist.items[hist.at];
   hist.items.length = hist.at + 1;
-  const it = { label, snap: clone(state.project), t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
+  const [snap, ms] = snapOf(state.project, prev), it = { label, snap, ms, t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
   it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
   for (const id in now) if (now[id] === old[id]) now[id] = old[id];   // 안 바뀐 그림판은 앞 기록의 글을 같이 써요 (그림판이 많아도 기록이 메모리를 덜 먹게)
   hist.items.push(it);
@@ -98,6 +106,7 @@ export function patchMedia(id, patch) {
     if (many) { for (const m of p.media || []) { const x = many.get(m.id); if (x) put(m, x); } }
     else if (!id) put(p, patch); else for (const m of p.media || []) if (m.id === id) put(m, patch);
   }
+  if (id) for (const x of hist.items) delete x.ms;   // 기록 속 목록이 바뀌었으니 다음 기록은 새로 복사해요
   state.saved = false; scheduleSave(); emit();
 }
 // 그림에서 NAI 정보를 지우면 찾기용 프롬프트도 지워요: 그 그림 파일을 함께 쓰는 다른 작업(복제한 작업)과 맡겨 둔 되돌리기 기록에서도 (지금 작업은 patchMedia로)
@@ -149,10 +158,67 @@ const pend = new Set();
 export function pendRec(p) { pend.add(p); const out = () => pend.delete(p); p.then(out, out); return p; }
 const later = f => { if (!pend.size) return f(); Promise.allSettled([...pend]).then(() => later(f)); };
 export const recording = () => pend.size > 0;   // 아직 기록되지 않은 일이 있는지
-export const undo = () => later(() => { if (!(roomUndo && roomUndo.run(-1))) jump(hist.at - 1); });
-export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1))) jump(hist.at + 1); });
+export const undo = () => later(() => { if (!(roomUndo && roomUndo.run(-1)) && !areaUndo(-1)) jump(hist.at - 1); });
+export const redo = () => later(() => { if (!(roomUndo && roomUndo.run(1)) && !areaUndo(1)) jump(hist.at + 1); });
 export const canUndo = () => { if (pend.size) return true; const r = roomUndo && roomUndo.can(-1); return r == null ? hist.at > 0 : r; };
-export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 : r; };
+export const canRedo = () => { const r = roomUndo && roomUndo.can(1); return r == null ? hist.at < hist.items.length - 1 || areaRedoable() : r; };
+
+// ---- 컷·영상·일괄 처리 작업실의 되돌리기: 그 작업실에서 보이는 일만 (8.x처럼 작업실마다 따로) ----
+// 이미지 작업실 그림판의 일(자동 흰칠·뒤집기…)은 다른 작업실의 Ctrl+Z로 보이지 않게 되돌아가지 않아요. 그 너머의 이 작업실 일을 되돌리고,
+// 이 작업실 일이 없으면 어디서 되돌리는지 알려요. 보관함·작업 이름처럼 어느 작업실에서나 보이는 일은 그대로 한 칸씩 되돌려요.
+// 이 작업실 것만 되돌린 기록 = { ru: 작업실 }, 다시 한 기록 = { rr: 작업실 } (이미지 작업실의 cu·cr과 같은 방식)
+const AREA = { cut: 'pages', video: 'sequences' }, ROOM_KO = { image: '이미지', cut: '컷', video: '영상' };
+const OWNS = { cut: 'cut', video: 'video', batch: null };   // 작업실 → 제 일로 치는 칸 (캐릭터 작업실은 그림판에 자세를 올려서 예전처럼 한 칸씩)
+let tell = () => {};
+export const setTellHandler = f => { tell = f; };
+// 기록 i가 바꾼 작업실들 (앞 기록과 견줘서 한 번만 세고 기록에 적어 둬요). 'whole' = 여러 작업실에 걸친 한 일 (보관함에서 쓰는 곳까지 빼기)
+let areaLast = null;   // 바로 앞에 글로 바꾼 기록 (차례로 훑을 때 기록마다 한 번만 글로 바꿔요)
+const areaText = q => { if (areaLast && areaLast.q === q) return areaLast.t; const t = Object.fromEntries(Object.values(AREA).map(k => [k, JSON.stringify(q[k] || null)])); areaLast = { q, t }; return t; };
+function areasOf(i) {
+  const it = hist.items[i]; if (!it || i < 1) return [];
+  if (!it.ar) { const a = areaText(hist.items[i - 1].snap), b = areaText(it.snap); it.ar = [...((it.cv || []).length || it.cu || it.cr ? ['image'] : []), ...Object.entries(AREA).filter(([, k]) => a[k] !== b[k]).map(([r]) => r)]; }
+  return it.ar;
+}
+// 다른 작업실에서만 보이는 일인지 (r이 제 일로 치는 칸은 안 건드리고, 다른 작업실 칸만 바꾼 일)
+const foreign = (i, r) => { const it = hist.items[i], A = areasOf(i); return !it.whole && A.length > 0 && !A.includes(OWNS[r]); };
+export function areaStack(r) {
+  const undo = [], redo = [];
+  for (let i = 1; i <= hist.at; i++) {
+    const it = hist.items[i];
+    if (it.ru === r) { const e = undo.pop(); if (e) redo.push(e); }
+    else if (it.rr === r) { const e = redo.pop(); if (e) undo.push(e); }
+    else if (OWNS[r] && areasOf(i).includes(OWNS[r])) { undo.push(i); redo.length = 0; }
+  }
+  return { undo, redo };
+}
+// 이 작업실 칸만 기록 속 모양으로 (다른 작업실 것은 그대로). 그사이 보관함에서 지운 그림이면 다시 넣어요
+function putArea(r, from) {
+  const p = state.project, k = AREA[r], ak = { cut: 'activePage', video: 'activeSeq' }[r];
+  p[k] = JSON.parse(JSON.stringify(from[k] || []));
+  if (ak && !p[k].some(x => x.id === p[ak])) p[ak] = from[ak];
+  const have = new Set(p.media.map(m => m.id)), want = quoted(JSON.stringify(p[k]));
+  for (const m of from.media || []) if (want.has(m.id) && !have.has(m.id)) p.media.push({ ...m });
+}
+const whereKo = i => ROOM_KO[areasOf(i)[0]] || '';
+const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '는' : '은'; };   // 받침이 없으면 '는'
+function areaUndo(dir) {
+  const r = settings.get('room'); if (!(r in OWNS)) return false;
+  if (stays().length) { onHeld(); return true; }
+  const at = hist.at, top = hist.items[at];
+  if (dir < 0) {
+    if (at < 1) return false;
+    if (!top.ru && !top.rr && !top.cu && !top.cr && !foreign(at, r)) return false;   // 이 작업실 일이나 어디서나 보이는 일: 보통대로 한 칸
+    const e = areaStack(r).undo.at(-1);
+    if (e == null) { tell('이 작업실에서는 더 되돌릴 게 없어요.' + (foreign(at, r) ? ` 마지막 일 '${top.label}'${eun(top.label)} ${whereKo(at)} 작업실에서 한 일이라 그 작업실에서 되돌려요.` : '')); return true; }
+    putArea(r, hist.items[e - 1].snap); commit('되돌리기 · ' + hist.items[e].label, { ru: r }); return true;
+  }
+  const S = areaStack(r), e = S.redo.at(-1), next = at < hist.items.length - 1 ? at + 1 : -1;
+  if (next >= 0 && !foreign(next, r)) return false;   // 한 칸씩 뒤로 간 이 작업실 일(또는 어디서나 보이는 일): 보통대로 한 칸 앞으로
+  if (e != null) { putArea(r, hist.items[e].snap); commit('다시 하기 · ' + hist.items[e].label, { rr: r }); return true; }
+  if (next >= 0) { tell(`다음 일 '${hist.items[next].label}'${eun(hist.items[next].label)} ${whereKo(next)} 작업실에서 한 일이라 그 작업실에서 다시 해요.`); return true; }
+  return false;
+}
+const areaRedoable = () => { const r = settings.get('room'); return !!(AREA[r] && areaStack(r).redo.length); };
 
 // ---- 저장 ----
 let saveT = 0;
@@ -210,11 +276,17 @@ export function dropBitmap(id) {
     if (b.close) b.close(); state.bitmaps.delete(k);
   }
 }
-export function ensureBitmap(id) {
+export const ensureBitmap = id => loadBitmap(id, true);
+// 조용히 풀기: 다 풀려도 화면 전체를 다시 그리라고 알리지 않아요 (영상 작업실이 재생하며 장면 그림을 하나씩 풀 때, 시간 막대까지 매번 다시 그리지 않게).
+// 같은 그림을 다른 곳이 알리며 풀어 달라고 했으면 알려요
+export const ensureBitmapQuiet = id => loadBitmap(id, false);
+const loud = new Set();
+function loadBitmap(id, tell) {
   if (state.bitmaps.has(id)) return Promise.resolve(state.bitmaps.get(id));
+  if (tell) loud.add(id);
   if (!loading.has(id)) loading.set(id, (async () => {
-    try { const blob = await idb.get('blobs', id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); emit(); return b; }
-    catch (_) { return null; } finally { loading.delete(id); }
+    try { const blob = await idb.get('blobs', id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); if (loud.has(id)) emit(); return b; }
+    catch (_) { return null; } finally { loading.delete(id); loud.delete(id); }
   })());
   return loading.get(id);
 }
@@ -334,11 +406,11 @@ export async function tidyMedia() {
   const strip = q => JSON.stringify({ ...q, media: [] }), used = strip(p) + hist.items.map(x => strip(x.snap)).join('') + pinned();
   const dead = p.media.filter(m => m.hidden && !used.includes('"' + m.id + '"')); if (!dead.length) return { n: 0, bytes: 0 };
   const ids = new Set(dead.map(m => m.id)); let bytes = 0;
-  p.media = p.media.filter(m => !ids.has(m.id)); for (const x of hist.items) x.snap.media = x.snap.media.filter(m => !ids.has(m.id));
+  const fm = new Map(); p.media = p.media.filter(m => !ids.has(m.id)); for (const x of hist.items) { const a = x.snap.media; if (!fm.has(a)) fm.set(a, a.filter(m => !ids.has(m.id))); x.snap.media = fm.get(a); delete x.ms; }   // 같이 쓰던 목록은 고친 뒤에도 같이 써요
   state.saved = false; scheduleSave();
   // 복제한 작업·다른 탭·맡겨 둔 되돌리기가 함께 쓰는 그림 파일은 남겨요
-  const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) quoted(JSON.stringify(q), keep);
-  for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
+  const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) refsOf(q, keep);
+  for (const s of stash.values()) for (const x of s.hist.items) refsOf(x.snap, keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
   for (const m of dead) { const b = state.bitmaps.get(m.id), u = state.thumbs.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(m.id); } if (keep.has(m.id)) continue; bytes += m.size || 0; await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
   return { n: dead.length, bytes };
 }
@@ -348,6 +420,8 @@ const born = id => parseInt(String(id).slice(1, 9), 36);   // uid의 앞부분 =
 const isMid = id => /^m[0-9a-z]{9,13}$/.test(id) && born(id) > 1.5e12 && born(id) < Date.now() + 864e5;
 const quoted = (text, out = new Set()) => { for (const x of text.matchAll(/"([a-z][0-9a-z]{9,13})"/g)) out.add(x[1]); return out; };
 const refMedia = p => [...quoted(JSON.stringify({ ...p, media: [] }))].filter(isMid);
+// 작업(또는 기록 속 모양)이 가리키는 조각 id들: 보관함 목록은 글로 바꾸지 않고 id만 넣어요 (그림이 수천 장이고 프롬프트가 길어도 정리가 멈칫하지 않게)
+const refsOf = (q, out = new Set()) => { if (!q) return out; quoted(JSON.stringify({ ...q, media: [] }), out); for (const m of q.media || []) if (m && m.id) out.add(m.id); return out; };
 export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
 export async function deleteProject(id) {
   const p = await idb.get('projects', id);
@@ -365,13 +439,13 @@ const pinned = () => pins.map(f => { try { return f() || ''; } catch (_) { retur
 // 들여오는 중(백업)이라 아직 작업에 붙지 않은 조각들: 그동안은 정리에서 빼요 (다른 탭의 정리가 물어 와도 같이 지켜요). 결과 = 다 들여온 뒤 부르는 풀기
 const guards = new Set();
 export function guardRefs(obj) { const s = quoted(JSON.stringify(obj)); guards.add(s); return () => { guards.delete(s); }; }
-const liveIds = () => { const out = quoted(JSON.stringify(state.project) + pinned()); for (const g of guards) for (const id of g) out.add(id); for (const x of hist.items) quoted(JSON.stringify(x.snap), out); for (const s of stash.values()) for (const x of s.hist.items) quoted(JSON.stringify(x.snap), out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
+const liveIds = () => { const out = refsOf(state.project, quoted(pinned())); for (const g of guards) for (const id of g) out.add(id); for (const x of hist.items) refsOf(x.snap, out); for (const s of stash.values()) for (const x of s.hist.items) refsOf(x.snap, out); return out; };   // 맡겨 둔 다른 작업의 되돌리기까지
 let gcRun = null; const asks = new Map();   // 물어본 것마다 따로 모아요 (정리 둘이 겹쳐도 대답이 섞이지 않게)
 const askTabs = () => new Promise(res => { if (!chan) return res([]); const q = Math.random(), got = []; asks.set(q, got); say({ type: 'gc?', q }); setTimeout(() => { asks.delete(q); res(got); }, 400); });
 export function gcBlobs(now = [], age = 120000) {
   const go = async () => {
     const keys = await idb.keys('blobs'), mine = keys.filter(k => OWNED.test(k)); if (!mine.length) return { n: 0, bytes: 0 };
-    const keep = liveIds(); for (const p of await idb.all('projects')) quoted(JSON.stringify(p), keep); for (const id of await askTabs()) keep.add(id);
+    const keep = liveIds(); for (const p of await idb.all('projects')) refsOf(p, keep); for (const id of await askTabs()) keep.add(id);
     const force = new Set(now), old = Date.now() - age; let n = 0, bytes = 0;
     for (const k of mine) {
       const [, mid, other] = k.match(OWNED), id = mid || other; if (keep.has(id) || [...guards].some(g => g.has(id)) || (!force.has(k) && !(born(id) < old))) continue;   // 정리하는 사이에 들여오기가 시작됐어도 지켜요
@@ -397,10 +471,11 @@ async function makeThumb(bmp, m) {
   if (m) try { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) n++; m.alpha = n * 200 > d.length / 4; } catch (_) { /* 모르면 보통 그림 */ }   // 배경이 투명한 그림(누끼): 컷 위에 놓으면 겹쳐져요
   return new Promise(r => c.toBlob(r, 'image/webp', 0.8));
 }
-// info.meta가 null이면(파일 머리만으로는 모름) 미리보기를 만들려고 푼 그림에서 투명도 끝 비트에 숨은 NAI 정보를 함께 봐요 (두 번 풀지 않게)
+// info.meta가 null·없음이면(파일 머리만으로는 모름, 편집기가 NAI 그림에서 만든 그림) 미리보기를 만들려고 푼 그림에서 투명도 끝 비트에 숨은 NAI 정보를 함께 봐요 (두 번 풀지 않게).
+// '… 조각.png'·'… 고침.png'처럼 NAI 그림을 그대로 옮겨 만든 그림도 'NAI 정보 있음'이 붙어서 찾기·'모든 그림의 NAI 정보 지우기'에 들어가요. 보관함에 안 보이는 그림(붓질 등)은 빼요
 export async function addMedia(file, folder = null, info = {}) {
   const bmp = await createImageBitmap(file);
-  if (info.meta === null) info = { ...info, meta: stealthIn(bmp) };
+  if (info.meta == null && !info.hidden) info = { ...info, meta: stealthIn(bmp) };
   const m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder, ...info };
   const thumb = await makeThumb(bmp, m); bmp.close();
   await idb.put('blobs', m.id, file);

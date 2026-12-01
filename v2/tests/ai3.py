@@ -52,8 +52,10 @@ def scr(page, x, y):   # 그림판 좌표 → 화면 좌표
     return P(page, "(() => { const r = document.querySelector('canvas.viewport').getBoundingClientRect(), v = __potato.image.view; return [r.left + v.ox + %f * v.zoom, r.top + v.oy + %f * v.zoom]; })()" % (x, y))
 def drag(page, a, b):
     sa, sb = scr(page, *a), scr(page, *b); page.mouse.move(*sa); page.mouse.down(); page.mouse.move(*sb, steps=8); page.mouse.up()
-def menu(page, top, item):
-    page.click('.mb-item >> text=' + top); page.click('.menu >> text=' + item)
+def menu(page, top, item):   # item = '작은 메뉴 > 줄'이면 옆으로 펼치는 작은 메뉴(▸)를 열고 눌러요
+    page.click('.mb-item >> text=' + top)
+    for part in item.split(' > ')[:-1]: page.click('.menu-more >> text=' + part)
+    page.click('.menu >> text=' + item.split(' > ')[-1])
 def nai_zip(w, h, rgba):
     zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w'); z.writestr('image_0.png', png_bytes(w, h, lambda x, y: rgba)); z.close(); return base64.b64encode(zb.getvalue()).decode()
 def wait_toast(page, text, ms=8000):
@@ -107,7 +109,7 @@ with sync_playwright() as pw:
 
     # 1) 화질 2배: 상태 줄에 '도는 AI 일'이 보이고, 도는 동안 되돌리기는 쉬어요. 같은 일을 또 누르면 다시 시작하지 않아요
     P(page, "F.delay = 700")
-    page.click('.mb-item >> text=AI'); page.click('.menu >> text=화질 2배로 키우기 (빠르게)')
+    page.click('.mb-item >> text=AI'); page.click('.menu-more >> text=화질 키우기'); page.click('.menu-sub >> text=화질 2배로 키우기 (빠르게)')
     page.wait_for_selector('.status .st-job'); chip = page.locator('.status .st-job').inner_text()
     assert '화질 2배로 키우기 (빠르게)' in chip and '%' in chip and '멈추기' in chip, chip
     shot(page, '01-status-job')
@@ -251,7 +253,7 @@ with sync_playwright() as pw:
     # 레이어가 놓인 자리: 왼쪽 위, 보이는 가로, 돌리기, 뒤집기
     geo = lambda i: P(page, "(() => { const l = %s.layers.at(%d), m = __potato.state.project.media.find(m => m.id === l.mediaId); return [Math.round(l.x), Math.round(l.y), Math.round(m.w * l.scale), l.rot || 0, !!l.flipX, !!l.flipY]; })()" % (C, i))
     alpha = lambda i, x, y: P(page, "(async () => { const c = %s, f = await __potato.image.flatten(c, c.layers.at(%d).id); return f.getContext('2d').getImageData(%d, %d, 1, 1).data[3]; })()" % (C, i, x, y))
-    menu(page, '레이어', '레이어 좌우로 뒤집기'); menu(page, 'AI', '선화 추출…')
+    menu(page, '레이어', '뒤집기·돌리기 > 레이어 좌우로 뒤집기'); menu(page, 'AI', '선화 추출…')
     page.wait_for_selector('.dlg >> text=넣는 방식'); page.wait_for_timeout(100)
     pv = P(page, "(() => { const c = document.querySelector('.dlg canvas'), g = c.getContext('2d'); return [g.getImageData(c.width * 0.2 | 0, c.height / 2 | 0, 1, 1).data[0], g.getImageData(c.width * 0.8 | 0, c.height / 2 | 0, 1, 1).data[0]]; })()")
     assert pv == [255, 0], pv   # 미리 보기도 뒤집혀 보여요 (선은 원래 그림의 검은 쪽, 뒤집어서 오른쪽)
@@ -291,7 +293,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); P(page, "__potato.settings.set('lineArt', { model: 'F', gain: 1.4, mode: 'layer' })")
 
     # 12) 바탕 그림의 화질을 키우면 그림판도 함께 커져서 내보내는 그림이 커져요 (8.x처럼). 결과 레이어도 같이 커져요
-    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit()" % C); menu(page, 'AI', '화질 2배로 키우기 (빠르게)')
+    P(page, "__potato.state.project.sel = %s.layers[0].id; __potato.emit()" % C); menu(page, 'AI', '화질 키우기 > 화질 2배로 키우기 (빠르게)')
     wait_toast(page, '그림판도 600 × 400', 20000)
     assert P(page, "[%s.w, %s.h]" % (C, C)) == [600, 400] and geo(0) == geo(1) == [0, 0, 600, 0, True, False] and P(page, C + ".layers[0].scale") == 1
     P(page, "document.activeElement && document.activeElement.blur()")

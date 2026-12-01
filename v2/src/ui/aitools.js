@@ -3,7 +3,7 @@ import { h } from './dom.js';
 import { state, commit, emit, onChange, history, canvasOf, layerOf as selLayer, addMedia, ensureBitmap, uid } from '../core/store.js';   // selLayer: 실제로 고른 레이어 (AI 결과 레이어 자체를 다룰 때)
 import { addCmd, run, cmd } from '../core/cmd.js';
 import { MAN, PACK_PAGE, PACK_URL, canDownload, missingFiles, packGet, packAdd, packState, packDel, packDrop, packErrText, packsInFlight, idsOfPack, mb, packDirOf, movePacks } from '../core/packs.js';
-import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, fileIdOf, peopleMasks, splitPieces, aiHooks } from '../core/ai.js';
+import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, aiFree, aiHeld, fileIdOf, peopleMasks, splitPieces, aiHooks } from '../core/ai.js';
 import { openSplit } from './peoplesplit.js';
 import PARTS_SERVER from '../../tools/potato_parts_server.py';
 import { download } from '../core/files.js';
@@ -301,6 +301,7 @@ export function registerAiCmds(openPacks) {
     run: () => { const c = canvasOf(), n = selLayer(), k = n.link, l = c.layers.find(x => x.id === k.of); if (k.free) { if (!l) { toast('원래 레이어가 없어요.'); return; } delete k.free; placeLike(n, l, mediaOf(n).w); k.at = geo(l); commit('원래 레이어와 함께 움직이기'); toast('원래 레이어 자리로 돌아가서, 이제 같이 움직여요.'); } else { k.free = true; commit('원래 레이어와 따로 움직이기'); toast('이제 이 레이어만 따로 움직여요.'); } } });
   onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds() });
   addCmd({ id: 'ai.packs', title: 'AI 팩 관리…', menu: 'AI', group: 'packs', run: openPacks });
+  addCmd({ id: 'ai.free', title: 'AI 메모리 비우기', menu: 'AI', group: 'packs', words: '메모리 램 느림 모델 내리기 정리', enabled: () => aiHeld() && !jobs.some(j => j.state === 'run' && j.ai), run: () => { if (aiFree()) toast('AI 모델을 메모리에서 내렸어요. 다음 AI 일은 모델을 다시 올리느라 몇 초 더 걸려요. 쉬는 동안(1분 반)이나 작업을 바꾸면 저절로도 내려요.'); } });   // 메모리가 모자랄 때 손으로
   registerCutAi(cmd);   // 컷 작업실에서는 고른 컷의 그림에, 그 밖의 작업실에서는 꺼 두기 (보이지 않는 그림판을 고치지 않게)
 }
 
@@ -383,7 +384,7 @@ function parallax() {
     const send = async () => { settings.set('parallax', O); const b = busy('입체 움짤을 만드는 중이에요.'); try { const n = Math.max(2, Math.round(O.secs * O.fps)), frames = [], kk = Math.min(1, (O.size || 720) / Math.max(bmp.width, bmp.height)), W2 = Math.round(bmp.width * kk), H2 = Math.round(bmp.height * kk); let Q = P;
       if (W2 !== W || H2 !== Hh) { const s2 = mk(W2, H2); s2.getContext('2d').drawImage(bmp, 0, 0, W2, H2); Q = await A.dpPrepare(s2, W2, H2, null, { set: t => b.set(`고른 크기로 다시 준비하는 중이에요. ${String(t || '').replace('…', '')}`), stop: false }); }   // 미리보기와 다른 크기면 그 크기로 다시 재요 (8.x처럼)
       for (let i = 0; i < n; i++) { const c = mk(W2, H2), id = c.getContext('2d').createImageData(W2, H2); A.dpFrame(Q, i / n, O, id); c.getContext('2d').putImageData(id, 0, 0); frames.push(c); if (i % 4 === 0) { b.set(`입체 움짤을 만드는 중이에요. ${i + 1} / ${n}`); await new Promise(r => setTimeout(r)); } }
-      const { addMotion } = await import('../rooms/video.js'); await addMotion(frames, O.fps, name, (i, t) => b.set(`영상 작업실로 보내는 중이에요. ${i} / ${t}`)); b.done(`입체 움짤 ${n}장을 영상 작업실에 장면 하나로 넣었어요. 영상 작업실에서 늘이면 되풀이하고, MP4·GIF·WebP로 내보내요.`); } catch (e) { b.done(e.message || '만들지 못했어요.', 'err'); } };
+      const { addMotion, placedWhere } = await import('../rooms/video.js'); await addMotion(frames, O.fps, name, (i, t) => b.set(`영상 작업실로 보내는 중이에요. ${i} / ${t}`)); const w = placedWhere(); b.done(`입체 움짤 ${n}장을 영상 작업실${w ? '의 ' + w : '에 '}장면 하나로 넣었어요. 영상 작업실에서 늘이면 되풀이하고, MP4·GIF·WebP로 내보내요.`); } catch (e) { b.done(e.message || '만들지 못했어요.', 'err'); } };
     const big = Math.max(bmp.width, bmp.height), SZ = [...[360, 480, 640, 720, 960, 1080].filter(v => v < big), ...(big <= 1080 ? [big] : [])]; if (!SZ.includes(O.size)) O.size = Math.min(720, big);   // 고를 수 있는 크기만 (보이는 칸과 실제 크기가 같게)
     // 그림을 바꾸면 깊이를 새로 재야 해서, 창을 닫고 그 그림으로 다시 준비해요
     const from = h('label.field', null, h('span.field-name.w', null, '그림'), h('select.text', { 'aria-label': '움직일 그림', onchange: e => { O.src = e.target.value; settings.set('parallax', O); d.close(); parallax(); } },

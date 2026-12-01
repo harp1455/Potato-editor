@@ -308,7 +308,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS[:2]); page.wait_for_function("__potato.state.project.media.length === 2")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
-    page.click('.media >> nth=0'); page.click('.media >> nth=1', modifiers=['Shift']); page.click('.vid-bar >> text=고른 그림 넣기'); page.wait_for_function("__potato.state.bitmaps.size >= 2")
+    page.click('.media >> nth=0'); page.click('.media >> nth=1', modifiers=['Shift']); page.click('.vid-bar >> text=고른 그림 넣기'); page.wait_for_function(SQ + " && " + SQ + ".scenes.length === 2")   # 장면 그림은 보일 때 풀어요 (미리 다 풀지 않아요)
     page.keyboard.press('Escape')   # 넣은 장면은 골라 둬요. 고르기를 풀면 오른쪽 칸이 영상 설정이에요
     VW = lambda: P(page, "__potato.video.view()"); size = lambda: P(page, "[%s.w, %s.h]" % (SQ, SQ)); toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
     SIZE = '.vid-side select[aria-label="영상 크기"]'
@@ -321,7 +321,7 @@ with sync_playwright() as pw:
 
     # 21. 움짤은 안 움직이는 곳을 한 장으로 합쳐요 (8.x처럼): 그림 두 장 × 2초 → GIF·WebP 모두 2장, 길이는 4초 그대로 (예전에는 96장을 다 넣어 수십 배 컸어요)
     DEC = "(async b => { const d = new ImageDecoder({ data: await b.arrayBuffer(), type: b.type }); await d.tracks.ready; await d.completed.catch(() => {}); const n = d.tracks.selectedTrack.frameCount; let t = 0; for (let i = 0; i < n; i++) { const r = await d.decode({ frameIndex: i }); t += r.image.duration; r.image.close(); } return [n, Math.round(t / 1e4) / 100]; })"
-    ENC = "(async ([fmt, merge]) => { const s = __potato.state.project.sequences[0], src = { W: s.w, H: s.h, fps: s.fps, total: 4, render: (g, t, w, h) => __potato.video.renderSeq(g, s, t, w, h) }, b = await __potato.enc.encodeRender(src, fmt, { size: 400, merge }, () => {}); return [b.size, b.frames, ...await " + DEC + "(b)]; })"
+    ENC = "(async ([fmt, merge]) => { const s = __potato.state.project.sequences[0]; await Promise.all(s.scenes.map(x => __potato.store.ensureBitmap(x.mediaId))); const src = { W: s.w, H: s.h, fps: s.fps, total: 4, render: (g, t, w, h) => __potato.video.renderSeq(g, s, t, w, h) }; const b = await __potato.enc.encodeRender(src, fmt, { size: 400, merge }, () => {}); return [b.size, b.frames, ...await " + DEC + "(b)]; })"
     P(page, "(() => { %s.scenes.forEach(x => { delete x.fade; delete x.trans; }); __potato.emit(); })()" % SQ)   # 새 장면은 서서히 0.4초로 들어와요 (8.x처럼). 여기서는 넘김 없이 재요
     gm = P(page, ENC + "(['gif', true])"); gu = P(page, ENC + "(['gif', false])"); wm = P(page, ENC + "(['webp', true])")
     assert gm[1:] == [2, 2, 4.0] and wm[1:] == [2, 2, 4.0] and gu[1:3] == [96, 96] and gm[0] * 20 < gu[0], (gm, gu, wm)
@@ -469,8 +469,8 @@ with sync_playwright() as pw:
     FR = "(() => ['#ff0000', '#00ff00', '#0000ff', '#ffff00'].map(col => { const c = document.createElement('canvas'); c.width = 80; c.height = 60; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 80, 60); return c; }))()"
     PIX = "((t) => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d'); __potato.video.renderSeq(g, %s, t, 40, 30); return [...g.getImageData(20, 15, 1, 1).data].slice(0, 3).map(v => v > 128 ? 1 : 0); })" % SQ
     m0 = P(page, "__potato.state.project.media.filter(m => !m.hidden).length")
-    assert P(page, "__potato.video.addMotion(" + FR + ", 4, '캐릭터', null, { rig: { key: 'k1', src: " + FR + "[0] } })") == 4
-    page.wait_for_function("__potato.state.bitmaps.size >= 7"); x = P(page, SQ + ".scenes[3]")
+    assert P(page, "__potato.video.addMotion(" + FR + ", 4, '캐릭터', null, { at: 3, rig: { key: 'k1', src: " + FR + "[0] } })") == 4   # 자리를 안 주면 고른 장면 바로 뒤에 들어가요(video3.py). 여기서는 맨 끝에
+    P(page, "Promise.all(%s.scenes[3].seq.map(id => __potato.store.ensureBitmap(id))).then(() => 0)" % SQ); x = P(page, SQ + ".scenes[3]")   # 장 그림은 보일 때 풀어요 (여기서는 바로 그려 보려고 미리 풀어요)
     assert len(x['seq']) == 4 and x['sd'] == 0.25 and x['dur'] == 1 and x['loop'] and x['name'] == '캐릭터' and x['rig']['key'] == 'k1' and P(page, SQ + ".scenes.length") == 4 and not x.get('fade')   # 새 장면 넘김을 '바로 넘기기'로 해 둬서
     assert P(page, "__potato.state.project.media.filter(m => !m.hidden).length") == m0 and VW()['sel'] == [x['id']]
     assert [P(page, PIX + "(%f)" % t) for t in (6.1, 6.3, 6.6, 6.9)] == [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0]]

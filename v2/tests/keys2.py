@@ -329,6 +329,62 @@ with sync_playwright() as pw:
     assert P(page, "__potato.ai.jobs.find(j => j.title === '시험 4배').state") == 'done'
     ctx.close()
 
+    # ---- 최종 검수: 작업실에 맞는 메뉴·명령 찾기·편집 메뉴, 8.x Ctrl+D, 작업실마다 되돌리기, 사용법 찾기 ----
+    ctx = br.new_context(viewport={'width': 1280, 'height': 720}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([A]); page.wait_for_function("__potato.state.project.media.length === 1")
+    MID = P(page, "__potato.state.project.media[0].id"); P(page, "__potato.image.openMedias(['%s'])" % MID)
+    page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.project.canvases[0].layers.length === 1")
+    LAYERS = lambda: P(page, "__potato.state.project.canvases[0].layers.length")
+    # 컷 작업실: 이미지 작업실 명령(레이어·고르기·도구)은 꺼지고 메뉴 끝 '이미지 작업실에서 ▸'로 접혀요. 보이지 않는 그림판을 몰래 고치지 않아요
+    page.keyboard.press('Alt+2'); page.wait_for_timeout(200)
+    page.click('.mb-item >> text=레이어'); rows = page.locator('.menu > .menu-item').all_inner_texts(); page.keyboard.press('Escape')
+    assert [r.split('\n')[0] for r in rows] == ['이미지 작업실에서'], rows
+    assert P(page, "__potato.cmds().filter(c => ['layer.delete', 'layer.flipX', 'canvas.turnR', 'tool.text', 'view.fit', 'sel.all'].includes(c.id)).every(c => __potato.keys.roomOf(c) === 'image')")
+    page.click('.mb-item >> text=레이어'); page.click('.menu-more >> text=이미지 작업실에서'); page.wait_for_selector('.menu-sub')
+    assert page.locator('.menu-sub .menu-item:has-text("레이어 지우기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
+    # 명령 찾기: 이 작업실 것이 먼저, 다른 작업실 것은 어디서 하는지 보이고 꺼져 있어요. Enter로 보이지 않는 레이어를 지우지 않아요
+    page.keyboard.press('Control+k'); page.keyboard.type('지우기'); page.wait_for_timeout(100)
+    first = page.locator('.pal-item').first.inner_text(); assert first.startswith('컷'), first
+    assert page.locator('.pal-item:has-text("레이어 지우기")').first.is_disabled() and '이미지 작업실' in page.locator('.pal-item:has-text("레이어 지우기")').first.inner_text()
+    page.keyboard.press('Escape'); page.keyboard.press('Control+k'); page.keyboard.type('레이어지우기'); page.wait_for_timeout(80); page.keyboard.press('Enter'); page.wait_for_timeout(100); page.keyboard.press('Escape')
+    assert LAYERS() == 1
+    page.keyboard.press('Control+k'); page.keyboard.type('마법봉'); page.wait_for_timeout(80); assert '비슷한 색 고르기 도구' in page.locator('.pal-item').first.inner_text(); page.keyboard.press('Escape')   # 사용법에서 쓰는 이름으로도
+    # 편집 메뉴: 지금 작업실의 잘라내기·복사·붙여넣기·복제·지우기·모두 고르기 (키도 그 작업실 것)
+    page.click('.mb-item >> text=편집'); ed = page.locator('.menu > .menu-item').all_inner_texts(); page.keyboard.press('Escape')
+    assert any('요소 복제' in t and 'Ctrl + D' in t for t in ed) and any('모두 고르기' in t for t in ed), ed
+    # 컷 메뉴는 같은 묶음이 한데 모여요 (요소 줄 사이에 다른 묶음이 끼지 않아요)
+    page.click('.mb-item >> text=컷'); kids = P(page, "[...document.querySelector('.menu').children].map(e => e.classList.contains('menu-sep') ? '-' : e.textContent)"); page.keyboard.press('Escape')
+    i0, i1 = kids.index(next(t for t in kids if t.startswith('모두 고르기'))), kids.index(next(t for t in kids if t.startswith('요소 지우기')))
+    assert '-' not in kids[i0:i1 + 1], kids
+    # 이미지 작업실: 고른 곳이 없으면 8.x처럼 Ctrl+D가 레이어 복제, 고른 곳이 있으면 고르기 풀기. 글자 칸의 Ctrl+D는 아무 일도 안 해요
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(200); page.locator('.viewport').focus()
+    page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2
+    page.keyboard.press('Control+a'); page.wait_for_timeout(100); page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2 and not P(page, "__potato.sel.sel.any")
+    page.click('.proj-name'); page.keyboard.press('Control+d'); page.wait_for_timeout(100); assert LAYERS() == 2; P(page, "document.activeElement.blur()")
+    assert P(page, "__potato.cmds().find(c => c.id === 'layer.dupD').of") == 'layer.dup'
+    # 작업실마다 되돌리기: 영상에 장면·글자 → 이미지 작업실에서 뒤집기 → 영상 작업실 Ctrl+Z는 글자를 빼고 그림판은 그대로
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, "(id => { __potato.picked.clear(); __potato.picked.add(id); __potato.run('video.addPicked'); })('%s')" % MID); page.wait_for_timeout(200)
+    P(page, "__potato.run('video.addText')"); page.wait_for_timeout(200); page.keyboard.press('Escape')
+    OV = lambda: P(page, "(__potato.state.project.sequences[0].overs || []).length"); assert OV() == 1
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150)
+    FLIP = lambda: P(page, "!!__potato.state.project.canvases[0].layers.find(l => l.id === __potato.state.project.sel).flipX"); assert FLIP()
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    assert OV() == 0 and FLIP() and P(page, "__potato.store.history.items.at(-1).label") == '되돌리기 · 글자 얹기'
+    page.keyboard.press('Control+Shift+z'); page.wait_for_timeout(150); assert OV() == 1 and FLIP()
+    page.keyboard.press('Alt+5'); page.wait_for_timeout(150); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    assert FLIP() and OV() == 1 and any('이 작업실에서는 더 되돌릴 게 없어요' in t and '작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)   # 일괄 처리 작업실: 다른 작업실의 일은 몰래 되돌리지 않고 어디서 되돌리는지 알려요
+    # 영상 작업실에서 Ctrl+= 은 브라우저 화면 확대로 새지 않아요
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(100)
+    assert P(page, "(() => { const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: '=', code: 'Equal', ctrlKey: true }); document.body.dispatchEvent(e); return e.defaultPrevented; })()") is True
+    # 사용법: 이번에 들어온 것과 키를 찾을 수 있어요. 영상에 넣는 자리와 한 장씩 풀기 메뉴 길도 지금대로
+    help_text = P(page, "__potato.keys.help().flat(2).join(' ')")
+    for w in ['수평 맞추기', '레이어 묶기', '돌려보내기', '찾기와 거르기', 'Ctrl + G', 'Shift + C', 'Ctrl + Alt + M', 'Ctrl + Shift + Enter', 'Alt + Shift + W', 'Ctrl + F', '그림판으로 열어서 검토하기', '고른 장면 바로 뒤에', '종류별로 불러오기 > 영상을 한 장씩', '작업실마다 되돌리기', 'Ctrl + D', '되돌리기 한 번에 중간 장면만 빠져요', '고른 장면 바로 뒤에 장면 한 칸으로', 'AI 메모리 비우기', "'남기고 저장'을 골라도 그 창에서만"]:
+        assert w in help_text, w
+    assert '영상 작업실은 맨 끝 장면으로' not in help_text
+    ctx.close()
+
     # 설치판: 작업 바꾸기는 8.x처럼 Ctrl+Tab, 브라우저 키도 단축키로 고를 수 있어요
     ctx = br.new_context(viewport={'width': 1200, 'height': 800}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     page.add_init_script("window.__TAURI__ = {};"); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys")

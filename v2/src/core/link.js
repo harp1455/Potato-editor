@@ -1,8 +1,8 @@
 // 다른 프로그램과 잇기 (NAIS3 등): 그 프로그램의 저장 폴더를 지켜보다가 새 그림을 보관함으로 가져오고,
 // 반대로 지금 그림을 '보낼 폴더'에 PNG로 내보내요. 프로그램 안쪽을 건드리지 않고 폴더만 같이 써요.
-import { state, idb, emit, commit, ensureFolder, canvasOf, layerOf, withProject } from './store.js';
+import { state, idb, emit, commit, ensureFolder, canvasOf, layerOf, withProject, mediaBlob } from './store.js';
 import { settings } from './settings.js';
-import { byName } from './files.js';
+import { byName, canvasBlob, pngText, withPngText } from './files.js';
 import { addFile } from './library.js';
 import { toast } from '../ui/overlay.js';
 
@@ -139,17 +139,27 @@ export async function resumeWatch() {
 export const resumeClick = () => startWatch(!!L.repick, true);
 // 보내기: 그림판 전체(only면 고른 레이어만)를 '보낼 폴더'에 PNG로 저장해요. 그 폴더를 탐색기에 띄워 두고 상대 프로그램으로 끌어다 놓으면 돼요
 // (붓질 뒤에 투명한 '그리기' 레이어가 골라져 있어도 보이는 그림 그대로 나가게 전체가 기본이에요)
+// 보낼 PNG 굽기: 다른 내보내기처럼 그림판 내보내기 창의 NAI 정보를 따라요 (처음엔 지우기: 글자 칸도 투명도에 숨은 정보도 지워요).
+// 남기기를 골랐으면 그림판을 연 그림의 글자 칸까지 넣어서 NAIS3가 설정을 읽을 수 있게 해요. 자동 흰칠 검토가 남았으면 내보내기처럼 먼저 물어요
+async function sendPng(c, only) {
+  const { flatten, originOf, exportGuard } = await import('../rooms/image.js');
+  if (exportGuard.ask && !await exportGuard.ask([c])) return null;
+  const l = only ? layerOf() : null, flat = await flatten(c, l ? l.id : null), keep = settings.get('meta') === 'keep', src = originOf(c);
+  let blob = await canvasBlob(flat, 'image/png', undefined, keep);
+  if (keep && src && src.meta) { const ob = await mediaBlob(src.id).catch(() => null); if (ob) blob = await withPngText(blob, await pngText(ob)); }
+  const d = new Date(), p2 = n => String(n).padStart(2, '0'), name = `${(l ? l.name : c.name).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)} ${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+  return { blob, name, tail: src && src.meta ? (keep ? ' NAI 정보는 남겼어요.' : ' NAI 정보는 지웠어요.') : '' };
+}
 export async function sendOut(pickDir, only) {
   const T = app();
   if (T) {
     const c = canvasOf(); if (!c) return null;
     try {
       if (pickDir || !L.outPath) { const d = await T.dialog.open({ directory: true, recursive: true, defaultPath: settings.get('linkOutPath') || undefined, title: '보낼 폴더 고르기 (여기에 PNG로 저장해요)' }); if (!d) return null; L.outPath = d; settings.set('linkOutPath', d); }
-      const { flatten } = await import('../rooms/image.js'), l = only ? layerOf() : null, flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
-      const d2 = new Date(), p2 = n => String(n).padStart(2, '0'), name = `${(l ? l.name : c.name).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)} ${p2(d2.getHours())}${p2(d2.getMinutes())}${p2(d2.getSeconds())}.png`;
-      await T.fs.writeFile(await T.path.join(L.outPath, name), new Uint8Array(await blob.arrayBuffer()));
-      if (L.on && L.path === L.outPath) L.seen.add(name);
-      toast(`'${base(L.outPath)}' 폴더에 '${name}'으로 저장했어요. 그 파일을 상대 프로그램 창에 끌어다 놓으면 돼요.`); emit(); return name;
+      const o = await sendPng(c, only); if (!o) return null;
+      await T.fs.writeFile(await T.path.join(L.outPath, o.name), new Uint8Array(await o.blob.arrayBuffer()));
+      if (L.on && L.path === L.outPath) L.seen.add(o.name);
+      toast(`'${base(L.outPath)}' 폴더에 '${o.name}'으로 저장했어요.${o.tail} 그 파일을 상대 프로그램 창에 끌어다 놓으면 돼요.`); emit(); return o.name;
     } catch (e) { toast('보내지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return null; }
   }
   if (!window.showDirectoryPicker) { toast('이 브라우저에서는 폴더로 보낼 수 없어요. PNG로 내보내기를 써 주세요.', 'err'); return null; }
@@ -158,12 +168,11 @@ export async function sendOut(pickDir, only) {
     if (pickDir || !L.out) L.out = pickDir ? await window.showDirectoryPicker({ id: 'potato-link-out', mode: 'readwrite' }) : (await idb.get('blobs', 'link:out')) || await window.showDirectoryPicker({ id: 'potato-link-out', mode: 'readwrite' });
     if (!await allow(L.out, 'readwrite')) { toast('폴더에 저장해도 된다고 허락해 주셔야 해요.', 'err'); return null; }
     await idb.put('blobs', 'link:out', L.out); settings.set('linkOutName', L.out.name);
-    const { flatten } = await import('../rooms/image.js'), l = only ? layerOf() : null, flat = await flatten(c, l ? l.id : null), blob = await new Promise(r => flat.toBlob(r, 'image/png'));
-    const d = new Date(), p2 = n => String(n).padStart(2, '0'), name = `${(l ? l.name : c.name).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 40)} ${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
-    const w = await (await L.out.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
-    if (L.on && L.dir && await L.dir.isSameEntry(L.out)) L.seen.add(name);   // 같은 폴더를 쓰면 내가 보낸 그림을 다시 가져오지 않게
-    toast(`'${L.out.name}' 폴더에 '${name}'으로 저장했어요. 그 파일을 상대 프로그램 창에 끌어다 놓으면 돼요.`); emit();
-    return name;
+    const o = await sendPng(c, only); if (!o) return null;
+    const w = await (await L.out.getFileHandle(o.name, { create: true })).createWritable(); await w.write(o.blob); await w.close();
+    if (L.on && L.dir && await L.dir.isSameEntry(L.out)) L.seen.add(o.name);   // 같은 폴더를 쓰면 내가 보낸 그림을 다시 가져오지 않게
+    toast(`'${L.out.name}' 폴더에 '${o.name}'으로 저장했어요.${o.tail} 그 파일을 상대 프로그램 창에 끌어다 놓으면 돼요.`); emit();
+    return o.name;
   } catch (e) { if (e && e.name !== 'AbortError') toast('보내지 못했어요. ' + (e.message || ''), 'err'); return null; }
 }
 // 보관함 그림 파일을 그대로(NAI 정보까지) '보낼 폴더'에 저장해요. NAIS3에 끌어다 놓으면 그 그림의 프롬프트·설정을 불러올 수 있어요

@@ -12,7 +12,7 @@ import { dialog, toast, busy } from '../ui/overlay.js';
 import { download, clearStealth } from '../core/files.js';
 import { sel } from '../core/select.js';
 import { encodeFrames, canMp4 } from '../core/encode.js';
-import { addMotion } from './video.js';
+import { addMotion, placedWhere } from './video.js';
 
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
 const mediaOf = l => state.project.media.find(m => m.id === l.mediaId);
@@ -54,7 +54,7 @@ function framesDialog(frames, fps, name, rig) {
     { label: '닫기' },
     { label: '영상 작업실로 보내기', run: () => { (async () => {
       const b = busy(`장면을 영상 작업실로 보내는 중이에요. 0 / ${frames.length}`);   // 움직임 장면 한 칸으로 (보관함에 쌓이지 않고, 영상 작업실에서 다시 고칠 수 있어요)
-      try { const n = await addMotion(frames, fps, name, (i, t) => b.set(`장면을 영상 작업실로 보내는 중이에요. ${i} / ${t}`), { rig }); b.done(`움직임 ${n}장을 영상 작업실에 장면 하나로 넣었어요. 그 장면에서 '캐릭터 움직이기로 고치기'로 이어서 고쳐요.`); settings.set('room', 'video'); }
+      try { const n = await addMotion(frames, fps, name, (i, t) => b.set(`장면을 영상 작업실로 보내는 중이에요. ${i} / ${t}`), { rig }), w = placedWhere(); b.done(`움직임 ${n}장을 영상 작업실${w ? '의 ' + w : '에 '}장면 하나로 넣었어요. 그 장면에서 '캐릭터 움직이기로 고치기'로 이어서 고쳐요.`); settings.set('room', 'video'); }
       catch (e) { b.done('영상 작업실로 보내지 못했어요. ' + ((e && e.message) || ''), 'err'); }
     })(); } },
     { label: '파일로 저장', primary: true, run: save },
