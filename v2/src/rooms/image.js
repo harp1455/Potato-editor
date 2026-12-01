@@ -3,7 +3,7 @@ import { PAINT_TOOLS, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paint
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, recording } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -1327,7 +1327,7 @@ async function closeCanvas(d) {
 }
 // 지운 그림판(되돌린 붓질)의 그림은 메모리에서 내려요: 다른 그림판·페이지·장면이 아직 쓰면 그대로 두고, 다시 쓰이면 저장된 것을 읽어 와요
 const picIds = c => (c && c.layers ? c.layers.flatMap(l => [l.mediaId, l.maskId]).filter(Boolean) : []);
-function freePics(cs) { const now = new Set(state.project.canvases.flatMap(picIds)); for (const id of new Set(cs.flatMap(picIds))) if (!now.has(id)) dropBitmap(id); }
+export function freePics(cs) { const now = new Set(state.project.canvases.flatMap(picIds)); for (const id of new Set(cs.flatMap(picIds))) if (!now.has(id)) dropBitmap(id); }
 
 // ---- 글자를 그 자리에서 적고 고치기 (8.x처럼): 새 글자는 누른 자리에, 넣은 글자는 그 위에 글 상자를 띄워요. 바깥을 누르거나 Esc·Ctrl+Enter로 끝내요 ----
 let editor = null;
@@ -1580,20 +1580,15 @@ function cvStack(id) {
     const it = H.items[i]; if (!it.cv || !it.cv.includes(id)) continue;
     if (it.cu === id) { const e = undo.pop(); if (e) redo.push({ i: e.i, s: it.s }); }
     else if (it.cr === id) { const e = redo.pop(); if (e) undo.push({ i: e.i, s: it.s }); }
+    else if (it.wu || it.wr) wholeMove(it, undo, redo, x => x.i, x => ({ i: x.i, s: it.s }));   // 쓰는 곳까지 뺀 일을 한꺼번에 되돌린(다시 한) 기록
+    else if (marked(it)) continue;
     else { undo.push({ i, s: Math.max(it.s, it.rs || 0) }); redo.length = 0; }   // rs = 다시 하기로 살린 때 (그때가 그 일의 '한 때'예요)
   }
   return { undo, redo };
 }
 const snapCv = (i, id) => history.items[i].snap.canvases.find(x => x.id === id) || null;
-const plainOf = (it, id) => it && !it.cu && !it.cr && it.cv && it.cv.length === 1 && it.cv[0] === id;   // 그 그림판 하나만 바꾼 보통 기록
-// 그림판 하나만 기록(from = 그 기록의 작업 모양) 속 모양으로 바꿔요 (다른 그림판은 그대로)
-function putCanvas(from, id) {
-  const p = state.project, k = p.canvases.findIndex(x => x.id === id), was = from.canvases.find(x => x.id === id); if (k < 0 || !was) return;
-  const n = JSON.parse(JSON.stringify(was)); p.canvases[k] = n;
-  const have = new Set(p.media.map(m => m.id));   // 그사이 보관함에서 지운 그림이면 다시 넣어요
-  for (const l of n.layers) for (const mid of [l.mediaId, l.maskId]) if (mid && !have.has(mid)) { const m = from.media.find(m => m.id === mid); if (m) { p.media.push({ ...m }); have.add(mid); } }
-  if (!n.layers.some(l => l.id === p.sel)) p.sel = n.layers.some(l => l.id === from.sel) ? from.sel : null;
-}
+const plainOf = (it, id) => it && !marked(it) && it.cv && it.cv.length === 1 && it.cv[0] === id;   // 그 그림판 하나만 바꾼 보통 기록 (그림판 하나만 바꾸기 putCanvas는 store.js에)
+const areaOnly = i => { const A = areasOf(i); return !history.items[i].whole && A.length > 0 && !A.includes('image'); };   // 컷·영상 작업실에서만 보이는 일
 // 기록째 옮기기: 보던 탭은 그대로 두고(그 탭이 남아 있으면), show를 주면 그 탭을 보여요 (지운 그림판을 살렸을 때 등)
 function wholeJump(i, show) {
   const p0 = state.project, a = show || p0.activeCanvas, s = p0.sel;
@@ -1612,13 +1607,13 @@ function roomUndo(dir) {
   const H = history, top = H.items[H.at], S = cvStack(c.id), p = state.project;
   if (dir < 0) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일
-    const plain = H.at > 0 && !top.cu && !top.cr, gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
-    const whole = plain && (gone.length || top.whole || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;   // whole = 그림판·컷·장면에 걸친 보관함 일 (쓰는 곳에서도 빼기)
+    const plain = H.at > 0 && !marked(top), gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
+    const whole = plain && (gone.length || top.whole || (!top.cv.length && !areasOf(H.at).length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;   // whole = 그림판·컷·장면에 걸친 보관함 일 (쓰는 곳에서도 빼기)
     // 이 그림판을 연 일은 그것이 정말 마지막에 한 일일 때만 되돌려요: 붓질 따위를 되돌린 뒤나 고른 곳을 되돌린 뒤에 Ctrl+Z를 더 눌러도
     // 함께 연 그림판들이 한꺼번에 닫히지 않게 (8.x처럼 '더 되돌릴 게 없어요')
     let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && (e.i !== H.at || H.at !== H.items.length - 1 || selRedoAt() > Math.max(top.s, top.rs || 0))) e = null;
     const sAt = selUndoAt(), best = Math.max(sAt, whole, e ? e.s : 0);
-    if (!best) { toast('이 그림판에서는 더 되돌릴 게 없어요. 다른 탭에서 한 일은 그 탭에서 되돌려요.'); return true; }
+    if (!best) { toast('이 그림판에서는 더 되돌릴 게 없어요. ' + (plain && areaOnly(H.at) ? awayText(H.at, -1) : '다른 탭에서 한 일은 그 탭에서 되돌려요.')); return true; }
     if (best === sAt) { selUndo(); return true; }
     if (best === whole) { top.u = stamp(); wholeJump(H.at - 1, gone.length === 1 ? gone[0].id : null); return true; }   // u = 한 칸 뒤로 되돌린 때 (다시 하기 차례를 맞춰요)   // 지운 탭 하나면 그 탭을, 여럿이면(다른 그림판 모두 지우기) 보던 탭 그대로
     if (e.i === H.at && (plainOf(top, c.id) || !snapCv(e.i - 1, c.id))) {
@@ -1627,16 +1622,22 @@ function roomUndo(dir) {
       if (opened > 1) toast(`그림판 ${opened}개를 연 것을 되돌렸어요. 다시 하기(Ctrl+Shift+Z)로 다시 열려요.`);   // 여러 탭이 한꺼번에 닫혀 놀라지 않게
       return true;
     }   // 마지막 기록이 이 그림판 것: 기록에서 한 칸 뒤로
-    // 다른 탭 일 너머의 이 그림판 일: 이 그림판만 되돌린 것을 기록해요 (앞서 한 칸씩 뒤로 간 이 그림판의 일은 keepRedo가 먼저 살려 둬요)
+    // 다른 탭 일 너머의 이 그림판 일: 이 그림판만 되돌린 것을 기록해요 (앞서 한 칸씩 뒤로 간 일은 keepFuture가 먼저 다시 하기로 살려 둬요)
+    if (H.items[e.i].whole) return wholeStep(e.i, -1);   // 쓰는 곳까지 뺀 일은 그림판·컷·장면을 한꺼번에 (못 하면 무엇부터 되돌릴지 알려요)
     const to = H.items[e.i - 1].snap, lab = H.items[e.i].label;
-    keepRedo(c.id); putCanvas(to, c.id); commit('되돌리기 · ' + lab, { cu: c.id }); return true;
+    keepFuture(); putCanvas(to, c.id); commit('되돌리기 · ' + lab, { cu: c.id }); return true;   // 한 칸씩 뒤로 간 일(다른 탭·컷·영상 것도)은 다시 하기로 남겨요
   }
   // 고른 곳 다시 하기는 그 뒤로 새로 한 일이 없을 때만 ('되돌리기 · …'·'다시 하기 · …' 기록은 새로 한 일이 아니에요)
-  const last = H.items.findLast(it => !it.cu && !it.cr) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
+  const last = H.items.findLast(it => !marked(it)) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
   // 한 칸씩 뒤로 간 기록에 이 그림판 일이 있으면 그것이 먼저예요: 그 일은 '되돌리기 · …' 기록보다 나중에 한 일이라, 그걸 두고 앞의 것을 다시 하면 방금 되돌린 일이 사라져요
-  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, mine = !!(next && (next.whole || (next.cv && (next.cv.includes(c.id) || !next.cv.length)))), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저
+  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, away = !!next && areaOnly(H.at + 1), mine = !!(next && !away && (next.whole || (next.cv && (next.cv.includes(c.id) || !next.cv.length)))), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저 (컷·영상에서만 한 일은 빼고)
   if (sAt && sAt > (rr ? rr.s : 0) && sAt > (next && next.u || 0)) { selRedo(); return true; }   // 되돌린 차례의 거꾸로: 고른 곳을 기록보다 나중에 되돌렸을 때만 고른 곳부터 (u = 그 기록을 되돌린 때)
-  if (rr) { putCanvas(H.items[rr.i].snap, c.id); commit('다시 하기 · ' + H.items[rr.i].label, { cr: c.id }); return true; }
+  if (rr) {
+    if (H.items[rr.i].whole) return wholeStep(rr.i, 1);
+    const to = H.items[rr.i].snap, lab = H.items[rr.i].label; keepFuture(); putCanvas(to, c.id); commit('다시 하기 · ' + lab, { cr: c.id }); return true;   // 한 칸씩 뒤로 간 다른 곳의 일은 다시 하기로 남겨요
+  }
+  if (away && H.items.some((x, i) => i > H.at && (x.cv || []).includes(c.id)) && keepFuture()) return roomUndo(1);   // 컷·영상 일 너머에 이 그림판 일이 있으면 표시 기록으로 바꾼 뒤 그것부터
+  if (away) { toast(awayText(H.at + 1, 1)); return true; }
   if (next) {   // 한 칸씩 뒤로 간 기록 (기록 패널이나 다른 작업실에서 되돌린 것도)
     const other = !next.whole && next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
     next.rs = stamp(); wholeJump(H.at + 1, other); if (other) toast(`'${canvasOf().name}' 그림판에서 다시 했어요: ${next.label}`);
@@ -1644,18 +1645,11 @@ function roomUndo(dir) {
   }
   toast('이 그림판에서는 다시 할 게 없어요.'); return true;
 }
-// 한 칸씩 뒤로 간 기록이 모두 이 그림판 것이면, 다른 일에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게).
-// 이 그림판만 되돌릴 때와 다른 탭으로 넘어갈 때 불러요 (다른 탭에서 새로 한 일이 이 그림판의 다시 하기를 지우지 않게, 8.x처럼 그림마다 따로)
-// 기록되기를 기다리는 일이 있으면 그 일이 곧 기록되며 이어지니 그대로 둬요. (기록이 가득 차면 번호가 밀리니 번호 대신 기록 자체를 잡아 둬요)
-export function keepRedo(id) {
-  const H = history, fut = H.items.slice(H.at + 1);   // 그림판을 열거나 지운 기록은 빼요 (되살릴 그림판 자체가 없어지니까요)
-  // 되돌리기를 쉬는 동안(AI·내보내기 일)에는 기록째 옮길 수 없으니 그대로 둬요: 옮기지 못한 채 '되돌리기 · …'만 쌓으면 다시 하기가 거꾸로 돼요
-  if (!fut.length || recording() || view.live || heldWhat().length || !fut.every((it, k) => plainOf(it, id) && snapCv(H.at + k, id) && snapCv(H.at + k + 1, id))) return;
-  // 아직 기록하지 않은 것(그림을 넣는 중 등)이 있으면 기록째 옮기다 잃을 수 있어서 그대로 둬요. 저장한 때(at)는 저장할 때마다 바뀌니 빼고 견줘요
-  const plain = q => JSON.stringify({ ...q, sel: 0, activeCanvas: 0, at: 0 }); if (plain(state.project) !== plain(H.items[H.at].snap)) return;
-  const steps = fut.map((it, k) => [H.items[H.at + k].snap, it.label]).reverse(); wholeJump(H.items.length - 1); if (H.at !== H.items.length - 1) return;   // 기록째 옮기지 못했으면 아무것도 쌓지 않아요
-  for (const [from, l] of steps) { putCanvas(from, id); commit('되돌리기 · ' + l, { cu: id }); }
-}
+// 한 칸씩 뒤로 간 기록이 모두 그림판 하나씩만 바꾼 일이면, 다른 일에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요 (다시 하기로 살릴 수 있게).
+// 다른 탭으로 넘어갈 때 불러요 (다른 탭에서 새로 한 일이 이 그림판의 다시 하기를 지우지 않게, 8.x처럼 그림마다 따로).
+// 쓰는 곳까지 뺀 일·컷으로 돌려보내기·컷·영상 일이 있으면 그대로 둬요 (한 곳만 되돌린 것으로 적으면 컷·장면에 다시 해진 채 남아요). 하는 일은 store.js keepFuture
+export function keepRedo() { keepFuture(false); }
+setFutureBusy(() => !!view.live);   // 글자를 고치는 중이면 그대로 (기록째 옮기면 고치던 글자가 엉뚱한 곳에 들어가요)
 function roomCan(dir) {
   const c = canvasOf(); if (settings.get('room') !== 'image' || !c) return null;
   if (dir < 0) return history.at > 0 || sel.undo.length > 0;

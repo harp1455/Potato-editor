@@ -343,5 +343,54 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); page.wait_for_timeout(200)
     assert not P(page, SQ + ".scenes.some(x => x.seq)") and P(page, "__potato.state.project.canvases[0].layers[0].flipX") is True and P(page, "__potato.state.project.canvases.length") == 1
     assert not errs, errs
+
+    # ---- 합친 뒤 검수: 작업실마다 되돌리기·다시 하기. 다른 작업실 일 너머로 되돌려도 이 작업실의 다시 하기가 남고(컷·영상), 다른 작업실의 다시 하기도 지우지 않아요.
+    #      어느 차례로 되돌리고 다시 해도 처음 모양으로 돌아와요 ----
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.cut && __potato.picked")
+    ids = P(page, """(async () => { const S = __potato.store, ids = [], c = document.createElement('canvas'); c.width = 160; c.height = 120; const g = c.getContext('2d');
+      for (let i = 0; i < 3; i++) { g.fillStyle = ['#c33', '#3c3', '#33c'][i]; g.fillRect(0, 0, 160, 120); ids.push((await S.addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `색 ${i}.png`, { type: 'image/png' }))).id); }
+      S.commit('그림 넣기'); return ids; })()""")
+    P(page, "__potato.image.openMedias(%s)" % json.dumps(ids[:1])); page.wait_for_function("__potato.state.project.canvases.length === 1"); page.wait_for_timeout(200)
+    P(page, "(p => { p.sel = p.canvases[0].layers[0].id; __potato.emit(); })(__potato.state.project)")
+    def room(k): page.keyboard.press(k); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()")
+    def key(k): page.keyboard.press(k); page.wait_for_timeout(150)
+    def pick(i): P(page, "(id => { __potato.picked.clear(); __potato.picked.add(id); __potato.emit(); })(%s)" % json.dumps(ids[i]))
+    LOOK = "(p => [!!p.canvases[0].layers[0].flipX, !!p.canvases[0].layers[0].flipY, (p.pages || []).length, (p.sequences || []).reduce((n, q) => n + q.scenes.length, 0)])(__potato.state.project)"
+    look = lambda: P(page, LOOK)
+    # 컷: 컷 채우기 → (이미지) 뒤집기 → 컷 채우기. 컷 Ctrl+Z 두 번, Ctrl+Shift+Z 두 번이면 컷 둘이 모두 돌아와요 (뒤의 것이 사라지지 않게)
+    room('Alt+2'); pick(1); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(150)
+    room('Alt+1'); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150)
+    room('Alt+2'); pick(2); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(150); assert look() == [True, False, 2, 0], look()
+    key('Control+z'); assert look() == [True, False, 1, 0]; key('Control+z'); assert look() == [True, False, 0, 0]
+    key('Control+Shift+z'); assert look() == [True, False, 1, 0]; key('Control+Shift+z'); assert look() == [True, False, 2, 0], look()
+    # 영상도 같아요
+    room('Alt+3'); pick(1); P(page, "__potato.run('video.addPicked')"); page.wait_for_timeout(150)
+    room('Alt+1'); P(page, "__potato.run('layer.flipY')"); page.wait_for_timeout(150)
+    room('Alt+3'); pick(2); P(page, "__potato.run('video.addPicked')"); page.wait_for_timeout(150); assert look() == [True, True, 2, 2], look()
+    key('Control+z'); key('Control+z'); assert look() == [True, True, 2, 0], look()
+    key('Control+Shift+z'); key('Control+Shift+z'); assert look() == [True, True, 2, 2], look()
+    # 이미지에서 되돌린 뒤집기는 컷 작업실의 Ctrl+Z 뒤에도 이미지 작업실에서 다시 해요
+    room('Alt+1'); page.locator('.viewport').focus(); key('Control+z'); assert look() == [True, False, 2, 2], look()
+    room('Alt+2'); key('Control+z'); assert look() == [True, False, 1, 2], look()
+    room('Alt+1'); page.locator('.viewport').focus(); key('Control+Shift+z'); assert look() == [True, True, 1, 2], look()
+    room('Alt+2'); key('Control+Shift+z'); assert look() == [True, True, 2, 2], look()
+    # 이미지 작업실의 Ctrl+Shift+Z는 컷·영상에서 되돌린 일을 몰래 다시 하지 않아요
+    room('Alt+3'); key('Control+z'); assert look() == [True, True, 2, 1]
+    room('Alt+1'); page.locator('.viewport').focus(); key('Control+Shift+z'); assert look() == [True, True, 2, 1], look()
+    room('Alt+3'); key('Control+Shift+z'); assert look() == [True, True, 2, 2], look()
+    # 세 작업실을 섞은 차례: 영상·컷·이미지 차례로 되돌리고 같은 차례로 다시 하면 처음 모양으로
+    start = look(); order = [('Alt+3', 3), ('Alt+2', 2), ('Alt+1', 0)]
+    for k, _ in order:
+        room(k)
+        if k == 'Alt+1': page.locator('.viewport').focus()
+        key('Control+z')
+    assert look() == [True, False, 1, 1], look()
+    for k, _ in order:
+        room(k)
+        if k == 'Alt+1': page.locator('.viewport').focus()
+        key('Control+Shift+z')
+    assert look() == start, (look(), start)
+    assert not errs, errs
     br.close()
 print('통과')

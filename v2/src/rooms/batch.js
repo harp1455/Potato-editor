@@ -271,8 +271,9 @@ async function finishTabs() {
   if (!ok) return;
   const ids = new Set(its.map(x => x.c.id)); if (state.project.id === pid) parkSet(null);
   if (await confirmBox('검토한 그림판 닫기', `저장을 마쳤어요. 검토에 쓴 그림판 ${ids.size}개를 닫을까요? 보관함의 원래 그림은 그대로예요. 되돌리기로 다시 열 수 있어요.`, '닫기')) {
-    const P = state.project, keep = P.canvases.filter(c => !ids.has(c.id)); P.canvases = keep; if (!keep.some(c => c.id === P.activeCanvas)) { P.activeCanvas = (keep[0] || {}).id || null; P.sel = null; }
+    const P = state.project, keep = P.canvases.filter(c => !ids.has(c.id)), gone = P.canvases.filter(c => ids.has(c.id)); P.canvases = keep; if (!keep.some(c => c.id === P.activeCanvas)) { P.activeCanvas = (keep[0] || {}).id || null; P.sel = null; }
     if (!keep.some(c => c.czr)) RV.on = false; commit(`검토한 그림판 ${ids.size}개 닫기`);
+    (await import('./image.js')).freePics(gone);   // 닫은 그림판의 그림(바탕·흰칠)도 메모리에서 내려요 (다른 그림판 모두 지우기처럼. 30장씩 검토해도 판마다 쌓이지 않게)
   }
 }
 // 결과를 내보내요: 파일로(ZIP·폴더) / 보관함의 새 폴더에(원래 폴더 모양 그대로) / 둘 다

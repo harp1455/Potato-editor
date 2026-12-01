@@ -23,9 +23,11 @@ const OWN = { tool: 'image', layer: 'image', sel: 'image', canvas: 'image', vide
 const HOME = { 'video.sendCut': 'cut', 'video.sendImage': 'image', 'tool.swatches': null, 'view.guideCenter': 'image', 'view.guideThirds': 'image', 'view.guideAt': 'image', 'view.guideShow': 'image', 'view.guideClear': 'image', 'view.rulers': 'image', 'view.fit': 'image', 'view.100': 'image', 'view.in': 'image', 'view.out': 'image' };
 export const roomOf = c => c.room || (c.id in HOME ? HOME[c.id] : OWN[c.id.split('.')[0]]) || null;
 export const ROOM_NAMES = { image: '이미지', cut: '컷', video: '영상', character: '캐릭터', batch: '일괄 처리' };
-// 지금 작업실에서는 보이지 않는 그림판을 고치는 명령인지: 이미지 작업실 명령을 다른 작업실의 메뉴·명령 찾기에서 누르면
-// 보이지 않는 그림판이 몰래 바뀌어요. 그런 명령은 메뉴와 명령 찾기에서 꺼요 (단축키는 원래 그 작업실에서만 들어요)
-export const blind = c => roomOf(c) === 'image' && settings.get('room') !== 'image';
+// 지금 작업실에서는 보이지 않는 것을 고치는 명령인지: 다른 작업실 명령(이미지 그림판·컷 페이지·영상 장면)을 메뉴·명령 찾기에서 누르면
+// 보이지 않는 곳이 몰래 바뀌고, 그 작업실의 되돌리기로만 돌아와요. 그런 명령은 메뉴 끝의 '○○ 작업실에서 ▸'로 접고 꺼요 (단축키는 원래 그 작업실에서만 들어요).
+// ANY = 어느 작업실에서나 해도 되는 명령 (도는 일괄 처리 멈추기)
+const ANY = new Set(['batch.stop']);
+export const blind = c => { const r = roomOf(c); return !!r && r !== settings.get('room') && !ANY.has(c.id); };
 export const canUse = c => !blind(c) && canRun(c);
 // 이 작업실에서는 못 하고 다른 작업실에서 하는 명령이면 그 작업실 (메뉴 끝의 '○○ 작업실에서 ▸'와 명령 찾기에 써요). c.homes = 하는 작업실 목록 (AI 명령 등)
 export const awayRoom = c => { const here = settings.get('room'), r = roomOf(c); if (r) return r !== here && !canUse(c) ? r : null; return c.homes && !c.homes.includes(here) ? c.homes[0] : null; };

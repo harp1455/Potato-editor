@@ -193,7 +193,11 @@ with sync_playwright() as pw:
     zpx = lambda n, fx, fy: page.evaluate(PX, [base64.b64encode(z.read(n)).decode(), fx, fy])
     assert white(zpx('캐릭터A/가.png', 0.2, 0.2)) and not white(zpx('캐릭터A/가.png', 0.7, 0.7)) and not white(zpx('캐릭터A/나.png', 0.2, 0.2))   # 흰칠은 그림판 그대로 (못 찾은 '나'는 그대로)
     page.wait_for_selector('.dlg >> text=검토한 그림판 닫기'); assert any('자동 흰칠은 2장에 들어갔어요' in t for t in toasts(page)), toasts(page)
+    pics = P(page, CVS + ".flatMap(c => c.layers.map(l => l.mediaId))"); assert len(pics) == 5 and all(P(page, "__potato.state.bitmaps.has('%s')" % m) for m in pics)
     page.click('.dlg-foot >> text=닫기'); page.wait_for_function(CVS + ".length === 0"); assert page.locator('.czr-strip').count() == 0
+    # (합친 뒤 검수) 닫은 검토 그림판의 그림(바탕·흰칠)은 다른 그림판 지우기처럼 내려 둘 차례에 들어가요: 다른 그림이 여섯 장 더 내려가면 메모리에서 빠져요 (30장씩 검토해도 쌓이지 않게)
+    P(page, "[...'abcdef'].forEach(k => __potato.store.dropBitmap('zz' + k))")
+    assert not any(P(page, "__potato.state.bitmaps.has('%s')" % m) for m in pics), [P(page, "__potato.state.bitmaps.has('%s')" % m) for m in pics]
     page.keyboard.press('Control+z'); page.wait_for_function(CVS + ".length === 3"); P(page, "__potato.run('ai.czClear')")
 
     # ---- 11) 컷 작업실: AI 메뉴가 고른 컷의 그림에 하고, 못 하는 것은 꺼져요 ----
