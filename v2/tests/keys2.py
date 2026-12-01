@@ -192,7 +192,16 @@ with sync_playwright() as pw:
     vexp = next(b for s, a, b in rows if s == '영상 작업실' and a == '내보내기'); assert vexp.startswith('Ctrl + E(8.x처럼 Ctrl+M도') and 'Ctrl+M.' not in vexp, vexp
     for s, a, b in rows:   # 자동 흰칠을 Ctrl+Shift+W로 안내하는 줄이 없어요 (바뀐 까닭으로만 나와요)
         if 'Ctrl+Shift+W' in b: assert '대신' in b or '바꿨어요' in b or '브라우저' in b, (s, a, b)
-    assert any(s == '컷 작업실' and a == '단축키' and 'Alt + W 이 페이지의 컷 자동 흰칠' in b for s, a, b in rows)
+    assert any(s == '컷 작업실' and a == '단축키' and 'Alt + W 고른 컷 자동 흰칠(고른 컷이 없으면 이 페이지의 컷)' in b for s, a, b in rows)
+    # 최종 검수(사용법): 이번에 들어온 것을 제 칸에서 찾고, 바뀐 것은 지금대로 안내해요
+    R = {(s, a): b for s, a, b in rows}
+    assert '깔때기' in R[('보관함', '찾기와 거르기')] and "'NAI 정보'·'사용 중'·'NEW' 단추" not in R[('보관함', '찾기와 거르기')]   # 거르기는 깔때기 단추의 메뉴예요
+    assert '보이는 그대로' in R[('AI 도구', '자동 흰칠')] and '고른 레이어에서 가릴 곳을' not in R[('AI 도구', '자동 흰칠')]   # 처음엔 보이는 그대로에서 찾아요
+    assert 'Alt + Shift + W' in R[('이미지 작업실', '자동 흰칠 검토')] and '흰칠 없이 확인할까요?' in R[('이미지 작업실', '자동 흰칠 검토')]
+    assert '선화' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')] and '30장' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')]
+    assert '기다리기 / 멈추고 바꾸기' in R[('작업', '일이 도는 동안 바꾸기')] and '투명도' in R[('보관함', '저장할 때 NAI 정보')] and '백업 ZIP' in R[('보관함', '저장할 때 NAI 정보')]
+    assert '원래 정보를 그대로 남겨요' not in ' '.join(R.values())   # NAIS3로 보내기도 NAI 정보 설정을 따라요 (예전 안내가 남지 않게)
+    for k in [('이미지 작업실', '대사 번역·다듬기'), ('이미지 작업실', '컷 페이지로'), ('컷 작업실', '빈 컷 채우기'), ('컷 작업실', '컷으로 돌려보내기'), ('영상 작업실', '메뉴'), ('NovelAI·제미나이', 'API 금액과 예산'), ('새로 바뀐 것', 'NAI 정보 지키기'), ('새로 바뀐 것', '영상에 넣는 자리')]: assert k in R, k
     assert any(s == '이미지 작업실' and a == '되돌리기' and '다른 탭에 다녀와도' in b for s, a, b in rows)   # 이미지 갈래가 고친 줄(옛 줄 대신)
     assert any(s == 'NovelAI·제미나이' and a == 'NAIS3 잇기' and '60장까지' in b for s, a, b in rows)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '흰칠'); page.wait_for_timeout(80)
