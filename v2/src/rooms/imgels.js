@@ -9,9 +9,9 @@ import { keysOf } from '../core/cmd.js';
 import { toast, showMenu, askText } from '../ui/overlay.js';
 import { PRESETS, SHAPES as BUB_SHAPES, LINES, TAILS } from '../core/bubble.js';
 import { SFX_PRESETS, textLayout } from '../core/lettering.js';
-import { renderEl, fitText, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, lastOf, defLook, styles } from './cut.js';
-import { view, draw, drawSoon, moveStart, moveEnd, viewCenter, viewWrap, textEditor, fontSel, flatten, bgOn } from './image.js';
-import { addText, textLook, presetPatch, isText, textScale, moveMask } from './paint.js';
+import { renderEl, fitText, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, lastOf, defLook, styles, aiTextDialog } from './cut.js';
+import { view, draw, drawSoon, moveStart, moveEnd, viewCenter, viewWrap, textEditor, fontSel, flatten, bgOn, exportGuard, picked } from './image.js';
+import { addText, textLook, presetPatch, isText, textScale, moveMask, retext } from './paint.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, showSfxTab } from '../ui/sfxpanel.js';
 
 // 틀·집중선·색 화면은 빈 곳이 많아서, 진하게 칠해진 곳(글·띠·선)을 눌렀을 때만 골라져요 (밑의 그림을 고르기 쉽게)
@@ -130,6 +130,17 @@ async function reEl0(id, patch, label, { fold = false, quiet = false } = {}) {
   if (l.name === elName(old)) l.name = elName(e);
   if (!quiet) commit(label); dropBitmap(m0); if (++baked % 20 === 0) tidyMedia();
   return l;
+}
+
+// ---- 대사 번역·다듬기 (8.x 이미지 편집의 'AI로 번역·다듬기'·'페이지 번역'): 고른 말풍선·글자 레이어, 없으면 이 그림판의 대사 모두 ----
+const txOf = l => (isText(l) ? String(l.text.text || '') : isEl(l) && l.el.type === 'bubble' ? String(l.el.text || '') : '');
+export const txLayers = (c = canvasOf()) => { if (!c) return { ls: [], all: false }; const has = l => !!txOf(l).trim() && !l.locked, p = picked().filter(has); return p.length ? { ls: p, all: false } : { ls: c.layers.filter(l => l.visible && has(l)), all: true }; };
+export function aiTextLayers() {
+  const c = canvasOf(), { ls, all } = txLayers(c); if (!ls.length) { toast('대사가 적힌 말풍선이나 글자가 없어요.'); return; }
+  const ctx = c.layers.filter(l => !ls.includes(l) && txOf(l).trim()).map(txOf);
+  // 한 번에 다시 굽고 기록은 하나로 (말풍선은 '글자에 맞춰 크기 자동 조절'이 켜져 있으면 새 대사에 맞춰요)
+  const put = (vals, label) => pendRec(Promise.all(ls.map((l, i) => { const v = vals[i]; if (typeof v !== 'string' || !v.trim()) return null; return isText(l) ? retext(l.id, { text: v }, label, false, true) : reEl(l.id, x => { x.text = v; if (x.auto) fitText(x); }, label, { quiet: true }); })).then(() => { if (state.project.canvases.includes(c)) commit(label); }));
+  aiTextDialog({ es: ls.map(l => ({ type: isText(l) ? 'text' : 'bubble', text: txOf(l) })), ctx, all, put });
 }
 
 // ---- 화면에서 ----
@@ -252,11 +263,16 @@ export function elSec(c, l) {
   const e = l.el, T = e.type;
   // mem = 다음 말풍선에도 기억할 값 (따로 안 주면 바꾼 값 그대로)
   // 구워지는 동안에도 바뀐 모양을 그림판에 바로 보여요
+  // 함께 고른 같은 종류의 요소(말풍선 여럿 등)에도 같이 넣어요 (컷 작업실처럼). 대사는 이 말풍선만. 기록은 한 번에
+  const peers = () => picked().filter(x => x !== l && isEl(x) && x.el.type === T && !x.locked && c.layers.includes(x));
   const set = (patch, label, mem) => {
     const fn = typeof patch === 'function', apply = x => { if (fn) patch(x); else Object.assign(x, patch); if (T === 'bubble' && x.auto && (fn || Object.keys(patch).some(k => FIT.has(k)))) fitText(x); };
     const pv = clone(l.el); apply(pv); const lv = view.live = { id: l.id, el: pv }; draw();
     mem = mem || (fn ? {} : patch); if (T === 'bubble') remember(c, mem, Object.keys(mem));
-    return reEl(l.id, apply, label).then(() => { if (view.live === lv) { view.live = null; draw(); } });
+    const end = () => { if (view.live === lv) { view.live = null; draw(); } }, more = !fn && 'text' in patch ? [] : peers();
+    if (!more.length) return reEl(l.id, apply, label).then(end);
+    const ts = [l, ...more], was = ts.map(x => JSON.stringify(x.el)), now = () => ts.map(x => { const y = c.layers.find(z => z.id === x.id); return y && JSON.stringify(y.el); });
+    return pendRec(Promise.all(ts.map(x => reEl(x.id, apply, label, { quiet: true }))).then(() => { if (now().some((j, i) => j && j !== was[i])) commit(`${label} (${ts.length}개)`); end(); }));
   };
   const live = patch => { const x = { ...clone(l.el), ...patch }; if (T === 'bubble' && x.auto && Object.keys(patch).some(k => FIT.has(k))) fitText(x); view.live = { id: l.id, el: x }; draw(); };
   const num = (label, k, step = 1, lim = {}) => h('label.field', null, h('span.field-name.w', null, label), h('input.num', { type: 'number', value: rd(e[k] ?? lim.def ?? 0), step, min: lim.min, max: lim.max, 'aria-label': lim.aria || label, onchange: ev => { const v = parseFloat(ev.target.value); if (!isNaN(v)) set(lim.put ? x => lim.put(x, clamp(v, lim.min ?? -1e6, lim.max ?? 1e6)) : { [k]: clamp(v, lim.min ?? -1e6, lim.max ?? 1e6) }, label); } }));
@@ -268,12 +284,13 @@ export function elSec(c, l) {
   const fill2 = (def, label = '아래쪽 색') => h('label.check', { title: '아래로 갈수록 다른 색으로 물들어요' }, h('input', { type: 'checkbox', checked: !!e.fill2, 'aria-label': label + ' 쓰기', onchange: ev => set({ fill2: ev.target.checked ? def : '' }, label) }), e.fill2 ? h('input', { type: 'color', value: e.fill2, 'aria-label': label, onchange: ev => set({ fill2: ev.target.value }, label) }) : label);
   const boxWH = () => { const put = k => (x, v) => { const m = mid(x); x[k] = v; if (k === 'w') x.x = m.x - v / 2; else x.y = m.y - v / 2; delete x.auto; }; return h('div.field-row', null, num('가로', 'w', 1, { min: 16, max: 20000, put: put('w') }), num('세로', 'h', 1, { min: 16, max: 20000, put: put('h') })); };
   const fitCanvas = () => btn('그림판에 꼭 맞추기', '그림판 전체를 덮게 자리와 크기를 맞춰요', () => fitToCanvas(c, l));
-  const out = [h('h3.sec', null, e.screen ? '색 화면' : EL_NAME[T] || '요소')];
+  const n = peers().length, out = [h('h3.sec', null, e.screen ? '색 화면' : EL_NAME[T] || '요소'), n ? h('p.panel-note', null, `아래 설정은 고른 ${EL_NAME[T] || '요소'} ${n + 1}개에 함께 들어가요${T === 'bubble' ? ' (대사는 이 말풍선만)' : ''}.`) : null];
   if (T === 'bubble') {
     const ta = h('textarea.text.area', { rows: 3, 'aria-label': '대사', value: e.text || '', oninput: () => live({ text: ta.value }), onchange: () => set({ text: ta.value }, '대사 고치기'), onblur: () => { if (ta.value === (e.text || '') && view.live && view.live.id === l.id) { view.live = null; draw(); } } });
     const mine = styles().filter(s => s.type === 'bubble');
     out.push(h('div.bub-grid', { role: 'group', 'aria-label': '말풍선 종류' }, PRESETS.map((pr, i) => h('button.bub-pre', { title: pr.name, 'aria-label': pr.name + ' 말풍선', onclick: () => set(unitLook(c, pr.props), '말풍선 종류') }, bubSample(pr.props, 'p' + i)))),
       h('label.stack', null, h('span.field-name', null, '대사'), ta),
+      h('div.btn-row', null, btn('AI로 번역·다듬기…', `이 말풍선 대사를 제미나이로 번역하거나 더 짧게·자연스럽게 다듬어요. 후보 셋 중에 골라요 (${keysOf('layer.aiText') || '레이어 메뉴'})`, () => aiTextLayers())),
       h('div.btn-row', null, btn('그 자리에서 고치기', '그림판 위에서 바로 고쳐요 (Enter, 말풍선을 두 번 누르기)', () => editEl(l)), btn('글자에 맞추기', '대사가 넉넉히 들어가게 말풍선 크기를 맞춰요', () => set(x => fitText(x), '글자에 맞추기')), btn('다르게 그리기', '같은 모양을 손으로 다시 그린 것처럼 조금 다르게 그려요', () => set({ seed: 1 + Math.floor(Math.random() * 99999) }, '다르게 그리기'))),
       h('div.field-row', null, num('글자 크기', 'size', 1, { min: 4, max: 1200 }), h('label.field', null, h('span.field-name.w', null, '글꼴'), fontSel(e.font, v => set({ font: v }, '글꼴')))),
       h('div.field-row', null, col('글자색', 'color', '#111111'), chk('굵게', 'bold')),
@@ -333,22 +350,42 @@ export function flipEl(l, ax) {
   return false;
 }
 
-// ---- 이 그림판을 컷 페이지로 열기 (8.x에서 컷 편집으로 넘기던 것처럼): 그림은 꽉 찬 컷 하나로, 말풍선·글자 레이어는 컷 요소로 ----
-export async function toCutPage() {
-  const c = canvasOf(); if (!c) return; const vis = c.layers.filter(l => l.visible), plain = vis.filter(l => !isEl(l) && !isText(l));
-  const flat = await flatten({ ...c, layers: plain }), m = await saveCv(flat, c.name + ' (컷)'), els = [{ id: uid('e'), type: 'panel', name: c.name, x: 0, y: 0, w: c.w, h: c.h, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: 0, bgc: 'none' }];
-  for (const l of vis) {
-    if (!isEl(l) && !isText(l)) continue;
+// 그림판의 말풍선·글자·도형 따위 레이어를 컷 요소로 (그림판 자리 그대로). 보이는 배율·돌리기·뒤집기·불투명도·섞는 법까지
+export function elsToCut(c, ls) {
+  const els = [];
+  for (const l of ls) {
     const g = l.group && (c.groups || []).find(x => x.id === l.group), o = l.opacity * (g && g.op != null ? g.op : 1);   // 묶음 불투명도도 곱해서
-    // 뒤집기: 컷 작업실은 효과음 그림만 좌우로 뒤집어요(fx). 위아래 뒤집기는 좌우 뒤집기 + 반 바퀴, 좌우가 같은 도형은 뒤집어도 같아서 반 바퀴만 (화살표는 위아래가 같아요)
-    const T0 = !isText(l) && l.el.type, fy = !!l.flipY, fxl = !!l.flipX;
-    const half = T0 === 'pic' ? fy : T0 === 'shape' ? (l.el.kind === 'arrow' ? fxl : fy) : false, fx = T0 === 'pic' && fxl !== fy;
+    // 뒤집기: 컷 작업실은 효과음 그림과 글자만 좌우로 뒤집어요(fx). 위아래 뒤집기는 좌우 뒤집기 + 반 바퀴, 좌우가 같은 도형은 뒤집어도 같아서 반 바퀴만 (화살표는 위아래가 같아요)
+    const T0 = isText(l) ? 'text' : l.el.type, fy = !!l.flipY, fxl = !!l.flipX, mir = T0 === 'pic' || T0 === 'text';
+    const half = mir ? fy : T0 === 'shape' ? (l.el.kind === 'arrow' ? fxl : fy) : false, fx = mir && fxl !== fy;
     const op = o < 1 ? { op: o } : {}, bl = l.blend ? { blend: l.blend } : {}, rot = ((l.rot || 0) + (half ? 180 : 0) + 540) % 360 - 180;
-    if (isText(l)) { const L = textLayout(l.text), k = textScale(l), s = boxOf(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2; els.push({ ...clone(l.text), id: uid('e'), type: 'text', name: l.name, size: Math.round(l.text.size * k), ...(l.text.sw ? { sw: l.text.sw * k } : {}), ...(l.text.sw2 ? { sw2: l.text.sw2 * k } : {}), x: cx - L.w * k / 2, y: cy - L.h * k / 2, w: L.w * k, h: L.h * k, ...(rot ? { rot } : {}), ...op, ...bl }); continue; }
+    // 글자: 보이는 배율 그대로 (크기를 반올림하면 키운 글자가 조금씩 어긋나요). 가운데를 같은 자리에 둬요
+    if (isText(l)) { const L = textLayout(l.text), k = textScale(l), s = boxOf(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2; els.push({ ...clone(l.text), id: uid('e'), type: 'text', name: l.name, size: r3(l.text.size * k), ...(l.text.sw ? { sw: l.text.sw * k } : {}), ...(l.text.sw2 ? { sw2: l.text.sw2 * k } : {}), x: cx - L.w * k / 2, y: cy - L.h * k / 2, w: L.w * k, h: L.h * k, ...(rot ? { rot } : {}), ...(fx ? { fx: true } : {}), ...op, ...bl }); continue; }
     const e = clone(l.el), P = elToCanvas(l, mid(e)), T = e.type === 'bubble' && Number.isFinite(e.tx) ? elToCanvas(l, { x: e.tx, y: e.ty }) : null; growEl(e, elScale(l)); const m2 = mid(e); shift(e, P.x - m2.x, P.y - m2.y);
     if (T) { e.tx = T.x; e.ty = T.y; }
     els.push({ ...e, id: uid('e'), name: l.name, ...(rot ? { rot } : {}), ...(fx ? { fx: !e.fx } : {}), ...op, ...bl });
   }
+  return els;
+}
+// 그림판 자리의 컷 요소들을 컷 속 그림 자리로 옮겨요: at = 그림판 자리 → 페이지 자리, k = 배율, turn = 더 돌릴 각도, mirror = 컷 그림이 좌우로 뒤집혔는지
+// (요소는 거울처럼 뒤집지 않아요: 대사가 거꾸로 읽히지 않게 자리와 꼬리만 따라가요)
+export function moveEls(els, { at, k, turn = 0, mirror = false }) {
+  for (const e of els) {
+    const C = at(mid(e)), T = e.type === 'bubble' && Number.isFinite(e.tx) ? at({ x: e.tx, y: e.ty }) : null;
+    if (e.type === 'text') { for (const q of ['size', 'sw', 'sw2']) if (e[q]) e[q] = r3(e[q] * k); e.w *= k; e.h *= k; } else growEl(e, k);
+    e.x = C.x - e.w / 2; e.y = C.y - e.h / 2; if (T) { e.tx = T.x; e.ty = T.y; }
+    const r = ((mirror ? -(e.rot || 0) : e.rot || 0) + turn + 540) % 360 - 180; if (Math.abs(r) > 0.01) e.rot = r3(r); else delete e.rot;
+  }
+  return els;
+}
+// ---- 이 그림판을 컷 페이지로 열기 (8.x에서 컷 편집으로 넘기던 것처럼): 그림은 꽉 찬 컷 하나로, 말풍선·글자 레이어는 컷 요소로 ----
+// 자동 흰칠 검토를 마치지 않은 그림판이면 먼저 물어요: 컷 페이지에는 검토 표시가 없고 흰칠이 그림에 굳어서, 컷에서 내보낼 때는 다시 묻지 못하거든요
+export async function toCutPage() {
+  let c = canvasOf(); if (!c) return; const id = c.id;
+  if (exportGuard.ask && !await exportGuard.ask([c], '그래도 컷 페이지로 열기')) return;
+  c = canvasOf(); if (!c || c.id !== id) return; const vis = c.layers.filter(l => l.visible), plain = vis.filter(l => !isEl(l) && !isText(l));
+  const flat = await flatten({ ...c, layers: plain }), m = await saveCv(flat, c.name + ' (컷)'), els = [{ id: uid('e'), type: 'panel', name: c.name, x: 0, y: 0, w: c.w, h: c.h, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: 0, bgc: 'none' }];
+  els.push(...elsToCut(c, vis.filter(l => isEl(l) || isText(l))));
   const p = state.project, pg = { id: uid('g'), name: c.name, w: c.w, h: c.h, bg: bgOn(c) ? c.bg : '#ffffff', els };
   (p.pages || (p.pages = [])).push(pg); p.activePage = pg.id; commit('그림판을 컷 페이지로 열기'); settings.set('room', 'cut');
   const masked = vis.some(l => (isEl(l) || isText(l)) && l.maskId);   // 컷 요소에는 가림막이 없어서 알려요

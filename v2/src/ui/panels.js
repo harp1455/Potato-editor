@@ -198,7 +198,7 @@ function textSec(c, l) {
   return [h('h3.sec', null, '글자'),
     h('div.bub-grid.txt-grid', { role: 'group', 'aria-label': '글자 모양' }, [...TEXT_STYLES, ...SFX_PRESETS].map((st, i) => h('button.bub-pre', { title: st.n + (st.text ? ' (효과음)' : ''), 'aria-label': st.n + ' 글자 모양', onclick: () => set(presetPatch(c, st), '글자 모양') }, thumb(st, i)))),
     h('label.stack', null, h('span.field-name', null, '글자'), ta),
-    h('div.btn-row', null, h('button.btn.small', { title: '그림판 위에서 바로 고쳐요 (Enter, 글자를 두 번 누르기)', onclick: () => editText(l) }, '그 자리에서 고치기')),
+    h('div.btn-row', null, h('button.btn.small', { title: '그림판 위에서 바로 고쳐요 (Enter, 글자를 두 번 누르기)', onclick: () => editText(l) }, '그 자리에서 고치기'), h('button.btn.small', { title: `제미나이로 번역하거나 더 짧게·자연스럽게 다듬어요. 후보 셋 중에 골라요 (${fmtKeys(keysOf('layer.aiText')) || '레이어 메뉴'})`, onclick: () => run('layer.aiText') }, 'AI로 번역·다듬기…')),
     h('div.field-row', null, num('크기', 'size', 1, { min: 4, max: 1200 }), h('label.field', null, h('span.field-name.w', null, '글꼴'), fontSel(e.font, v => set({ font: v }, '글꼴')))),
     h('div.field-row', null, col('글자색', 'color', '#111111'), chk('굵게', 'bold')),
     h('div.field-row', null, chk('기울임', 'italic'), chk('세로쓰기', 'vert')),

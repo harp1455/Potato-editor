@@ -3,12 +3,12 @@
 // 그림판의 검토 상태는 c.czr = { ok: 확인 끝, hit: 마지막으로 찾았을 때 가릴 곳이 있었는지 }로 작업에 같이 저장돼요 (다시 열어도 이어서 봐요).
 // 일괄 처리의 '그림판으로 열어서 검토하기'도 이 흐름을 써요 (찾는 법과 설정은 자동 흰칠 하나와 같아요).
 import { h, icon } from './dom.js';
-import { state, commit, emit, onChange, canvasOf, folderById, folderDesc, recording } from '../core/store.js';
+import { state, commit, emit, onChange, canvasOf, folderById, folderDesc, recording, history } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { runJob, check, jobs } from '../core/ai.js';
 import { toast, dialog, showMenu } from './overlay.js';
-import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf } from '../rooms/image.js';
+import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf, setUndoPre } from '../rooms/image.js';
 import { setPaint } from '../rooms/paint.js';
 import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
 
@@ -181,13 +181,31 @@ function step(d) {
 }
 // 아직 확인하지 않은 다음 그림판 (지금 것 뒤에서 먼저, 없으면 앞에서)
 const nextTodo = c => { const L = revTabs(), i = L.indexOf(c); return [...L.slice(i + 1), ...L.slice(0, Math.max(0, i))].find(x => !x.czr.ok) || null; };
+// 흰칠이 하나도 없는지: 자동 흰칠도, 손으로 칠한 그리기 레이어도 없으면
+const bare = c => !autoIn(c).length && !c.layers.some(l => (l.paint || l.cover) && l.visible);
+let lastOk = null;   // 방금 누른 확인 끝 { it: 그 기록, from: 확인한 그림판, to: 저절로 넘어간 그림판 }
 async function okHere() {
   while (recording()) await new Promise(r => setTimeout(r, 30));   // 방금 그은 붓질이 먼저 기록되게 (되돌리기 차례가 거꾸로 되지 않게)
-  const c = canvasOf(); if (!c || !c.czr) return;
+  let c = canvasOf(); if (!c || !c.czr) return;
   if (czWait.has(c.id)) { toast('이 그림판은 아직 가릴 곳을 찾는 중이에요. 다 찾은 뒤에 확인해 주세요.'); return; }
   if (c.czr.ok) { const n = nextTodo(c); if (n) goTo(n); else toast('모두 확인했어요. 위 줄의 마지막 단추로 저장해요.'); return; }
+  if (bare(c) && (c.czr.hit || c.czr.none)) {   // 찾은 흰칠을 지웠거나 되돌렸거나, 찾기 전에 멈춘 그림판: 안 가린 채 넘어가지 않게 한 번 물어요 (못 찾은 그림판은 줄에 이미 알려요)
+    const id = c.id, v = await new Promise(res => dialog({ title: '흰칠 없이 확인할까요?', onClose: res,
+      body: h('p.dlg-text', null, `'${c.name}'에는 지금 흰칠이 없어요${c.czr.none ? ' (찾기 전에 멈췄거나 되돌렸어요)' : ' (찾은 흰칠을 지웠거나 되돌렸어요)'}. 가릴 곳이 없는지 한 번 더 봐 주세요.`),
+      buttons: [{ label: '다시 찾기', value: 'find' }, { label: '취소' }, { label: '흰칠 없이 확인 끝', primary: true, value: 'ok' }] }));
+    if (v === 'find') run('ai.censor');
+    c = canvasOf(); if (v !== 'ok' || !c || c.id !== id || !c.czr || c.czr.ok) return;
+  }
   c.czr = { ...c.czr, ok: true }; commit('확인 끝 · ' + c.name);
-  const n = nextTodo(c); if (n) goTo(n); else toast(`그림판 ${revTabs().length}개를 모두 확인했어요. 위 줄의 '${finLabel()}'로 저장해요.`);
+  const n = nextTodo(c); lastOk = { it: history.items[history.at], from: c.id, to: n ? n.id : c.id };
+  if (n) goTo(n); else toast(`그림판 ${revTabs().length}개를 모두 확인했어요. 위 줄의 '${finLabel()}'로 저장해요.`);
+}
+// 확인 끝 바로 뒤의 Ctrl+Z: 저절로 넘어간 그림판의 일(자동 흰칠 등)이 아니라 방금 누른 확인 끝을 풀어요. 그 그림판으로 돌아가서 보여 줘요
+function undoOk() {
+  const L = lastOk; lastOk = null; const c = canvasOf();
+  if (!L || !RV.on || history.items[history.at] !== L.it || !c || c.id !== L.to || !state.project.canvases.some(x => x.id === L.from)) return;
+  if (L.from !== c.id) showCanvas(L.from);
+  toast(`'${canvasOf().name}' 그림판의 확인 끝을 풀었어요. 다시 보고 Enter를 눌러요.`);
 }
 function unOk() { const c = canvasOf(); if (!c || !c.czr || !c.czr.ok) return; c.czr = { ...c.czr, ok: false }; commit('확인 끝 풀기 · ' + c.name); }
 // 칠하기(B): 가리기 붓의 흰칠로, 자동 흰칠 레이어에 더 칠해요 (없으면 그림 위에 새 그리기 레이어가 생겨요)
@@ -220,8 +238,8 @@ function reviewToggle(on = !RV.on) {
   toast('검토 줄을 띄웠어요. ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 보여요. B로 더 칠하고 E로 지운 뒤 Enter로 확인 끝을 눌러요.');
 }
 function clearMarks() { const L = revTabs(); if (!L.length) return; L.forEach(c => { delete c.czr; }); RV.on = false; peek(false); commit('자동 흰칠 검토 표시 지우기'); toast(`그림판 ${L.length}개의 검토 표시를 지웠어요.`); }
-// 내보낼 때: 확인하지 않은 그림판이 있으면 물어요. true면 내보내요
-async function askExport(list) {
+// 내보낼 때: 확인하지 않은 그림판이 있으면 물어요. true면 내보내요 (go = 그래도 할 때의 단추 이름: 컷 페이지로 열기 등)
+async function askExport(list, go = '그래도 내보내기') {
   const nm = a => a.slice(0, 5).map(c => c.name).join(', ') + (a.length > 5 ? ` 외 ${a.length - 5}개` : '');
   const wait = czBusy(list);   // 아직 찾는 중: 흰칠 없이 나가지 않게 내보내지 않아요
   if (wait.length) {
@@ -234,7 +252,7 @@ async function askExport(list) {
   const none = left.filter(c => c.czr.none).length, miss = left.filter(c => !c.czr.hit).length - none;
   const v = await new Promise(res => dialog({ title: '확인하지 않은 그림판이 있어요', onClose: res,
     body: h('p.dlg-text', null, `자동 흰칠을 아직 확인하지 않은 그림판이 ${left.length}개 있어요 (${nm(left)}).${miss ? ` 그 가운데 ${miss}개는 가릴 곳을 못 찾은 그림판이에요.` : ''}${none ? ` ${none}개는 찾기 전에 멈춰서 흰칠이 없어요.` : ''} 놓친 곳이 그대로 나갈 수 있어요.`),
-    buttons: [{ label: '검토하러 가기', value: 'go' }, { label: '취소' }, { label: '그래도 내보내기', primary: true, value: 'ok' }] }));
+    buttons: [{ label: '검토하러 가기', value: 'go' }, { label: '취소' }, { label: go, primary: true, value: 'ok' }] }));
   if (v === 'go') { RV.on = true; if (settings.get('room') !== 'image') settings.set('room', 'image'); goTo(left[0]); }
   return v === 'ok';
 }
@@ -250,7 +268,7 @@ function renderBar(force) {
   barKey = key;
   const i = L.indexOf(c), n = L.length, ok = L.filter(x => x.czr.ok).length, cur = c && c.czr, miss = L.filter(x => !x.czr.ok && !x.czr.hit && !czWait.has(x.id)), all = ok === n, nn = miss.filter(x => x.czr.none).length;
   const b = (label, title, f, o = {}) => h('button.btn.small' + (o.primary ? '.primary' : '') + (o.on ? '.on' : ''), { title, style: BTN, disabled: !!o.off, onclick: f, ...(o.ev || {}) }, label);
-  const status = !cur ? ['이 그림판은 검토 목록에 없어요', 'var(--dim)'] : cur.ok ? ['확인 끝', 'var(--potato)'] : czWait.has(c.id) ? ['가릴 곳을 찾는 중이에요', 'var(--dim)'] : cur.none ? ['찾기 전에 멈췄어요. 다시 찾기를 누르거나 직접 가려 주세요', '#e8862a'] : !cur.hit ? [autoIn(c).length ? '이번에 못 찾아서 예전 흰칠이에요. 꼭 직접 봐 주세요' : '가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요', '#e8862a'] : ['확인 전', 'var(--text)'];
+  const status = !cur ? ['이 그림판은 검토 목록에 없어요', 'var(--dim)'] : cur.ok ? ['확인 끝', 'var(--potato)'] : czWait.has(c.id) ? ['가릴 곳을 찾는 중이에요', 'var(--dim)'] : cur.none ? [bare(c) ? '흰칠이 없어요. 찾기 전에 멈췄어요(되돌렸을 수도 있어요). 다시 찾기를 누르거나 직접 가려 주세요' : '찾기 전에 멈췄어요. 다시 찾기를 누르거나 직접 가려 주세요', '#e8862a'] : !cur.hit ? [autoIn(c).length ? '이번에 못 찾아서 예전 흰칠이에요. 꼭 직접 봐 주세요' : '가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요', '#e8862a'] : ['확인 전', 'var(--text)'];
   const listMenu = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `검토할 그림판 ${n}개 (확인 끝 ${ok}개)` }, ...L.map((x, k) => ({ label: `${k + 1}. ${x.czr.ok ? '✓ ' : x.czr.hit ? '' : '! '}${x.name}`, checked: x === c, run: () => goTo(x) }))], r.left, r.bottom + 2); };
   const nb = h('div.czr-strip', { role: 'toolbar', 'aria-label': '자동 흰칠 검토', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-height:34px;padding:3px 8px 3px 12px;background:var(--sel2);border-bottom:1px solid var(--line);flex:none;min-width:0' },   // 좁은 창에서는 두 줄로
     h('button.icon-btn.small', { title: '검토 줄 닫기 (확인 표시는 남아요. AI 메뉴의 자동 흰칠 검토로 다시 열어요)', 'aria-label': '검토 줄 닫기', onclick: () => reviewToggle(false) }, icon('close', 12)),
@@ -276,6 +294,7 @@ function renderBar(force) {
 const typingIn = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 export function registerCzCmds() {
+  setUndoPre(undoOk);
   const many = () => state.project.canvases.length;
   const here = () => RV.on && inImg() && !!canvasOf() && !!canvasOf().czr;
   addCmd({ id: 'ai.censorAll', get title() { return `열린 그림판 모두 자동 흰칠${many() > 1 ? ` (${many()}개)` : ''}`; }, menu: 'AI', group: 'cz', room: 'image', keys: 'Ctrl+Alt+W', words: '가리기 모자이크 검열 성기 여러 장 모든 그림 탭 일괄 검토', enabled: () => inImg() && many() > 0, run: censorAll });
@@ -304,7 +323,7 @@ export function registerCzCmds() {
   addEventListener('keyup', e => { if (RV.peek && e.code === 'KeyV') peek(false); }, true);
   addEventListener('blur', () => peek(false));
   let pid = null;   // 작업을 열면(다시 켜도) 확인하지 않은 그림판이 있을 때 검토 줄을 다시 띄워요
-  onChange(() => { if (state.project.id !== pid) { pid = state.project.id; RV.on = revTabs().some(c => !c.czr.ok); if (RV.peek) peek(false); } renderBar(); });
+  onChange(() => { if (state.project.id !== pid) { pid = state.project.id; RV.on = revTabs().some(c => !c.czr.ok); if (RV.peek) peek(false); } if (lastOk && state.project.activeCanvas !== lastOk.to) lastOk = null; renderBar(); });   // 다른 그림판으로 넘어가면 '바로 뒤'가 아니에요
   settings.on(k => { if (k === 'room' || k === 'layoutMode') { if (k === 'room' && !inImg()) peek(false); setTimeout(() => renderBar(true)); } });   // 작업실을 다시 붙인 뒤에
   return { CZ, RV, czFinish, censorTabs, isAuto, autoIn, basePic, putCz, findCz, peek, askExport, renderBar, czBusy };
 }

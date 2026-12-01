@@ -548,5 +548,60 @@ with sync_playwright() as pw:
     fc.value.set_files([S2]); page.wait_for_selector('.sfx-item[aria-label="효과음 낱장2"]')
     P(page, "__potato.cut.pick('%s')" % old['id']); page.wait_for_timeout(100); assert page.locator('.vid-side select[aria-label="효과음 모양"]').count() == 0 and P(page, ELS + ".at(-1).mediaId") == old['mediaId']
     assert not errs, errs
+
+    # ==== 넷째 묶음 (최종 검수): 메뉴가 떠 있을 때의 화살표·Esc·Space, Alt+W는 고른 컷만, 말풍선 도구로 누르면 바로 적기, 빈 컷 채우기(단추·여러 장 놓기),
+    # Ctrl+O 여러 장은 겹치지 않게, 다른 작업에 붙인 요소의 그림도 보관함에, 그림 열기의 키 표시 ====
+    page.click('.zone-tab[data-panel="media"]'); page.wait_for_timeout(150)
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files([A, B, C]); page.wait_for_function("%s.every(n => __potato.state.project.media.some(m => m.name === n))" % json.dumps([os.path.basename(x) for x in (A, B, C)]))
+    mids = ids(page, [A, B, C]); HN = "__potato.store.history.items.length"
+    P(page, """(m => { const pg = %s; pg.w = 800; pg.h = 1280; pg.els = [{ id: 'q1', type: 'panel', x: 40, y: 40, w: 340, h: 260, mediaId: m[0], ix: 0, iy: 0, is: 1, bw: 3 }, { id: 'q2', type: 'panel', x: 420, y: 40, w: 340, h: 260, mediaId: m[1], ix: 0, iy: 0, is: 1, bw: 3 }];
+      __potato.store.commit('시험: 컷 둘'); __potato.cut.pick('q1'); })(%s)""" % (PG, json.dumps(mids))); page.wait_for_timeout(150)
+    page.locator('canvas.viewport').focus(); n0 = P(page, HN)
+    page.click('.mb-item >> text=컷'); page.wait_for_selector('.menu'); f0 = P(page, "document.activeElement.textContent")
+    page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.wait_for_timeout(500)
+    assert P(page, EL('q1') + ".y") == 40 and P(page, HN) == n0 and P(page, "document.activeElement.textContent") != f0   # 화살표는 메뉴 줄을 옮겨요 (고른 컷은 그대로)
+    page.keyboard.press('Escape'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and SEL() == 'q1'   # Esc는 메뉴만 닫아요
+    # Alt+W: 고른 컷이 있으면 그 컷만 (AI 메뉴의 '자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)'과 같아요)
+    assert P(page, "__potato.cmds().find(c => c.id === 'cut.censor').title") == '자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)'
+    P(page, "(async ids => { const K = __potato.packs; for (const f of K.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(['czWasm', 'czM_deep', 'czM_deepn', 'czM_segN', 'czM_samE', 'czM_samD'])")
+    P(page, "__potato.ai.aiFake(async () => { await new Promise(r => setTimeout(r, 300)); throw new Error('시험: 흉내'); })")
+    page.locator('canvas.viewport').focus(); page.keyboard.press('Alt+w'); page.wait_for_selector('.toast.busy >> text=가릴 곳을 찾는')
+    bt = page.locator('.toast.busy').first.inner_text(); assert ' / 1' in bt and ' / 2' not in bt, bt   # 컷 둘 가운데 고른 하나만
+    page.wait_for_function("!document.querySelector('.toast.busy')", timeout=30000); page.wait_for_timeout(200)
+    # 말풍선 도구(B)로 한 번 누르면 그 자리에서 바로 대사를 적어요 ('대사'가 남은 채 지나가지 않게)
+    page.locator('canvas.viewport').focus(); page.keyboard.press('b'); page.mouse.click(SX(400), SY(600)); page.wait_for_selector('textarea.cut-edit')
+    page.keyboard.press('Control+a'); page.keyboard.type('바로 적은 대사'); page.keyboard.press('Escape'); page.wait_for_timeout(150)
+    assert P(page, ELS + ".at(-1).type") == 'bubble' and P(page, ELS + ".at(-1).text") == '바로 적은 대사' and page.locator('textarea.cut-edit').count() == 0
+    # 고른 그림으로 컷 채우기: 이 페이지의 빈 컷을 읽는 차례(위→아래)로 채워요. 새 페이지를 만들지 않아요 (기록 하나)
+    P(page, """(() => { const pg = %s, bl = (id, y) => ({ id, type: 'panel', x: 40, y, w: 720, h: 380, mediaId: null, ix: 0, iy: 0, is: 1, bw: 3 }); pg.els = [bl('b3', 860), bl('b1', 40), bl('b2', 450)];
+      __potato.store.commit('시험: 빈 컷 셋'); __potato.cut.pick(null); })()""" % PG); np0 = P(page, "__potato.state.project.pages.length")
+    P(page, "(ids => { const B = __potato.picked; B.clear(); ids.forEach(i => B.add(i)); __potato.emit(); })(%s)" % json.dumps([mids[2], mids[0]])); page.wait_for_timeout(100)
+    assert P(page, "__potato.cmds().find(c => c.id === 'cut.auto').title").startswith('고른 그림으로 컷 채우기')
+    P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(150)
+    assert P(page, "__potato.state.project.pages.length") == np0 and P(page, "['b1', 'b2', 'b3'].map(i => %s.find(e => e.id === i).mediaId)" % ELS) == [mids[2], mids[0], None]
+    assert P(page, "__potato.store.history.items.at(-1).label") == '빈 컷 채우기'
+    page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert P(page, ELS + ".every(e => !e.mediaId)"); P(page, "(() => { __potato.picked.clear(); __potato.emit(); })()")
+    # 보관함의 여러 장을 빈 컷 위에 놓으면 그 빈 컷부터 차례로 채워요 (아래로 겹쳐 쌓이지 않게)
+    DROP = """(([ids, x, y]) => { const cv = document.querySelector('canvas.viewport'), r = cv.getBoundingClientRect(), v = __potato.cut.view(), dt = new DataTransfer();
+      dt.setData('application/x-potato-media', ids[0]); dt.setData('application/x-potato-medias', JSON.stringify(ids));
+      cv.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: r.left + v.ox + x * v.zoom, clientY: r.top + v.oy + y * v.zoom, dataTransfer: dt })); })"""
+    P(page, DROP + "(%s)" % json.dumps([[mids[0], mids[1]], 400, 600])); page.wait_for_function(ELS + ".filter(e => e.mediaId).length === 2")
+    assert P(page, "['b1', 'b2', 'b3'].map(i => %s.find(e => e.id === i).mediaId)" % ELS) == [None, mids[0], mids[1]] and P(page, ELS + ".length") == 3
+    # Ctrl+O로 여러 장을 열면 아래로 차례로 놓여요 (24px씩 겹친 더미가 아니에요)
+    P(page, "(() => { const pg = %s; pg.els = []; __potato.store.commit('시험: 비우기'); })()" % PG)
+    with page.expect_file_chooser() as fc: page.locator('canvas.viewport').focus(); page.keyboard.press('Control+o')
+    fc.value.set_files([A, B, C]); page.wait_for_function(ELS + ".length === 3"); page.wait_for_timeout(100)
+    bx = sorted(P(page, ELS + ".map(e => [e.y, e.h])")); assert all(bx[i][0] >= bx[i - 1][0] + bx[i - 1][1] for i in range(1, 3)), bx
+    # 그림 열기(Ctrl+O)의 키 표시: 컷 작업실에서는 그 키가 '그림 파일 열어 페이지에 놓기'라서 파일 메뉴의 그림 열기에는 키를 보이지 않아요
+    FO = "__potato.cmds().find(c => c.id === 'file.open').showKeys()"; assert P(page, FO) == ''
+    # 다른 작업에 붙여 넣은 컷의 그림도 그 작업의 보관함에 들어가요 (이미지 작업실에서 고치기·AI가 돼요)
+    P(page, """(m => { const pg = %s; pg.els = [{ id: 'cp', type: 'panel', x: 40, y: 40, w: 340, h: 260, mediaId: m, ix: 0, iy: 0, is: 1, bw: 3 }]; __potato.store.commit('시험: 복사할 컷'); __potato.cut.pick('cp'); })('%s')""" % (PG, mids[1]))
+    P(page, "__potato.run('cut.copy')"); P(page, "__potato.store.newProject('붙일 작업')"); page.wait_for_function("__potato.state.project.name === '붙일 작업'"); page.wait_for_timeout(200)
+    P(page, "__potato.run('cut.newPage')"); page.wait_for_timeout(150); P(page, "__potato.run('cut.paste')"); page.wait_for_timeout(300)
+    assert P(page, "__potato.state.project.media.map(m => m.id)") == [mids[1]] and P(page, ELS + ".some(e => e.mediaId === '%s')" % mids[1])
+    page.wait_for_function("__potato.state.thumbs.has('%s')" % mids[1]); assert P(page, "__potato.cmds().find(c => c.id === 'ai.cutEdit').enabled()")
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(150); assert P(page, FO) == 'Ctrl+O'
+    assert not errs, errs
     br.close()
 print('통과')

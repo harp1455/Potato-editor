@@ -68,7 +68,11 @@ function overview() {
       h('div.btn-row', null, h('span.grow', null, `${i + 1}. ${p.name}`), h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': `${p.name} 앞으로 옮기기`, disabled: i === 0, onclick: () => mv(-1) }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': `${p.name} 뒤로 옮기기`, disabled: i === pages().length - 1, onclick: () => mv(1) }, icon('down')))); }));
   paint();
 }
-let clip = [];   // 복사해 둔 요소들
+let clip = [], clipMedia = [];   // 복사해 둔 요소들과 그 요소들이 쓰는 보관함 그림 (다른 작업에 붙여도 보관함에 들어가게)
+// 요소를 복사해 둬요: 컷 그림·겹친 그림·스티커·자동 흰칠 그림의 보관함 줄도 같이 (숨긴 그림은 숨긴 채로)
+const keepClip = list => { clip = list.map(e => JSON.parse(JSON.stringify(e))); const ids = new Set(clip.flatMap(e => [e.mediaId, ...(e.layers || []).map(L => L.mediaId)]).filter(Boolean)); clipMedia = state.project.media.filter(m => ids.has(m.id)).map(m => ({ ...m })); };
+// 붙일 작업에 없는 그림은 보관함 줄을 넣어요 (그림 파일은 같은 것을 함께 써요. 작업을 복제했을 때처럼)
+const takeClipMedia = () => { const P = state.project; for (const m of clipMedia) if (!P.media.some(x => x.id === m.id)) { P.media.push({ ...m, folder: null }); mediaBlob('t:' + m.id).then(t => { if (t && !state.thumbs.has(m.id)) { state.thumbs.set(m.id, URL.createObjectURL(t)); emit(); } }); } };
 const elOf = () => { const p = pageOf(); return p ? p.els.find(e => e.id === V.sel) || null : null; };
 // 함께 고른 요소들: Shift를 누르고 누르면 더해져요. 맨 마지막에 누른 것이 설정을 보여 주는 요소예요.
 const extra = () => (V.more && V.more.anchor === V.sel ? V.more.ids : null);
@@ -116,7 +120,7 @@ const panelLook = pg => ({ bw: 4, bc: '#111111', ...(pg ? lastOf('panel', pg) : 
 const imgK = (e, m, is = e.is) => Math.max(e.w / m.w, e.h / m.h) * (is || 1);
 // 복사본의 이름표 새로 매기기: id, 이어 붙이기(join), 묶음(gid), 자동 흰칠이 가리키는 컷(cz)을 복사본끼리만 이어요 (원본과 엉키지 않게)
 function renumber(list) {
-  const ids = {}, jm = {}, gm = {}; for (const n of list) { const o = n.id; n.id = uid('e'); ids[o] = n.id; }
+  const ids = {}, jm = {}, gm = {}; for (const n of list) { const o = n.id; n.id = uid('e'); ids[o] = n.id; delete n.fromCv; }   // 복사본은 그림판에서 다시 보낼 때 바뀌지 않아요
   for (const n of list) { if (n.join) n.join = jm[n.join] || (jm[n.join] = uid('j')); if (n.gid) n.gid = gm[n.gid] || (gm[n.gid] = uid('g')); if (n.cz) { if (ids[n.cz]) n.cz = ids[n.cz]; else { delete n.cz; delete n.lock; } } }   // 컷 없이 흰칠만 왔으면 보통 스티커가 돼요
   for (const k of ['join', 'gid']) for (const n of list) if (n[k] && list.filter(o => o[k] === n[k]).length < 2) delete n[k];
   return list;
@@ -315,8 +319,8 @@ function drawEl0(g, e) {
       g.moveTo(cx + Math.cos(a) * e.w / 2 * k, cy + Math.sin(a) * e.h / 2 * k); g.lineTo(cx + Math.cos(a - wd) * far, cy + Math.sin(a - wd) * far); g.lineTo(cx + Math.cos(a + wd) * far, cy + Math.sin(a + wd) * far); g.closePath();
     }
     g.fill(); g.restore();
-  } else if (e.type === 'text') {
-    const cx = e.x + e.w / 2, cy = e.y + e.h / 2, m = drawLettering(g, e, cx, cy); if (Math.abs(m.w - e.w) > 0.01 || Math.abs(m.h - e.h) > 0.01) { e.w = m.w; e.h = m.h; e.x = cx - m.w / 2; e.y = cy - m.h / 2; }
+  } else if (e.type === 'text') {   // 좌우로 뒤집은 글자(fx, 그림판에서 뒤집어 온 것)는 가운데를 두고 거울처럼
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2; if (e.fx) { g.save(); g.translate(2 * cx, 0); g.scale(-1, 1); } const m = drawLettering(g, e, cx, cy); if (e.fx) g.restore(); if (Math.abs(m.w - e.w) > 0.01 || Math.abs(m.h - e.h) > 0.01) { e.w = m.w; e.h = m.h; e.x = cx - m.w / 2; e.y = cy - m.h / 2; }
   }
 }
 // 이어 붙인 말풍선(join이 같은 것)은 맨 아래 것의 차례에 한 덩어리로 그려요
@@ -646,12 +650,26 @@ async function putInPanel(pg, e, id, at, force) {
   if (force !== 'base' && e.mediaId && (force === 'layer' || await alphaOf(id))) { const L = addLayer(e, id, at); if (L && force !== 'layer') toast('배경이 투명한 그림이라 바탕 그림은 두고 그 위에 겹쳤어요. 바탕을 바꾸려면 Alt를 누른 채 놓아요.'); return L ? 'layer' : null; }
   setBase(pg, e, id); return 'base';
 }
-// 보관함 그림 놓기: 컷을 골라 뒀으면 그 컷에 담고(투명한 그림은 겹쳐요), 아니면 화면 가운데에 새 컷으로
+// 빈 컷(그림 없는 컷)을 읽는 차례로: 위에서 아래로, 같은 줄이면 왼쪽부터. 숨긴 것·잠근 것은 빼요
+const blankPanels = pg => pg.els.filter(e => e.type === 'panel' && !e.mediaId && !e.hide && !e.lock).sort((a, b) => (a.y < b.y + b.h / 2 && b.y < a.y + a.h / 2 ? a.x - b.x : a.y - b.y));
+// 그림 여러 장 놓기: 빈 컷부터 번호 차례대로 채우고(from = 이 빈 컷부터, fill = false면 채우지 않아요), 남는 그림은 at(없으면 화면 가운데)에서 아래로 차례로 새 컷 (겹치지 않게).
+// 새 컷이 페이지 아래로 넘치면 grow면 페이지를 늘리고, 아니면 알려요. 돌려주는 것: { filled: 채운 빈 컷, made: 새 컷 }
+function placeMany(pg, ids, at, { from = null, fill = true, grow = false } = {}) {
+  const bl = fill ? blankPanels(pg) : [], slots = from ? bl.slice(Math.max(0, bl.indexOf(from))) : bl, filled = [], made = [];
+  ids.forEach((id, i) => { if (i < slots.length) { setBase(pg, slots[i], id); filled.push(slots[i]); } });
+  const rest = ids.slice(filled.length), c = at || viewCenter(); let y = c.y;
+  for (const [i, id] of rest.entries()) { const n = newImagePanel(pg, id, { x: c.x, y }); if (!n) continue; if (i) n.y = Math.round(y); y = n.y + n.h + Math.round(pg.w * 0.04); made.push(n); }
+  const end = made.length ? Math.max(...made.map(n => n.y + n.h)) : 0;
+  if (end > pg.h) { if (grow) { pg.h = Math.ceil(end + pg.w * 0.04); V.fitted = null; } else toast('새 컷이 페이지 아래로 넘쳤어요. 페이지 속성의 \'아래로 1000px 늘리기\'나 \'세로로 자동 배치\'로 맞춰요.'); }
+  return { filled, made };
+}
+const manyLabel = r => (r.filled.length && r.made.length ? '빈 컷 채우기 · 그림으로 컷 만들기' : r.filled.length ? '빈 컷 채우기' : '그림으로 컷 만들기');
+// 보관함 그림 놓기: 컷을 골라 뒀으면 그 컷에 담고(투명한 그림은 겹쳐요), 여러 장이면 빈 컷부터 채우고 남는 것은 화면 가운데에서 아래로 새 컷으로
 export async function placeInCut(ids) {
   const pg = pageOf(); if (!pg) { toast('먼저 페이지를 만들어 주세요.'); return false; } const e = elOf(), list = [].concat(ids).filter(mediaOf); if (!list.length) return false;
   for (const id of list) await alphaOf(id);
   if (list.length === 1 && e && e.type === 'panel') { const r = await putInPanel(pg, e, list[0]); if (r) commit(r === 'layer' ? '그림 겹치기' : '컷에 그림 담기'); return !!r; }
-  const c = viewCenter(), made = list.map((id, i) => newImagePanel(pg, id, { x: c.x + i * 24, y: c.y + i * 24 })).filter(Boolean); setSel(made.map(n => n.id)); commit('그림으로 컷 만들기'); return true;
+  const r = placeMany(pg, list, null, { from: e && e.type === 'panel' && !e.mediaId ? e : null, fill: list.length > 1 }); setSel([...r.filled, ...r.made].map(n => n.id)); commit(manyLabel(r)); return true;   // 한 장은 예전처럼 새 컷으로
 }
 // 스티커 놓기(효과음 등): 페이지 폭의 3분의 1쯤 되는 넓이로
 export function placeSticker(id, at, look = {}) {
@@ -660,13 +678,17 @@ export function placeSticker(id, at, look = {}) {
 }
 // 컴퓨터의 그림 파일을 보관함에 넣고 곧바로 페이지에 놓아요 (끌어다 놓기·붙여넣기)
 // 그림이 든 컷 위에 놓은 투명한 그림(누끼)은 그 컷에 겹쳐요. 그 밖에는 새 컷으로
-export async function placeFiles(files, at) {
-  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta, byName } = await import('../core/files.js'), made = [], over = at && panelAt(pg, at); let lay = 0; fs.sort((a, b) => byName(a.name, b.name));   // 끌어 놓은 차례가 아니라 이름의 숫자 차례로 (1, 2, 10)
-  for (const [i, f] of fs.slice(0, 20).entries()) { try { const m = await addMedia(f, null, { meta: await hasMeta(f) }); if (over && over.mediaId && await alphaOf(m.id) && addLayer(over, m.id, at)) { lay++; continue; } const c = at || viewCenter(), n = newImagePanel(pg, m.id, { x: c.x + i * 24, y: c.y + i * 24 }); if (n) made.push(n.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
-  if (lay) { setSel([...made, over.id]); commit(made.length ? '그림 넣기' : '그림 겹치기'); toast(`배경이 투명한 그림 ${lay}장을 그 컷 위에 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.`); }
-  else if (made.length) { setSel(made); commit('그림으로 컷 만들기'); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }
+// 여러 장이면 빈 컷부터 번호 차례대로 채우고(빈 컷 위에 놓았으면 그 컷부터), 남는 것은 놓은 자리에서 아래로 차례로 새 컷이 돼요 (겹쳐 쌓이지 않게)
+// o.grow = 새 컷이 넘치면 페이지를 늘려요 (Ctrl+O가 방금 만든 페이지)
+export async function placeFiles(files, at, o = {}) {
+  const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta, byName } = await import('../core/files.js'), ids = [], over = at && panelAt(pg, at); let lay = 0; fs.sort((a, b) => byName(a.name, b.name));   // 끌어 놓은 차례가 아니라 이름의 숫자 차례로 (1, 2, 10)
+  for (const f of fs.slice(0, 20)) { try { const m = await addMedia(f, null, { meta: await hasMeta(f) }); if (over && over.mediaId && await alphaOf(m.id) && addLayer(over, m.id, at)) { lay++; continue; } await alphaOf(m.id); ids.push(m.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
+  // 빈 컷은 여러 장을 그 위에 놓았거나 Ctrl+O로 여러 장을 열었을 때 채워요 (빈 곳에 놓으면 그 자리에, 한 장은 예전처럼 새 컷으로)
+  const blank = !!(over && !over.mediaId), fill = ids.length > 1 && (!at || blank), r = placeMany(pg, ids, fill ? null : at, { from: blank ? over : null, fill, grow: !!o.grow }), made = r.made.map(n => n.id), got = [...r.filled.map(n => n.id), ...made];
+  if (lay) { setSel([...got, over.id]); commit(got.length ? '그림 넣기' : '그림 겹치기'); toast(`배경이 투명한 그림 ${lay}장을 그 컷 위에 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.`); }
+  else if (got.length) { setSel(got); commit(manyLabel(r)); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }
   else toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err');
-  return made.length + lay;
+  return got.length + lay;
 }
 // 고른 것을 저마다 옮기는 일(정렬·간격): 잠근 것은 그대로 두고, 자동 흰칠은 제 컷이 옮겨진 만큼 따라가요
 function arrange(fn, label) {
@@ -911,13 +933,14 @@ export async function aiLines(texts, ctx, what) {
   if (!Array.isArray(out) || out.length !== texts.length) throw new Error(`대사 ${texts.length}줄을 보냈는데 ${Array.isArray(out) ? out.length : 0}줄이 돌아왔어요. 다시 해 주세요.`);
   return out.map(String);
 }
-function aiTextDialog() {
-  const pg = pageOf(), es = group().filter(e => isTx(e) && String(e.text || '').trim()); if (!pg || !es.length) { toast('대사가 적힌 말풍선이나 글자를 골라 주세요.'); return; }
-  const ctx = pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [];
+// src = 이미지 작업실 그림판의 말풍선·글자 레이어로 쓸 때 { es: [{ type, text }], ctx: 같은 그림판의 다른 대사, put(바뀐 대사들, 기록 이름) } (없으면 컷 페이지의 고른 대사)
+export function aiTextDialog(src) {
+  const pg = src ? null : pageOf(), es = src ? src.es : group().filter(e => isTx(e) && String(e.text || '').trim()); if ((!src && !pg) || !es.length) { toast('대사가 적힌 말풍선이나 글자를 골라 주세요.'); return; }
+  const ctx = src ? src.ctx : pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [];
   // 예상 금액: 한 줄이면 후보 셋을 받으니 세 줄만큼, 여러 줄이면 고른 대사만큼. 같은 페이지 대사(문맥)와 용어집도 같이 보내요
   const txEst0 = () => estTx(settings.get('textModel'), [one ? [es[0].text, es[0].text, es[0].text] : es.map(e => e.text)], ctx.slice(0, 40).join('\n') + trRules());
   const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${settings.get('textModel')}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
-  const put = (vals, label) => { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { e.text = vals[i]; autoFit(e); } }); commit(label); d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z'); };
+  const put = (vals, label) => { if (src) src.put(vals, label); else { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { e.text = vals[i]; autoFit(e); } }); commit(label); } d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z'); };
   const go = async (act, req) => {
     const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기'; btns.forEach(b => { b.disabled = true; }); out.replaceChildren(h('p.panel-note', null, '제미나이가 생각하는 중이에요…'));
     const cr = costRun('tx', settings.get('textModel'), txEst0(), 'translate');   // 쓴 금액을 재서 다음 어림을 보정해요
@@ -931,7 +954,7 @@ function aiTextDialog() {
   const req = h('input.text', { type: 'text', 'aria-label': '직접 요청', placeholder: '직접 요청 (예: 더 능글맞게, 사투리로, 효과음처럼)', style: 'flex:1', onkeydown: ev => { if (ev.key === 'Enter') { ev.preventDefault(); if (req.value.trim()) go(null, req.value.trim()); } } });
   const acts = TX_ACTS.map(([v, t]) => h('button.btn.small', { onclick: () => go(v) }, t)), ask = h('button.btn.small', { onclick: () => { if (req.value.trim()) go(null, req.value.trim()); } }, '요청'); btns.push(...acts, ask);
   const d = dialog({ title: 'AI로 번역·다듬기', wide: true, body: h('div.vid-form', null,
-    h('p.dlg-text', null, one ? `${isB(es[0]) ? '이 말풍선 대사' : '이 글자'}를 제미나이로 고쳐요. 같은 페이지의 다른 대사를 보고 말투를 맞춰요.` : `고른 대사 ${es.length}개를 한 번에 고쳐요.`),
+    h('p.dlg-text', null, one ? `${es[0].type === 'bubble' ? '이 말풍선 대사' : '이 글자'}를 제미나이로 고쳐요. 같은 ${src ? '그림판' : '페이지'}의 다른 대사를 보고 말투를 맞춰요.` : `${src && src.all ? '이 그림판의' : '고른'} 대사 ${es.length}개를 한 번에 고쳐요.`),
     one ? h('div', { style: 'white-space:pre-wrap;padding:8px 10px;border-radius:6px;background:rgba(128,128,128,.12)' }, es[0].text) : null,
     h('div.btn-row', { style: 'flex-wrap:wrap' }, acts), h('div.btn-row', null, req, ask), est, out, memoFold()), buttons: [{ label: '닫기' }] });
   setTimeout(() => req.focus(), 30);
@@ -1157,6 +1180,7 @@ export const cutRoom = {
             : newBubble(pg, d);
           pg.els.push(n); V.sel = n.id; V.tool = 'pick'; if (kind === 'cover') V.tool = 'cover';   // 가리기는 이어서 여러 군데 하기 쉬우라고 도구를 그대로 둬요
           commit(kind === 'panel' ? '컷 만들기' : kind === 'lines' ? '집중선 넣기' : kind === 'cover' ? '가리기' : '말풍선 넣기');
+          if (kind === 'bubble') setTimeout(editInPlace, 30);   // 말풍선은 놓자마자 그 자리에서 대사를 적어요 (위쪽 단추·Ctrl+B처럼, '대사'가 남은 채 내보내지 않게)
         });
       }
       const cur = elOf(), rr = 7 / V.zoom;
@@ -1227,8 +1251,9 @@ export const cutRoom = {
       if (over && over.mediaId && !altK && (shiftK || ids.every(mid => (mediaOf(mid) || {}).alpha))) { let n = 0; for (const mid of ids.slice(0, 9)) if (addLayer(over, mid, p)) n++; if (n) { V.sel = over.id; V.more = null; commit('그림 겹치기'); toast(shiftK ? '그 컷 위에 그림을 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.' : '배경이 투명한 그림이라 그 컷 위에 겹쳤어요. 바탕 그림을 바꾸려면 Alt를 누른 채 놓아요.'); } return; }
       if (over && ids.length === 1 && !shiftK) { await putInPanel(pg, over, id, p, 'base'); V.sel = over.id; V.more = null; commit('컷에 그림 담기'); return; }
       // 빈 곳에 놓으면 그림 비율대로 새 컷이 생겨요 (여러 장이면 아래로 차례로). 투명한 그림은 테두리·바탕 없이
-      let y = p.y; const made = []; for (const [i, mid] of ids.slice(0, 20).entries()) { const n = newImagePanel(pg, mid, { x: p.x, y }); if (!n) continue; if (i) n.y = Math.round(y); y = n.y + n.h + Math.round(pg.w * 0.04); made.push(n.id); }
-      if (made.length) { setSel(made); commit('그림으로 컷 만들기'); }
+      // 여러 장을 빈 컷 위에 놓으면 그 빈 컷부터 번호 차례대로 채우고, 남는 그림만 아래로 새 컷이 돼요
+      const blank = over && !over.mediaId, put = placeMany(pg, ids.slice(0, 20).filter(mediaOf), blank ? null : p, { from: blank ? over : null, fill: blank });
+      if (put.filled.length || put.made.length) { setSel([...put.filled, ...put.made].map(n => n.id)); commit(manyLabel(put)); }
     });
 
     const update = () => {
@@ -1244,7 +1269,7 @@ export const cutRoom = {
         tb('글자', '화면 가운데에 글자를 넣고 바로 적어요.', () => addAtCenter('text'), 'text'),
         tb('효과음', '효과음 글자를 견본에서 골라 넣어요. 그림으로 된 효과음은 왼쪽 효과음 탭에 있어요.', ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14)),
         tb('도형·틀', '도형, 집중선, 카메라 틀을 넣어요.', ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14), 'shape'),
-        tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: keysOf('cut.censor'), run: () => censorPanels(false) }, { label: '고른 컷만', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
+        tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: aiPics(true) ? '' : keysOf('cut.censor'), run: () => censorPanels(false) }, { label: '고른 컷만', keys: aiPics(true) ? keysOf('cut.censor') : '', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
         h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
         h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: V.fitHow === 'width' ? '눌러서 페이지 전체 보기 (Ctrl+0)' : '화면에 맞추기 (Ctrl+0). 긴 페이지는 폭에 맞춰요', onclick: refit }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
@@ -1317,7 +1342,7 @@ export const cutRoom = {
         h('div.field-row', null, num('폭', 'w', pg, 10, { min: 64, max: 8000 }), num('높이', 'h', pg, 10, { min: 64, max: 60000 })),
         h('label.field', null, h('span.field-name.w', null, '바탕'), h('input', { type: 'color', value: pg.bg || '#ffffff', 'aria-label': '바탕색', onchange: ev => { pg.bg = ev.target.value; commit('바탕색'); } })),
         h('div.btn-row', null, h('button.btn.small', { title: '웹툰처럼 아래로 이어 그릴 때 써요', onclick: () => { pg.h += 1000; commit('아래로 늘리기'); } }, '아래로 1000px 늘리기'), h('button.btn.small', { title: '맨 아래 요소 바로 밑까지만 남겨요', disabled: !pg.els.length, onclick: () => { pg.h = Math.max(64, Math.round(contentBottom(pg) + Math.min(pg.w, 1600) * 0.04)); V.fitted = null; commit('내용 끝에 맞춰 줄이기'); } }, '내용 끝에 맞춰 줄이기')),
-        h('div.btn-row', null, h('button.btn.small', { onclick: stackDialog }, '세로로 자동 배치…'), h('button.btn.small', { onclick: () => run('cut.auto'), disabled: !picked.size, title: '보관함에서 고른 그림 수만큼 컷을 나눈 새 페이지를 만들어요' }, '고른 그림으로 컷 채우기')),
+        h('div.btn-row', null, h('button.btn.small', { onclick: stackDialog }, '세로로 자동 배치…'), h('button.btn.small', { onclick: () => run('cut.auto'), disabled: !picked.size, title: '보관함에서 고른 그림으로 이 페이지의 빈 컷을 번호 차례대로 채워요. 빈 컷이 없거나 모자라면 남는 그림 수만큼 컷을 나눈 새 페이지를 만들어요' }, '고른 그림으로 컷 채우기')),
         h('label.field', { title: '선으로 자르거나 컷을 나눌 때 컷 사이를 띄우는 너비예요' }, h('span.field-name.w', null, '컷 사이 간격'), h('input.num', { type: 'number', min: 0, max: 400, value: settings.get('cutGap') ?? 12, 'aria-label': '컷 사이 간격', onchange: ev => settings.set('cutGap', clamp(parseFloat(ev.target.value) || 0, 0, 400)) })),
         h('h3.sec', null, '내보내기와 번역'),
         h('div.btn-row', null, h('button.btn.small', { onclick: exportDialog }, '내보내기…'), h('button.btn.small', { onclick: () => run('cut.export') }, '이 페이지 PNG'), h('button.btn.small', { onclick: () => run('cut.exportAll') }, '모든 페이지 저장')),
@@ -1443,6 +1468,7 @@ export const cutRoom = {
             return h('button.bub-pre', { title: st.n + (st.text ? ' (효과음)' : ''), 'aria-label': st.n + ' 글자 모양', onclick: () => { applyTextLook(st.text ? st.p : { ...st.p }); if (!st.text) remember(e, Object.keys(st.p)); } }, c); })),   // 글자 모양은 다음 글자에도 (효과음 견본은 빼고)
           ...textBox(),
           h('div.field-row', null, chk('기울임', 'italic'), sel('정렬', 'align', [['center', '가운데'], ['left', '왼쪽'], ['right', '오른쪽']], 'center')),
+          e.fx ? h('div.field-row', null, chk('좌우로 뒤집기', 'fx'), h('span')) : null,   // 그림판에서 뒤집어 온 글자만 (풀 수 있게)
           h('div.field-row', null, num('줄 간격', 'lh', e, 0.05, { min: 0.6, max: 3, def: 1.3 }), num('글자 간격', 'sp', e, 1, { min: -40, max: 200 })),
           fold('테두리와 색', true,
             h('div.field-row', null, num('테두리', 'sw', e, 1, { min: 0, max: 80 }), col('테두리색', 'sc', '#ffffff')),
@@ -1533,6 +1559,18 @@ export const aiPics = sel => { const pg = pageOf(); return !!pg && (sel ? group(
 export const aiCover = () => { V.tool = 'cover'; V.erase = false; emit(); };
 // 이미지 작업실에서 고친 그림을 돌려보낼 컷: 그림판의 c.from = { page, el, lay(겹친 그림 id), mid(열 때의 그림) }
 export function aiFrom(f) { const pg = f && pages().find(p => p.id === f.page), e = pg && pg.els.find(o => o.id === f.el && o.type === 'panel'), T = e && (f.lay ? (e.layers || []).find(l => l.id === f.lay) : e.mediaId && e), m = T && mediaOf(T.mediaId); return m ? { pg, e, T, m } : null; }
+// 컷 속 그림(w × h 그림)의 한 점이 페이지 어디에 보이는지: 그림 배율·옮긴 자리·돌리기·뒤집기, 컷 돌리기까지 (그림판에서 넣은 말풍선을 그 자리에 놓을 때)
+export function aiMap(t, w, hh) {
+  const { e, T } = t, k = Math.max(e.w / w, e.h / hh) * (T.is || 1), c = { x: e.x + e.w / 2, y: e.y + e.h / 2 }, ir = T.ir || 0;
+  const at = q => { const x = (q.x - w / 2) * k * (T.ifx ? -1 : 1), y = (q.y - hh / 2) * k, r = rotPt({ x, y }, 0, 0, ir), p = { x: c.x + (T.ix || 0) + r.x, y: c.y + (T.iy || 0) + r.y }; return e.rot ? rotPt(p, c.x, c.y, e.rot) : p; };
+  return { at, k, turn: ir + (e.rot || 0), mirror: !!T.ifx };
+}
+// 그림판에서 보낸 요소들을 그 컷 바로 위(컷의 자동 흰칠보다 위)에 넣어요. 같은 그림판에서 예전에 보낸 요소는 새것으로 바꿔요 (보낼 때마다 쌓이지 않게)
+export function aiEls(t, els, cvId) {
+  const pg = t.pg, n0 = pg.els.length; pg.els = pg.els.filter(o => o.fromCv !== cvId); const gone = n0 - pg.els.length;
+  let i = pg.els.indexOf(t.e); pg.els.forEach((o, j) => { if (o.cz === t.e.id && j > i) i = j; });
+  pg.els.splice(i + 1, 0, ...els.map(o => ({ ...o, fromCv: cvId }))); return gone;
+}
 export function aiShow(t) { state.project.activePage = t.pg.id; V.sel = t.e.id; V.more = null; V.lay = t.T === t.e ? null : t.T.id; if (settings.get('room') !== 'cut') settings.set('room', 'cut'); emit(); }
 // 속성 칸의 AI: 그림이 든 컷 하나를 골랐을 때
 function aiSec(e) {
@@ -1550,12 +1588,12 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.forward', title: '앞으로', menu: '컷', group: 'el', keys: 'Ctrl+]', enabled: has, run: () => step(1) });
   addCmd({ id: 'cut.backward', title: '뒤로', menu: '컷', group: 'el', keys: 'Ctrl+[', enabled: has, run: () => step(-1) });
   addCmd({ id: 'cut.selectAll', title: '모두 고르기 (숨긴 것·잠근 것은 빼고)', menu: '컷', group: 'el', keys: 'Ctrl+A', enabled: on, run: () => { setSel(pageOf().els.filter(e => !e.hide && !e.lock).map(e => e.id)); V.pan = null; emit(); } });
-  addCmd({ id: 'cut.cutEl', title: '요소 잘라내기', menu: '컷', group: 'el', keys: 'Ctrl+X', enabled: has, run: () => { const m = movable(); if (!m.length) return run('cut.delete'); clip = m.map(e => JSON.parse(JSON.stringify(e))); run('cut.delete'); } });
+  addCmd({ id: 'cut.cutEl', title: '요소 잘라내기', menu: '컷', group: 'el', keys: 'Ctrl+X', enabled: has, run: () => { const m = movable(); if (!m.length) return run('cut.delete'); keepClip(m); run('cut.delete'); } });
   addCmd({ id: 'cut.exportDlg', title: '내보내기… (파일 종류·크기·잘라 저장)', menu: '컷', group: 'out', keys: 'Ctrl+E', words: 'jpg webp 2배 슬라이스 웹툰 저장', enabled: on, run: exportDialog });
   // 그림 파일 열기(Ctrl+O): 고른 그림 파일을 보관함에 넣고 곧바로 이 페이지에 컷으로 놓아요. 페이지가 없으면 하나 만들어요
-  addCmd({ id: 'cut.open', title: '그림 파일 열어 페이지에 놓기…', menu: '컷', group: 'el', keys: 'Ctrl+O', words: '불러오기 가져오기 import 그림 열기', enabled: () => !!cv, run: at => { const i = h('input', { type: 'file', accept: 'image/*', multiple: true }); i.onchange = () => { if (!i.files.length) return; if (!pageOf()) { const pg = newPage(800, 1280, '1'); pg.els = []; fit(); commit('새 페이지'); } placeFiles(i.files, at && typeof at.x === 'number' ? at : null); }; i.click(); } });
-  // 자동 흰칠(Alt+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 이 페이지의 컷을 모두 가려요 (고른 컷만은 위쪽 자동 흰칠 메뉴에서)
-  addCmd({ id: 'cut.censor', title: '자동 흰칠 (이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Alt+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(false) });
+  addCmd({ id: 'cut.open', title: '그림 파일 열어 페이지에 놓기…', menu: '컷', group: 'el', keys: 'Ctrl+O', words: '불러오기 가져오기 import 그림 열기', enabled: () => !!cv, run: at => { const i = h('input', { type: 'file', accept: 'image/*', multiple: true }); i.onchange = () => { if (!i.files.length) return; const fresh = !pageOf(); if (fresh) { const pg = newPage(800, 1280, '1'); pg.els = []; fit(); commit('새 페이지'); } placeFiles(i.files, at && typeof at.x === 'number' ? at : fresh ? { x: 400, y: 0 } : null, { grow: fresh }); }; i.click(); } });
+  // 자동 흰칠(Alt+W): 컷 작업실에서는 이미지 작업실의 레이어가 아니라 고른 컷을, 고른 컷이 없으면 이 페이지의 컷을 모두 가려요 (AI 메뉴의 자동 흰칠과 같아요)
+  addCmd({ id: 'cut.censor', title: '자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)', menu: '컷', group: 'ai', keys: 'Alt+W', words: '가리기 모자이크 검열 성기', enabled: on, run: () => censorPanels(aiPics(true)) });
   addCmd({ id: 'cut.censorAll', title: '자동 흰칠 (모든 페이지의 컷)', menu: '컷', group: 'ai', words: '가리기 모자이크 검열 성기 전체', enabled: on, run: () => censorPanels(false, true) });
   // 자동 흰칠을 흰칠·모자이크·흐리게로: 고른 컷의 것(고른 컷이 없으면 이 페이지의 것)을 바꾸고, 다음 자동 흰칠도 그렇게 해요
   for (const [k, , as] of CZ_KINDS) addCmd({ id: 'cut.cz.' + k, title: `자동 흰칠을 ${as} 가리기`, menu: '컷', group: 'ai', words: '자동 흰칠 가리는 법 모자이크 블러 흐림 검열', enabled: on, checked: () => ((settings.get('cutCz') || {}).kind || 'white') === k,
@@ -1578,21 +1616,24 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.addPic', title: '보관함에서 고른 그림을 스티커로 넣기', menu: '컷', group: 'el', words: '효과음 이미지 sticker', enabled: () => !!pageOf() && picked.size > 0, run: () => { const pg = pageOf(); let k = 0; for (const id of [...picked].slice(0, 12)) { const m = state.project.media.find(x => x.id === id); if (!m) continue; const w = Math.round(Math.min(pg.w * 0.35, m.w)), hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'pic', mediaId: id, x: Math.round(pg.w / 2 - w / 2 + k * 24), y: Math.round(pg.h / 2 - hh / 2 + k * 24), w, h: hh }; pg.els.push(n); V.sel = n.id; ensureBitmap(id); k++; } commit('스티커 넣기'); } });
   // 효과음 팩 (8.x처럼): ZIP이나 그림 여러 장을 왼쪽 효과음 탭에 넣어요. 작업과 따로 이 컴퓨터에 남아서 다른 작업에서도 바로 써요
   addCmd({ id: 'cut.sfxPack', title: '효과음 팩 넣기… (ZIP·그림, 효과음 탭에 남아요)', menu: '컷', group: 'el', words: '효과음 sfx 스티커 zip 묶음', run: pickSfxFiles });
-  // 자동 배치: 보관함에서 고른 그림 수만큼 컷을 알아서 나눠 새 페이지를 만들고 그림을 채워요
-  addCmd({ id: 'cut.auto', title: '고른 그림으로 컷 자동 배치', menu: '컷', group: 'page', words: '레이아웃 자동 나누기', enabled: () => picked.size > 0, run: () => { const ms = [...picked].map(id => state.project.media.find(m => m.id === id)).filter(Boolean), ref = pageOf() || { w: 1600, h: 2264 }, PAT = { 1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [2, 1, 2], 6: [2, 2, 2], 7: [2, 3, 2], 8: [3, 2, 3] }; let made = 0;
+  // 고른 그림으로 컷 채우기: 이 페이지에 빈 컷(견본 등)이 있으면 번호 차례대로 그 컷부터 채워요. 남는 그림(빈 컷이 없으면 전부)은 그 수만큼 컷을 알아서 나눈 새 페이지로
+  addCmd({ id: 'cut.auto', title: '고른 그림으로 컷 채우기 (빈 컷부터, 남으면 새 페이지)', menu: '컷', group: 'page', words: '레이아웃 자동 나누기 빈 컷 채우기 견본 자동 배치', enabled: () => picked.size > 0, run: () => { const all = [...picked].map(id => state.project.media.find(m => m.id === id)).filter(Boolean), ref = pageOf() || { w: 1600, h: 2264 }, PAT = { 1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [2, 1, 2], 6: [2, 2, 2], 7: [2, 3, 2], 8: [3, 2, 3] }; let made = 0;
+    const pg0 = pageOf(), bl = pg0 ? blankPanels(pg0) : [], fill = Math.min(bl.length, all.length), ms = all.slice(fill); bl.slice(0, fill).forEach((e, i) => setBase(pg0, e, all[i].id));
     for (let s0 = 0; s0 < ms.length; s0 += 8) { const part = ms.slice(s0, s0 + 8), rows = PAT[part.length], pg = { id: uid('g'), name: `${pages().length + 1}쪽`, w: ref.w, h: ref.h, bg: '#ffffff', els: [] }, m = Math.round(Math.min(pg.w, pg.h) * 0.04), gap = Math.round(m * 0.6);
       // 줄 높이는 그 줄 그림들이 세로로 긴 만큼 더 줘요
       let k = 0; const groups = rows.map(n => { const g2 = part.slice(k, k + n); k += n; return g2; }), want = groups.map(g2 => g2.reduce((a, x) => a + x.h / x.w, 0) / g2.length / g2.length), sum = want.reduce((a, v) => a + v, 0), H = pg.h - 2 * m - gap * (rows.length - 1); let y = m;
       groups.forEach((g2, r) => { const rh = r === rows.length - 1 ? pg.h - m - y : Math.round(H * want[r] / sum), tw = pg.w - 2 * m - gap * (g2.length - 1), asp = g2.map(x => x.w / x.h), as = asp.reduce((a, v) => a + v, 0); let x = m;
         g2.forEach((mm, c) => { const w = c === g2.length - 1 ? pg.w - m - x : Math.round(tw * asp[c] / as); pg.els.push({ id: uid('e'), type: 'panel', x, y, w, h: rh, mediaId: mm.id, ix: 0, iy: 0, is: 1, ...panelLook(pg) }); ensureBitmap(mm.id); x += w + gap; }); y += rh + gap; });
       pages().push(pg); state.project.activePage = pg.id; made++; }
-    V.sel = null; commit('컷 자동 배치'); toast(`그림 ${ms.length}장으로 ${made}쪽을 만들었어요.`); } });
+    if (fill) { state.project.activePage = pg0.id; setSel(bl.slice(0, fill).map(e => e.id)); } else V.sel = null;
+    commit(fill && made ? '빈 컷 채우기 · 컷 자동 배치' : fill ? '빈 컷 채우기' : '컷 자동 배치');
+    toast(fill ? `이 페이지의 빈 컷 ${fill}개를 번호 차례대로 채웠어요.${made ? ` 남는 그림 ${ms.length}장으로 ${made}쪽을 더 만들었어요.` : ''}` : `그림 ${ms.length}장으로 ${made}쪽을 만들었어요.`); } });
   // 요소 복사·붙여넣기: 다른 페이지에도 붙일 수 있어요
-  addCmd({ id: 'cut.copy', title: '요소 복사', menu: '컷', group: 'el', keys: 'Ctrl+C', enabled: has, run: () => { clip = [...group(), ...movable().filter(o => !group().includes(o))].map(e => JSON.parse(JSON.stringify(e))); toast(`요소 ${clip.filter(o => !o.cz).length}개를 복사했어요.`); } });   // 컷에 얹은 자동 흰칠도 같이
+  addCmd({ id: 'cut.copy', title: '요소 복사', menu: '컷', group: 'el', keys: 'Ctrl+C', enabled: has, run: () => { keepClip([...group(), ...movable().filter(o => !group().includes(o))]); toast(`요소 ${clip.filter(o => !o.cz).length}개를 복사했어요.`); } });   // 컷에 얹은 자동 흰칠도 같이
   // 붙여넣기: 복사본은 원본과 묶음·이어 붙이기·자동 흰칠이 엉키지 않게 이름표를 새로 받아요. 우클릭 '여기에 붙여넣기'는 누른 자리에
   addCmd({ id: 'cut.paste', title: '요소 붙여넣기', menu: '컷', group: 'el', keys: 'Ctrl+V', enabled: () => !!pageOf() && clip.length > 0, run: at => { const pg = pageOf(), ns = renumber(clip.map(c => JSON.parse(JSON.stringify(c)))), same = clip.some(c => pg.els.some(e => e.x === c.x && e.y === c.y)), b = ns.flatMap(cornersOf);
     const [dx, dy] = at && typeof at.x === 'number' ? [Math.round(at.x - (Math.min(...b.map(q => q[0])) + Math.max(...b.map(q => q[0]))) / 2), Math.round(at.y - (Math.min(...b.map(q => q[1])) + Math.max(...b.map(q => q[1]))) / 2)] : same ? [24, 24] : [0, 0];
-    ns.forEach(n => shift(n, dx, dy)); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });
+    ns.forEach(n => shift(n, dx, dy)); takeClipMedia(); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });
   // 컷 나누기: 고른 컷을 가로나 세로로 똑같이 나눠요 (사이 틈은 컷 테두리 굵기의 3배)
   // 똑같이 나누기도 자르기와 같이: 그림은 페이지의 같은 자리에 그대로 이어 보이고, 돌린 컷·선으로 자른 컷도 나눠요
   const splitCmd = (id, title, cols, rows) => addCmd({ id, title, menu: '컷', group: 'split', enabled: () => !!elOf() && elOf().type === 'panel', run: () => { const pg = pageOf(), e = elOf(), gap = settings.get('cutGap') ?? Math.max(8, Math.round((e.bw || 4) * 3)), w = (e.w - gap * (cols - 1)) / cols, hh = (e.h - gap * (rows - 1)) / rows, pts = polyOf(e), parts = [];
@@ -1613,13 +1654,14 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.sfx', title: '효과음 글자 넣기', menu: '컷', group: 'el', words: '의성어 쾅 sfx', enabled: on, run: () => addSfxText(0) });
   addCmd({ id: 'cut.script', title: '대사 한꺼번에 넣기… (줄마다 말풍선)', menu: '컷', group: 'bubble', words: '대본 붙여넣기 여러 개 script', enabled: on, run: scriptDialog });
   addCmd({ id: 'cut.draft', title: '대사 초안… (제미나이)', menu: '컷', group: 'ai', words: '대본 글쓰기 write', enabled: () => !!pageOf(), run: draftDialog });
-  addCmd({ id: 'cut.aiText', title: 'AI로 번역·다듬기… (고른 대사, 후보 셋 중에 고르기)', menu: '컷', group: 'ai', words: '번역 다듬기 짧게 반말 존댓말 자연스럽게 translate polish', enabled: () => on() && group().some(e => isTx(e) && String(e.text || '').trim()), run: aiTextDialog });
+  addCmd({ id: 'cut.aiText', title: 'AI로 번역·다듬기… (고른 대사, 후보 셋 중에 고르기)', menu: '컷', group: 'ai', keys: 'Alt+T', words: '번역 다듬기 짧게 반말 존댓말 자연스럽게 translate polish', enabled: () => on() && group().some(e => isTx(e) && String(e.text || '').trim()), run: () => aiTextDialog() });
   addCmd({ id: 'cut.translate', title: '대사 번역… (제미나이)', menu: '컷', group: 'ai', words: 'translate 번역', enabled: () => !!pageOf(), run: translateDialog });
   // 빠른 저장도 내보내기 창과 같은 길로 그려요: 글꼴을 기다리고, 한 장으로 못 만드는 길이면 나눠요. 가린 판으로
   addCmd({ id: 'cut.export', title: '이 페이지를 PNG로', menu: '컷', group: 'out', enabled: () => !!pageOf(), run: () => exportPages([pageOf()], { fmt: 'png', k: 1, cut: 0, cover: 'cover' }) });
   addCmd({ id: 'cut.exportAll', title: '모든 페이지 저장…', menu: '컷', group: 'out', enabled: () => pages().length > 0, run: () => exportPages(pages(), { fmt: 'png', k: 1, cut: 0, cover: 'cover' }) });
   addEventListener('keydown', e => {
-    if (!cv || document.querySelector('.dlg-back, #modalRoot .modal-bg')) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    // 메뉴가 떠 있으면 화살표·Esc·Space는 메뉴 것이에요 (고른 컷이 움직이거나 고르기가 풀리지 않게. 이미지·영상 작업실처럼)
+    if (!cv || document.querySelector('.dlg-back, .menu, #modalRoot .modal-bg') || (e.target.closest && e.target.closest('.menu'))) return; const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.code === 'Space' && !typing) { V.space = true; e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && pageOf() && ['=', '+', '-', '_'].includes(e.key)) { zoomBy(e.key === '-' || e.key === '_' ? 1 / 1.25 : 1.25); e.preventDefault(); e.stopImmediatePropagation(); return; }   // Ctrl+0·Ctrl+1은 명령(cut.fit·cut.zoom100)이라 단축키 설정에서 바꿀 수 있어요
     if (pend && !typing && !/^(Arrow|Shift|Control|Alt|Meta)/.test(e.key)) flush();   // 다른 일(되돌리기·지우기 등)을 하기 전에, 방금 화살표로 옮긴 것부터 기록해요

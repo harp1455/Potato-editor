@@ -417,7 +417,7 @@ async function thumbNow() {
       // 요소가 놓인 곳을 둘러싼 네모를 채워요 (웹툰처럼 긴 페이지는 내용의 맨 위부터)
       const vis = pg.els.filter(e => !e.hide), m = pg.w * 0.03, x0 = Math.max(0, Math.min(...vis.map(e => e.x)) - m), y0 = Math.max(0, Math.min(...vis.map(e => e.y)) - m), x1 = Math.min(pg.w, Math.max(...vis.map(e => e.x + e.w)) + m), y1 = Math.min(pg.h, Math.max(...vis.map(e => e.y + e.h)) + m);
       if (vis.length && x1 > x0 && y1 > y0) fitTo(x1 - x0, y1 - y0, true, x0, y0); else fitTo(pg.w, pg.h, true); renderPage(g, pg); return true; };
-    const canvas = async () => { if (!cv || !cv.layers.length) return false; const t = await flatten(cv); fitTo(t.width, t.height); g.drawImage(t, 0, 0); return true; };
+    const canvas = async () => { if (!cv || !cv.layers.length) return false; const t = await flatten(cv, null, Math.min(1, 480 / Math.max(cv.w, cv.h))); fitTo(t.width, t.height); g.drawImage(t, 0, 0); return true; };   // 작게 합쳐요 (큰 그림판을 제 크기로 합치면 작업을 바꿀 때 멈춰요)
     const scene = async () => !!sc && small(sc.mediaId);
     const order = room === 'cut' ? [page, canvas, scene] : room === 'video' ? [scene, canvas, page] : [canvas, page, scene];
     let ok = false; for (const f of order) if ((ok = await f())) break;
