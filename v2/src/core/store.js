@@ -260,7 +260,8 @@ async function loadThumbs(p) {
     const t = await idb.get('blobs', 't:' + m.id) || await idb.get('blobs', m.id);
     if (t) state.thumbs.set(m.id, URL.createObjectURL(t));
   }));
-  const used = new Set(p.canvases.flatMap(c => c.layers.map(l => l.mediaId)));
+  // 보던 그림판만 미리 풀어요 (탭이 백 개여도 한꺼번에 풀지 않게. 다른 탭은 열 때 풀어요)
+  const cv = p.canvases.find(c => c.id === p.activeCanvas) || p.canvases[0], used = new Set(cv ? cv.layers.flatMap(l => [l.mediaId, l.maskId]).filter(Boolean) : []);
   await Promise.all([...used].map(ensureBitmap));
 }
 const loadBitmaps = loadThumbs;
@@ -268,9 +269,11 @@ const loading = new Map();
 // 붓질로 바뀌기 전의 옛 그림: 바로 앞 몇 장은 되돌리기가 곧바로 되게 들고 있고, 그보다 오래된 것은 메모리에서 내려요.
 // 내린 그림도 되돌리기로 다시 쓰이면 저장된 것을 다시 읽어 와요
 const oldPics = [];
+// 여섯 장이 넘거나 모두 합쳐 6천만 화소(약 240 MB)가 넘으면 오래된 것부터 (아주 큰 그림판의 붓질 몇 번에 1 GB씩 쌓이지 않게)
+const oldPx = () => oldPics.reduce((a, k) => { const b = state.bitmaps.get(k); return a + (b ? b.width * b.height : 0); }, 0);
 export function dropBitmap(id) {
-  oldPics.push(id);
-  while (oldPics.length > 6) {
+  if (!oldPics.includes(id)) oldPics.push(id);
+  while (oldPics.length > 6 || (oldPics.length > 1 && oldPx() > 6e7)) {
     const k = oldPics.shift(), b = state.bitmaps.get(k); if (!b) continue;
     if (JSON.stringify({ ...state.project, media: [] }).includes('"' + k + '"')) continue;
     if (b.close) b.close(); state.bitmaps.delete(k);

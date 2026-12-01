@@ -7,7 +7,7 @@
 # 레이어를 끄는 동안 그림판만 그리기(패널은 놓을 때, 그려 둔 레이어로 그린 화면 = 그냥 그린 화면).
 # 셋째 묶음: 고급 보정 — 색깔별(HSL 8색)·레벨(히스토그램)·채널 곡선·필름 알갱이·색 바램·분할 톤·또렷하게·.cube 필터 파일·다른 그림 색에 맞추기,
 # 끄는 한 번 = 기록 하나, 원본 보기, 프리셋·복사·붙여넣기, 전체 보정, 다시 열기, 2048 그림에서 다시 그리는 시간  (python3 -I tests/image3.py)
-import base64, math, os, struct, sys, tempfile, zlib
+import base64, json, math, os, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -597,6 +597,125 @@ with sync_playwright() as pw:
       const b = await __potato.image.flatten(c), da = a.getContext('2d').getImageData(0, 0, pg.w, pg.h).data, db = b.getContext('2d').getImageData(0, 0, pg.w, pg.h).data;
       let n = 0; for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 90) n++; return n; })()"""
     assert P(page, SAME) < 40, P(page, SAME)   # 컷 페이지 그림 = 그림판 그림 (테두리 몇 점만 달라요)
+    assert not errs, errs
+
+    # ==== 넷째 묶음 (최종 검수): 저장한 뒤에도 남는 다른 탭 다시 하기, 되돌리기를 쉬는 동안 탭 넘기기, 검토 줄의 Enter 바로 뒤 Ctrl+Z, 흰칠 없는 그림판의 확인 끝,
+    # 검토 전 그림판을 컷 페이지로 열기, 뒤집은 글자, 말풍선 여럿 함께 고치기, 대사 번역·다듬기, 컷으로 돌려보낼 때 말풍선은 컷 요소로 ====
+    CV = "__potato.state.project.canvases"
+    MK = """(async specs => { const ids = []; for (const [n, w, h, col] of specs) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, h); g.fillStyle = '#101010'; g.fillRect(0, 0, w / 4, h / 4);
+      const b = await new Promise(r => c.toBlob(r, 'image/png')); ids.push((await __potato.store.addMedia(new File([b], n, { type: 'image/png' }))).id); } __potato.store.commit('시험: 그림 넣기'); return ids; })"""
+    def fresh(name, specs):   # 새 작업에 그림을 넣고 그림판으로 열어요
+        P(page, "__potato.store.newProject('%s')" % name); page.wait_for_function("__potato.state.project.name === '%s'" % name)
+        P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(250)
+        ms = P(page, MK + "(%s)" % json.dumps(specs)); P(page, "__potato.image.openMedias(%s)" % json.dumps(ms))
+        page.wait_for_function(CV + ".length === %d && %s.every(c => c.layers.length && __potato.state.bitmaps.has(c.layers[0].mediaId))" % (len(specs), CV)); page.wait_for_timeout(200)
+        P(page, "__potato.image.showCanvas(%s[0].id)" % CV); page.wait_for_timeout(100); return ms
+    fresh('검수 다시 하기', [['엑스.png', 400, 300, '#c04040'], ['와이.png', 300, 300, '#4040c0']])
+    XF = lambda: P(page, "(c => [!!c.layers[0].flipX, !!c.layers[0].flipY])(%s[0])" % CV)
+    def flip(i, cmd): P(page, "__potato.image.pickLayer(%s[%d].layers[0].id)" % (CV, i)); rec(lambda: P(page, "__potato.run('%s')" % cmd))
+    page.locator('.viewport').focus()
+    flip(0, 'layer.flipX'); key('PageDown'); flip(1, 'layer.flipX'); key('PageUp'); flip(0, 'layer.flipY'); assert XF() == [True, True]
+    # X에서 한 칸 되돌리고 저장될 만큼 쉰 뒤 또 되돌려도(다른 탭 일 너머), 다시 하기 두 번이면 둘 다 돌아와요 (저장한 때가 바뀌어도 다시 하기를 지켜요)
+    page.locator('.viewport').focus(); key('Control+z'); page.wait_for_timeout(1000); assert P(page, "__potato.state.saved") is True
+    key('Control+z'); assert XF() == [False, False]
+    key('Control+Shift+z'); key('Control+Shift+z'); assert XF() == [True, True], (XF(), labels(4))
+    # 두 번 되돌리고 쉰 뒤 다른 탭에서 일해도 이 그림판의 다시 하기는 그대로예요 (도움말에 적힌 대로)
+    key('Control+z'); key('Control+z'); assert XF() == [False, False]; page.wait_for_timeout(1000)
+    key('PageDown'); flip(1, 'layer.flipY'); key('PageUp'); page.locator('.viewport').focus()
+    key('Control+Shift+z'); key('Control+Shift+z'); assert XF() == [True, True], (XF(), labels(5))
+    # 되돌리기를 쉬는 일(AI 등)이 도는 동안 탭을 넘겨도 기록을 건드리지 않아요: '끝난 뒤에' 알림도, 거꾸로 된 다시 하기도 없어요
+    key('Control+z'); key('Control+z'); assert XF() == [False, False]; n0 = P(page, "__potato.store.history.items.length")
+    P(page, "window.__rel = __potato.store.hold('시험 일')"); key('PageDown')
+    assert P(page, "__potato.store.history.items.length") == n0 and not any('끝난 뒤에' in t for t in P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)"))
+    P(page, "__rel()"); key('PageUp'); page.locator('.viewport').focus()
+    key('Control+Shift+z'); key('Control+Shift+z'); assert XF() == [True, True], (XF(), labels(5))
+    key('Control+z'); assert XF() == [True, False]; key('Control+Shift+z'); assert XF() == [True, True]   # 다시 하기가 되돌리기처럼 거꾸로 가지 않아요
+
+    # ---- 자동 흰칠 검토 줄: Enter(확인 끝)로 저절로 넘어간 바로 뒤의 Ctrl+Z는 방금 한 확인 끝을 풀고 그 그림판으로 돌아가요 ----
+    PUT = "(async ids => { const K = __potato.packs; for (const f of K.filesOf(ids)) await __potato.store.idb.put('blobs', 'pack:' + f.file, new Blob([new Uint8Array(f.size)])); })(%s)"
+    P(page, PUT % "['czWasm', 'czM_deep', 'czM_deepn', 'czM_segN', 'czM_samE', 'czM_samD']")
+    P(page, """(() => { __potato.ai.aiHooks.czr.CZ.mask = async src => { const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; const g = c.getContext('2d');
+      g.fillStyle = '#ffffff'; g.fillRect(src.width * 0.1, src.height * 0.1, src.width * 0.2, src.height * 0.2); return { canvas: c, found: 100 }; }; })()""")
+    fresh('검수 흰칠', [['가.png', 240, 180, '#c08040'], ['나.png', 200, 260, '#40c080'], ['다.png', 160, 120, '#8040c0']])
+    P(page, "__potato.run('ai.censorAll')"); page.wait_for_function("__potato.ai.jobs.some(j => j.key === 'czTabs' && j.state !== 'run') && " + CV + ".every(c => c.czr && !c.czr.none)", timeout=20000); page.wait_for_timeout(200)
+    AT = "%s.findIndex(c => c.id === __potato.state.project.activeCanvas)" % CV; OK = lambda: P(page, CV + ".map(c => c.czr.ok)")
+    P(page, "__potato.image.showCanvas(%s[0].id)" % CV); page.wait_for_timeout(100); page.locator('.viewport').focus()
+    key('Enter'); assert OK() == [True, False, False] and P(page, AT) == 1
+    key('Control+z'); assert OK() == [False, False, False] and P(page, AT) == 0 and P(page, CV + "[1].layers.length") == 2, (OK(), P(page, AT), labels(3))   # 다음 그림판의 자동 흰칠은 그대로
+    assert any('확인 끝을 풀었어요' in t for t in P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)"))
+    key('Enter'); assert OK() == [True, False, False] and P(page, AT) == 1
+    # 넘겨 보다 돌아온 뒤의 Ctrl+Z는 그 그림판의 일(자동 흰칠)을 되돌려요. 그러면 흰칠이 없는 그림판이라 Enter는 한 번 물어요
+    key('ArrowLeft'); key('ArrowRight'); assert P(page, AT) == 1; key('Control+z'); assert P(page, CV + "[1].layers.length") == 1 and OK() == [True, False, False]
+    assert '흰칠이 없어요' in page.locator('.czr-strip').inner_text()
+    page.locator('.viewport').focus(); page.keyboard.press('Enter'); page.wait_for_selector('.dlg >> text=흰칠 없이 확인할까요?'); page.click('.dlg-foot >> text=취소'); page.wait_for_timeout(100); assert OK() == [True, False, False]
+    page.locator('.viewport').focus(); page.keyboard.press('Enter'); page.wait_for_selector('.dlg >> text=흰칠 없이 확인할까요?'); rec(lambda: page.click('.dlg-foot >> text=흰칠 없이 확인 끝')); assert OK() == [True, True, False]
+    # 검토를 마치지 않은 그림판을 컷 페이지로 열 때도 내보낼 때처럼 물어요 (컷 페이지에는 검토 표시가 없고 흰칠이 그림에 굳어요)
+    P(page, "__potato.image.showCanvas(%s[2].id)" % CV); page.wait_for_timeout(100); np0 = P(page, "(__potato.state.project.pages || []).length")
+    P(page, "__potato.run('canvas.toCut')"); page.wait_for_selector('.dlg >> text=확인하지 않은 그림판이 있어요'); assert page.locator('.dlg-foot >> text=그래도 컷 페이지로 열기').count() == 1
+    page.click('.dlg-foot >> text=취소'); page.wait_for_timeout(150); assert P(page, "(__potato.state.project.pages || []).length") == np0 and P(page, "__potato.settings.get('room')") == 'image'
+    P(page, "__potato.run('ai.czReview')"); page.wait_for_timeout(100)   # 검토 줄 닫기
+
+    # ---- 말풍선 둘을 함께 골라 모양을 바꾸면 둘 다 바뀌어요 (기록 하나), 대사는 고른 말풍선만 ----
+    fresh('검수 말풍선', [['판.png', 600, 400, '#d0c0b0']])
+    for x in (150, 450):
+        rec(lambda: P(page, "%s.addBubble({ x: %d, y: 200 })" % (E, x))); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('대사 %d' % x); rec(lambda: key('Control+Enter'))
+    BL = CV + "[0].layers.slice(1)"
+    P(page, "(ls => { __potato.image.pickLayer(ls[0].id); __potato.image.pickLayer(ls[1].id, 'add'); })(%s)" % BL); page.click('.zone-tab[data-panel="props"]'); page.wait_for_timeout(150)
+    assert '고른 말풍선 2개에 함께' in page.locator('.zone-body:has(.bub-grid)').inner_text()
+    sh0 = P(page, BL + ".map(l => l.el.shape || null)"); rec(lambda: page.click('.zone-body button[aria-label="외침 말풍선"]')); page.wait_for_function("%s.every(l => l.el.shape === 'shout')" % BL)
+    assert labels(1) == ['말풍선 종류 (2개)'] and P(page, BL + ".map(l => l.el.text)") == ['대사 150', '대사 450']
+    key('Control+z'); assert P(page, BL + ".map(l => l.el.shape || null)") == sh0 and 'shout' not in sh0
+    # ---- 대사 번역·다듬기 (8.x 이미지 편집처럼): 고른 말풍선 하나는 후보 셋, 고른 것이 없으면 이 그림판의 대사 모두 (기록 하나) ----
+    P(page, """(() => { __potato.settings.set('apiKey', 'k'); window.__f0 = window.fetch; window.__sent = [];
+      window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push(b); const sys = b.systemInstruction.parts.map(p => p.text).join(' ');
+        const text = /Give 3 different/.test(sys) ? JSON.stringify({ options: ['짧1', '짧2', '짧3'] }) : JSON.stringify(JSON.parse(b.contents[0].parts[0].text.split('\\nOther lines')[0]).map(t => 'EN:' + t));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] }), { status: 200 }); }; })()""")
+    P(page, "__potato.image.pickLayer(%s[1].id)" % BL); page.wait_for_timeout(150)
+    page.click('.zone-body >> text=AI로 번역·다듬기…'); page.wait_for_selector('.dlg >> text=이 말풍선 대사를'); page.click('.dlg button:has-text("더 짧게")'); page.wait_for_selector('.dlg .tx-opt')
+    assert '대사 150' in P(page, "__sent.at(-1).contents[0].parts[0].text")   # 같은 그림판의 다른 대사를 문맥으로
+    rec(lambda: page.click('.dlg .tx-opt >> nth=1')); assert P(page, BL + ".map(l => l.el.text)") == ['대사 150', '짧2']
+    P(page, "__potato.image.pickLayer(null)"); page.wait_for_timeout(100)
+    assert P(page, "__potato.cmds().find(c => c.id === 'layer.aiText').title").endswith('(이 그림판의 대사 모두)')
+    page.locator('.viewport').focus(); key('Alt+t'); page.wait_for_selector('.dlg >> text=이 그림판의 대사 2개를'); page.click('.dlg button:has-text("영어로")')
+    rec(lambda: page.click('.dlg >> text=2개 모두 넣기')); page.wait_for_function("%s.every(l => l.el.text.startsWith('EN:'))" % BL)
+    assert labels(1) == ['대사 번역'] and P(page, BL + ".map(l => l.el.text)") == ['EN:대사 150', 'EN:짧2']
+    key('Control+z'); assert P(page, BL + ".map(l => l.el.text)") == ['대사 150', '짧2']
+    P(page, "(() => { window.fetch = window.__f0; })()")
+    # ---- 좌우로 뒤집은 글자를 컷 페이지로 열면 컷에서도 뒤집혀 보여요 (fx). 화소도 그림판과 같아요 ----
+    fresh('검수 글자', [['바탕.png', 500, 300, '#f0f0f0']])
+    rec(lambda: P(page, "%s.addSfxText(0, { x: 250, y: 150 })" % E)); P(page, "__potato.image.pickLayer(%s.id)" % TOP)
+    page.click('.zone-tab[data-panel="props"]'); rec(lambda: page.click('.bub-pre[aria-label="깔끔하게 글자 모양"]'))   # 거친 테두리·흔들림은 그릴 때마다 조금씩 달라서, 화소를 견주려고 깔끔한 글자로
+    rec(lambda: P(page, "__potato.run('layer.flipX')")); assert P(page, TOP + ".flipX") is True and P(page, TOP + ".text.text") == '쾅!'
+    rec(lambda: P(page, "__potato.run('canvas.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
+    tx = P(page, "__potato.state.project.pages.at(-1).els.find(e => e.type === 'text')"); assert tx['fx'] is True, tx
+    assert P(page, SAME) < 40, P(page, SAME)   # 거울처럼 뒤집혀 그림판과 같아요 ('!'가 왼쪽에)
+    P(page, "(() => { __potato.state.project.pages.at(-1).els.find(e => e.type === 'text').fx = false; })()"); assert P(page, SAME) > 1000   # 뒤집지 않으면 많이 달라요 (견줌이 뒤집기를 정말 보는지)
+    P(page, "(() => { __potato.state.project.pages.at(-1).els.find(e => e.type === 'text').fx = true; })()")
+    # ---- 컷 그림을 이미지 작업실에서 고칠 때 넣은 말풍선은 '컷으로 돌려보내기'를 하면 컷 요소로 따로 들어가요 (같은 자리에, 다시 보내면 새것으로 바뀌어요) ----
+    P(page, """(() => { const p = __potato.state.project, pg = p.pages.at(-1), m = p.media.find(m => m.name === '바탕.png');
+      pg.els = [{ id: 'kp', type: 'panel', x: 100, y: 50, w: 250, h: 150, mediaId: m.id, ix: 0, iy: 0, is: 1, bw: 2 }]; __potato.store.commit('시험: 컷'); __potato.cut.pick('kp'); })()""")
+    page.wait_for_timeout(150); P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image' && %s && %s.from" % (AC, AC)); page.wait_for_timeout(200)
+    rec(lambda: P(page, "%s.addBubble({ x: 375, y: 75 })" % E)); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('그림판에서 넣은 대사'); rec(lambda: key('Control+Enter'))
+    # 자동 흰칠 검토를 마치지 않은 그림판이면 돌려보내기 전에도 물어요 (컷에는 검토 표시가 없어요)
+    P(page, "(() => { %s.czr = { ok: false, hit: true }; })()" % AC); P(page, "__potato.run('ai.toCut')"); page.wait_for_selector('.dlg >> text=확인하지 않은 그림판이 있어요')
+    assert page.locator('.dlg-foot >> text=그래도 컷으로 보내기').count() == 1; page.click('.dlg-foot >> text=취소'); page.wait_for_timeout(200)
+    assert P(page, "__potato.settings.get('room')") == 'image' and P(page, "__potato.state.project.pages.at(-1).els.length") == 1; P(page, "(() => { delete %s.czr; })()" % AC)
+    rec(lambda: P(page, "__potato.run('ai.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
+    def sent():
+        return P(page, "__potato.state.project.pages.at(-1).els.map(e => ({ t: e.type, text: e.text, cx: e.x + e.w / 2, cy: e.y + e.h / 2, from: !!e.fromCv }))")
+    ks = sent(); assert [k['t'] for k in ks] == ['panel', 'bubble'] and ks[1]['text'] == '그림판에서 넣은 대사' and ks[1]['from'], ks
+    assert abs(ks[1]['cx'] - (100 + 375 / 2)) < 3 and abs(ks[1]['cy'] - (50 + 75 / 2)) < 3, ks   # 그림판 (375, 75) = 컷 그림의 그 자리 (그림판 500×300 → 컷 250×150)
+    assert P(page, "__potato.state.project.media.filter(m => m.name.endsWith('고침.png') && !m.hidden).length") == 1
+    P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image'"); page.wait_for_timeout(150)
+    rec(lambda: P(page, "__potato.run('ai.toCut')")); page.wait_for_function("__potato.settings.get('room') === 'cut'")
+    assert [k['t'] for k in sent()] == ['panel', 'bubble'] and P(page, "__potato.state.project.media.filter(m => m.name.endsWith('고침.png') && !m.hidden).length") == 1   # 다시 보내도 말풍선·'고침' 그림이 쌓이지 않아요
+    # ---- 작업을 다시 열면 보던 그림판만 미리 풀어요 (탭이 백 개여도 한꺼번에 풀지 않게). 다른 탭은 넘겨 볼 때 풀어요 ----
+    fresh('검수 다시 열기', [['일.png', 120, 90, '#a03030'], ['이.png', 120, 90, '#30a030'], ['삼.png', 120, 90, '#3030a0']])
+    P(page, "__potato.image.showCanvas(%s[1].id)" % CV); P(page, "__potato.store.saveNow()"); page.wait_for_function("__potato.state.saved", timeout=10000); page.wait_for_timeout(300); page.reload()
+    page.wait_for_function("window.__potato && __potato.image && __potato.state.project.name === '검수 다시 열기' && %s.length === 3" % CV, timeout=20000); page.wait_for_timeout(500)
+    HAS = lambda: P(page, CV + ".map(c => __potato.state.bitmaps.has(c.layers[0].mediaId))")
+    assert HAS() == [False, True, False], HAS()
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(150); page.locator('.viewport').focus(); key('PageDown'); page.wait_for_function(CV + "[2].layers.every(l => __potato.state.bitmaps.has(l.mediaId))")
     assert not errs, errs
     br.close()
 print('통과')

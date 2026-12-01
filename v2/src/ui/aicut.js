@@ -7,8 +7,10 @@ import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
 import { runJob, check, charMask, upscale, aiErrText, takeAiNote, jobs } from '../core/ai.js';
 import { toast, confirmBox, dialog } from './overlay.js';
-import { flatten, showCanvas } from '../rooms/image.js';
-import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow } from '../rooms/cut.js';
+import { flatten, showCanvas, exportGuard } from '../rooms/image.js';
+import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow, aiMap, aiEls } from '../rooms/cut.js';
+import { isEl, elsToCut, moveEls } from '../rooms/imgels.js';
+import { isText } from '../rooms/paint.js';
 import { ensurePacks, showJobs, lineDialog, cut as maskCut } from './aitools.js';
 
 const room = () => settings.get('room');
@@ -92,16 +94,24 @@ export async function cutEdit() {
   settings.set('room', 'image');
   toast(`이미지 작업실에서 열었어요. 가리기 붓, NovelAI 고른 곳 다시 그리기 같은 것으로 고친 뒤 위 줄의 '컷으로 돌려보내기'(Ctrl+Shift+Enter)를 누르면 그 컷에 들어가요.`);
 }
+// 말풍선·글자·효과음 레이어는 그림에 굳히지 않고 컷 요소로 따로 넣어요 (컷 작업실에서 대사를 고치고 번역할 수 있게, 컷 그림과 함께 잘리거나 줄지 않게).
+// 가림막을 쓴 것은 보이는 그대로 굳혀요 (컷 요소에는 가림막이 없어요)
+const sepOf = c => c.layers.filter(l => l.visible && !l.maskId && (isText(l) || (isEl(l) && ['bubble', 'pic'].includes(l.el.type))));
 // 그림판을 보이는 그대로 합쳐서 그 컷의 그림으로 바꿔요 (되돌리기 한 번으로 돌아와요). 그리고 컷 작업실에서 그 컷을 보여 줘요
 export async function toCut() {
   const c = canvasOf(), f = c && c.from; if (!f) return;
   const t = aiFrom(f);
   if (!t) { toast('보낼 컷이 없어요. 그 컷이나 겹친 그림을 지웠나 봐요. 그림판은 그대로예요. 내보내거나 보관함에 넣어 컷에 다시 놓아 주세요.', 'err'); return; }
   if (t.T.mediaId !== f.mid && !await confirmBox('컷으로 돌려보내기', '이 그림판을 연 뒤에 컷 속 그림이 다른 그림으로 바뀌었어요. 그래도 이 그림판으로 바꿀까요?', '바꾸기')) return;
-  const m = await addMedia(new File([await png(await flatten(c))], `${base(t.m.name)} 고침.png`, { type: 'image/png' }), t.m.folder || null); await ensureBitmap(m.id);
+  if (exportGuard.ask && !await exportGuard.ask([c], '그래도 컷으로 보내기')) return;   // 자동 흰칠 검토를 마치지 않았으면 내보낼 때처럼 물어요 (컷에는 검토 표시가 없고 흰칠이 그림에 굳어요)
+  const sep = sepOf(c), els = elsToCut(c, sep), sent = f.sent;
+  const m = await addMedia(new File([await png(await flatten({ ...c, layers: c.layers.filter(l => !sep.includes(l)) }))], `${base(t.m.name)} 고침.png`, { type: 'image/png' }), t.m.folder || null); await ensureBitmap(m.id);
   if (!aiAlive(t) || !state.project.canvases.includes(c)) { toast('그 사이 컷이나 그림판이 없어져서 보내지 않았어요.', 'err'); return; }
-  const same = aiSwap(t, m.id); f.mid = m.id; commit('컷으로 돌려보내기');
-  toast(`'${t.pg.name}'의 컷에 넣었어요. ${same ? '컷에 보이는 자리는 그대로예요.' : '그림 모양이 바뀌어서 컷을 꽉 채우게 다시 맞췄어요.'} Ctrl+Z로 되돌려요. 그림판은 남겨 두었으니 더 고쳐서 또 보낼 수 있어요.`);
+  const same = aiSwap(t, m.id); f.mid = m.id; f.sent = m.id;
+  const P = state.project, old = sent && sent !== m.id && P.media.find(x => x.id === sent), used = old && JSON.stringify([P.pages, P.canvases, P.sequences]).includes('"' + old.id + '"');
+  if (old && !old.hidden && !used) old.hidden = true;   // 예전에 보낸 '고침' 그림은 이제 아무 데도 안 쓰면 보관함에서 숨겨요 (보낼 때마다 쌓이지 않게. 되돌리면 다시 보여요)
+  const gone = aiEls(t, moveEls(els, aiMap(t, c.w, c.h)), c.id); commit('컷으로 돌려보내기');
+  toast(`'${t.pg.name}'의 컷에 넣었어요. ${same ? '컷에 보이는 자리는 그대로예요.' : '그림 모양이 바뀌어서 컷을 꽉 채우게 다시 맞췄어요.'}${els.length ? ` 말풍선·글자 ${els.length}개는 컷 요소로 따로 넣었어요${gone ? ' (예전에 보낸 것은 새것으로 바꿨어요)' : ''}. 컷 작업실에서 대사를 고치고 번역해요.` : ''} Ctrl+Z로 되돌려요. 그림판은 남겨 두었으니 더 고쳐서 또 보낼 수 있어요.`);
   aiShow(t);
 }
 // 컷에서 연 그림판이면 탭 줄 아래에 어디서 왔는지와 돌려보내기 단추를 보여요
@@ -112,7 +122,7 @@ function renderStrip() {
   const key = JSON.stringify([c.id, !!t, t && t.pg.name, t && t.T.mediaId === f.mid]);
   if (strip && strip.parentNode === host && key === sKey) return; sKey = key;
   const ns = h('div.cut-from', { role: 'status', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;padding:2px 8px 2px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:12px' },
-    h('span', { style: 'color:var(--dim)' }, t ? `'${t.pg.name}'의 컷 그림이에요.${t.T.mediaId === f.mid ? '' : ' 그 사이 컷 속 그림이 바뀌었어요.'} 고친 뒤 돌려보내면 그 컷에 보이는 자리 그대로 들어가요.` : '이 그림판을 연 컷이 없어졌어요.'),
+    h('span', { style: 'color:var(--dim)' }, t ? `'${t.pg.name}'의 컷 그림이에요.${t.T.mediaId === f.mid ? '' : ' 그 사이 컷 속 그림이 바뀌었어요.'} 고친 뒤 돌려보내면 그 컷에 보이는 자리 그대로 들어가요. 말풍선·글자는 컷 요소로 따로 들어가요.` : '이 그림판을 연 컷이 없어졌어요.'),
     h('span', { style: 'flex:1 0 8px' }),
     t && h('button.btn.small', { title: '그 컷을 컷 작업실에서 보여 줘요 (보내지 않아요)', onclick: () => aiShow(t) }, '컷 보기'),
     t && h('button.btn.small.primary', { title: '이 그림판을 보이는 그대로 합쳐 그 컷의 그림으로 바꿔요 (Ctrl+Shift+Enter)', onclick: toCut }, '컷으로 돌려보내기'));
