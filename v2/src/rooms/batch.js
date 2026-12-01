@@ -4,7 +4,7 @@
 // 이미지 작업실의 검토 줄에서 볼 수도 있어요. 그때는 다 본 뒤 '일괄 처리 마저 하기'로 나머지 일(배경·크기·형식·이름·받을 곳)을 해요.
 import { logErr } from '../core/errlog.js';
 import { h, clamp, fmtKeys } from '../ui/dom.js';
-import { state, emit, commit, hold, uid, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs, newCanvas, addLayer } from '../core/store.js';
+import { state, emit, commit, hold, uid, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs, newCanvas, addLayer, patchMedia, onChange } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, keyName, keysOf } from '../core/cmd.js';
 import { mediaIn, usedIds } from '../core/library.js';
@@ -31,7 +31,7 @@ const B = {}; let mine = null;
 function load(v) {
   const o = { ...DEF, ...(v || {}) };
   if (o.fit && !o.size) { o.size = 'long'; o.sv = o.fit; }   // 옛 설정 (긴 쪽 줄이기, NAI 정보 지우기 체크)
-  if (!o.meta) o.meta = o.strip === false || settings.get('meta') === 'keep' ? 'keep' : 'strip';
+  if (!o.meta) o.meta = o.strip === false ? 'keep' : 'strip';   // 처음에는 지우기 (다른 곳에서 고른 '남기기'를 따라가지 않아요)
   delete o.fit; delete o.strip;
   for (const k of Object.keys(B)) delete B[k];
   Object.assign(B, o);
@@ -226,14 +226,18 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
 // ---- 그림판으로 열어서 검토하기 ----
 // 그림마다 그림판(탭)을 열고(따라 하기면 그 그림판 모양대로) 보이는 그대로 자동 흰칠을 얹은 뒤, 이미지 작업실의 검토 줄에서 봐요.
 // 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'(또는 여기의 같은 단추)로 그림판 그대로 나머지 일을 해요. PARK = 기다리는 일
-let PARK = null;
+// 기다리는 일은 작업에 같이 저장해요 (p.batchPark = { o, name, items }): 창을 닫았다 켜거나 다른 작업에 다녀와도 '마저 하기'가 선화·크기·이름·받을 곳까지 그대로 해요.
+// 따라 하기 그림판은 열어 둔 그림판에 이미 들어 있어서 담지 않아요. 되돌리기 기록에도 같이 고쳐서, 되돌려도 기다리는 일이 엇갈리지 않아요
+const parkGet = () => { const k = state.project.batchPark; return k && Array.isArray(k.items) ? { ...k, pid: state.project.id } : null; };
+function parkSet(v) { patchMedia(null, { batchPark: v ? { o: { ...v.o, snap: null }, name: v.name || '', items: v.items } : undefined }); park(); }
+onChange(() => { if (!!parkGet() !== !!czFinish.run) park(); });   // 작업을 열면 그 작업의 기다리는 일로 검토 줄 단추를 맞춰요
 const MAX_OPEN = 30;   // 이미지 작업실이 한 번에 여는 그림판 수와 같아요 (메모리)
 async function startTabs(o, all, R, name, pid) {
   if (czRunning()) { toast('이미지 작업실에서 열린 그림판 모두 자동 흰칠이 돌고 있어요. 끝난 뒤에 다시 시작해 주세요.', 'err'); return; }   // 그림판만 열리고 흰칠 없이 남지 않게
   let list = all;
   if (list.length > MAX_OPEN && !await confirmBox('그림판으로 열어서 검토하기', `그림판은 한 번에 ${MAX_OPEN}개까지 열어요. 앞의 ${MAX_OPEN}장만 열어서 검토할까요? 나머지 ${list.length - MAX_OPEN}장은 다음에 하거나, '확인 창에서'로 한꺼번에 볼 수 있어요.`, `${MAX_OPEN}장 열기`)) return;
   list = list.slice(0, MAX_OPEN);
-  if (PARK && !await confirmBox('검토하던 일괄 처리', '그림판에서 검토하던 일괄 처리가 있어요. 그것은 그만두고 새로 열까요? 열어 둔 그림판은 그대로 남아요.', '새로 열기')) return;
+  if (parkGet() && !await confirmBox('검토하던 일괄 처리', '그림판에서 검토하던 일괄 처리가 있어요. 그것은 그만두고 새로 열까요? 열어 둔 그림판은 그대로 남아요.', '새로 열기')) return;
   const P = state.project, made = [], base = n => n.replace(/\.[a-z0-9]+$/i, '');
   for (const m of list) {
     let c;
@@ -242,7 +246,7 @@ async function startTabs(o, all, R, name, pid) {
     c.name = base(m.name); c.src = m.id; made.push({ cid: c.id, mid: m.id });
   }
   P.activeCanvas = made[0].cid; P.sel = null; commit(`일괄 처리: 그림 ${made.length}장을 그림판으로 열기`);
-  PARK = { o, R, name, pid, items: made }; park(); settings.set('room', 'image');
+  parkSet({ o, name, items: made }); settings.set('room', 'image');
   const r = await censorTabs(made.map(x => x.cid), { src: 'view', mask: (c, j, say) => AI.cz(c, j, say), title: `자동 흰칠 (일괄 처리 ${made.length}장)` });
   if (!r) {   // 찾지 못했으면 연 그림판을 '아직 찾지 않음'으로 남겨요: 검토 줄에 나오고, 마저 하기 전에 물어봐요 (흰칠 없이 그냥 저장되지 않게)
     const P1 = state.project, cs = made.map(x => P1.canvases.find(c => c.id === x.cid)).filter(c => c && !c.czr); cs.forEach(c => { c.czr = { ok: false, hit: false, none: true }; });
@@ -251,22 +255,21 @@ async function startTabs(o, all, R, name, pid) {
   }
 }
 // 검토 줄의 마지막 단추를 '일괄 처리 마저 하기'로 (기다리는 일이 없으면 보통 내보내기로 돌아가요)
-function park() { Object.assign(czFinish, PARK ? { label: '일괄 처리 마저 하기', ids: new Set(PARK.items.map(x => x.cid)), run: finishTabs } : { label: '', ids: null, run: null }); emit(); }
-const parkTabs = () => { const P = state.project; return !PARK || P.id !== PARK.pid ? [] : PARK.items.map(x => ({ c: P.canvases.find(c => c.id === x.cid), m: P.media.find(m => m.id === x.mid) })).filter(x => x.c && x.m); };
+function park() { const K = parkGet(); Object.assign(czFinish, K ? { label: '일괄 처리 마저 하기', ids: new Set(K.items.map(x => x.cid)), run: finishTabs } : { label: '', ids: null, run: null }); emit(); }
+const parkTabs = () => { const P = state.project, K = parkGet(); return !K ? [] : K.items.map(x => ({ c: P.canvases.find(c => c.id === x.cid), m: P.media.find(m => m.id === x.mid) })).filter(x => x.c && x.m); };
 // 검토한 그림판 그대로 나머지 일을 해요 (흰칠·따라 하기는 그림판에 이미 들어 있어요)
 async function finishTabs() {
-  if (!PARK) return; if (RUN) { toast('일괄 처리가 이미 돌고 있어요.'); return; }
-  if (state.project.id !== PARK.pid) { toast('검토하던 작업이 아니에요. 그 작업을 열고 다시 눌러 주세요.', 'err'); return; }
-  const its = parkTabs(); if (!its.length) { toast('검토하던 그림판이 없어요. 모두 지웠나요?', 'err'); PARK = null; park(); return; }
+  const K = parkGet(); if (!K) return; if (RUN) { toast('일괄 처리가 이미 돌고 있어요.'); return; }
+  const its = parkTabs(); if (!its.length) { toast('검토하던 그림판이 없어요. 모두 지웠나요?', 'err'); parkSet(null); return; }
   if (czBusy(its.map(x => x.c)).length) { toast('아직 자동 흰칠을 찾는 중이에요. 다 찾은 뒤에 검토 줄에서 확인하고 눌러 주세요.'); return; }   // 흰칠 없이 저장되지 않게
   const { exportGuard } = await import('./image.js'); if (exportGuard.ask && !await exportGuard.ask(its.map(x => x.c))) return;   // 확인하지 않은 그림판이 있으면 물어요
-  const { o, name, pid } = PARK, o2 = { ...o, cz: false, follow: false };
+  const { o, name, pid } = K, o2 = { ...o, cz: false, follow: false };
   const need = [o2.bg && 'isnet', o2.line && 'line' + o2.lineM, o2.up && 'sr6'].filter(Boolean); if (need.length && !await AI.packs(need)) return;
   RUN = { job: null, phase: 'make', at: 0, of: its.length }; emit();
   let ok = false;
   try { ok = await makeAll(o2, null, its.map(x => x.m), { name, pid, pres: new Map(its.map(x => [x.m.id, x.c])) }); } finally { RUN = null; emit(); }
   if (!ok) return;
-  const ids = new Set(its.map(x => x.c.id)); PARK = null; park();
+  const ids = new Set(its.map(x => x.c.id)); if (state.project.id === pid) parkSet(null);
   if (await confirmBox('검토한 그림판 닫기', `저장을 마쳤어요. 검토에 쓴 그림판 ${ids.size}개를 닫을까요? 보관함의 원래 그림은 그대로예요. 되돌리기로 다시 열 수 있어요.`, '닫기')) {
     const P = state.project, keep = P.canvases.filter(c => !ids.has(c.id)); P.canvases = keep; if (!keep.some(c => c.id === P.activeCanvas)) { P.activeCanvas = (keep[0] || {}).id || null; P.sel = null; }
     if (!keep.some(c => c.czr)) RV.on = false; commit(`검토한 그림판 ${ids.size}개 닫기`);
@@ -467,8 +470,10 @@ function parkRow() {
   const its = parkTabs(); if (!its.length) return null;
   const ok = its.filter(x => x.c.czr && x.c.czr.ok).length;
   return h('div.batch-row', { role: 'status' }, h('span'), h('span', null, h('b', null, `그림판 ${its.length}개에서 자동 흰칠을 검토하는 중이에요 (확인 끝 ${ok}개)`), h('small', null, '이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 다 보면 \'일괄 처리 마저 하기\'를 눌러요. 확인하지 않은 그림판이 있으면 한 번 더 물어봐요.')),
-    h('span.batch-ctl', null, h('button.btn.small', { onclick: () => { RV.on = true; settings.set('room', 'image'); } }, '그림판으로 가기'), h('button.btn.small' + (ok === its.length ? '.primary' : ''), { disabled: !!RUN || czBusy(its.map(x => x.c)).length > 0, title: czBusy(its.map(x => x.c)).length ? '아직 자동 흰칠을 찾는 중이에요' : '검토한 그림판으로 나머지 일을 해서 저장해요', onclick: finishTabs }, '일괄 처리 마저 하기'), h('button.btn.small', { title: '기다리는 일만 그만둬요. 열어 둔 그림판과 흰칠은 그대로 남아요.', onclick: () => { PARK = null; park(); toast('그림판에서 검토하던 일괄 처리를 그만뒀어요. 열어 둔 그림판은 그대로예요.'); } }, '그만두기')));
+    h('span.batch-ctl', null, h('button.btn.small', { onclick: () => { RV.on = true; settings.set('room', 'image'); } }, '그림판으로 가기'), h('button.btn.small' + (ok === its.length ? '.primary' : ''), { disabled: !!RUN || czBusy(its.map(x => x.c)).length > 0, title: czBusy(its.map(x => x.c)).length ? '아직 자동 흰칠을 찾는 중이에요' : '검토한 그림판으로 나머지 일을 해서 저장해요', onclick: finishTabs }, '일괄 처리 마저 하기'), h('button.btn.small', { title: '기다리는 일만 그만둬요. 열어 둔 그림판과 흰칠은 그대로 남아요.', onclick: () => { parkSet(null); toast('그림판에서 검토하던 일괄 처리를 그만뒀어요. 열어 둔 그림판은 그대로예요.'); } }, '그만두기')));
 }
+// 화면 읽기 프로그램이 읽는 칸 이름 (data-k는 시험이 칸을 찾는 이름)
+const ARIA = { from: '대상', src: '따라 할 그림판', line: '선화', lineM: '선 종류', up: '화질 키우기', fmt: '파일 형식', meta: 'NAI 정보', out: '받을 곳', revIn: '확인하는 곳' };
 const FMT = [['same', '원래대로'], ['image/png', 'PNG'], ['image/jpeg', 'JPG'], ['image/webp', 'WebP']];
 const OUT = [['file', '파일로 저장 (ZIP이나 폴더)'], ['bin', '보관함의 새 폴더에 넣기'], ['both', '파일로 저장하고 보관함에도 넣기']];
 // 할 일을 차례대로 한 줄로
@@ -491,20 +496,20 @@ export const batchRoom = {
     let last = '', prog = null;
     const set = (k, v) => { B[k] = v; keep(); update(); };
     const chk = (k, label, note, extra) => h('label.batch-row', null, h('input', { type: 'checkbox', checked: !!B[k], onchange: e => set(k, e.target.checked) }), h('span', null, h('b', null, label), h('small', null, note)), extra || h('span'));
-    const pick = (k, list, num) => h('select.text', { 'aria-label': k, onchange: e => set(k, num ? +e.target.value : e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(B[k]) === String(v) }, t)));
+    const pick = (k, list, num) => h('select.text', { 'aria-label': ARIA[k] || k, 'data-k': k, onchange: e => set(k, num ? +e.target.value : e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(B[k]) === String(v) }, t)));
     const row = (label, note, ...ctl) => h('div.batch-row', null, h('span'), h('span', null, h('b', null, label), note && h('small', null, note)), h('span.batch-ctl', null, ...ctl));
     const render = () => {
       const list = targets(), n = list.length, rs = recipes(), cur = B.recipe && rs.find(x => x.id === B.recipe), live = activeCanvas();
       const ex = list[0], exName = ex ? nameOf(B, ex, 1) + '.' + (B.fmt === 'same' ? ((ex.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'png') : EXT[B.fmt]) : '';
       const custom = B.custom || !NAMES.some(x => x[0] === B.name);
-      const sizeCtl = [h('select.text', { 'aria-label': 'size', onchange: e => { const v = e.target.value; B.sv = SIZE[v] ? (v === B.size ? B.sv : SIZE[v][2]) : 0; set('size', v); } }, [['', '그대로'], ...Object.entries(SIZE).map(([v, [t]]) => [v, t])].map(([v, t]) => h('option', { value: v, selected: B.size === v }, t))),
-        SIZE[B.size] && h('input.num.batch-num', { type: 'number', min: 1, max: B.size === 'pct' ? 400 : 16384, value: B.sv || '', 'aria-label': 'sv', oninput: e => { B.sv = Math.max(0, Math.round(+e.target.value || 0)); }, onchange: () => { keep(); update(); } })];
+      const sizeCtl = [h('select.text', { 'aria-label': '크기 맞추는 법', 'data-k': 'size', onchange: e => { const v = e.target.value; B.sv = SIZE[v] ? (v === B.size ? B.sv : SIZE[v][2]) : 0; set('size', v); } }, [['', '그대로'], ...Object.entries(SIZE).map(([v, [t]]) => [v, t])].map(([v, t]) => h('option', { value: v, selected: B.size === v }, t))),
+        SIZE[B.size] && h('input.num.batch-num', { type: 'number', min: 1, max: B.size === 'pct' ? 400 : 16384, value: B.sv || '', 'aria-label': '크기 값', 'data-k': 'sv', oninput: e => { B.sv = Math.max(0, Math.round(+e.target.value || 0)); }, onchange: () => { keep(); update(); } })];
       const doneTo = B.out === 'bin' ? '보관함에 넣기' : B.out === 'both' ? '저장하고 보관함에 넣기' : '저장';
       box.replaceChildren(
         h('h2', null, '일괄 처리'),
         h('p.lead', null, '보관함의 그림 여러 장에 같은 처리를 해요. 결과는 폴더 모양 그대로 파일로 저장하거나 보관함의 새 폴더에 넣어요. 원래 그림은 바뀌지 않아요.'),
         h('div.batch-recipe', null, h('b', null, '내 방법'),
-          h('select.text', { 'aria-label': 'recipe', onchange: e => { if (e.target.value) useRecipe(e.target.value); else { B.recipe = ''; keep(); } update(); } },
+          h('select.text', { 'aria-label': '내 방법', 'data-k': 'recipe', onchange: e => { if (e.target.value) useRecipe(e.target.value); else { B.recipe = ''; keep(); } update(); } },
             h('option', { value: '' }, cur ? `'${cur.name}'에서 바꾼 설정` : '저장하지 않은 설정'), rs.map(r => h('option', { value: r.id, selected: !!cur && r.id === cur.id && !changed(cur) }, r.name))),
           h('button.btn.small', { title: '지금 설정을 이름 붙여 저장해요. 같은 이름이면 바꿔 써요.', onclick: saveRecipe }, '저장…'),
           h('button.btn.small', { title: '저장한 방법 불러오기·이름 바꾸기·지우기', onclick: recipesDialog }, '관리…'),
@@ -519,12 +524,12 @@ export const batchRoom = {
             B.src === 'snap' && B.snap && h('button.btn.small', { title: '이미지 작업실에서 열어 보고 고쳐요', onclick: openSnap }, '열어 보기')),
           chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 메뉴의 자동 흰칠 설정을 따라요. 원래 그림에서 찾고, 배경·선화·화질·크기를 다 한 뒤 맨 끝에 얹어요.'),
           B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', B.revIn === 'tabs' ? '그림마다 그림판(탭)을 열고 흰칠을 얹어요. 이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 가리기 붓·지우개로 고친 뒤 저장해요. 끄면 바로 저장해요.' : '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 바로 저장해요.'),
-          B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${MAX_OPEN}장까지 열려요. 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
+          B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${MAX_OPEN}장까지 열려요. 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·선화·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
           chk('bg', '배경 지우기', 'AI가 인물만 남기고 배경을 투명하게 해요. JPG는 PNG로 바뀌어요.'),
           row('선화', B.line ? (LINES.find(x => x[0] === B.line) || ['', '', ''])[2] : 'AI가 그림에서 선만 따요. 선화 창처럼 선 종류와 진하기를 골라요.', pick('line', [['', '안 함'], ...LINES.map(([v, t]) => [v, t])]),
             h('button.btn.small', { disabled: !n || !!RUN, title: '첫 그림으로 선화 창을 열어 선 종류·진하기·저장할 그림을 미리 보며 정해요', onclick: linePreview }, '미리 보기…')),
           B.line && row('선 종류·진하기', '가는 선은 깔끔하고 음영 선도 조금, 굵은 선은 윤곽 위주예요. 진하기는 선화 창과 같아요.', pick('lineM', [['F', '가는 선'], ['C', '굵은 선']]),
-            h('input.batch-q', { type: 'range', min: 0.6, max: 3, step: 0.1, value: B.lineG, 'aria-label': 'lineG', oninput: e => { B.lineG = +e.target.value; e.target.nextSibling.textContent = B.lineG.toFixed(1); }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, (+B.lineG || 1.4).toFixed(1))),
+            h('input.batch-q', { type: 'range', min: 0.6, max: 3, step: 0.1, value: B.lineG, 'aria-label': '선 진하기', 'data-k': 'lineG', oninput: e => { B.lineG = +e.target.value; e.target.nextSibling.textContent = B.lineG.toFixed(1); }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, (+B.lineG || 1.4).toFixed(1))),
           row('화질 키우기', 'AI로 그림을 키워요. 장수가 많으면 오래 걸려요.', pick('up', [[0, '안 함'], [2, '2배'], [4, '4배']], true)),
           row('크기', B.size === 'wide' ? '폭을 이 값에 맞춰요. 웹툰 올리는 곳의 폭(690, 720, 800)에 맞출 때 써요.' : B.size === 'high' ? '높이를 이 값에 맞춰요.' : B.size === 'pct' ? '모든 그림을 이 배율로 바꿔요.' : B.size === 'long' ? '긴 쪽을 이 값에 맞춰요.' : '크기를 바꾸지 않아요.', ...sizeCtl),
           SIZE[B.size] && h('div.batch-row', null, h('span'), h('span.batch-chips', null, SIZE[B.size][1].map(v => h('button.btn.small' + (+B.sv === v ? '.on' : ''), { onclick: () => set('sv', v) }, B.size === 'pct' ? v + '%' : String(v)))),
@@ -533,16 +538,16 @@ export const batchRoom = {
         h('div.char-steps', null,
           row('파일 형식', 'WebP는 같은 화질이면 JPG보다 훨씬 작아요.', pick('fmt', FMT)),
           row('화질', B.fmt === 'image/png' ? 'PNG는 화질과 상관없이 그대로 저장돼요.' : 'JPG·WebP에 써요. 낮출수록 파일이 작아져요.',
-            h('input.batch-q', { type: 'range', min: 50, max: 100, value: B.q, 'aria-label': 'q', disabled: B.fmt === 'image/png', oninput: e => { B.q = +e.target.value; e.target.nextSibling.textContent = B.q; }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, String(B.q))),
+            h('input.batch-q', { type: 'range', min: 50, max: 100, value: B.q, 'aria-label': '화질', 'data-k': 'q', disabled: B.fmt === 'image/png', oninput: e => { B.q = +e.target.value; e.target.nextSibling.textContent = B.q; }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, String(B.q))),
           row('NAI 정보', B.meta === 'keep' ? '프롬프트·설정 정보를 남겨요. 글자 칸은 PNG로 저장할 때만 남고, 투명도에 숨은 정보는 크기를 바꾸면 깨져요.' : '프롬프트·설정 정보를 지워요. 투명도에 숨은 정보까지 지워서, 올려도 프롬프트가 남지 않아요.', pick('meta', [['strip', '지우기'], ['keep', '남기기']])),
           row('이름', ex ? `예: ${exName}` + (B.name ? ' · 번호는 폴더마다 1부터' + (B.flat ? '(한곳에 모으면 처음부터 끝까지)' : '') : '') : '',
-            h('select.text', { 'aria-label': 'name', onchange: e => { if (e.target.value === '*') { B.name = B.name || '{폴더}_{번호:03}'; B.custom = true; } else { B.name = e.target.value; B.custom = false; } keep(); update(); } },
+            h('select.text', { 'aria-label': '이름', 'data-k': 'name', onchange: e => { if (e.target.value === '*') { B.name = B.name || '{폴더}_{번호:03}'; B.custom = true; } else { B.name = e.target.value; B.custom = false; } keep(); update(); } },
               NAMES.map(([v, t]) => h('option', { value: v, selected: !custom && B.name === v }, t)), h('option', { value: '*', selected: custom }, '직접 정하기…'))),
           custom && row('이름 규칙', '{이름} 원래 이름, {폴더} 폴더 이름, {번호} 번호({번호:03}은 001처럼 세 자리)를 써요.',
-            h('input.text.batch-name', { type: 'text', value: B.name, spellcheck: 'false', 'aria-label': 'namePattern', oninput: e => { B.name = e.target.value; }, onchange: () => { keep(); update(); } })),
+            h('input.text.batch-name', { type: 'text', value: B.name, spellcheck: 'false', 'aria-label': '이름 규칙', 'data-k': 'namePattern', oninput: e => { B.name = e.target.value; }, onchange: () => { keep(); update(); } })),
           row('받을 곳', B.out === 'file' ? '보관함은 그대로예요.' : `보관함 맨 위에 '${(label(B) || '일괄 처리')} 결과' 폴더를 새로 만들어 원래 폴더 모양 그대로 넣어요. 되돌리기로 뺄 수 있어요.`, pick('out', OUT)),
           chk('flat', '폴더 나누지 않고 한곳에 모으기', '하위 폴더 없이 한 폴더에 모아요. 이름이 같으면 뒤에 (2)가 붙어요.')),
-        parkRow(),
+        parkRow() || '',   // 기다리는 일이 없으면 빈 칸 ('null' 글자가 찍히지 않게)
         h('div.btn-row.batch-go', null, RUN ? h('button.btn.danger', { onclick: stopRun, disabled: RUN.phase === 'review' }, '멈추기') : h('button.btn.primary', { disabled: !n, title: `일괄 처리 시작 (${fmtKeys(keysOf('batch.run'))})`, onclick: start }, `${n}장 처리해서 ${doneTo}`),
           prog = h('span.batch-prog', { role: 'status' }, progText())),
         h('p.lead', null, '진행 상황은 AI 작업 패널에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'));

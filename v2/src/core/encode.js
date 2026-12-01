@@ -1,5 +1,6 @@
 // 장면들을 영상·움짤 파일로: MP4, GIF, WebP. 저장 도구는 8.x 것을 그대로 가져와 써요(legacy/enc.gen.js).
 import { makeEnc } from '../legacy/enc.gen.js';
+import { clearStealth } from './files.js';
 
 const set = { loop: true, dither: true, q: 90 };
 let enc = null;
@@ -49,7 +50,8 @@ export async function encodeRender(src, fmt, o, onProg) {
     const out = await E.encodeMp4(W, H, fps, src.total, (g, t, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); return src.render(g, t, w, h); }, prog, o.bitrate || mp4Rate(W, H, fps, set.q), o.audio || null);
     return Object.assign(out, { W: W - (W % 2), H: H - (H % 2), frames: n });
   }
-  const draw = (g, t, w, h) => { g.clearRect(0, 0, w, h); return src.render(g, t, w, h); };   // 그리기가 끝날 때까지 기다려요 (영상 클립은 그 장면을 찾은 뒤에 그려요)
+  // 그리기가 끝날 때까지 기다려요 (영상 클립은 그 장면을 찾은 뒤에 그려요). 화질 100 WebP는 손실 없이 저장돼서, 그림 화소의 끝 비트에 숨은 NAI 정보가 남지 않게 장마다 지워요
+  const clean = fmt === 'webp' && set.q >= 100, draw = async (g, t, w, h) => { g.clearRect(0, 0, w, h); await src.render(g, t, w, h); if (clean && g.canvas) clearStealth(g.canvas); };
   const P = o.merge === false ? { list: Array.from({ length: n }, (_, i) => ({ t: i * 1000 / fps, s: i * 1000 / fps, dur: 1000 / fps })), render: draw, prog } : { ...merged(n, fps, W, H, draw, p => onProg && onProg(p)), prog: () => {} };
   const out = fmt === 'gif' ? await E.encodeGif(W, H, P.list, P.render, P.prog, o.colors || 256) : await E.encodeWebp(W, H, P.list, P.render, P.prog, set.q);
   return Object.assign(out, { W, H, frames: P.list.length });

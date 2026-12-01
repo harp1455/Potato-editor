@@ -290,7 +290,7 @@ with sync_playwright() as pw:
     page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('potato2.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('potato2.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
     page.goto(PAGE); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
-    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu >> text=더빙 패널')
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu-more >> text=패널'); page.click('.menu-sub >> text=더빙 패널')
     page.wait_for_function("!document.querySelector('.zone-tab[data-panel=\"dub\"]') && JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].late.includes('dub')")
     assert 'dub' not in P(page, "JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].right.tabs")   # 뺀 배치가 저장돼요
     # 저장된 배치로 다시 그려도 뺀 것은 다시 넣지 않아요 (새로 고침 대신 작업실을 오가요: 테스트 브라우저의 file:// 저장소는 새로 고침에서 가끔 비어요)
@@ -303,7 +303,7 @@ with sync_playwright() as pw:
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
     # 처음 쓰는 사람(저장된 배치 없음)이 더빙 탭을 빼면 한 번에 빠지고, 작업실을 오가도 다시 나오지 않아요
-    page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu >> text=더빙 패널'); page.wait_for_timeout(200)
+    page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu-more >> text=패널'); page.click('.menu-sub >> text=더빙 패널'); page.wait_for_timeout(200)
     assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(200)
     assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
@@ -317,6 +317,31 @@ with sync_playwright() as pw:
     page.locator('.vid-scene').nth(3).click(); P(page, "__potato.video.seek(0.3)"); assert P(page, "__potato.video.view().sel") and P(page, "__potato.video.view().t") > 0
     P(page, "__potato.run('file.new')"); page.wait_for_selector('.dlg'); page.click('.dlg-foot >> text=만들기'); page.wait_for_function("__potato.video.mediaCache().clips === 0 && __potato.video.mediaCache().sounds === 0")
     v = P(page, "__potato.video.view()"); assert v['t'] == 0 and v['sel'] == [] and v['focus'] is None and not v['playing'], v   # 앞 작업의 재생 막대·고르기는 새 작업에 남지 않아요
+    assert not errs, errs
+
+    # ---- 최종 검수: 장면 그림은 보일 때 풀어요(수백 장면도 메모리가 차지 않게), 영상 크기는 첫 장면 비율에 긴 쪽 1080, 움직임 장면도 고른 장면 바로 뒤에,
+    #      영상 작업실의 되돌리기는 이 작업실 일만 ----
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.picked")
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    ids = P(page, """(async () => { const S = __potato.store, ids = [], c = document.createElement('canvas'); c.width = 240; c.height = 160; const g = c.getContext('2d');
+      for (let i = 0; i < 40; i++) { g.fillStyle = `hsl(${i * 9},70%,50%)`; g.fillRect(0, 0, 240, 160); ids.push((await S.addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `작은 ${i}.png`, { type: 'image/png' }))).id); }
+      __potato.state.bitmaps.forEach(b => b.close && b.close()); __potato.state.bitmaps.clear(); S.commit('그림 넣기'); return ids; })()""")
+    P(page, "__potato.video.addScenes(%s, 0.5, '장면 넣기')" % json.dumps(ids)); page.wait_for_timeout(600)
+    assert P(page, "__potato.state.bitmaps.size") <= 3, P(page, "__potato.state.bitmaps.size")   # 40장을 넣어도 보이는 장면 둘레만
+    assert P(page, "[%s.w, %s.h]" % (SQ, SQ)) == [1080, 720]   # 240×160 첫 그림이어도 영상은 긴 쪽 1080 (8.x처럼)
+    P(page, "__potato.video.seek(12)"); page.wait_for_function("__potato.state.bitmaps.size >= 1"); page.wait_for_timeout(200)
+    assert P(page, "__potato.state.bitmaps.size") <= 7, P(page, "__potato.state.bitmaps.size")   # 처음 본 셋 + 12초 자리 장면·넘어오는 앞 장면·다음 두 장면 (40장을 다 풀지 않아요)
+    # 움직임 장면(입체 움짤·캐릭터 움직이기): 고른 장면 바로 뒤에 들어가고 어디에 넣었는지 알 수 있어요
+    page.locator('.vid-scene').nth(1).click(); page.wait_for_timeout(100)
+    n = P(page, """(async () => { const fr = [0, 1, 2].map(i => { const c = document.createElement('canvas'); c.width = 120; c.height = 80; const g = c.getContext('2d'); g.fillStyle = ['#f00', '#0f0', '#00f'][i]; g.fillRect(0, 0, 120, 80); return c; });
+      return await __potato.video.addMotion(fr, 10, '움직임'); })()""")
+    assert n == 3 and P(page, SQ + ".scenes[2].seq && " + SQ + ".scenes[2].seq.length") == 3 and P(page, "__potato.video.placedWhere()") == '3번째 자리에 ', P(page, "__potato.video.placedWhere()")
+    # 영상 작업실 되돌리기: 그사이 이미지 작업실에서 한 일은 그대로 두고 움직임 장면만 빼요
+    P(page, "__potato.image.openMedias(%s)" % json.dumps(ids[:1])); page.wait_for_function("__potato.state.project.canvases.length === 1"); page.wait_for_timeout(200)
+    P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(100); page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()")
+    page.keyboard.press('Control+z'); page.wait_for_timeout(200)
+    assert not P(page, SQ + ".scenes.some(x => x.seq)") and P(page, "__potato.state.project.canvases[0].layers[0].flipX") is True and P(page, "__potato.state.project.canvases.length") == 1
     assert not errs, errs
     br.close()
 print('통과')

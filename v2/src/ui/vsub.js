@@ -644,7 +644,7 @@ async function vsLoad(file) {
   const v = $('#vsVideo'), url = URL.createObjectURL(file);
   v.pause(); v.src = url;
   try { await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('video')); setTimeout(() => rej(new Error('timeout')), 30000); }); if (!v.videoWidth || !isFinite(v.duration)) throw new Error('video'); }
-  catch (_) { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); if (vs.url) v.src = vs.url; toast(`${file.name}을 열지 못했어요. 이 컴퓨터가 못 읽는 형식이에요. MP4(H.264)나 WebM으로 바꿔서 넣어 주세요`, 6000); return; }
+  catch (_) { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); if (vs.url) v.src = vs.url; toast(`'${file.name}' 파일을 열지 못했어요. 이 컴퓨터가 못 읽는 형식이에요. MP4(H.264)나 WebM으로 바꿔서 넣어 주세요`, 6000); return; }
   finally { v.onloadeddata = v.onerror = null; }
   if (vs.url) URL.revokeObjectURL(vs.url);
   Object.assign(vs, { file, url, W: v.videoWidth, H: v.videoHeight, D: v.duration, key: `${file.name}|${file.size}|${Math.round(v.duration)}`, lines: [], scanned: false, cur: -2, from: '', to: '', showRg: false });

@@ -17,7 +17,8 @@ const DEFAULTS = {
   textModel: 'gemini-3.8-flash',
   imageModel: 'gemini-3.1-flash-image',   // 말로 그림 고치기에 쓰는 모델
   hints: true,
-  meta: 'strip',            // 저장할 때 NAI 정보: strip = 지우기, keep = 남기기
+  meta: 'strip',            // 그림판을 저장할 때 NAI 정보: strip = 지우기, keep = 남기기 (그림판 내보내기 창에서 골라요)
+  binMeta: 'strip',         // 보관함 '폴더째 저장' 창의 NAI 정보 (그 창에서만 써요)
   naiToken: '',
   nai: null,                // NovelAI 패널에 적어 둔 값
   selOpt: {},               // 고르는 도구 값 (허용 범위, 붓 굵기, 번짐)

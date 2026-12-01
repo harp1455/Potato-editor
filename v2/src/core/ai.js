@@ -1,7 +1,7 @@
 // AI 실행기: 모델을 일꾼(worker)에서 돌려요. 그림은 이 컴퓨터 안에서만 처리해요.
 // 그래픽카드(WebGPU)가 되면 그쪽으로, 안 되면 CPU로 알아서 돌아요. 설정에서 'CPU만'을 고를 수도 있어요.
 import { packBytes, MAN } from './packs.js';
-import { emit, hold } from './store.js';
+import { emit, hold, state, onChange } from './store.js';
 import { settings } from './settings.js';
 
 function workerMain() {
@@ -80,8 +80,16 @@ function call(msg, tr, ms) {   // 한 번에 하나씩 차례로. ms 안에 답�
     const id = ++A.seq, t = ms ? setTimeout(() => { if (A.wait.has(id)) reset(new Error('timeout')); }, ms) : 0;
     A.wait.set(id, { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } }); A.w.postMessage(Object.assign({ id }, msg), tr || []);
   });
-  const p = A.q.then(send, send); A.q = p.catch(() => {}); return p;
+  clearTimeout(idleT); const p = A.q.then(send, send); A.q = p.catch(() => {}); p.then(() => idleLater(), () => idleLater()); return p;
 }
+// 쉬는 동안 AI 메모리 내려놓기: 올린 모델(수백 MB씩)은 일꾼 안에 남아서, 여러 AI 도구를 쓰면 메모리가 몇 GB까지 차고 다음 큰 모델이 못 올라가요.
+// 하던 AI 일이 다 끝나고 90초 동안 새 일이 없거나 다른 작업으로 바꾸면 일꾼을 내려놓아요. 다음 AI 일은 모델을 다시 올리느라 몇 초 더 걸려요
+const IDLE = 90000; let idleT = 0, idlePid = null;
+const aiBusy = () => A.wait.size > 0 || jobs.some(j => j.state === 'run' && j.ai);
+export function aiFree(force) { clearTimeout(idleT); if (!A.w || (aiBusy() && !force)) return false; reset(new Error('idle')); emit(); return true; }
+export const aiHeld = () => !!A.w;   // 일꾼이 모델을 들고 있는지 (AI 메모리 비우기를 켤지)
+function idleLater(ms = IDLE) { clearTimeout(idleT); if (A.w) idleT = setTimeout(() => { if (aiBusy()) idleLater(); else aiFree(); }, ms); }
+onChange(() => { const id = state.project && state.project.id; if (idlePid !== id) { if (idlePid != null) idleLater(3000); idlePid = id; } });   // 작업을 바꾸면 곧 내려놓아요
 function reset(err) {
   if (A.w) { try { A.w.terminate(); } catch (_) { /* 이미 끝남 */ } }
   const waiting = [...A.wait.values()]; A.wait.clear();
@@ -201,7 +209,7 @@ export async function runJob(title, fn, opts = {}) {
     if (job.stop) return null;
     if (t && e && typeof e === 'object' && t !== e.message) { try { if (!e.orig) e.orig = e.message; e.message = t; } catch (_) { /* 바꿀 수 없는 오류 */ } }   // 부르는 쪽이 그대로 보여 줘도 알아듣게 (원래 글은 orig에)
     throw e;
-  } finally { free(); clearTimeout(job.kill); }
+  } finally { free(); clearTimeout(job.kill); if (job.ai) idleLater(); }
 }
 export const check = job => { if (job.stop) throw new Error('stop'); };
 // 멈추기: 바로 '멈추는 중'으로 보여 주고, 단계 사이에서 멈춰요. 모델 하나가 오래 돌고 있으면(멈춘 그래픽카드 포함) 조금 기다렸다가 일꾼을 끊어요

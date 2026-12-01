@@ -132,7 +132,7 @@ function metaHead(u) {
     }
     return null;
   }
-  if (isJpg(u)) { for (let p = 2; p + 4 <= u.length && u[p] === 0xff;) { const m = u[p + 1]; if (m === 0xe1 || m === 0xed || m === 0xfe) return true; if (m === 0xda) break; p += 2 + (u[p + 2] << 8 | u[p + 3]); } return false; }   // JPG는 끝 비트가 남지 않아요
+  if (isJpg(u)) { for (let p = 2; p + 4 <= u.length && u[p] === 0xff;) { const m = u[p + 1]; if ((m === 0xe1 && !orientOnly(u, p)) || m === 0xed || m === 0xfe) return true; if (m === 0xda) break; p += 2 + (u[p + 2] << 8 | u[p + 3]); } return false; }   // JPG는 끝 비트가 남지 않아요. 지울 때 남긴 사진 방향 칸은 정보가 아니에요
   if (isWebp(u)) { const s = String.fromCharCode(...u.slice(12, Math.min(u.length, 4096))); return /EXIF|XMP /.test(s) ? true : webpPlain(u) ? false : null; }
   if (isGif(u)) return false;
   return null;   // BMP·AVIF 같은 것도 투명도가 있을 수 있어요
@@ -156,8 +156,10 @@ export function clearStealth(c) {
   return n;
 }
 // canvas → PNG·WebP·JPEG 파일. keepNai가 아니면 숨은 정보를 지운 사본으로 구워요(원래 canvas는 그대로)
+// keepNai = 'opaque': 불투명한 바탕에 그린 것이라 투명도 끝 비트는 남지 않아요. 빨강·초록·파랑 끝 비트에 숨은 정보만 왼쪽 몇 줄로 살펴서, 있으면 지워요 (긴 페이지도 가볍게)
 export function canvasBlob(c, type = 'image/png', q, keepNai = false) {
   let src = c;
+  if (keepNai === 'opaque') { const H = c.height, w = Math.min(c.width, stealthCols(H, 152, 0)); let s = null; try { s = w && H ? stealthSig(c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, H).data, w, H, c.width) : null; } catch (_) { /* 못 읽으면 그대로 */ } keepNai = !(s && s.rgb); }
   if (!keepNai && type !== 'image/jpeg') { src = document.createElement('canvas'); src.width = c.width; src.height = c.height; src.getContext('2d').drawImage(c, 0, 0); clearStealth(src); }
   return new Promise(r => src.toBlob(r, type, q));
 }
@@ -181,11 +183,15 @@ export async function withPngText(blob, chunks) {
 }
 
 // 그림을 풀어 끝 비트에 정보가 숨을 만한 곳(거의 불투명한 곳 250~254, 남은 서명)을 지워 봐요. 지운 게 있으면 그 canvas, 없으면 null
+// 숨은 정보의 첫머리(서명)가 읽힐 때만 다시 구워요: 가장자리가 부드러운 보통 그림(투명도 250~254)까지 다시 구우면 손실 WebP가 몇 배로 커지거든요
 async function scrubbed(blob) {
-  const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const bmp = await createImageBitmap(blob); if (!stealthIn(bmp)) { bmp.close(); return null; }
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0); bmp.close();
   return clearStealth(c) ? c : null;
 }
+// 손실 WebP인지 ('VP8 ' 칸이 든 것): 다시 구울 때도 손실로 (투명도는 손실 WebP에서도 그대로 남아요)
+const webpLossy = u => { for (let p = 12; p + 8 <= u.length;) { const t = String.fromCharCode(...u.subarray(p, p + 4)); if (t === 'VP8 ') return true; if (t === 'VP8L') return false; const n = new DataView(u.buffer, u.byteOffset + p + 4, 4).getUint32(0, true); p += 8 + n + (n & 1); } return false; };
 const bake = (c, type, q) => new Promise(r => c.toBlob(r, type, q));
 // PNG 안에 그 이름의 칸이 있는지 (그림 칸 앞까지)
 const pngText0 = (u, name) => { const dv = new DataView(u.buffer, u.byteOffset, u.byteLength); for (let p = 8; p + 12 <= u.length;) { const t = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]); if (t === name) return true; if (t === 'IDAT' || t === 'IEND') return false; p += 12 + dv.getUint32(p); } return false; };
@@ -211,12 +217,23 @@ function stripWebp(u) {
   const hd = u.slice(0, 12); new DataView(hd.buffer).setUint32(4, size, true);
   return new Blob([hd, ...parts], { type: 'image/webp' });
 }
+// JPG의 EXIF 칸(APP1, p = 칸의 처음)에 적힌 사진 방향(Orientation): 1~8, 없으면 0. 휴대폰 사진은 옆으로 찍힌 채 이 값으로 세워 보여요
+function jpgOrient(u, p, len) {
+  const s = p + 4; if (len < 26 || String.fromCharCode(u[s], u[s + 1], u[s + 2], u[s + 3]) !== 'Exif') return 0;
+  try { const t = s + 6, le = u[t] === 0x49, dv = new DataView(u.buffer, u.byteOffset, u.byteLength), ifd = t + dv.getUint32(t + 4, le), n = dv.getUint16(ifd, le); for (let k = 0; k < n && k < 400; k++) { const e = ifd + 2 + k * 12; if (dv.getUint16(e, le) === 0x0112) { const v = dv.getUint16(e + 8, le); return v >= 1 && v <= 8 ? v : 0; } } } catch (_) { /* 깨진 EXIF */ }
+  return 0;
+}
+// 방향 하나만 담은 작은 EXIF 칸 (프롬프트·GPS·기기 이름 같은 것은 없어요)
+const orientSeg = v => new Uint8Array([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, v, 0, 0, 0, 0, 0, 0]);
+const orientOnly = (u, p) => { const o = orientSeg(u[p + 29] || 1); if (u.length < p + o.length) return false; for (let i = 0; i < o.length; i++) if (u[p + i] !== o[i]) return false; return true; };
+// 정보 칸(EXIF·IPTC·주석)을 떼요. 사진 방향만은 작은 EXIF로 남겨서 휴대폰 사진이 옆으로 눕지 않아요
 function stripJpeg(u) {
-  const parts = [u.slice(0, 2)]; let p = 2;
+  const parts = [u.slice(0, 2)]; let p = 2, turned = false;
   while (p + 4 <= u.length && u[p] === 0xff) {
     const m = u[p + 1]; if (m === 0xda) break;
     const len = 2 + (u[p + 2] << 8 | u[p + 3]);
     if (!(m === 0xe1 || m === 0xed || m === 0xfe)) parts.push(u.slice(p, p + len));
+    else if (m === 0xe1 && !turned) { const o = jpgOrient(u, p, len); if (o > 1) { parts.push(orientSeg(o)); turned = true; } }
     p += len;
   }
   parts.push(u.slice(p));
@@ -229,7 +246,7 @@ export async function stripMeta(blob) {
   if (isJpg(u)) return stripJpeg(u);
   if (isGif(u)) return blob;
   // 움직이는 WebP·PNG는 다시 구우면 첫 장만 남아서 정보 칸만 떼요 (NAI는 움직이는 그림을 만들지 않아요)
-  if (isWebp(u)) { if (webpPlain(u)) return blob; const b = stripWebp(u); if (String.fromCharCode(...u.subarray(12, 16)) === 'VP8X' && u[20] & 0x02) return b; const c = await scrubbed(b).catch(() => null); return c ? bake(c, 'image/webp', 1) : b; }
+  if (isWebp(u)) { if (webpPlain(u)) return blob; const b = stripWebp(u); if (String.fromCharCode(...u.subarray(12, 16)) === 'VP8X' && u[20] & 0x02) return b; const c = await scrubbed(b).catch(() => null); return c ? bake(c, 'image/webp', webpLossy(u) ? 0.95 : 1) : b; }
   if (isPng(u)) { const b = stripPng(u); if (pngText0(u, 'acTL')) return b; const c = await scrubbed(b); return c ? bake(c, 'image/png') : b; }
   const c = await scrubbed(blob).catch(() => null); return c ? bake(c, 'image/png') : blob;
 }

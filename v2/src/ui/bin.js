@@ -59,7 +59,7 @@ const mayMeta = list => list.some(m => m.meta) || (!metaChecked() && list.length
 export async function saveDialog(list, { title, root = null, zipName }) {
   if (!list.length) { toast('저장할 그림이 없어요.', 'err'); return; }
   await metaReady(list);
-  let strip = settings.get('meta') !== 'keep';
+  let strip = settings.get('binMeta') !== 'keep';   // 이 창의 고른 것은 이 창에서만 기억해요 (그림판 Ctrl+E·일괄 처리의 NAI 정보는 그쪽에서 따로 골라요)
   const withMeta = list.filter(m => m.meta).length;
   const opt = (v, t, d) => h('label.choice-item' + (strip === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'meta', checked: strip === v, onchange: () => { strip = v; draw(); } }), h('span', null, h('b', null, t), h('small', null, d)));
   const box = h('div');
@@ -70,7 +70,7 @@ export async function saveDialog(list, { title, root = null, zipName }) {
     h('div.choice', { role: 'radiogroup' }, opt(true, '지우고 저장', (withMeta ? `${withMeta}장에 든 프롬프트·설정 정보를 지워요.` : '정보가 든 그림은 못 찾았지만, 저장하면서 그림마다 한 번 더 살펴 숨은 정보가 있으면 지워요.') + ' 보관함의 그림은 그대로 둬요.'), opt(false, '남기고 저장', withMeta ? `원래 파일 그대로 저장해요. ${withMeta}장에는 프롬프트가 그대로 남아요.` : '원래 파일 그대로 저장해요.')));
   draw();
   dialog({ title, body: box, buttons: [{ label: '취소' }, { label: '저장', primary: true, run: () => {
-    settings.set('meta', strip ? 'strip' : 'keep');
+    settings.set('binMeta', strip ? 'strip' : 'keep');
     (async () => {
       const b = busy(`저장할 파일을 준비하는 중이에요. 0 / ${list.length}`);
       try {

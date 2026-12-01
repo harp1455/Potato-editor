@@ -51,7 +51,7 @@ with sync_playwright() as pw:
 
     # AI 영상: 그림판 → 요청 → 기다림 → 결과
     P(page, "window.__noSafety = false; __sent.length = 0")
-    page.click('.mb-item >> text=AI'); page.click('.menu >> text=AI 영상 만들기')
+    page.click('.mb-item >> text=AI'); page.click('.menu-more >> text=제미나이'); page.click('.menu-sub >> text=AI 영상 만들기')   # 제미나이 명령은 옆으로 펼치는 작은 메뉴(▸)에 모였어요
     # 영상 비율은 16:9와 9:16뿐: 고르는 칸에 그 둘만 있고, 보낼 첫 장면이 그 비율로 다듬어져요
     assert [o for o in page.locator('select[aria-label="화면 비율"] option').all_inner_texts()][1:] == ['가로 16:9', '세로 9:16']
     page.select_option('select[aria-label="화면 비율"]', '9:16'); page.select_option('select[aria-label="맞추는 법"]', 'blur'); page.wait_for_timeout(300)

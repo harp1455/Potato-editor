@@ -16,11 +16,19 @@ const SHIFTED = { '{': '[', '}': ']', '|': '\\', '_': '-', '+': '=', '<': ',', '
 const normKey = k => (k ? k.replace(/Shift\+(.)$/, (m, ch) => 'Shift+' + (SHIFTED[ch] || ch)) : k);
 export const keysOf = id => { const k = settings.get('keys')[id]; return k === undefined ? (list.get(id) || {}).keys || '' : normKey(k); };
 export const canRun = c => !c.enabled || !!c.enabled();
-// 명령이 어느 작업실 것인지: c.room이 있으면 그것, 없으면 id 앞부분(tool.·layer.·sel. → 이미지, video. → 영상, cut. → 컷)
-const OWN = { tool: 'image', layer: 'image', sel: 'image', video: 'video', cut: 'cut' };
-// id 앞부분과 쓰는 작업실이 다른 명령: 컷·레이어 메뉴의 '영상 작업실로 보내기'는 컷·이미지 작업실에서 눌러요 (단축키를 주면 그 작업실에서 들게)
-const HOME = { 'video.sendCut': 'cut', 'video.sendImage': 'image' };
-export const roomOf = c => c.room || HOME[c.id] || OWN[c.id.split('.')[0]] || null;
+// 명령이 어느 작업실 것인지: c.room이 있으면 그것, 없으면 id 앞부분(tool.·layer.·sel.·canvas. → 이미지, video. → 영상, cut. → 컷)
+const OWN = { tool: 'image', layer: 'image', sel: 'image', canvas: 'image', video: 'video', cut: 'cut' };
+// id 앞부분과 쓰는 작업실이 다른 명령: 컷·레이어 메뉴의 '영상 작업실로 보내기'는 컷·이미지 작업실에서 눌러요 (단축키를 주면 그 작업실에서 들게).
+// 보기 메뉴의 안내선·자·확대는 그림판 화면 것이에요. 색 견본은 어느 작업실에서나 써요(null)
+const HOME = { 'video.sendCut': 'cut', 'video.sendImage': 'image', 'tool.swatches': null, 'view.guideCenter': 'image', 'view.guideThirds': 'image', 'view.guideAt': 'image', 'view.guideShow': 'image', 'view.guideClear': 'image', 'view.rulers': 'image', 'view.fit': 'image', 'view.100': 'image', 'view.in': 'image', 'view.out': 'image' };
+export const roomOf = c => c.room || (c.id in HOME ? HOME[c.id] : OWN[c.id.split('.')[0]]) || null;
+export const ROOM_NAMES = { image: '이미지', cut: '컷', video: '영상', character: '캐릭터', batch: '일괄 처리' };
+// 지금 작업실에서는 보이지 않는 그림판을 고치는 명령인지: 이미지 작업실 명령을 다른 작업실의 메뉴·명령 찾기에서 누르면
+// 보이지 않는 그림판이 몰래 바뀌어요. 그런 명령은 메뉴와 명령 찾기에서 꺼요 (단축키는 원래 그 작업실에서만 들어요)
+export const blind = c => roomOf(c) === 'image' && settings.get('room') !== 'image';
+export const canUse = c => !blind(c) && canRun(c);
+// 이 작업실에서는 못 하고 다른 작업실에서 하는 명령이면 그 작업실 (메뉴 끝의 '○○ 작업실에서 ▸'와 명령 찾기에 써요). c.homes = 하는 작업실 목록 (AI 명령 등)
+export const awayRoom = c => { const here = settings.get('room'), r = roomOf(c); if (r) return r !== here && !canUse(c) ? r : null; return c.homes && !c.homes.includes(here) ? c.homes[0] : null; };
 // 이름 없이 숨은 명령은 원래 명령의 '다른 키'예요 (Ctrl+Y = 다시 하기). 단축키 창은 원래 명령 줄에 함께 보여 줘요
 const ALIAS = { 'edit.redoY': 'edit.redo', 'sel.eraseKey': 'sel.erase', 'canvas.nextTab': 'canvas.next', 'canvas.prevTab': 'canvas.prev', 'canvas.nextPg': 'canvas.next', 'canvas.prevPg': 'canvas.prev', 'file.openNew': 'file.open' };
 export const aliasOf = c => (c && (c.of || ALIAS[c.id])) || null;
@@ -78,7 +86,7 @@ export function handleKey(e) {
   const name = keyName(e);
   if (!name) return false;
   if (typing && !/^Ctrl\+|^F\d/.test(name)) return false;
-  if (typing && /^Ctrl\+(Z|Y|A|C|V|X|Shift\+Z)$/.test(name)) return false;
+  if (typing && /^Ctrl\+(Z|Y|A|C|V|X|D|Shift\+Z)$/.test(name)) return false;   // 글자 칸의 Ctrl+D는 요소·장면·레이어 복제가 아니에요
   const room = settings.get('room'), here = c => { const r = roomOf(c); return !r || r === room; };   // 작업실 전용 단축키는 그 작업실에서만
   // 같은 키가 여러 명령에 있으면 지금 작업실 전용 명령이 먼저예요 (컷 작업실의 Ctrl+E는 페이지 내보내기)
   const find = n => { for (const pass of [1, 2]) for (const c of list.values()) if (here(c) && (pass === 1) === !!roomOf(c) && keysOf(c.id) === n && canRun(c)) return c; return null; };
@@ -87,6 +95,7 @@ export function handleKey(e) {
   // 지금은 못 하는 명령의 Ctrl 키(그림판이 없을 때의 Ctrl+D·Ctrl+O 등)가 브라우저 일(즐겨찾기·파일 열기·인쇄)로 새지 않게 막아요.
   // 모두 고르기·복사·붙여넣기·찾기(Ctrl+A·C·V·X·F)는 브라우저 몫으로 둬요
   if (!typing && /^Ctrl\+(Alt\+)?(Shift\+)?[BDEG-UWYZ]$/.test(name) && cmds().some(o => here(o) && keysOf(o.id) === name)) e.preventDefault();
+  if (!typing && /^Ctrl\+(Shift\+)?[-=+0]$/.test(name)) e.preventDefault();   // 확대·축소 키는 이 작업실에 맞는 명령이 없어도 브라우저 화면 확대로 새지 않게
   return false;
 }
 // 확대·축소 키는 Shift를 함께 눌러도(+ 글쇠는 Shift+=예요) 숫자판의 +·-로 눌러도 같아요 (브라우저 화면 확대로 새지 않게)

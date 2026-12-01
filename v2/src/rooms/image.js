@@ -1598,7 +1598,7 @@ function roomUndo(dir) {
   if (dir < 0) {
     // 후보 셋 가운데 가장 나중에 한 것을 되돌려요: 고른 곳 바꾸기, 방금 한 보관함 일이나 그림판 지우기, 이 그림판의 마지막 일
     const plain = H.at > 0 && !top.cu && !top.cr, gone = plain ? H.items[H.at - 1].snap.canvases.filter(x => !p.canvases.some(y => y.id === x.id)) : [];
-    const whole = plain && (gone.length || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;
+    const whole = plain && (gone.length || top.whole || (!top.cv.length && outside(top.snap) !== outside(H.items[H.at - 1].snap))) ? Math.max(top.s, top.rs || 0) : 0;   // whole = 그림판·컷·장면에 걸친 보관함 일 (쓰는 곳에서도 빼기)
     // 이 그림판을 연 일은 그것이 정말 마지막에 한 일일 때만 되돌려요: 붓질 따위를 되돌린 뒤나 고른 곳을 되돌린 뒤에 Ctrl+Z를 더 눌러도
     // 함께 연 그림판들이 한꺼번에 닫히지 않게 (8.x처럼 '더 되돌릴 게 없어요')
     let e = S.undo[S.undo.length - 1]; if (e && !snapCv(e.i - 1, c.id) && (e.i !== H.at || H.at !== H.items.length - 1 || selRedoAt() > Math.max(top.s, top.rs || 0))) e = null;
@@ -1619,11 +1619,11 @@ function roomUndo(dir) {
   // 고른 곳 다시 하기는 그 뒤로 새로 한 일이 없을 때만 ('되돌리기 · …'·'다시 하기 · …' 기록은 새로 한 일이 아니에요)
   const last = H.items.findLast(it => !it.cu && !it.cr) || {}, r = S.redo[S.redo.length - 1], sAt = sel.redo.length && selRedoAt() > (last.s || 0) ? selRedoAt() : 0;
   // 한 칸씩 뒤로 간 기록에 이 그림판 일이 있으면 그것이 먼저예요: 그 일은 '되돌리기 · …' 기록보다 나중에 한 일이라, 그걸 두고 앞의 것을 다시 하면 방금 되돌린 일이 사라져요
-  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, mine = !!(next && next.cv && (next.cv.includes(c.id) || !next.cv.length)), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저
+  const next = H.at < H.items.length - 1 ? H.items[H.at + 1] : null, mine = !!(next && (next.whole || (next.cv && (next.cv.includes(c.id) || !next.cv.length)))), rr = mine ? null : r;   // 보관함 일처럼 그림판 밖의 일도 먼저
   if (sAt && sAt > (rr ? rr.s : 0) && sAt > (next && next.u || 0)) { selRedo(); return true; }   // 되돌린 차례의 거꾸로: 고른 곳을 기록보다 나중에 되돌렸을 때만 고른 곳부터 (u = 그 기록을 되돌린 때)
   if (rr) { putCanvas(H.items[rr.i].snap, c.id); commit('다시 하기 · ' + H.items[rr.i].label, { cr: c.id }); return true; }
   if (next) {   // 한 칸씩 뒤로 간 기록 (기록 패널이나 다른 작업실에서 되돌린 것도)
-    const other = next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
+    const other = !next.whole && next.cv.length && !next.cv.includes(c.id) ? next.cv.find(id => snapCv(H.at + 1, id)) : null;
     next.rs = stamp(); wholeJump(H.at + 1, other); if (other) toast(`'${canvasOf().name}' 그림판에서 다시 했어요: ${next.label}`);
     return true;
   }

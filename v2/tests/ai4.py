@@ -175,8 +175,8 @@ with sync_playwright() as pw:
     P(page, """(() => { __potato.batch.AI.cz = async (c, j) => { await new Promise(r => setTimeout(r, 30)); const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const miss = c.width === 200;
       if (!miss) { const g = m.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(c.width * .1, c.height * .1, c.width * .2, c.height * .2); } return { canvas: m, found: miss ? 0 : 900 }; }; })()""")
     page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room')
-    page.select_option('select[aria-label="fmt"]', 'image/png'); page.select_option('select[aria-label="size"]', 'long'); page.fill('input[aria-label="sv"]', '120'); page.locator('input[aria-label="sv"]').dispatch_event('change')
-    page.click('label:has-text("자동 흰칠")'); page.select_option('select[aria-label="revIn"]', 'tabs'); page.wait_for_timeout(100)
+    page.select_option('select[data-k="fmt"]', 'image/png'); page.select_option('select[data-k="size"]', 'long'); page.fill('input[data-k="sv"]', '120'); page.locator('input[data-k="sv"]').dispatch_event('change')
+    page.click('label:has-text("자동 흰칠")'); page.select_option('select[data-k="revIn"]', 'tabs'); page.wait_for_timeout(100)
     assert '자동 흰칠 (그림판으로 열어 확인) → 긴 쪽 120 → PNG' in page.locator('.batch-flow').inner_text()
     nd = ndone(page); page.click('.batch-go .btn.primary'); page.wait_for_function(CVS + ".length === 3 && __potato.settings.get('room') === 'image'"); czdone(page, nd)
     assert P(page, CVS + ".map(c => [c.name, c.czr.hit, c.layers.length])") == [['가', True, 2], ['나', False, 1], ['다', True, 2]]
@@ -306,9 +306,9 @@ with sync_playwright() as pw:
     P(page, """(async () => { const p = __potato.state.project; if (p.media.some(m => m.name === '가 고침.png' && !m.hidden)) return; const f = p.folders.find(f => f.name === '캐릭터A'), c = document.createElement('canvas'); c.width = 240; c.height = 180;
       const g = c.getContext('2d'); g.fillStyle = 'rgb(40,90,220)'; g.fillRect(0, 0, 240, 180); g.fillStyle = '#ffffff'; g.fillRect(0, 0, 60, 60); const b = await new Promise(r => c.toBlob(r, 'image/png'));
       await __potato.store.addMedia(new File([b], '가 고침.png', { type: 'image/png' }), f.id); __potato.store.commit('시험: 가 고침'); })()""")
-    page.select_option('select[aria-label="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
+    page.select_option('select[data-k="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
     assert '자동 흰칠 → 선화 (흰 바탕 선화, 가는 선 1.4) → 화질 2배 → 긴 쪽 300' in page.locator('.batch-flow').inner_text()
-    assert page.input_value('select[aria-label="lineM"]') == 'F'
+    assert page.input_value('select[data-k="lineM"]') == 'F'
     with page.expect_download() as dl: page.click('.batch-go .btn.primary')
     z = zipfile.ZipFile(dl.value.path()); assert sorted(z.namelist()) == ['캐릭터A/가 고침.png', '캐릭터A/가.png', '캐릭터A/나.png'], z.namelist()
     assert sorted(map(tuple, P(page, "BZ"))) == [(200, 260), (240, 180), (240, 180)]   # 흰칠은 원래 크기 그림에서 찾아요
@@ -319,7 +319,7 @@ with sync_playwright() as pw:
     b = zpx('캐릭터A/나.png', [(0.2, 0.2), (0.7, 0.7)]); assert b[:2] == [231, 300] and white(b[2]) and b[3][0] < 40, b
     # 투명 바탕 선만 + JPG → PNG로 (투명이 남게), 굵은 선. 미리 보기 창에서 정하면 일괄 처리 설정만 바뀌어요 (이미지 작업실의 선화 설정은 그대로)
     la0 = P(page, "__potato.settings.get('lineArt')")
-    page.click('label:has-text("자동 흰칠")'); page.select_option('select[aria-label="fmt"]', 'image/jpeg'); page.select_option('select[aria-label="up"]', '0')
+    page.click('label:has-text("자동 흰칠")'); page.select_option('select[data-k="fmt"]', 'image/jpeg'); page.select_option('select[data-k="up"]', '0')
     page.click('.batch-room button >> text=미리 보기…'); page.wait_for_selector('.dlg >> text=이대로 쓰기'); page.wait_for_selector('.dlg .seg button >> text=그림 + 선')
     page.click('.dlg .seg button >> text=선만'); page.click('.dlg .seg button >> text=굵은 선'); page.wait_for_function("!document.querySelector('.dlg .liq-side [role=status]').textContent")
     page.click('.dlg-foot >> text=이대로 쓰기'); page.wait_for_timeout(150)
@@ -424,7 +424,7 @@ with sync_playwright() as pw:
     P(page, "__potato.run('ai.czClear'); (() => { const p = __potato.state.project; p.canvases = []; p.activeCanvas = null; __potato.store.commit('시험: 비우기'); })()")
     P(page, """(() => { __potato.batch.AI.cz = async (c, j) => { for (let t = 0; t < 15; t++) { if (j && j.stop) throw new Error('stop'); await new Promise(r => setTimeout(r, 100)); } const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; m.getContext('2d').fillStyle = '#fff'; m.getContext('2d').fillRect(0, 0, 9, 9); return { canvas: m, found: 9 }; }; })()""")
     P(page, "__potato.settings.set('batch', { from: 'all', fmt: 'image/png', meta: 'strip', out: 'file', cz: true, review: true, revIn: 'tabs', size: '', up: 0, line: '' })")
-    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.select_option('select[aria-label="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
+    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.select_option('select[data-k="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
     # 이미지 작업실의 열린 그림판 모두 자동 흰칠이 도는 동안에는 그림판으로 열지 않아요 (흰칠 없이 열린 채 남지 않게)
     P(page, "__potato.image.openMedias([__potato.state.project.media.find(m => m.name === '다.png').id]); F.delay = 3000"); P(page, "(() => { __potato.ai.aiHooks.czr.censorTabs(__potato.state.project.canvases.map(c => c.id)); })()")
     page.wait_for_function("__potato.ai.jobs.some(j => j.key === 'czTabs' && j.state === 'run')"); JID = P(page, RUNID); page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.click('.batch-go .btn.primary'); wait_toast(page, '끝난 뒤에 다시 시작해 주세요')
@@ -442,7 +442,7 @@ with sync_playwright() as pw:
     P(page, """(() => { window.__bm = __potato.batch.AI.mask; __potato.batch.AI.mask = async c => { const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const g = m.getContext('2d'); g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, 0, m.width, m.height); return m; };
       __potato.batch.AI.cz = async c => { const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const g = m.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(c.width * .1, c.height * .1, c.width * .2, c.height * .2); return { canvas: m, found: 9 }; }; })()""")
     P(page, "__potato.settings.set('batch', { from: 'all', fmt: 'image/png', meta: 'strip', out: 'file', cz: true, review: false, bg: true, size: '', up: 0, line: '' })")
-    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.select_option('select[aria-label="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
+    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room'); page.select_option('select[data-k="from"]', label='폴더: 캐릭터A'); page.wait_for_timeout(100)
     with page.expect_download() as dl: page.click('.batch-go .btn.primary')
     z = zipfile.ZipFile(dl.value.path()); a = zpx('캐릭터A/가.png', [(0.2, 0.2), (0.7, 0.7)]); P(page, "(() => { __potato.batch.AI.mask = window.__bm; })()")
     assert a[2][:3] == [255, 255, 255] and 120 <= a[2][3] <= 200 and 100 <= a[3][3] < 140 and a[3][:3] != [255, 255, 255], a
@@ -465,5 +465,48 @@ with sync_playwright() as pw:
     assert 'null' not in page.locator('.dlg').inner_text(); page.click('.dlg-foot >> text=취소')
 
     assert not errs, errs
+
+    # ---- 최종 검수: AI 일꾼은 쉬면(1분 반) 또는 작업을 바꾸면 모델을 내려놓아요, 'AI 메모리 비우기', 더빙의 설정 문제는 대사 줄 탓이 아니에요,
+    #      그림판에서 검토하던 일괄 처리는 작업에 저장돼서 다시 열어도 '마저 하기'가 이어져요 ----
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.clock.install(); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
+    P(page, FAKE); FREE = "__potato.cmds().find(c => c.id === 'ai.free')"
+    P(page, "__potato.ai.aiLoad('isnet')"); page.wait_for_function("__potato.ai.aiHeld()")
+    assert P(page, FREE + ".enabled()") is True
+    page.clock.run_for('01:00'); assert P(page, "__potato.ai.aiHeld()") is True
+    page.clock.run_for('00:35'); page.wait_for_function("!__potato.ai.aiHeld()")   # 90초 동안 새 일이 없으면 내려놓아요
+    P(page, "__potato.ai.aiLoad('isnet')"); page.wait_for_function("__potato.ai.aiHeld()")
+    P(page, "__potato.store.newCanvas('시험', 64, 64); __potato.store.commit('그림판')")   # 빈 작업은 새 작업으로 다시 써서(같은 작업) 무언가 넣어 둬요
+    pid = P(page, "__potato.state.project.id"); assert P(page, "__potato.store.newProject('다른 작업').then(() => __potato.state.project.id)") != pid
+    page.clock.run_for('00:01'); assert P(page, "__potato.ai.aiHeld()") is True; page.clock.run_for('00:03'); page.wait_for_function("!__potato.ai.aiHeld()")   # 작업을 바꾸면 3초쯤 뒤에
+    P(page, "__potato.ai.aiLoad('isnet')"); page.wait_for_function("__potato.ai.aiHeld()"); P(page, "__potato.run('ai.free')"); page.wait_for_function("!__potato.ai.aiHeld()")
+    assert P(page, FREE + ".enabled()") is False
+    ctx.close()
+    # 더빙: API 키가 없으면 그것만 알려요 (대사 줄을 빨갛게 하지 않고, AI 작업에도 '끝났어요'가 아니라 실패로)
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.add_init_script("(() => { const of = window.fetch; window.fetch = (u, o) => /generativelanguage|googleapis/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ error: { message: 'mock' } }), { status: 400 })) : of(u, o); })()")   # 진짜 API로는 보내지 않아요
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
+    P(page, "__potato.settings.set('apiKey', '')"); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    page.click('.zone-tab >> text=더빙'); page.wait_for_selector('.zone-body .dub'); page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕')
+    page.click('.zone-body [data-dub="go"]'); page.wait_for_function("__potato.ai.jobs.some(j => j.title === '더빙' && j.state !== 'run')"); page.wait_for_timeout(200)
+    ts = ' '.join(P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)"))
+    assert 'API 키' in ts and '빨간 줄' not in ts, ts
+    assert P(page, "__potato.ai.jobs.find(j => j.title === '더빙').state") == 'err'
+    assert '못 만듦' not in ' '.join(page.locator('.zone-body .dub').all_inner_texts())
+    ctx.close()
+    # 일괄 처리의 그림판 검토: 기다리는 일이 작업에 저장돼서, 다시 켜도 '일괄 처리 마저 하기'와 일괄 처리 작업실의 줄이 이어져요. '그만두기'로 지워요
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.image && __potato.batch")
+    with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
+    fc.value.set_files(FILES[:1]); page.wait_for_function("__potato.state.project.media.length === 1")
+    P(page, "__potato.image.openMedias([__potato.state.project.media[0].id])"); page.wait_for_function(CVS + ".length === 1")
+    P(page, "(() => { const p = __potato.state.project; __potato.store.patchMedia(null, { batchPark: { o: { out: 'file', fmt: 'same', meta: 'strip', line: 'replace', size: 'long', sv: 1024 }, name: '검토 시험', items: [{ cid: p.canvases[0].id, mid: p.media[0].id }] } }); })()")
+    P(page, "__potato.store.saveNow()"); page.wait_for_timeout(300); page.reload(); page.wait_for_function("window.__potato && __potato.store && __potato.batch && __potato.state.project.canvases.length === 1")
+    page.wait_for_function("__potato.cmds().find(c => c.id === 'batch.finishTabs').enabled()")
+    page.keyboard.press('Alt+5'); page.wait_for_selector('.batch-room >> text=그림판 1개에서 자동 흰칠을 검토하는 중이에요')
+    assert P(page, "__potato.state.project.batchPark.o.sv") == 1024 and P(page, "__potato.state.project.batchPark.o.snap") is None
+    page.click('.batch-room button >> text=그만두기'); page.wait_for_timeout(200)
+    assert P(page, "__potato.state.project.batchPark") is None and P(page, "__potato.cmds().find(c => c.id === 'batch.finishTabs').enabled()") is False
+    ctx.close()
     br.close()
 print('통과')

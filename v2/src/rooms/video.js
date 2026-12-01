@@ -3,7 +3,7 @@
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
 import { h, icon, drag, clamp } from '../ui/dom.js';
-import { state, commit, emit, uid, ensureBitmap, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
+import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
 import { runJob, aiLoad } from '../core/ai.js';
 import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
@@ -19,6 +19,8 @@ import { srtOf, srtParse } from '../ui/vsub.js';
 
 const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
 const even = v => Math.max(16, Math.min(4096, Math.round(v / 2) * 2));
+// 첫 장면으로 영상 크기 정하기 (8.x의 '첫 장면 비율 · 긴 쪽 1080'처럼): 작은 그림·움짤이 먼저 들어와도 영상이 손톱만 해지지 않게 긴 쪽을 1080까지 키우고, 큰 그림은 그대로 두되 1920까지만
+const firstSize = (s, w, h) => { const L = Math.max(w, h) || 1, k = Math.min(1920, Math.max(1080, L)) / L; s.w = even(w * k); s.h = even(h * k); };
 // 첫 장면 그림의 가로·세로 (영상 클립은 넣을 때 적어 둔 크기, 예전 것은 불러온 영상에서)
 function firstDims(s) {
   const x = s.scenes[0]; if (!x) return null;
@@ -111,15 +113,38 @@ function seqAt(x, p) {
   for (let i = 0; i < D.length; i++) { a += D[i]; if (t < a) return x.seq[i]; }
   return x.seq[x.seq.length - 1];
 }
-const warm = new Set();   // 장 그림을 미리 풀어 둔 움직임 장면 (재생할 때 비는 장이 없게)
+// 움직임 장면은 보이는 장부터 다음 몇 장만 미리 풀어요 (재생할 때 비는 장이 없게. 수백 장을 한꺼번에 풀면 메모리가 몇 GB씩 차요)
+const WARM = 24, warmAt = new Map();
+function warmSeq(x, id) { const i = x.seq.indexOf(id); if (i < 0 || warmAt.get(x.id) === i) return; warmAt.set(x.id, i); for (let k = 0; k < Math.min(WARM, x.seq.length); k++) { const j = x.loop ? (i + k) % x.seq.length : i + k; if (j >= x.seq.length) break; if (!state.bitmaps.has(x.seq[j])) picLoad(x.seq[j]); } }
+// 장면 그림을 조용히 풀고 다 되면 미리보기만 다시 그려요 (재생 중이면 재생이 그려요). 시간 막대·패널은 그대로라 장면이 수백 개여도 가벼워요
+let picRaf = 0;
+const picLoad = id => ensureBitmapQuiet(id).then(b => { if (b && !picRaf && !EXPORTING) picRaf = requestAnimationFrame(() => { picRaf = 0; if (!V.playing && !EXPORTING) draw(); }); return b; });
+// 풀어 둔 장면 그림이 많아지면 재생 막대(내보낼 때는 그 시각)에서 먼 것부터 내려요. 그림판·컷·얹은 그림이 쓰는 그림은 그대로 둬요.
+// AI 중간 장면이나 예상 용량 재기처럼 그림을 들고 기다리는 일이 도는 동안에는 내리지 않아요 (내린 그림은 보일 때 다시 풀어요)
+// 재생 막대 다음 장면 두 개도 미리 풀어 둬요 (재생하다 장면이 바뀔 때 빈 화면이 끼지 않게)
+function warmAhead(s) { let a = 0, i = 0; for (; i < s.scenes.length - 1 && V.t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur; for (const x of s.scenes.slice(i + 1, i + 3)) { const id = x.clip ? null : picId(x); if (id && !state.bitmaps.has(id)) picLoad(id); } }
+const PIC_BUDGET = 384 * 1048576; let trimT = 0;
+function trimPics(t = V.t, force) {
+  if (interpBusy || GRAB > 0) return; const now = Date.now(); if (!force && now - trimT < 400) return; trimT = now;
+  const p = state.project, s = seqOf(); if (!s) return;
+  const keep = new Set(); for (const c of p.canvases || []) for (const l of c.layers || []) { keep.add(l.mediaId); if (l.maskId) keep.add(l.maskId); }
+  for (const pg of p.pages || []) for (const e of pg.els || []) { if (e.mediaId) keep.add(e.mediaId); for (const l of e.layers || []) keep.add(l.mediaId); }
+  for (const q of p.sequences || []) for (const o of q.overs || []) if (o.mediaId) keep.add(o.mediaId);
+  const far = new Map(), near = (id, a, b) => { const d = t < a ? a - t : t > b ? t - b : 0; if (!far.has(id) || d < far.get(id)) far.set(id, d); };
+  for (const q of p.sequences || []) if (q !== s) for (const x of q.scenes || []) for (const id of x.seq || [x.mediaId]) if (id) far.set(id, 1e9);
+  let a = 0; for (const x of s.scenes) { if (x.seq) { const D = seqDurs(x), L = seqLen(x) || 1; let c = 0; x.seq.forEach((id, k) => { let u = c - (x.from || 0); if (x.loop && u < 0) u += L; near(id, a + Math.max(0, u), a + Math.max(0, u) + D[k]); c += D[k]; }); } else if (x.mediaId) near(x.mediaId, a, a + x.dur); a += x.dur; }
+  const L = [...state.bitmaps].filter(([id, b]) => far.has(id) && !keep.has(id) && b && b.width).map(([id, b]) => [id, b, far.get(id), b.width * b.height * 4]);
+  let bytes = L.reduce((n, x) => n + x[3], 0); if (bytes <= PIC_BUDGET) return;
+  for (const [id, b, d, n] of L.sort((x, y) => y[2] - x[2])) { if (bytes <= PIC_BUDGET * 0.75 || d < 0.5) break; if (b.close) b.close(); state.bitmaps.delete(id); bytes -= n; }
+}
 // 장면을 얼마까지 늘릴 수 있는지: 영상 클립은 파일 끝까지, 움직임 장면은 되풀이하지 않으면 마지막 장까지
 const maxDur = x => (x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from || 0)) : x.seq && !x.loop ? Math.max(0.02, seqLen(x) - (x.from || 0)) : 600);
 const picId = x => (x.seq ? x.seq[0] : x.mediaId);   // 장면의 (첫) 그림
 const thumbOf = x => (x.clip ? x.thumb : state.thumbs.get(picId(x))) || '';
 function scenePic(x, p) {
   if (x.clip) { const v = clipFrame(x, p); return v && v.videoWidth ? { width: v.videoWidth, height: v.videoHeight, pic: v } : null; }
-  if (x.seq) { if (!warm.has(x.id)) { warm.add(x.id); x.seq.forEach(id => ensureBitmap(id)); } const id = seqAt(x, p), b = state.bitmaps.get(id); if (!b) ensureBitmap(id); return b || x.seq.map(i => state.bitmaps.get(i)).find(Boolean) || null; }   // 아직 안 풀린 장은 풀린 장으로 대신 (검게 깜빡이지 않게)
-  const b = state.bitmaps.get(x.mediaId); if (!b) ensureBitmap(x.mediaId); return b || null;
+  if (x.seq) { const id = seqAt(x, p), b = state.bitmaps.get(id); warmSeq(x, id); if (!b) picLoad(id); return b || x.seq.map(i => state.bitmaps.get(i)).find(Boolean) || null; }   // 아직 안 풀린 장은 풀린 장으로 대신 (검게 깜빡이지 않게)
+  const b = state.bitmaps.get(x.mediaId); if (!b) picLoad(x.mediaId); return b || null;
 }
 // 장면의 p 때 그림을 풀어 둬요 (AI 중간 장면처럼 바로 그려야 할 때)
 const sceneLoad = (x, p) => (x.clip ? clipOf(x.clip).wait : ensureBitmap(x.seq ? seqAt(x, p) : x.mediaId));
@@ -311,8 +336,8 @@ export function renderSeq(g, s, t, w, h) {
 export function addScenes(mediaIds, dur, label, at) {
   const p = state.project, ms = mediaIds.map((id, i) => [p.media.find(m => m.id === id), Array.isArray(dur) ? dur[i] : dur]).filter(x => x[0]); if (!ms.length) return 0;
   const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = ms[0][0];
-  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = Math.round(m0.w * k / 2) * 2; s.h = Math.round(m0.h * k / 2) * 2; }
-  const made = ms.map(([m, d]) => { ensureBitmap(m.id); return { id: uid('s'), mediaId: m.id, dur: d || 2, fit: 'contain' }; });
+  if (fresh) firstSize(s, m0.w, m0.h);
+  const made = ms.map(([m, d]) => ({ id: uid('s'), mediaId: m.id, dur: d || 2, fit: 'contain' }));   // 그림은 보일 때 풀어요 (수백 장을 넣어도 메모리가 차지 않게)
   newTr(s, made); s.scenes.splice(at == null ? s.scenes.length : clamp(at, 0, s.scenes.length), 0, ...made); noFirst(s, made);
   V.sel = new Set(made.map(x => x.id)); V.focus = null;   // 넣은 장면을 골라 둬요 (다음에 넣는 것은 그 뒤에 이어 붙어요)
   commit(label || (ms.length > 1 ? `장면 ${ms.length}개 넣기` : '장면 넣기')); return ms.length;
@@ -336,6 +361,8 @@ export function placeScenes(ids, at = insAt()) {
   return n;
 }
 // 넣은(골라 둔) 장면이 들어간 자리: '맨 끝에 ', '맨 앞에 ', '3번째 자리에 ', 빈 영상에 처음 넣었으면 ''. n0 = 넣기 전 장면 수
+let lastWhere = '';
+export const placedWhere = () => lastWhere;   // 마지막으로 넣은 움직임 장면의 자리 ('3번째 자리에 ' 등, 알림에 써요)
 function placeWord(n0) { const s = seqOf(), i = s ? s.scenes.findIndex(y => V.sel.has(y.id)) : -1; return !n0 || i < 0 ? '' : i + V.sel.size >= s.scenes.length ? '맨 끝에 ' : !i ? '맨 앞에 ' : `${i + 1}번째 자리에 `; }
 // 캐릭터 움직임처럼 이미 그려진 장면들을 받아요. fps = 초당 장 수 하나, 또는 장마다의 길이(초) 목록
 export const addFrames = (frames, fps, name, onStep) => framesIn(frames.length, i => frames[i], fps, name, onStep, { label: '장면 넣기' });
@@ -354,9 +381,8 @@ export async function framesIn(n, get, durs, name, onStep, o = {}) {
   }
   if (!ids.length || state.project !== P0) return 0;   // 도는 사이 다른 작업을 열었으면 넣지 않아요 (그림이 다른 작업에 들어가 장면이 비지 않게)
   const D = Array.isArray(durs) ? durs.slice(0, ids.length) : null, fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = state.project.media.find(m => m.id === ids[0]), grp = uid('g');
-  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = even(m0.w * k); s.h = even(m0.h * k); s.fps = D ? fitFps(D) : durs; }
+  if (fresh) { firstSize(s, m0.w, m0.h); s.fps = D ? fitFps(D) : durs; }
   const made = ids.map((id, i) => ({ id: uid('s'), mediaId: id, dur: D ? D[i] : 1 / durs, fit: 'contain', grp }));
-  ids.forEach(id => ensureBitmap(id));
   let at = o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), old = null; if (o.drop) { const j = s.scenes.findIndex(x => x.id === o.drop); if (j >= 0) { old = s.scenes.splice(j, 1)[0]; at = j; } }
   if (old && old.fade > 0) { made[0].fade = old.fade; if (old.trans) made[0].trans = old.trans; } else if (!old) newTr(s, [made[0]]);   // 장들 사이는 바로 넘기고, 첫 장만 앞 장면에서 넘어와요 (8.x처럼)
   s.scenes.splice(at, 0, ...made); noFirst(s, made); V.sel = new Set(made.map(x => x.id)); V.focus = null;   // 넣은 장면을 골라 둬요 (바로 빠르기·솎기 등을 한꺼번에)
@@ -414,7 +440,7 @@ onChange(() => {
   // 앞 작업의 재생 막대·고른 장면·고른 글자는 새 작업에 맞지 않아요 (넣는 자리가 엉뚱한 곳이 되지 않게 처음부터)
   if (V.playing) { V.playing = false; cancelAnimationFrame(V.raf); } V.rate = 1; V.stopAt = null; V.t = 0; V.sel = new Set(); V.focus = null;
   for (const o of CLIP.values()) if (o.el) letGo(o.el); for (const o of AUD.values()) letGo(o.el);
-  CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); warm.clear();
+  CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); warmAt.clear();
 });
 export const mediaCache = () => ({ clips: CLIP.size, sounds: AUD.size });   // 시험용
 // 파일에서 쓰는 부분의 길이 (양 끝을 자른 것). 되풀이하면 이 부분을 되풀이해요
@@ -464,7 +490,7 @@ function waveBox(a) {
 }
 
 function draw() {
-  const s = seqOf(); if (!cv || !wrap) return;
+  const s = seqOf(); if (!cv || !wrap) return; if (!EXPORTING && s) { trimPics(); warmAhead(s); }
   const W = wrap.clientWidth, H = wrap.clientHeight, dpr = devicePixelRatio || 1;
   if (!s) { cv.width = cv.height = 1; return; }
   const k = Math.min((W - 32) / s.w, (H - 32) / s.h), w = Math.max(1, Math.round(s.w * k)), hh = Math.max(1, Math.round(s.h * k));
@@ -838,7 +864,7 @@ const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90,
 const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
 const mbOf = b => (b / 1048576 < 0.1 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1048576).toFixed(1)}MB`);
 // 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
-const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); await clipPrep(s, t); renderSeq(g, s, t, w, hh); } });
+const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); await loadAt(s, t); await clipPrep(s, t); renderSeq(g, s, t, w, hh); trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게)
 // 내보내기 전에 다 올려 둬요: 장면 그림·영상 클립·얹는 그림, 그리고 글자·자막에 쓴 글꼴 파일 (처음 몇 장이 기본 글꼴로 나오지 않게)
 async function fontsLoad(s) {
   const L = [...(s.overs || []).filter(o => o.text != null && o.font), ...(s.caps || []).filter(c => c.font)]; if (!L.length || !document.fonts) return;
@@ -852,7 +878,8 @@ function loadAt(s, t) {
   const x = s.scenes[i], L = x ? [[x, clamp((t - a) / x.dur, 0, 1)], ...(i > 0 ? [[s.scenes[i - 1], 1]] : [])] : [];
   return Promise.all([...L.map(([y, p]) => sceneLoad(y, p)), ...(s.overs || []).filter(o => o.mediaId && t >= o.t0 && t < o.t0 + o.dur).map(o => ensureBitmap(o.mediaId)), fontsLoad(s)]);
 }
-const loadAll = s => Promise.all([...s.scenes.map(x => (x.clip ? clipOf(x.clip).wait : x.seq ? Promise.all(x.seq.map(ensureBitmap)) : ensureBitmap(x.mediaId))), ...(s.overs || []).filter(o => o.mediaId).map(o => ensureBitmap(o.mediaId)), fontsLoad(s)]);
+// 내보내기 전에: 영상 클립·얹는 그림·글꼴만 미리 올려요. 장면 그림은 장마다 그 시각에 올려요 (loadAt)
+const loadAll = s => Promise.all([...s.scenes.filter(x => x.clip).map(x => clipOf(x.clip).wait), ...(s.overs || []).filter(o => o.mediaId).map(o => ensureBitmap(o.mediaId)), fontsLoad(s)]);
 function exportDialog() {
   const s = seqOf(); if (!s || !s.scenes.length) return;
   const S = expSet(), F = { fmt: S.fmt && (S.fmt !== 'mp4' || canMp4()) ? S.fmt : canMp4() ? 'mp4' : 'webp', name: outName(s), many: false }, box = h('div'); let dlg = null, ask = 0;
@@ -910,6 +937,8 @@ function exportDialog() {
       return false;
     }
     (async () => {
+      // AI 중간 장면을 만드는 중이면 물어요: 다 그린 장면은 끝에 한꺼번에 들어가서, 지금 내보내면 중간 장면 없이 저장돼요
+      if (interpBusy && !await confirmBox('AI 중간 장면을 만드는 중이에요', 'AI 중간 장면이 아직 영상에 들어가지 않았어요. 지금 내보내면 중간 장면 없이 저장돼요. 다 된 뒤에 내보내려면 취소하고, 다 만든 뒤 다시 내보내기를 눌러 주세요.', '지금 모습대로 내보내기')) return;
       // 이름을 바꿨으면 이 영상에 기억해 둬요 (작업 이름과 같으면 따로 두지 않아요)
       const fmt = F.fmt, name = cleanName(F.name) || outName(s), file = `${name}.${fmt}`, o = opts(), max = (+O().mb || 0) * 1048576, want = outSize(s.w, s.h, o.size);
       if (name !== outName(s)) { if (name === cleanName(state.project.name)) delete s.out; else s.out = name; commit('내보낼 파일 이름'); }
@@ -1417,7 +1446,7 @@ export async function addClip(f, o = {}) {
     const tk = 150 / Math.max(W, H), tc = document.createElement('canvas'); tc.width = Math.max(2, Math.round(W * tk)); tc.height = Math.max(2, Math.round(H * tk)); tc.getContext('2d').drawImage(v, 0, 0, tc.width, tc.height);
     const id = uid('c'); await idb.put('blobs', 'clip:' + id, f);
     const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq();
-    if (fresh) { const k = Math.min(1, 1920 / Math.max(W, H)); s.w = Math.round(W * k / 2) * 2; s.h = Math.round(H * k / 2) * 2; s.fps = 30; }
+    if (fresh) { firstSize(s, W, H); s.fps = 30; }
     const x = { id: uid('s'), clip: id, name: f.name, from: 0, dur: D, cd: D, vw: W, vh: H, fit: 'contain', thumb: tc.toDataURL('image/jpeg', 0.7) };
     const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1;
     if (j >= 0) { const y = s.scenes[j]; if (y.fade > 0) setTr(x, y.trans || '', y.fade); s.scenes.splice(j, 1, x); }   // 바꿔 넣으면 넘김은 그대로
@@ -1429,6 +1458,7 @@ export async function addClip(f, o = {}) {
 }
 // 영상은 클립 하나로, 움짤 파일(GIF·WebP)은 장면들로 넣어요. frames = true면 영상도 구간·초당 장 수를 물어본 뒤 장면들로 풀어요
 export async function clipToScenes(f, frames, at) {
+  if (at === undefined) at = insAt();   // 자리를 안 정했으면 고른 장면 바로 뒤에 (AI 영상 보내기·종류별로 불러오기도 다른 길과 같게)
   const anim = /^image\//.test(f.type) || /\.(gif|webp)$/i.test(f.name), gif = /gif/i.test(f.type) || /\.gif$/i.test(f.name), name = f.name.replace(/\.[a-z0-9]+$/i, '');
   if (!anim) return frames ? framesFromVideo(f, name, undefined, { at }) : addClip(f, { at });
   const b = busy('파일에서 장면을 꺼내는 중이에요.');
@@ -1537,14 +1567,15 @@ export async function addMotion(frames, fps, name, onStep, o = {}) {
   let src = null;
   if (o.rig && o.rig.src) { const hit = [...state.bitmaps].find(([, b]) => b === o.rig.src); src = hit ? hit[0] : (await addMedia(new File([await blobOf(o.rig.src, 'image/png')], `${nm} 원본.png`, { type: 'image/png' }), null, { hidden: true })).id; }
   const sd = D ? D.slice(0, ids.length).map(d => fine(d)) : fine(1 / fps), L = D ? sd.reduce((a, d) => a + d, 0) : ids.length / fps;
+  const n0 = seqOf() ? seqOf().scenes.length : 0, at = o.at !== undefined || o.drop ? o.at : insAt();   // 자리를 안 정했으면 보관함에서 넣을 때처럼 고른 장면 바로 뒤에
   const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq(), m0 = state.project.media.find(m => m.id === ids[0]);
-  if (fresh) { const k = Math.min(1, 1920 / Math.max(m0.w, m0.h)); s.w = even(m0.w * k); s.h = even(m0.h * k); s.fps = D ? fitFps(D) : Math.round(fps); }
+  if (fresh) { firstSize(s, m0.w, m0.h); s.fps = D ? fitFps(D) : Math.round(fps); }
   const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1, old = j >= 0 ? s.scenes[j] : null;
   const keep = old ? Object.fromEntries(['fit', 'trans', 'fade', 'px', 'py', 'zoom', 'rot', 'flip', 'op'].filter(k => old[k] != null).map(k => [k, old[k]])) : {};
   const x = { id: uid('s'), seq: ids, sd, from: 0, dur: fine(L), fit: 'contain', name: nm, ...(o.loop === false ? {} : { loop: true }), ...keep, ...(src ? { rig: { key: o.rig.key, src } } : {}) };
   if (old && old.seq && old.loop && old.dur > L) x.dur = old.dur;   // 되풀이로 길게 늘려 둔 길이는 그대로
-  if (old) s.scenes.splice(j, 1, x); else { newTr(s, [x]); s.scenes.splice(o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
-  ids.forEach(id => ensureBitmap(id)); V.sel = new Set([x.id]); V.focus = null;
+  if (old) s.scenes.splice(j, 1, x); else { newTr(s, [x]); s.scenes.splice(at == null ? s.scenes.length : clamp(at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
+  V.sel = new Set([x.id]); V.focus = null; lastWhere = old ? '' : placeWord(n0);
   commit(o.label || (old ? '움직임 장면으로 바꾸기' : '움직임 장면 넣기')); return ids.length;
 }
 // 움직임 장면 → 한 장씩 장면들로 (장마다 길이·자리를 따로 고칠 때). 쓰던 구간만, 되풀이하던 만큼 풀어요. 움직임 점은 장마다 이어지게 나눠요
@@ -1728,7 +1759,7 @@ function interpDialog(mult0, kind0) {
 // 길이 그대로면 앞 장면 길이를 나눠 쓰고(클립은 끝을 그만큼 당겨요), 느리게면 새 장마다 앞 장면 길이(클립은 한 장 길이)만큼 늘어나요
 async function interpRun(s, pairs, mult, slow, force) {
   if (interpBusy) return; if (!await ensurePacks(['rife'])) return;
-  const P0 = state.project, fps = fpsOf(s), skipped = []; let made = 0, stopped = false, gone = false, err = null;
+  const P0 = state.project, fps = fpsOf(s), skipped = [], plan = []; let made = 0, stopped = false, gone = false, err = null;
   interpBusy = true; const free = hold();
   try {
     await runJob(`AI 중간 장면 (${pairs.length}곳)`, async (job, say) => {
@@ -1745,18 +1776,23 @@ async function interpRun(s, pairs, mult, slow, force) {
         for (let k = 1; k < mult; k++) {
           halt(); const c = await legacyAi().riRun(A, B, k / mult, W, H);
           const m = await addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `${name.replace(/\.[a-z0-9]+$/i, '')} AI 중간 ${k}.png`, { type: 'image/png' }), null, { hidden: true });
-          add.push({ id: uid('s'), mediaId: m.id, dur: step, fit: raw ? x.fit || 'contain' : 'contain', ...(g && g === grpOf(y, M) ? { grp: g } : {}) }); ensureBitmap(m.id);
+          add.push({ id: uid('s'), mediaId: m.id, dur: step, fit: raw ? x.fit || 'contain' : 'contain', ...(g && g === grpOf(y, M) ? { grp: g } : {}) });
           done++; const per = (performance.now() - t0) / done; say(`${done} / ${all}장 · 남은 시간 약 ${Math.ceil(per * Math.max(0, all - done - skipped.length * (mult - 1)) / 1000)}초`, done / all);
         }
-        halt();
-        if (!here) x.dur = vid ? x.dur - (mult - 1) / fps : step;
-        delete y.trans; delete y.fade;   // 이어지는 움직임이 되니 뒤 장면의 넘김 효과는 빼요 (8.x처럼)
-        s.scenes.splice(s.scenes.indexOf(x) + 1, 0, ...add); made += add.length; add.forEach(z => V.sel.add(z.id)); emit();
+        halt(); plan.push({ x: x.id, y: y.id, add, dur: here ? null : vid ? x.dur - (mult - 1) / fps : step });   // 다 그린 사이는 모아 뒀다가 끝에 한꺼번에 넣어요
       }
     });
   } catch (e) { err = e; }
   finally { free(); interpBusy = false; }
   if (gone) { toast('다른 작업을 열어서 중간 장면 넣기를 그만뒀어요.'); return; }
+  // 그린 사이를 한꺼번에 넣고 한 번만 기록해요: 도는 동안 글자를 얹는 등 다른 일을 해도, 되돌리기 한 번에 AI 장면만 모두 빠져요.
+  // 그사이 장면을 옮기거나 지웠으면 id로 다시 찾고, 두 장면이 더는 붙어 있지 않은 사이는 넣지 않아요
+  for (const it of plan) {
+    const x = s.scenes.find(z => z.id === it.x), i = s.scenes.indexOf(x), y = s.scenes[i + 1]; if (!x || !y || y.id !== it.y) continue;
+    if (it.dur != null) x.dur = it.dur;
+    delete y.trans; delete y.fade;   // 이어지는 움직임이 되니 뒤 장면의 넘김 효과는 빼요 (8.x처럼)
+    s.scenes.splice(i + 1, 0, ...it.add); made += it.add.length; it.add.forEach(z => V.sel.add(z.id));
+  }
   if (made) commit(`AI 중간 장면 ${made}장`);
   if (err) { toast(`중간 장면을 ${made ? `${made}장까지 넣고 ` : ''}더 만들지 못했어요. ` + (err.message || ''), 'err'); return; }
   if (stopped) { toast(made ? `멈췄어요. 그때까지 만든 ${made}장은 넣었어요 (다 그리지 못한 사이는 넣지 않았어요).` : '멈췄어요. 다 그리지 못한 사이는 넣지 않았어요.'); return; }

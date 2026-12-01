@@ -300,7 +300,7 @@ with sync_playwright() as pw:
     # ---- 작업실 전용 키: 컷 작업실의 Ctrl+E는 그림판을 내보내지 않고, 파일 메뉴에서도 꺼져 있어요. 다른 작업실에서 붙여 넣은 그림은 보관함으로 ----
     downs = []; page.on('download', lambda d: downs.append(d.suggested_filename))
     key('Alt+2'); key('Control+e'); page.wait_for_timeout(500); assert not [d for d in downs if d.rsplit('.', 1)[0] in tabs()], downs
-    page.click('.mb-item >> text=파일'); assert page.locator('.menu-item:has-text("지금 그림판 바로 내보내기")').is_disabled(); page.keyboard.press('Escape')
+    page.click('.mb-item >> text=파일'); page.click('.menu-more >> text=이미지 작업실에서'); assert page.locator('.menu-sub .menu-item:has-text("지금 그림판 바로 내보내기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')   # 다른 작업실 명령은 메뉴 끝 '이미지 작업실에서 ▸'에 접혀 있어요
     key('Alt+3'); nm, nc = P(page, "__potato.state.project.media.length"), len(tabs())
     P(page, """(async () => { const r = await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), b = await r.blob(), dt = new DataTransfer(); dt.items.add(new File([b], '붙임.png', { type: 'image/png' })); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true })); })()""")
     page.wait_for_function("__potato.state.project.media.length === %d" % (nm + 1)); assert len(tabs()) == nc; page.wait_for_selector('.toast >> text=보관함에 넣었어요')

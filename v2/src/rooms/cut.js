@@ -740,7 +740,7 @@ async function pageFiles(list, O, say) {
     await Promise.all(p.els.flatMap(e => [e.mediaId, ...(e.layers || []).map(L => L.mediaId)]).filter(Boolean).map(ensureBitmap));
     const base = (list.length > 1 ? String(i + 1).padStart(3, '0') + ' ' : '') + p.name, many = H > step, opaque = !p.bg || /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(p.bg);
     for (const [tag, raw] of kinds) for (let y = 0, n = 1; y < H; y += step, n++) {
-      const c = renderBand(p, O.k, y, Math.min(H, y + step), raw), blob = await canvasBlob(c, 'image/' + O.fmt, 0.92, opaque); c.width = c.height = 0;   // 불투명한 바탕 위에 그려서 투명도 끝 비트에 숨은 NAI 정보가 남을 수 없어요 (사본 없이 바로)
+      const c = renderBand(p, O.k, y, Math.min(H, y + step), raw), blob = await canvasBlob(c, 'image/' + O.fmt, 0.92, opaque && 'opaque'); c.width = c.height = 0;   // 불투명한 바탕 위에 그려서 투명도 끝 비트에 숨은 NAI 정보가 남을 수 없어요 (사본 없이 바로. 빨강·초록·파랑 끝 비트는 왼쪽 몇 줄만 살펴요)
       if (!blob) throw new Error(`'${p.name}'을 그림으로 만들지 못했어요. 컴퓨터 메모리가 모자랄 수 있어요. 크기를 줄이거나 세로로 자르기를 더 짧게 해 주세요.`);
       files.push({ name: (O.cover === 'both' ? tag + '/' : '') + base + (many ? '-' + String(n).padStart(2, '0') : '') + (tag ? '_' + tag : '') + '.' + ext, blob }); done++; if (say) say(done, total);
     }
