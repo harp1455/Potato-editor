@@ -1036,7 +1036,11 @@ function addAt(kind, c) {
   if (kind !== 'panel') editSoon(n.id);
 }
 // 놓자마자 그 자리에서 적기: 그사이 다른 칸(오른쪽 대사 칸 등)으로 옮겨 적고 있으면 끼어들지 않아요
-const editSoon = id => { const t0 = elOf()?.text; setTimeout(() => { const a = document.activeElement, e = elOf(); if (e && e.id === id && e.text === t0 && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) editInPlace(); }, 30); };   // 이미 대사를 고쳤으면 다시 열지 않아요
+const editSoon = id => {   // 그사이 다른 일을 하면(누르거나 글쇠를 치면) 열지 않아요. 이미 대사를 고쳤어도요
+  const t0 = elOf()?.text, stop = () => { clearTimeout(t); off(); }, off = () => ['pointerdown', 'keydown'].forEach(k => removeEventListener(k, stop, true));
+  const t = setTimeout(() => { off(); const a = document.activeElement, e = elOf(); if (e && e.id === id && e.text === t0 && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) editInPlace(); }, 30);
+  ['pointerdown', 'keydown'].forEach(k => addEventListener(k, stop, true));
+};
 const zoomBy = f => { if (!wrap || !pageOf()) return; const W = wrap.clientWidth, H = wrap.clientHeight, p = toPage(W / 2, H / 2), z = clamp(V.zoom * f, 0.02, 16); V.zoom = z; V.ox = W / 2 - p.x * z; V.oy = H / 2 - p.y * z; draw(); emit(); };
 
 // 컷 안에서 지금 다루는 그림: 겹친 그림을 골랐으면 그것, 아니면 바탕 그림

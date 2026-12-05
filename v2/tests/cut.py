@@ -28,6 +28,7 @@ with sync_playwright() as pw:
     page.wait_for_function(ELS + "[0].mediaId"); assert P(page, ELS + "[1].mediaId") is None
     # 말풍선 만들기 → 대사 고치기 → 꼬리
     page.keyboard.press('b'); page.mouse.move(X(450), Y(120)); page.mouse.down(); page.mouse.move(X(700), Y(260), steps=4); page.mouse.up()
+    page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')   # 말풍선은 놓자마자 바로 적기 칸이 열려요 (여기서는 닫고 오른쪽 칸으로)
     bub = P(page, ELS + "[2]"); assert bub['type'] == 'bubble' and abs(bub['w'] - 250) < 6 and bub['tail']
     page.fill('.vid-side textarea[aria-label="대사"]', 'Hello!\nLong time no see.'); page.keyboard.press('Tab')
     assert P(page, ELS + "[2].text") == 'Hello!\nLong time no see.'

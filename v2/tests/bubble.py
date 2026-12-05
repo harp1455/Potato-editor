@@ -33,6 +33,7 @@ with sync_playwright() as pw:
     P(page, "(() => { const pg = __potato.state.project.pages[0]; pg.els = pg.els.filter(e => !/^g\\d+$/.test(e.id)); __potato.emit(); })()")
     # 이어 붙이기: 둘을 함께 골라 붙이면 생김새를 같이 쓰고, 떼면 따로예요
     page.keyboard.press('b'); page.mouse.move(X(180), Y(330)); page.mouse.down(); page.mouse.move(X(520), Y(520), steps=3); page.mouse.up()
+    page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')   # 말풍선은 놓자마자 바로 적기 칸이 열려요 (여기서는 닫고 오른쪽 칸으로)
     ids = P(page, ELS + ".slice(1).map(e => e.id)"); assert len(ids) == 2
     P(page, "(() => { __potato.cut.pick('%s'); })()" % ids[0]); a = P(page, ELS + "[1]"); c = P(page, ELS + "[2]")
     page.keyboard.press('v'); page.mouse.click(X(a['x'] + a['w'] / 2), Y(a['y'] + 30)); page.keyboard.down('Shift'); page.mouse.click(X(c['x'] + c['w'] / 2), Y(c['y'] + c['h'] - 20)); page.keyboard.up('Shift')
