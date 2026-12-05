@@ -31,6 +31,14 @@ picks = [png(os.path.join(D, 'pick', n + '.png'), 40 + i * 4, 60, (30 + i * 40, 
 for ep in ('ep1', 'ep10', 'ep2'):
     for n in ('p10', 'p2', 'p1'): png(os.path.join(D, 'tree', ep, n + '.png'), 30, 40, (90, 90, 200))
 P = lambda page, js: page.evaluate(js)
+def choose(page, js):   # 파일 고르기 창: 느린 PC에서 앞 일이 끝나기 전에 부르면 창이 안 뜰 때가 있어 한 번 더 불러요
+    for i in range(2):
+        try:
+            with page.expect_file_chooser(timeout=15000) as fc: P(page, js)
+            return fc.value
+        except Exception:
+            if i: raise
+            page.wait_for_timeout(500)
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
 names = lambda page: P(page, "__potato.state.project.media.filter(m => !m.hidden).map(m => m.name)")
 mid = lambda page, n: P(page, "__potato.state.project.media.find(m => m.name === '%s').id" % n)
@@ -276,15 +284,15 @@ with sync_playwright() as pw:
     with page.expect_download() as dl: P(page, "__potato.run('file.backup')")
     bz = os.path.join(D, 'backup1.zip'); dl.value.save_as(bz); assert len([n for n in zipfile.ZipFile(bz).namelist() if n.startswith('projects/')]) == 1
     P(page, "__potato.store.renameProject('%s', '고친 이름')" % cp['id']); page.wait_for_timeout(100)
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
-    fc.value.set_files(bz); page.wait_for_selector('.dlg >> text=이미 있어요'); shot(page, '312-restore-ask')
+    fv = choose(page, "__potato.run('file.restore')")
+    fv.set_files(bz); page.wait_for_selector('.dlg >> text=이미 있어요'); shot(page, '312-restore-ask')
     page.click('.dlg-foot >> text=덮어쓰기'); page.wait_for_function("__potato.state.project.name === '시험 웹툰 사본'")   # 지금 작업을 덮어써서 다시 읽어요
     n0 = len(P(page, "__potato.store.listProjects()"))
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
-    fc.value.set_files(bz); page.click('.dlg-foot >> text=사본으로'); page.wait_for_function("__potato.state.project.name.startsWith('시험 웹툰 사본 (백업')")
+    fv = choose(page, "__potato.run('file.restore')")
+    fv.set_files(bz); page.click('.dlg-foot >> text=사본으로'); page.wait_for_function("__potato.state.project.name.startsWith('시험 웹툰 사본 (백업')")
     assert len(P(page, "__potato.store.listProjects()")) == n0 + 1 and P(page, "__potato.state.project.id") != cp['id']
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
-    fc.value.set_files(bz); page.click('.dlg-foot >> text=건너뛰기'); page.wait_for_selector('.toast >> text=이미 있는 1개는 그대로')
+    fv = choose(page, "__potato.run('file.restore')")
+    fv.set_files(bz); page.click('.dlg-foot >> text=건너뛰기'); page.wait_for_selector('.toast >> text=이미 있는 1개는 그대로')
     # ZIP64 (4GB가 넘는 백업)도 묶고 풀어요: 시험에서는 늘 ZIP64로 만들어 다른 프로그램(파이썬)과 우리 쪽 모두에서 읽어 봐요
     z64 = P(page, """(async () => { const F = __potato.files, z = await F.makeZip([{ name: 'a/첫째.txt', blob: new Blob(['감자']) }, { name: 'b.bin', blob: new Blob([new Uint8Array(70000).map((_, i) => i % 251)]) }], null, true);
       const L = await F.zipList(z), t = await (await L[0].blob()).text(), b = new Uint8Array(await (await L[1].blob()).arrayBuffer()), u = new Uint8Array(await z.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192));
@@ -331,13 +339,13 @@ with sync_playwright() as pw:
     # 여러 파일을 고르면 하나씩 새 작업으로. 지금 작업이 비어 있으면 첫째는 그 자리에
     j9 = os.path.join(D, '둘째.json'); old['doc']['name'] = '둘째 작품'; open(j9, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
     n1 = len(P(page, "__potato.store.listProjects()"))
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files([j8, j9]); page.click('.dlg-foot >> text=하나씩 새 작업으로'); page.wait_for_function("__potato.state.project.name === '둘째 작품' && __potato.state.project.media.length === 1")
+    fv = choose(page, "__potato.run('file.import8')")
+    fv.set_files([j8, j9]); page.click('.dlg-foot >> text=하나씩 새 작업으로'); page.wait_for_function("__potato.state.project.name === '둘째 작품' && __potato.state.project.media.length === 1")
     assert len(P(page, "__potato.store.listProjects()")) == n1 + 2
     # 8.x 파일이 아닌 .json은 새 작업을 만들지 않고 알려 줘요
     n2 = len(P(page, "__potato.store.listProjects()")); bad = os.path.join(D, '설정.json'); open(bad, 'w').write('{"a": 1}')
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(bad); page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_selector('.toast.err >> text=8.x의 작업 파일이 아니에요')
+    fv = choose(page, "__potato.run('file.import8')")
+    fv.set_files(bad); page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_selector('.toast.err >> text=8.x의 작업 파일이 아니에요')
     assert len(P(page, "__potato.store.listProjects()")) == n2 and P(page, "__potato.state.project.name") == '둘째 작품'
     # 백업 ZIP을 창에 놓으면 들여오기
     drop('.viewport-wrap', [['backup1.zip', b64(bz), 'application/zip']]); page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=취소')
@@ -573,8 +581,8 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pid2)
     P(page, "__potato.store.deleteProject('%s')" % pid); assert not set(mine) & set(P(page, BLOBS))
     P(page, "window.__gc = true; void (async () => { while (window.__gc) { await __potato.store.gcBlobs([], 0); await new Promise(r => setTimeout(r, 5)); } })()")   # 오래된 그림처럼 (나이와 상관없이) 계속 정리
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.restore')")
-    fc.value.set_files(bz2); page.wait_for_selector('.toast >> text=작업 1개를 들여왔어요', timeout=60000)
+    fv = choose(page, "__potato.run('file.restore')")
+    fv.set_files(bz2); page.wait_for_selector('.toast >> text=작업 1개를 들여왔어요', timeout=60000)
     P(page, "window.__gc = false"); page.wait_for_timeout(300)
     left = set(P(page, BLOBS)); assert all(i in left and 't:' + i in left for i in mine), [i for i in mine if i not in left]
     # 들여오는 동안 지켜 둔 조각은 정리가 남기고, 다 들여온 뒤(풀기)에는 어디서도 안 쓰면 지워요
