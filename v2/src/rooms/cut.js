@@ -1033,8 +1033,10 @@ function addAt(kind, c) {
   else if (kind === 'bubble') { const w = Math.round(pg.w * 0.3), hh = Math.round(w * 0.58); n = newBubble(pg, { x: c.x - w / 2, y: c.y - hh / 2, w, h: hh }); }
   else n = { id: uid('e'), type: 'text', x: Math.round(c.x - 60), y: Math.round(c.y - 20), w: 120, h: 40, text: '글자', size: Math.round(pg.w / 22), color: '#111111', sw: 3, sc: '#ffffff', bold: true, ...(defLook('text') || lastOf('text', pg)) };   // ★ 기본 모양, 없으면 마지막에 쓴 설정
   pg.els.push(n); V.sel = n.id; V.more = null; V.tool = 'pick'; commit({ panel: '컷 만들기', bubble: '말풍선 넣기', text: '글자 넣기' }[kind]);
-  if (kind !== 'panel') setTimeout(editInPlace, 30);
+  if (kind !== 'panel') editSoon(n.id);
 }
+// 놓자마자 그 자리에서 적기: 그사이 다른 칸(오른쪽 대사 칸 등)으로 옮겨 적고 있으면 끼어들지 않아요
+const editSoon = id => setTimeout(() => { const a = document.activeElement; if (V.sel === id && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) editInPlace(); }, 30);
 const zoomBy = f => { if (!wrap || !pageOf()) return; const W = wrap.clientWidth, H = wrap.clientHeight, p = toPage(W / 2, H / 2), z = clamp(V.zoom * f, 0.02, 16); V.zoom = z; V.ox = W / 2 - p.x * z; V.oy = H / 2 - p.y * z; draw(); emit(); };
 
 // 컷 안에서 지금 다루는 그림: 겹친 그림을 골랐으면 그것, 아니면 바탕 그림
@@ -1184,7 +1186,7 @@ export const cutRoom = {
             : newBubble(pg, d);
           pg.els.push(n); V.sel = n.id; V.tool = 'pick'; if (kind === 'cover') V.tool = 'cover';   // 가리기는 이어서 여러 군데 하기 쉬우라고 도구를 그대로 둬요
           commit(kind === 'panel' ? '컷 만들기' : kind === 'lines' ? '집중선 넣기' : kind === 'cover' ? '가리기' : '말풍선 넣기');
-          if (kind === 'bubble') setTimeout(editInPlace, 30);   // 말풍선은 놓자마자 그 자리에서 대사를 적어요 (위쪽 단추·Ctrl+B처럼, '대사'가 남은 채 내보내지 않게)
+          if (kind === 'bubble') editSoon(n.id);   // 말풍선은 놓자마자 그 자리에서 대사를 적어요 (위쪽 단추·Ctrl+B처럼, '대사'가 남은 채 내보내지 않게)
         });
       }
       const cur = elOf(), rr = 7 / V.zoom;
