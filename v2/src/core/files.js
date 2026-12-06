@@ -296,7 +296,7 @@ export function sniff(u, fallback = '') {
   return fallback;
 }
 // 설치판(Tauri)인지: 설치판은 브라우저식 내려받기가 먹지 않아서, 저장 창을 띄워 직접 파일을 써요
-const appApi = () => { const T = window.__TAURI__; return T && T.dialog && T.fs ? T : null; };
+export const appApi = () => { const T = window.__TAURI__; return T && T.dialog && T.fs ? T : null; };
 // 파일 하나 저장. 설치판: 저장할 곳을 묻는 창 → 그 자리에 저장. HTML판: 브라우저의 내려받기. 결과: true | false(취소·실패)
 export async function download(blob, name) {
   const T = appApi();
@@ -317,6 +317,24 @@ async function writeBig(T, path, blob) {
   for (let p = 0; p < blob.size; p += CH) await T.fs.writeFile(path, await part(blob, p, p + CH), p ? { append: true } : undefined);
   const st = T.fs.stat ? await T.fs.stat(path).catch(() => null) : null;
   if (st && st.size !== blob.size) throw new Error('파일을 끝까지 쓰지 못했어요');
+}
+// ---- 저장할 곳에 바로 쓰기 (이미지 작업실의 그림 저장) ----
+// to = { path } (설치판에서 고른 폴더) 또는 { handle } (브라우저가 허락한 폴더). rel = '하위 폴더/이름.png'.
+// over = 같은 이름이 있으면 덮어쓰기 (아니면 이름 뒤에 (2), (3)…을 붙여 새로). 결과 = 실제로 쓴 이름 (rel 모양)
+export async function writeInto(to, rel, blob, over) {
+  const segs = String(rel).split('/').map(safe), leaf = segs.pop(), bump = n => leaf.replace(/(\.[^.]+)?$/, m => `(${n})${m}`);
+  const T = to.path ? appApi() : null; let name = leaf, n = 2;
+  if (T) {
+    let sub = to.path; for (const s of segs) sub = await T.path.join(sub, s);
+    if (segs.length) await T.fs.mkdir(sub, { recursive: true });
+    if (!over) while (await T.fs.exists(await T.path.join(sub, name))) name = bump(n++);
+    await writeBig(T, await T.path.join(sub, name), blob);
+  } else {
+    let dir = to.handle; for (const s of segs) dir = await dir.getDirectoryHandle(s, { create: true });
+    if (!over) for (;;) { try { await dir.getFileHandle(name); name = bump(n++); } catch (e) { if (e && e.name === 'TypeMismatchError') { name = bump(n++); continue; } break; } }   // 같은 이름의 폴더가 있어도 비켜요
+    const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
+  }
+  return [...segs, name].join('/');
 }
 // files = [{ name: '폴더/하위/그림.png', blob }]. 폴더를 고를 수 있으면 그 안에 폴더 모양 그대로, 아니면 ZIP 하나로.
 // 결과: 'dir' | 'zip' | false(취소)

@@ -284,6 +284,11 @@ body[data-focus] .vid-top > .vid-side { display: none; }
 .bin-foot { display: flex; align-items: center; gap: 8px; } .bin-foot > span { flex: 1; } .bin-foot .btn { flex: none; }
 .fold-pick { display: grid; gap: 4px; justify-items: start; max-height: 60vh; overflow: auto; } .fold-pick .btn { display: inline-flex; align-items: center; gap: 6px; }
 .dlg-sub { font-size: 12px; font-weight: 600; color: var(--dim); margin: 14px 0 8px; }
+.toast.act { pointer-events: auto; display: flex; align-items: center; gap: 10px; }
+.toast-act { flex: none; border: 1px solid currentColor; background: none; color: inherit; border-radius: 3px; padding: 2px 8px; font: inherit; font-weight: 700; cursor: pointer; }
+.doc-tab-dirty { flex: none; color: var(--potato); font-size: 10px; line-height: 1; margin: 0 2px 0 -2px; }
+.doc-unsaved { flex: none; height: 22px; border: 0; border-radius: 3px; background: none; color: var(--potato); font: inherit; font-size: 12px; padding: 0 6px; cursor: pointer; white-space: nowrap; }
+.doc-unsaved:hover { background: var(--raise); }
 .toast.busy { background: var(--raise); color: var(--text); border: 1px solid var(--edge); }
 
 /* 도구 옵션 줄, 고르는 도구 */
