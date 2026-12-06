@@ -104,7 +104,7 @@ const waiting = new Set();
 // AI 일 하나: 팩 확인 → 작업 줄에서 돌리기. 같은 대상에 같은 일이 도는 중이면 다시 시작하지 않고 그 작업을 보여 줘요
 // fn(j, say, c, l): c·l은 명령을 누른 때의 그림판과 레이어예요 (팩을 받는 사이 다른 레이어를 골라도 처음 것에 해요)
 // at: 정해 둔 대상 { c, l } ('다시 하기', 창에서 고른 레이어). 되돌리기로 작업이 새로 읽혔어도 같은 id로 찾고, 없어졌으면 다른 레이어에 하지 않아요
-// many: 겹쳐 돌아도 되는 일 ('AI로 고르기'는 점을 찍을 때마다 새로 따고, 마지막 것이 남아요). packs가 null이면 AI 팩을 안 쓰는 일 (NovelAI)
+// many: 겹쳐 돌아도 되는 일 ('AI로 고르기'는 점을 찍을 때마다 새로 따고, 마지막 것이 남아요). packs가 null이면 AI 팩을 안 쓰는 일
 // own: 이 일이 만드는 결과 레이어의 종류. 그 결과(또는 흰칠) 레이어를 고른 채 하면 그 아래 원래 그림에 해요 (다시 하면 그 결과를 바꿔요)
 export async function job(title, packs, fn, at, many, own) {
   let c, l0;
@@ -159,7 +159,7 @@ export async function overlay(c, l, pic, name, kind, o = {}) {
   if (n) { const m = await addMedia(new File([blob], name + '.png', { type: 'image/png' }), o.folder || null, hidden ? { hidden: true } : {}); await ensureBitmap(m.id); n.mediaId = m.id; n.name = name; n.visible = true; }
   else {
     const s0 = state.project.sel; n = await layerFromBlob(c, blob, name, { hidden, folder: o.folder || null }); c.layers.splice(c.layers.indexOf(n), 1);
-    // 원래 그림을 대신하는 결과(look: 거리 흐림)는 원래 레이어 바로 위, 덧얹는 결과(선화·NovelAI 등)는 그 레이어의 결과들 위에 놓되 흰칠보다는 아래,
+    // 원래 그림을 대신하는 결과(look: 거리 흐림)는 원래 레이어 바로 위, 덧얹는 결과(선화 등)는 그 레이어의 결과들 위에 놓되 흰칠보다는 아래,
     // 흰칠은 맨 위예요: 흰칠한 뒤에 딴 선화가 흰칠 위로 올라가면 가린 곳의 선이 다시 보여요
     const cz = x => x.link.kind === 'censor';
     let at = c.layers.indexOf(l); if (!o.look) while (at + 1 < c.layers.length && c.layers[at + 1].link && c.layers[at + 1].link.of === l.id && (kind === 'censor' || !cz(c.layers[at + 1]))) at++;
@@ -306,7 +306,7 @@ export function registerAiCmds(openPacks) {
 }
 
 // 화질 키우기 뒤: 바탕 그림이면 그림판도 함께 커져서, 내보내는 그림이 실제로 커져요 (8.x처럼)
-// 레이어 그림을 키운 그림으로 바꾼 뒤 (AI·NovelAI 화질 키우기). 글자 레이어였으면 이제 그림 레이어예요 (글자를 고쳐도 키운 그림을 덮어쓰지 않게)
+// 레이어 그림을 키운 그림으로 바꾼 뒤 (AI 화질 키우기). 글자 레이어였으면 이제 그림 레이어예요 (글자를 고쳐도 키운 그림을 덮어쓰지 않게)
 export function grown(c, l, k, label, up) {
   delete l.text; const big = growWith(c, l, k), dof = c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === 'dof' && x.visible); commit(label); if (big && canvasOf() === c) fit();
   toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}로 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}가 됐어요. 보이는 크기는 그대로예요.`)
@@ -469,7 +469,7 @@ export const jobsPanel = {
   },
 };
 // 상태 줄의 '도는 AI 일': 어느 작업실에서든 보여요. 누르면 AI 작업 패널이 열리고, 옆 단추로 바로 멈춰요
-// 상태 줄의 AI 칸들: 도는 AI 일, 그리고 다른 곳이 붙인 칸(NAIS3 잇기, 이번 달 API 금액)
+// 상태 줄의 AI 칸들: 도는 AI 일, 그리고 다른 곳이 붙인 칸(이번 달 API 금액)
 export const statusChips = [];
 export function jobChip() {
   const more = statusChips.map(f => { try { return f(); } catch (_) { return null; } }).filter(Boolean), now = runChip();

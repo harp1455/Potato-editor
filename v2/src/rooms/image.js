@@ -1804,7 +1804,6 @@ export function registerImageCmds() {
   addCmd({ id: 'layer.cut', title: '잘라내기 (고른 곳이나 레이어)', menu: '레이어', group: 'clip', keys: 'Ctrl+X', words: '오려 cut 클립보드', enabled: () => hasSel() || hasLayer(), run: () => copyNow(true) });
   addCmd({ id: 'layer.paste', title: '붙여넣기', menu: '레이어', group: 'clip', keys: 'Ctrl+V', words: 'paste 클립보드', enabled: () => !!clip, run: pasteNow });
   addCmd({ id: 'edit.redoY', title: '', keys: 'Ctrl+Y', enabled: canRedo, run: redo });   // 8.x처럼 Ctrl+Y로도 다시 하기
-  addCmd({ id: 'link.sendLayer', title: '고른 레이어만 NAIS3로 보내기 (폴더에 저장)', menu: 'AI', group: 'link', room: 'image', words: '연동 nais 내보내기 레이어', enabled: hasLayer, run: () => import('../core/link.js').then(L => L.sendOut(!L.linkState().out, true)) });
   const lineCmd = (id, title, make) => addCmd({ id, title, menu: '보기', group: 'guide', room: 'image', words: '가이드 guide 정렬', enabled: hasCanvas, run: () => { const c = canvasOf(), L = c.lines || { v: [], h: [] }, n = make(c); c.lines = { v: [...new Set([...(L.v || []), ...n.v])], h: [...new Set([...(L.h || []), ...n.h])] }; settings.set('guides', true); commit(title); } });
   lineCmd('view.guideCenter', '가운데 안내선 넣기', c => ({ v: [Math.round(c.w / 2)], h: [Math.round(c.h / 2)] }));
   lineCmd('view.guideThirds', '삼등분 안내선 넣기', c => ({ v: [Math.round(c.w / 3), Math.round(c.w * 2 / 3)], h: [Math.round(c.h / 3), Math.round(c.h * 2 / 3)] }));

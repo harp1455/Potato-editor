@@ -129,7 +129,7 @@ export async function forgetPrompts(ids, fixed = new Map()) {
 // label = 하는 일 이름(되돌리기를 쉬는 까닭으로 보여 줘요). 잊고 풀지 않아도 15분 뒤에 저절로 풀리는데, alive()가 참이면(아주 긴 AI 일이 아직 나아가는 중) 15분을 더 기다려요
 const holds = new Set(); let onHeld = () => {};
 export const setHeldHandler = f => { onHeld = f; };
-// label = 하는 일 이름, 또는 { title(무슨 일), stop(멈추는 함수), keep(true면 작업을 바꿔도 되는 일: 끝난 결과를 시작한 작업에 넣어요. NovelAI 그림처럼 Anlas를 이미 쓴 것) }
+// label = 하는 일 이름, 또는 { title(무슨 일), stop(멈추는 함수), keep(true면 작업을 바꿔도 되는 일: 끝난 결과를 시작한 작업에 넣어요) }
 export function hold(label = '', alive = null) {
   const k = { pid: state.project.id, ...(label && typeof label === 'object' ? label : { title: label }) }; if (alive) k.alive = alive;
   holds.add(k); queueMicrotask(tick);   // 상태 줄도 바로 새로
@@ -450,7 +450,7 @@ async function openNow(id, quiet) {
   return true;
 }
 // ---- 시작한 작업으로 결과 돌려주기 ----
-// 작업을 바꾸는 사이에 끝난 일(NovelAI 그림)의 결과를 그 일을 시작한 작업(pid)에 넣어요. 작업 바꾸기와 겹치지 않게 차례를 기다렸다가
+// 작업을 바꾸는 사이에 끝난 일(AI 영상 등)의 결과를 그 일을 시작한 작업(pid)에 넣어요. 작업 바꾸기와 겹치지 않게 차례를 기다렸다가
 // f(true)면 그 작업이 지금 열려 있어서 바로 넣으면 되고, f(false)면 닫혀 있어서 addMediaClosed로 넣어요
 export const withProject = (pid, f) => inLine(() => f(state.project.id === pid));
 const foldIn = (list, path) => { let parent = null; for (const name of String(path || '').split('/').map(x => x.trim()).filter(Boolean)) { let f = list.find(f => f.parent === parent && f.name === name); if (!f) { f = { id: uid('f'), name, parent }; list.push(f); } parent = f.id; } return parent; };

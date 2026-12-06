@@ -19,13 +19,13 @@ const DEFAULTS = {
   hints: true,
   meta: 'strip',            // 그림판을 저장할 때 NAI 정보: strip = 지우기, keep = 남기기 (그림판 내보내기 창에서 골라요)
   binMeta: 'strip',         // 보관함 '폴더째 저장' 창의 NAI 정보 (그 창에서만 써요)
-  naiToken: '',
-  nai: null,                // NovelAI 패널에 적어 둔 값
   selOpt: {},               // 고르는 도구 값 (허용 범위, 붓 굵기, 번짐)
 };
 
 let data = { ...DEFAULTS };
 try { data = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (_) { /* 저장된 값이 깨졌으면 기본값으로 */ }
+// 예전 판의 NovelAI·NAIS3 잇기 설정(토큰 등)은 이제 쓰지 않아서 읽을 때 버려요 (다음에 저장할 때 함께 사라져요)
+for (const k of Object.keys(data)) if (/^(naiToken|nai|naiFillSeed|naiTool_.*|link[A-Z].*)$/.test(k)) delete data[k];
 
 const subs = new Set();
 export const settings = {

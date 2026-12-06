@@ -1,4 +1,4 @@
-# 고르는 도구·고른 곳으로 하는 일·보정·NovelAI(흉내 응답) 시험
+# 고르는 도구·고른 곳으로 하는 일·보정 시험
 import io, os, struct, sys, zlib, tempfile, zipfile, json
 from playwright.sync_api import sync_playwright
 
@@ -201,65 +201,9 @@ with sync_playwright() as pw:
     P(page, "(id => { __potato.state.layerId = id; __potato.emit(); })('%s')" % lid)
     page.click('text=보정 처음으로'); assert P(page, "__potato.state.project.canvases[0].layers[0].adj") is None
 
-    # NovelAI: 흉내 응답(ZIP 속 PNG). 요청 모양을 확인해요
-    res = png_bytes(64, 64, lambda x, y: (40, 120, 220, 255))
-    zb = io.BytesIO(); zipfile.ZipFile(zb, 'w', zipfile.ZIP_DEFLATED).writestr('image_0.png', res)
-    P(page, """(z => { window.__sent = []; __potato.settings.set('naiToken', 'pst-test'); window.fetch = async (u, o = {}) => {
-        if (String(u).includes('/user/subscription')) return new Response(JSON.stringify({ tier: 3, trainingStepsLeft: { fixedTrainingStepsLeft: 9000, purchasedTrainingSteps: 500 } }), { status: 200 });
-        __sent.push({ u: String(u), auth: o.headers.Authorization, b: JSON.parse(o.body) });
-        return new Response(new Uint8Array(z), { status: 200 }); }; })(%s)""" % json.dumps(list(zb.getvalue())))
-    page.click('.zone-tab >> text=NovelAI')
-    page.fill('textarea[aria-label="프롬프트"]', '1boy, solo, smile'); page.fill('textarea[aria-label="빼고 싶은 것"]', 'hat')
-    page.fill('textarea[aria-label="인물별 설명"]', 'girl, red dress\nboy, glasses')
-    page.keyboard.press('Tab'); page.select_option('select[aria-label="2번째 인물 자리"]', 'r')
-    page.select_option('select[aria-label="넣을 곳"]', 'layer')   # 새 그림은 기본으로 새 그림판에 열려요. 여기서는 지금 그림판에 올려 이어서 시험해요
-    page.click('text=그림 만들기'); page.wait_for_function("__sent.length === 1 && __potato.state.project.canvases[0].layers.length === 3")
-    s = P(page, "__sent[0]"); b = s['b']; pr = b['parameters']
-    assert s['u'] == 'https://image.novelai.net/ai/generate-image' and s['auth'] == 'Bearer pst-test'
-    assert b['action'] == 'generate' and b['model'] == 'nai-diffusion-4-5-full' and b['input'] == '1boy, solo, smile, very aesthetic, masterpiece, no text'
-    assert (pr['width'], pr['height'], pr['steps'], pr['sampler']) == (832, 1216, 28, 'k_euler_ancestral') and pr['seed'] > 0
-    assert [c['char_caption'] for c in pr['v4_prompt']['caption']['char_captions']] == ['girl, red dress', 'boy, glasses'] and len(pr['characterPrompts']) == 2 and pr['v4_negative_prompt']['caption']['char_captions'][1]['centers'] == [{'x': 0.9, 'y': 0.5}] and pr['use_coords'] is True and pr['v4_prompt']['caption']['char_captions'][0]['centers'] == [{'x': 0.5, 'y': 0.5}]
-    assert pr['v4_prompt']['caption']['base_caption'] == b['input'] and pr['negative_prompt'].startswith('nsfw, lowres') and pr['negative_prompt'].endswith(', hat')
-    page.wait_for_selector('text=남은 Anlas 9,500'); assert page.locator('.zone-body >> text=false').count() == 0
-    assert page.locator('.fold >> text=NovelAI').count() == 1
-    # 고른 곳만 다시 그리기: 인페인트 모델, 64의 배수 크기, 그림과 같은 크기의 흑백 가림막
-    P(page, "__potato.sel.selRect('new', 100, 80, 120, 100)")
-    page.click('button:has-text("고른 곳만 다시 그리기")'); page.wait_for_function("__sent.length === 2 && !document.querySelector('.nai-busy')")
-    b = P(page, "__sent[1].b"); pr = b['parameters']
-    assert b['action'] == 'infill' and b['model'] == 'nai-diffusion-4-5-full-inpainting' and pr['request_type'] == 'NativeInfillingRequest'
-    assert pr['width'] % 64 == 0 and pr['height'] % 64 == 0 and (pr['width'], pr['height']) == (832, 576), (pr['width'], pr['height'])   # 작은 그림은 2배로 키워 보내요
-    info = P(page, """(async b => { const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b), ch => ch.charCodeAt(0))])); const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); const d = g.getImageData(0, 0, bmp.width, bmp.height).data; const vals = new Set(); for (let i = 0; i < d.length; i += 4) vals.add(d[i]); const at = (x, y) => d[(y * bmp.width + x) * 4]; return [bmp.width, bmp.height, [...vals].sort(), at(333, 250), at(20, 20)]; })(__sent[1].b.parameters.mask)""")
-    assert info[:2] == [832, 576] and info[2] == [0, 255] and info[3] == 255 and info[4] == 0, info
-    top = P(page, "__potato.state.project.canvases[0].layers.at(-1)")
-    assert top['name'] == '다시 그린 곳' and P(page, PIX + "(160, 130)")[:3] == [40, 120, 220]
-    shot(page, '33-nai')
-    # 디렉터 도구: 표정 바꾸기는 '표정;;덧붙일 말'과 원본 지키기 값을, 선화는 그림과 크기만 보내요
-    n = P(page, "__potato.state.project.canvases[0].layers.length")
-    P(page, "__potato.run('nai.emotion')"); page.select_option('select[aria-label="표정"]', 'shy'); page.fill('input[aria-label="덧붙일 말"]', 'blush')
-    page.click('.dlg button:has-text("보내기")'); page.wait_for_function("__sent.length === 3 && __potato.state.project.canvases[0].layers.length === %d" % (n + 1))
-    s = P(page, "__sent[2]"); b = s['b']
-    assert s['u'] == 'https://image.novelai.net/ai/augment-image' and b['req_type'] == 'emotion' and b['prompt'] == 'shy;;blush' and b['defry'] == 0 and b['width'] > 0 and len(b['image']) > 100, b.keys()
-    assert P(page, "__potato.state.project.canvases[0].layers.at(-1).name").endswith('표정 바꾸기')
-    P(page, "__potato.run('nai.lineart')"); page.wait_for_function("__sent.length === 4 && __potato.state.project.canvases[0].layers.length === %d" % (n + 2))
-    b = P(page, "__sent[3].b"); assert b['req_type'] == 'lineart' and 'prompt' not in b and 'defry' not in b
-    shot(page, '34-nai-tools')
-    # NovelAI 화질 2배: 그림과 모델만 보내고, 받은 그림으로 레이어를 바꿔 끼워요 (보이는 크기는 그대로)
-    L = "__potato.state.project.canvases[0].layers.at(-1)"
-    sc = P(page, L + ".scale"); mid = P(page, L + ".mediaId")
-    P(page, "__potato.run('nai.up2')"); page.wait_for_selector('.dlg >> text=Anlas가 1쯤'); page.click('.dlg button:has-text("키우기")')
-    page.wait_for_function("__sent.length === 5 && %s.mediaId !== '%s'" % (L, mid))
-    s = P(page, "__sent[4]"); assert s['u'] == 'https://image.novelai.net/ai/upscale' and s['b']['model'] == 'nai-diffusion-5-curated' and s['b']['declared_blur_sigma'] == 0 and set(s['b']) == {'image', 'model', 'declared_blur_sigma'}
-    assert P(page, L + ".scale") != sc or True
-    # 분위기 참고: 참고 그림을 먼저 바꾼 뒤(한 번만), 그 결과와 세기를 그림 요청에 실어요
-    P(page, "(() => { const f = window.fetch; window.fetch = async (u, o = {}) => String(u).includes('/ai/encode-vibe') ? (__sent.push({ u: String(u), b: JSON.parse(o.body) }), new Response(new Uint8Array([1, 2, 3]), { status: 200 })) : f(u, o); })()")
-    n = P(page, "__sent.length"); v = P(page, "(async () => { const m = __potato.state.project.media[0].id; const d = await __potato.nai.naiVibe(m, 'AAAA', 'nai-diffusion-4-5-full-inpainting', 1); await __potato.nai.naiVibe(m, 'AAAA', 'nai-diffusion-4-5-full-inpainting', 1); return d; })()")
-    assert v == 'AQID' and P(page, "__sent.length") == n + 1 and P(page, "__sent.at(-1).b") == {'image': 'AAAA', 'model': 'nai-diffusion-4-5-full', 'information_extracted': 1}
-    bb = P(page, "__potato.nai.buildNai({ model: 'nai-diffusion-4-5-full', prompt: 'a', width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler', uc: 'none', vibes: [{ data: 'AQID', strength: 0.6 }] }).parameters")
-    assert bb['reference_image_multiple'] == ['AQID'] and bb['reference_strength_multiple'] == [0.6]
-    assert 'reference_image_multiple' not in P(page, "__potato.nai.buildNai({ model: 'nai-diffusion-5-full', prompt: 'a', width: 832, height: 1216, steps: 28, scale: 5, sampler: 'k_euler', uc: 'none', vibes: [{ data: 'AQID', strength: 0.6 }] }).parameters")
-    # 오류는 쉬운 말로
-    P(page, "window.fetch = async () => new Response(JSON.stringify({ message: 'x' }), { status: 402 })")
-    page.click('button:has-text("전체 다시 그리기")'); page.wait_for_selector('.toast.err >> text=Anlas')
+    # NovelAI 연동은 뺐어요: 패널·명령이 없어요
+    assert page.locator('.zone-tab >> text=NovelAI').count() == 0
+    assert P(page, "__potato.cmds().map(c => c.id).filter(id => /^(nai\\.(up2|lineart|fill)|panel\\.nai|link\\.)/.test(id))") == []
     assert not errs, errs
     br.close()
 print('통과')

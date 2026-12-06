@@ -2,14 +2,11 @@
 import { makeRig } from './rig.gen.js';
 import { makeAi2 } from './ai2.gen.js';
 import { idb as store } from '../core/store.js';
-import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText, runJob, stopJob } from '../core/ai.js';
+import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText } from '../core/ai.js';
 import { missingFiles, idsOfPack } from '../core/packs.js';
 import { saveFiles } from '../core/files.js';
 import { ensureModels } from '../ui/aitools.js';
-import { toast as say, dialog } from '../ui/overlay.js';
-import { settings } from '../core/settings.js';
-import { infillCanvas, naiPrompt } from '../ui/naipanel.js';
-import { h } from '../ui/dom.js';
+import { toast as say } from '../ui/overlay.js';
 import { baseKey } from '../core/cmd.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -39,24 +36,6 @@ const czErrText = e => { const t = aiErrText(e); return /^처리하지 못했어
 const PACKS = ['bg', 'erase', 'rig'];
 const NEED = () => ['czWasm', ...samIds(), ...PACKS.flatMap(idsOfPack)];
 
-// 떼어 낸 자리를 NovelAI로 다시 그리기: 무엇을 그릴지 묻고, 결과 그림을 돌려줘요 (그만두면 null)
-function naiFill(pic, mask, label) {
-  return new Promise(res => {
-    if (!settings.get('adult') || !settings.get('naiToken').trim()) { say('성인 확인과 NovelAI 토큰이 필요해요. 창을 닫고 설정 > AI와 API에서 넣어 주세요.', 'err'); return res(null); }
-    const ta = h('textarea.text.area', { rows: 4, 'aria-label': '무엇을 그릴지', value: naiPrompt(), placeholder: '가려져 있던 곳에 무엇이 있어야 하는지 적어 주세요. 예: 1boy, bare shoulder, white shirt' });
-    let go = false;
-    dialog({ title: `'${label}'의 메운 자리 다시 그리기`, body: h('div', null, h('p.dlg-text', null, '가려져 있다가 드러난 자리만 NovelAI가 다시 그려요. 그 자리에 있어야 할 것을 프롬프트로 적어 주세요. 모델과 자세한 설정은 NovelAI 패널의 값을 써요.'), h('label.stack', { style: 'margin-top:10px' }, h('span.field-name', null, '프롬프트'), ta)),
-      buttons: [{ label: '취소' }, { label: '다시 그리기', primary: true, run: () => { go = true; } }],
-      onClose: async () => {
-        if (!go || !ta.value.trim()) return res(null);
-        // 그리는 동안 작은 창에 멈추기가 있어요 (움직이기 창이 상태 줄을 덮고 있어서). 메울 자리 둘레만 잘라 보내요
-        let J = null; const w = dialog({ title: 'NovelAI가 그리는 중이에요', dismiss: false, body: h('p.dlg-text', { role: 'status' }, `'${label}'의 메운 자리를 다시 그려요. 메울 자리가 작으면 그 둘레만 잘라 크게 보내서 또렷해요. 보통 십여 초 걸려요.`), buttons: [{ label: '멈추기', run: () => { if (J) stopJob(J); } }] });
-        try { const img = await runJob('NovelAI로 메운 자리 다시 그리기', j => { J = j; return infillCanvas(pic, mask, ta.value.trim(), j.signal); }, { ai: false }); w.close(); if (!img || J.stop) { say('멈췄어요.'); return res(null); } res(img); }
-        catch (e) { w.close(); say(e.message || 'NovelAI 요청이 실패했어요.', 'err'); res(null); }
-      } });
-  });
-}
-
 let rig = null;
 function load() {
   if (!rig) rig = makeRig({
@@ -69,7 +48,7 @@ function load() {
     czProgress, czErrText,
     idb: { get: k => store.get('blobs', 'kv:' + k), set: async (k, v) => { await store.put('blobs', 'kv:' + k, v); return true; } },
     safeName: s => String(s).replace(/[\\/:*?"<>|]/g, '_').trim() || '그림',
-    saveFiles, naiFill, keyBase: baseKey,   // 단축키는 한글 자판이어도 글쇠 자리로 읽어요
+    saveFiles, keyBase: baseKey,   // 단축키는 한글 자판이어도 글쇠 자리로 읽어요
   });
   return rig;
 }

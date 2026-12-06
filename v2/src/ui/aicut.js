@@ -92,7 +92,7 @@ export async function cutEdit() {
   if (c) showCanvas(c.id);
   else { c = newCanvas(`${base(t.m.name)} (${t.pg.name} 컷)`, t.m.w, t.m.h); c.src = t.m.id; addLayer(c, t.m); c.from = { ...f, mid: t.T.mediaId }; commit('컷 그림을 그림판으로 열기'); }
   settings.set('room', 'image');
-  toast(`이미지 작업실에서 열었어요. 가리기 붓, NovelAI 고른 곳 다시 그리기 같은 것으로 고친 뒤 위 줄의 '컷으로 돌려보내기'(Ctrl+Shift+Enter)를 누르면 그 컷에 들어가요.`);
+  toast(`이미지 작업실에서 열었어요. 가리기 붓, AI로 지우기 같은 것으로 고친 뒤 위 줄의 '컷으로 돌려보내기'(Ctrl+Shift+Enter)를 누르면 그 컷에 들어가요.`);
 }
 // 말풍선·글자·효과음 레이어는 그림에 굳히지 않고 컷 요소로 따로 넣어요 (컷 작업실에서 대사를 고치고 번역할 수 있게, 컷 그림과 함께 잘리거나 줄지 않게).
 // 가림막을 쓴 것은 보이는 그대로 굳혀요 (컷 요소에는 가림막이 없어요)
@@ -146,9 +146,9 @@ export function registerCutAi(cmdOf) {
   cutToo(g('ai.line'), lineCut);
   cutToo(g('ai.censor'), () => aiCensor(aiPics(true)), () => aiPics(false), '자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)');
   cutToo(g('ai.censorManual'), aiCover, () => true, '수동 흰칠 (컷의 가리기 도구)');
-  for (const id of ['ai.bgSelect', 'ai.erase', 'ai.people', 'ai.peopleAuto', 'ai.bgSplit', 'ai.iopaint', 'ai.parts', 'ai.parallax', 'ai.dof', 'ai.dof30', 'ai.dof60', 'ai.dof95', 'layer.aiLink', 'link.sendLayer',
+  for (const id of ['ai.bgSelect', 'ai.erase', 'ai.people', 'ai.peopleAuto', 'ai.bgSplit', 'ai.iopaint', 'ai.parts', 'ai.parallax', 'ai.dof', 'ai.dof30', 'ai.dof60', 'ai.dof95', 'layer.aiLink',
     'ai.censorAll', 'ai.censorFolder', 'ai.censorClear', 'ai.czReview', 'ai.czClear']) { const c = g(id); if (c) imgOnly(c); }   // 여러 그림판 자동 흰칠과 검토도 그림판(탭)에 해요
-  addCmd({ id: 'ai.cutEdit', title: '컷 그림을 이미지 작업실에서 고치기', menu: 'AI', group: 'cut', room: 'cut', keys: 'Ctrl+Shift+Enter', words: '컷 그림 고치기 그림판 열기 가리기 nai 다시 그리기', enabled: () => room() === 'cut' && !!aiPanel(), run: cutEdit });
+  addCmd({ id: 'ai.cutEdit', title: '컷 그림을 이미지 작업실에서 고치기', menu: 'AI', group: 'cut', room: 'cut', keys: 'Ctrl+Shift+Enter', words: '컷 그림 고치기 그림판 열기 가리기 다시 그리기', enabled: () => room() === 'cut' && !!aiPanel(), run: cutEdit });
   addCmd(imgOnly({ id: 'ai.toCut', title: '컷으로 돌려보내기', menu: 'AI', group: 'cut', room: 'image', keys: 'Ctrl+Shift+Enter', words: '컷 그림 바꾸기 돌려놓기 넣기', enabled: () => room() === 'image' && !!(canvasOf() && canvasOf().from), run: toCut }));
   onChange(renderStrip); settings.on(k => { if (k === 'room' || k === 'layoutMode') setTimeout(renderStrip); });
 }

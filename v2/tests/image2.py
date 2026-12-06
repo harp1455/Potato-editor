@@ -147,12 +147,6 @@ with sync_playwright() as pw:
     assert selName() == '가' and P(page, "__potato.image.picLayer().name") == '가'
     P(page, "(() => { const c = %s; __potato.state.project.sel = c.layers.find(l => l.paint).id; __potato.emit(); })()" % AC)
     assert P(page, "__potato.image.picLayer().name") == '가' and P(page, "__potato.cmds().find(c => c.id === 'ai.censor').enabled()") is True   # 그리기 레이어가 골라져도 AI는 그림을
-    # NAIS3로 보내기는 그림판 전체(붓질 포함)가 나가요. 고른 레이어만은 따로
-    P(page, """window.__TAURI__ = { dialog: { open: async () => '/out' }, fs: { writeFile: async (p, d) => { window.__sent = d; } }, path: { join: async (a, b) => a + '/' + b } }""")
-    PX = "(async (x, y) => { const b = await createImageBitmap(new Blob([window.__sent])), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d'); g.drawImage(b, 0, 0); return [b.width, ...g.getImageData(x, y, 1, 1).data]; })"
-    P(page, "__potato.link.sendOut(true)"); assert P(page, PX + "(25, 25)")[1] < 40 and P(page, PX + "(150, 150)") == [600, 210, 60, 50, 255]   # 붓 자리는 검정, 그 밖은 그림 그대로
-    P(page, "window.__sent = null; __potato.run('link.sendLayer')"); page.wait_for_function("window.__sent"); assert P(page, PX + "(150, 150)")[4] == 0 and P(page, PX + "(25, 25)")[1] < 40   # 고른 그리기 레이어만
-    P(page, "delete window.__TAURI__")
 
     # ---- 화살표로 1px, Shift+화살표로 10px. 잠깐 멈추면 한 번에 기록돼요 ----
     key('v'); P(page, "(() => { const c = %s; __potato.state.project.sel = c.layers[0].id; __potato.emit(); })()" % AC); page.locator('.viewport').focus()

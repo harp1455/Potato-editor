@@ -1,6 +1,6 @@
 // 하던 일이 도는 동안 작업을 바꾸려 할 때 묻는 창 (작업 열기·새 작업·Ctrl+Tab·최근 작업·작업 목록·백업 들여오기)
 // 바꾸면 끝난 결과가 엉뚱한 작업에 들어가거나 사라질 수 있어서, 무엇이 도는지 보여 주고 '기다리기 / 멈추고 바꾸기'를 골라요.
-// NovelAI 그림(Anlas를 이미 쓴 것)은 멈추지 않아요: 다 그려지면 그 일을 시작한 작업의 보관함에 넣어요 (store의 keep 일)
+// 결과를 시작한 작업에 넣는 일(store의 keep 일)은 멈추지 않아요: 다 끝나면 그 일을 시작한 작업에 넣어요
 import { h } from './dom.js';
 import { state, held, holdList, onChange } from '../core/store.js';
 import { jobs, stopJob } from '../core/ai.js';
@@ -30,7 +30,7 @@ export async function askLeave(act = '다른 작업으로 바꿀 수 있어요')
     body: h('div', null,
       h('p.dlg-text', null, h('b', null, '지금 도는 일: '), `${R.names.slice(0, 4).join(', ')}${R.names.length > 4 ? ` 외 ${R.names.length - 4}개` : ''}`),
       h('p.dlg-text', null, `지금 바꾸면 끝난 결과가 엉뚱한 작업에 들어갈 수 있어요. 기다리면 끝났을 때 알려 드려요.${canStop ? ' 멈추고 바꾸면 하던 일을 멈춘 뒤 바로 바꿔요.' : ''} 진행은 아래 상태 줄의 AI 칸에서 봐요.`),
-      R.keep.length ? h('p.dlg-text', null, `${R.keep.length > 1 ? `NovelAI 그림 ${R.keep.length}건은` : 'NovelAI 그림은'} Anlas를 이미 썼으니 멈추지 않아요. 다 그려지면 '${state.project.name}' 작업의 보관함 NovelAI 폴더에 넣어요.`) : null,
+      R.keep.length ? h('p.dlg-text', null, `${R.keep.length > 1 ? `시작한 작업에 결과를 넣는 일 ${R.keep.length}건은` : '시작한 작업에 결과를 넣는 일은'} 멈추지 않아요. 다 끝나면 '${state.project.name}' 작업에 넣어요.`) : null,
       canStop ? null : h('p.dlg-text', null, '이 일은 중간에 멈출 수 없어요. 끝나면 바로 바꿀 수 있어요.')),
     buttons: [{ label: '기다리기', primary: !canStop, value: 'wait' }, ...(canStop ? [{ label: '멈추고 바꾸기', primary: true, value: 'stop' }] : [])] }));
   if (v !== 'stop') { if (v === 'wait') { if (held()) tellDone = act; else toast(`하던 일이 벌써 끝났어요. 이제 ${act}.`); } return false; }   // 창을 보는 사이 끝났으면 바로 알려요. 창을 그냥 닫으면 알리지 않아요
