@@ -2,7 +2,7 @@
 import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
 import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor } from './files.js';
 import { settings } from './settings.js';
-import { naiPrompt } from '../api/nai.js';
+import { naiPrompt } from './naimeta.js';
 
 // 넣을 때 알아 두는 것: NAI 정보가 들었는지(meta), 들었으면 보관함 찾기용으로 줄인 프롬프트(prompt: 태그만, 1500글자까지). addMedia에 바로 넘겨요:
 // 파일 머리(글자 칸·EXIF)만으로 모르면 meta는 null이고, addMedia가 미리보기를 만들려고 그림을 풀 때 투명도 끝 비트를 함께 봐요 (그림을 두 번 풀지 않아 수천 장도 빨리).
@@ -67,8 +67,8 @@ function eachUse(f) {
 }
 // 어디에든 쓰이는 그림 id들 (보관함의 '사용 중' 표시, '안 쓰는 그림' 거르기)
 export function usedIds() { const s = new Set(); eachUse(id => id && s.add(id)); return s; }
-// 작업 밖에서 그림을 가리키는 것 (일괄 처리의 '내 방법', NovelAI 패널의 분위기 참고 그림): f(그림 id Set) → { 칸: 수 }
-// keep() = 보관함에서만 빼도 감춰서 남겨 둘 그림 id들 (분위기 참고 그림처럼 이 작업의 그림 목록에서 찾아 쓰는 것)
+// 작업 밖에서 그림을 가리키는 것 (일괄 처리의 '내 방법'): f(그림 id Set) → { 칸: 수 }
+// keep() = 보관함에서만 빼도 감춰서 남겨 둘 그림 id들 (이 작업의 그림 목록에서 찾아 쓰는 것)
 const outside = [];
 export const useOutside = (f, keep) => { outside.push({ f, keep }); };
 // 일괄 처리의 '내 방법'과 담아 둔 그림판: 위 레이어로 올린 그림(로고 등). 보관함에서 빼도 그 방법에서는 계속 써요 (그림 파일을 지우지 않고 남겨 둬요)
@@ -78,31 +78,31 @@ useOutside(set => ({ recipes: (settings.get('batchRecipes') || []).filter(r => h
 const KEYS = ['layers', 'cuts', 'pics', 'scenes', 'overs', 'rigs'];
 const outUses = set => { const u = {}; for (const { f } of outside) { try { for (const [k, v] of Object.entries(f(set) || {})) u[k] = (u[k] || 0) + (+v || 0); } catch (_) { /* 세지 못한 곳은 빼요 */ } } return u; };
 const outKeep = () => { const s = new Set(); for (const { keep } of outside) { try { for (const id of (keep && keep()) || []) s.add(id); } catch (_) { /* 못 읽은 곳은 빼요 */ } } return s; };
-// 고른 그림들이 쓰이는 곳의 수 { layers, cuts, pics, scenes(움직임 장면 포함), frames(그 가운데 움직임 장면), overs, rigs, recipes, snap, vibe, n(모두), inside(이 작업 안) }.
+// 고른 그림들이 쓰이는 곳의 수 { layers, cuts, pics, scenes(움직임 장면 포함), frames(그 가운데 움직임 장면), overs, rigs, recipes, snap, n(모두), inside(이 작업 안) }.
 // 컷·장면 하나에 여러 번 쓰여도 하나로 세요
 export function mediaUses(ids) {
   const set = new Set(ids), seen = Object.fromEntries([...KEYS, 'frames'].map(k => [k, new Set()]));
   eachUse((id, k, o) => { if (set.has(id)) seen[k].add(o); });
   seen.frames.forEach(x => seen.scenes.add(x));
   const u = { ...Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.size])), ...outUses(set) };
-  u.inside = KEYS.reduce((a, k) => a + u[k], 0); u.n = u.inside + (u.recipes || 0) + (u.snap || 0) + (u.vibe || 0); return u;
+  u.inside = KEYS.reduce((a, k) => a + u[k], 0); u.n = u.inside + (u.recipes || 0) + (u.snap || 0); return u;
 }
-const USE_TEXT = [['layers', '그림판 레이어'], ['cuts', '컷'], ['pics', '스티커'], ['scenes', '영상 장면'], ['overs', '장면 위에 얹은 그림'], ['rigs', '움직임 장면의 원본'], ['recipes', "일괄 처리 '내 방법'"], ['snap', '일괄 처리에 담아 둔 그림판'], ['vibe', 'NovelAI 분위기 참고 그림']];
-export const useText = u => USE_TEXT.filter(([k]) => u[k]).map(([k, t]) => (k === 'snap' || k === 'vibe' ? t : `${t} ${u[k]}개`)).join(', ');
+const USE_TEXT = [['layers', '그림판 레이어'], ['cuts', '컷'], ['pics', '스티커'], ['scenes', '영상 장면'], ['overs', '장면 위에 얹은 그림'], ['rigs', '움직임 장면의 원본'], ['recipes', "일괄 처리 '내 방법'"], ['snap', '일괄 처리에 담아 둔 그림판']];
+export const useText = u => USE_TEXT.filter(([k]) => u[k]).map(([k, t]) => (k === 'snap' ? t : `${t} ${u[k]}개`)).join(', ');
 // 보관함에서 빼기 창의 풀이: 쓰는 곳에서도 지우면 무엇이 어떻게 되는지 (쓰는 곳에 맞춰서만)
 const eun = w => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? '은' : '는'; };   // 받침이 있으면 '은'
 export function useHow(u) {
   const gone = [u.layers && '레이어', u.pics && '스티커', u.scenes > u.frames && '장면', u.overs && '얹은 그림'].filter(Boolean);
   // [이어 쓸 때, 끝낼 때]
   const out = [gone.length && [`${gone.join('·')}${eun(gone.at(-1))} 빠지고`, `${gone.join('·')}${eun(gone.at(-1))} 빠져요`], u.cuts && ['컷은 그림 없는 빈 컷이 되고', '컷은 그림 없는 빈 컷이 돼요'],
-    u.frames && ['움직임 장면에서는 그 장만 빠지고', '움직임 장면에서는 그 장만 빠져요'], u.vibe && ['NovelAI 분위기 참고는 꺼지고', 'NovelAI 분위기 참고는 꺼져요']].filter(Boolean);
+    u.frames && ['움직임 장면에서는 그 장만 빠지고', '움직임 장면에서는 그 장만 빠져요']].filter(Boolean);
   const keep = [u.rigs && '움직임 장면은 원본이 없어도 그대로 움직여요', (u.recipes || u.snap) && '일괄 처리 방법은 어느 쪽이든 그 그림을 그대로 써요'].filter(Boolean);
   return [out.length && `쓰는 곳에서도 지우면 ${[...out.slice(0, -1).map(x => x[0]), out.at(-1)[1]].join(', ')}.`, ...keep.map(t => t + '.')].filter(Boolean).join(' ');
 }
 export const layersUsing = ids => mediaUses(ids).layers;
-// 보관함 목록에서만 감춰도 남겨 둬야 하는 그림: 이 작업에서 쓰는 것과 NovelAI 분위기 참고 그림
+// 보관함 목록에서만 감춰도 남겨 둬야 하는 그림: 이 작업에서 쓰는 것
 const keptIds = () => { const s = usedIds(); outKeep().forEach(id => s.add(id)); return s; };
-// ids 가운데 이 작업에서 쓰거나 분위기 참고로 쓰는 그림 (빼기 창의 'N장 가운데 K장'. 한 번에 세어서 수천 장이어도 빨라요)
+// ids 가운데 이 작업에서 쓰는 그림 (빼기 창의 'N장 가운데 K장'. 한 번에 세어서 수천 장이어도 빨라요)
 export const usedAmong = ids => { const s = keptIds(); return ids.filter(id => s.has(id)); };
 // 움직임 장면의 장 길이 목록과 전체 길이
 const seqDurs = x => (Array.isArray(x.sd) ? x.sd : x.seq.map(() => x.sd || 0.1)), seqLen = x => seqDurs(x).reduce((a, d) => a + d, 0);
@@ -224,7 +224,7 @@ export async function stripMedia(list, onStep) {
 }
 
 // ---- 보관함 찾기용 짧은 프롬프트 (m.prompt) ----
-// 넣을 때 적어 두지 못한 그림(예전 작업, NovelAI·NAIS3에서 온 그림, 나중에 'NAI 정보 있음'이 된 그림)은 쉬는 틈에 몇 장씩 읽어 적어요.
+// 넣을 때 적어 두지 못한 그림(예전 작업, 다른 곳에서 받은 그림, 나중에 'NAI 정보 있음'이 된 그림)은 쉬는 틈에 몇 장씩 읽어 적어요.
 // 다른 작업으로 바꾸면 그만두고, 돌아오면 이어서 해요. 남은 장 수는 보관함 찾기 줄에 보여요
 const askedP = new Set(); let pScan = null, pLeft = 0;
 const needP = m => m.meta && !m.hidden && m.prompt == null && !askedP.has(m.id);
@@ -245,15 +245,4 @@ onChange(() => {
       if (got.size >= 40 || (got.size && Date.now() - t > 1200)) { flush(); t = Date.now(); }
     }
   })().catch(() => {}).finally(() => { flush(); pLeft = 0; if (pScan === id) pScan = null; if (state.project.id === id && state.project.media.some(needP)) setTimeout(emit, 0); });   // 하던 사이 새로 생긴 그림도 이어서 읽게 한 번 더 깨워요
-});
-
-// ---- NAIS3에서 새로 온 그림 (NEW 표시) ----
-// m.fresh: 들어왔지만 아직 놓거나 열지 않은 그림. 어디에든 놓으면(레이어·컷·장면…) 표시가 사라지고, '모두 봤어요'로 한꺼번에 지워요.
-// 되돌리기 기록에서도 함께 지워서, 되돌려도 다시 NEW가 되지 않아요
-export const freshIds = () => state.project.media.filter(m => m.fresh && !m.hidden).map(m => m.id);
-export function seenFresh(ids = freshIds()) { if (ids.length) patchMedia(new Map(ids.map(id => [id, { fresh: undefined }]))); return ids.length; }
-onChange(() => {
-  const p = state.project; if (!p || !p.media.some(m => m.fresh)) return;
-  const U = usedIds(), done = p.media.filter(m => m.fresh && U.has(m.id)).map(m => m.id);
-  if (done.length) setTimeout(() => seenFresh(done.filter(id => (state.project.media.find(m => m.id === id) || {}).fresh)), 0);
 });

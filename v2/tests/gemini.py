@@ -96,10 +96,10 @@ with sync_playwright() as pw:
     page.click('.toast.err'); page.wait_for_selector('.dlg >> text=오류 기록'); assert page.locator('.err-row').count() == 1
     with page.expect_download() as dl: page.click('.dlg button:has-text("파일로 저장")')
     tx = open(dl.value.path(), encoding='utf-8').read(); assert 'PROHIBITED_CONTENT' in tx and '감자 편집기 2 오류 기록' in tx; page.keyboard.press('Escape')
-    # 금액 어림: 요금표에 있는 모델은 원과 달러로, 합계는 오늘·이번 달·전체로 보여요
+    # 금액 어림: 요금표에 있는 모델은 원과 달러로, 합계는 오늘·이번 달·전체로 보여요. 예전 판의 NovelAI 기록은 남아 있어도 빼고 보여요
     P(page, "localStorage.setItem('potato2.usage', JSON.stringify([{ t: Date.now(), kind: 'translate', model: 'gemini-3.8-flash', in: 1000000, out: 0, th: 0 }, { t: Date.now(), kind: 'nai generate', model: 'nai-diffusion-4-5-full', size: '832 × 1216', steps: 28 }]))")
     P(page, "__potato.run('help.usage')"); page.wait_for_selector('.dlg >> text=API 사용 기록')
-    txt = page.locator('.dlg[aria-label="API 사용 기록"]').inner_text(); assert '($0.75)' in txt and 'Anlas' in txt and '이번 달' in txt, txt
+    txt = page.locator('.dlg[aria-label="API 사용 기록"]').inner_text(); assert '($0.75)' in txt and 'Anlas' not in txt and 'nai' not in txt and '이번 달' in txt, txt
     page.keyboard.press('Escape')
     assert not errs, errs
     br.close()

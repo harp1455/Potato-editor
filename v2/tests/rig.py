@@ -76,16 +76,6 @@ with sync_playwright() as pw:
     # 2.0에서 더한 것 ①-3: 겹친 다리 떼기. 붓으로 그은 곳이 있으면 윤곽을 맞춰 바로 떼어요
     n0 = page.locator('#modalRoot').inner_text().count('부위 ') ; page.click('#modalRoot [data-rga="autolegs"]')
     page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => /따로 떼어 냈어요|거의 없어요/.test(t.textContent))", timeout=TIME); print('겹친 다리 떼기:', P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent).at(-1)")[:30])
-    # 2.0에서 더한 것 ②: 메운 자리를 NovelAI로 바로 다시 그리기 (흉내 응답)
-    import io, json, zipfile
-    zb = io.BytesIO(); zipfile.ZipFile(zb, 'w').writestr('image_0.png', open(src, 'rb').read())
-    P(page, """(z => { __potato.settings.set('adult', true); __potato.settings.set('naiToken', 'pst-test'); window.__nai = []; const real = window.fetch;
-        window.fetch = (u, o = {}) => String(u).includes('novelai.net') ? (__nai.push(JSON.parse(o.body)), Promise.resolve(new Response(new Uint8Array(z), { status: 200 }))) : real(u, o); })(%s)""" % json.dumps(list(zb.getvalue())))
-    page.click('#modalRoot [data-rgfn="bg"]'); page.wait_for_selector('.dlg >> text=메운 자리 다시 그리기'); shot(page, '53c-naifill')
-    page.fill('.dlg textarea', 'shrine, outdoors, cherry blossoms'); page.click('.dlg-foot >> text=다시 그리기')
-    page.wait_for_selector('.toast >> text=NovelAI로 다시 그렸어요', timeout=60000)
-    b = P(page, "__nai[0]"); assert b['action'] == 'infill' and b['model'].endswith('-inpainting') and b['parameters']['width'] % 64 == 0 and b['input'].startswith('shrine'), b['action']
-
     # 2.0에서 더한 것 ③: 눈썹·입꼬리 표정 값. 조절 칸이 있으면 밀어 보고, 그림이 바뀌는지 봐요
     page.click('#modalRoot [data-rgm="pose"]'); page.wait_for_timeout(800)
     HASH = "(() => { const c = [...document.querySelectorAll('#modalRoot .rg-modal canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0]; const t = document.createElement('canvas'); t.width = 200; t.height = 200; const g = t.getContext('2d'); g.drawImage(c, 0, 0, 200, 200); const d = g.getImageData(0, 0, 200, 200).data; let s = 7; for (let i = 0; i < d.length; i += 4) s = (s * 31 + d[i] + d[i + 1] * 3) % 1000003; return s; })()"

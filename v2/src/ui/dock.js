@@ -7,11 +7,11 @@ import { PANELS } from './panels.js';
 
 const ZONES = ['left', 'right', 'bottom'];
 const BASE = {
-  image: { left: ['media'], right: ['layers', 'props', 'nai', 'dub', 'history'], bottom: [] },
+  image: { left: ['media'], right: ['layers', 'props', 'dub', 'history'], bottom: [] },
   cut: { left: ['media', 'sfx'], right: ['history', 'jobs', 'dub'], bottom: [] },
   video: { left: ['media'], right: ['history', 'jobs', 'dub'], bottom: [] },
   other: { left: ['media'], right: ['history', 'jobs'], bottom: [] },
-  single: { left: ['media', 'history'], right: ['layers', 'props', 'nai', 'dub', 'jobs'], bottom: [] },
+  single: { left: ['media', 'history'], right: ['layers', 'props', 'dub', 'jobs'], bottom: [] },
 };
 const SIZE = { left: 232, right: 272, bottom: 180 };
 const LATE = { dub: ['room:video', 'room:cut'] };   // 패널 → 나중에 기본 배치에 들어간 작업실

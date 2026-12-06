@@ -297,13 +297,10 @@ body[data-focus] .vid-top > .vid-side { display: none; }
 .optbar .btn + .btn { margin-left: -6px; }
 .field-name.w { min-width: 34px; }
 
-/* NovelAI 패널 */
+/* 위아래로 쌓는 칸, 여러 줄 글 칸 */
 .stack { display: grid; gap: 4px; align-self: stretch; }
 .text.area { height: auto; padding: 6px; resize: vertical; line-height: 1.5; font: inherit; min-height: 44px; }
 select.text { padding: 0 4px; }
-.btn-row.wide { align-self: stretch; } .btn-row.wide .btn { flex: 1; }
-.nai-busy { color: var(--potato); }
-.link.more { text-decoration: none; }
 
 /* AI 작업 줄, 팩 */
 .job { align-self: stretch; display: grid; gap: 5px; padding-bottom: 8px; border-bottom: 1px solid var(--raise); }
@@ -484,8 +481,6 @@ label.batch-row { cursor: pointer; } .batch-row input[type=checkbox] { accent-co
 .key { display: grid; gap: 4px; padding: 6px 0 6px 8px; border-left: 2px solid var(--potato); } .field-row.wrap { flex-wrap: wrap; }
 
 .help { max-height: 68vh; overflow: auto; display: grid; gap: 6px; } .help h3 { margin: 10px 0 2px; font-size: 13px; }
-
-.link-box { display: grid; gap: 6px; padding: 0 0 10px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
 
 .vid-chip.fx { top: 4px; height: 14px; line-height: 14px; background: none; box-shadow: inset 0 0 0 1px var(--potato); color: var(--dim); }
 

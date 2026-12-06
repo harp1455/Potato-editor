@@ -210,9 +210,9 @@ with sync_playwright() as pw:
     T = lambda id: P(page, "(() => { const c = __potato.cmds().find(c => c.id === '%s'); return [c.title, !c.enabled || !!c.enabled()]; })()" % id)
     assert T('ai.bgCut') == ['배경 지우기 (고른 컷 그림)', True] and T('ai.up2') == ['화질 2배로 키우기 (고른 컷 그림)', True] and T('ai.line')[1] is True
     assert T('ai.censor') == ['자동 흰칠 (고른 컷, 없으면 이 페이지의 컷)', True]
-    for k in ['ai.people', 'ai.bgSplit', 'ai.dof', 'ai.parallax', 'nai.lineart', 'ai.editByText', 'char.rigLayer', 'link.send', 'ai.censorAll']:
+    for k in ['ai.people', 'ai.bgSplit', 'ai.dof', 'ai.parallax', 'ai.editByText', 'char.rigLayer', 'ai.censorAll']:
         assert T(k)[1] is False, k
-    assert T('ai.people')[0].endswith('(이미지 작업실에서)') and T('nai.lineart')[0].endswith('(이미지 작업실에서)')
+    assert T('ai.people')[0].endswith('(이미지 작업실에서)')
     page.click('.mb-item >> text=AI'); shot(page, '04-cut-ai-menu'); page.click('.menu >> text=배경 지우기 (고른 컷 그림)')
     page.wait_for_function(PG + ".els[0].layers && " + PG + ".els[0].layers.length === 1")
     L = P(page, PG + ".els[0].layers[0]"); assert (L['ix'], L['iy'], L['is'], L['ir'], L['ifx']) == (30, -20, 1.3, 10, True), L   # 같은 자리·크기·돌리기·뒤집기
@@ -242,7 +242,7 @@ with sync_playwright() as pw:
     # ---- 13) 영상 작업실: 그림판을 고치는 AI는 꺼지고 어디서 하는지 알려요 ----
     page.keyboard.press('Alt+3'); page.wait_for_timeout(150)
     on = P(page, "__potato.cmds().filter(c => c.menu === 'AI' && (!c.enabled || c.enabled())).map(c => c.id)")
-    assert not any(k.startswith('nai.up') or k in ('ai.bgCut', 'ai.up2', 'ai.censor', 'ai.line', 'ai.editByText', 'link.send', 'char.rigCanvas', 'ai.censorAll', 'ai.toCut') for k in on), on
+    assert not any(k in ('ai.bgCut', 'ai.up2', 'ai.censor', 'ai.line', 'ai.editByText', 'char.rigCanvas', 'ai.censorAll', 'ai.toCut') for k in on), on
     assert T('ai.bgCut')[0] == '배경 지우기 (이미지·컷 작업실에서)' and T('ai.dof')[0] == '거리에 따라 흐리게… (이미지 작업실에서)'
     page.keyboard.press('Alt+1'); page.wait_for_timeout(150); assert T('ai.bgCut') == ['배경 지우기', True]
 
@@ -255,15 +255,6 @@ with sync_playwright() as pw:
     P(page, "__potato.run('ai.bgCut')"); page.wait_for_function("%s.layers[0].mediaId !== '%s'" % (AC, bm0))
     assert P(page, TX + ".mediaId") == tm0 and P(page, "__potato.store.history.items.at(-1).label") == '배경 지우기'   # 글자는 그대로, 바탕 그림이 바뀌어요
     page.keyboard.press('Control+z'); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, bm0))
-    # NovelAI 화질 키우기도 글자 레이어를 고른 채면 그 아래 그림을 키워요 (글자를 쓴 뒤 바로 눌러도 글자에 Anlas를 쓰지 않게)
-    zb = io.BytesIO(); z = zipfile.ZipFile(zb, 'w'); z.writestr('image_0.png', png_bytes(480, 360, lambda x, y: (20, 20, 20, 255))); z.close()
-    P(page, """(z => { __potato.settings.set('naiToken', 'test'); const zip = Uint8Array.from(atob(z), c => c.charCodeAt(0)), of = window.fetch; window.__nf = of;
-      window.fetch = (u, o = {}) => String(u).includes('/ai/upscale') ? Promise.resolve(new Response(zip)) : String(u).includes('subscription') ? Promise.resolve(new Response('{}')) : of(u, o); })(%r)""" % base64.b64encode(zb.getvalue()).decode())
-    s0 = P(page, TX + ".scale"); P(page, "(() => { __potato.state.project.sel = %s.id; __potato.run('nai.up2'); })()" % TX); page.wait_for_selector('.dlg >> text=240 × 180 그림을'); page.click('.dlg button:has-text("키우기")')
-    page.wait_for_function("__potato.store.history.items.at(-1).label === 'NovelAI 화질 2배'")
-    tl = P(page, TX); assert tl['text']['text'] == '글자' and tl['mediaId'] == tm0, tl   # 글자는 그대로
-    assert P(page, AC + ".layers[0].mediaId") != bm0 and P(page, "[%s.w, %s.h]" % (AC, AC)) == [480, 360] and tl['scale'] == 2 * s0   # 바탕 그림이 커지고 그림판도 따라 커져요 (글자도 같은 자리·크기로)
-    page.keyboard.press('Control+z'); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, bm0)); P(page, "window.fetch = window.__nf; __potato.settings.set('naiToken', '')")
     # 글자 말고 보이는 그림이 없으면 AI 그림 도구가 꺼져요
     P(page, "(() => { const c = %s; c.layers.forEach(l => { if (!l.text) l.visible = false; }); __potato.state.project.sel = c.layers.find(l => l.text).id; __potato.emit(); })()" % AC)
     assert T('ai.bgCut')[1] is False and T('ai.up2')[1] is False and T('ai.line')[1] is False

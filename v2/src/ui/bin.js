@@ -1,19 +1,19 @@
-// 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기, 찾기(이름·폴더·프롬프트)와 거르기, NAIS3에서 새로 온 그림(NEW)
+// 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기, 찾기(이름·폴더·프롬프트)와 거르기
 // 두 번 누르기·Enter·우클릭은 지금 작업실에 맞게 해요 (이미지: 레이어로, 컷: 컷으로, 영상: 장면으로)
 import { h, icon, fmtKeys } from './dom.js';
 import { state, emit, onChange, folders, folderById, folderPath, commit } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName, keysOf } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
-import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, usedAmong, useText, useHow, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked, promptsLeft, freshIds, seenFresh } from '../core/library.js';
+import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, usedAmong, useText, useHow, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked, promptsLeft } from '../core/library.js';
 import { placeMedias, openMedias } from '../rooms/image.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
 const closed = new Set();
-// 찾기·거르기 (작업을 바꾸면 풀려요): text 찾을 말(이름·폴더·프롬프트), nai NAI 정보 있는 그림만, use 'used' 사용 중 / 'unused' 안 쓰는 그림, fresh 새로 온 그림(NEW)만
-const Q0 = { text: '', nai: false, use: '', fresh: false }, Q = { ...Q0 };
+// 찾기·거르기 (작업을 바꾸면 풀려요): text 찾을 말(이름·폴더·프롬프트), nai NAI 정보 있는 그림만, use 'used' 사용 중 / 'unused' 안 쓰는 그림
+const Q0 = { text: '', nai: false, use: '' }, Q = { ...Q0 };
 const shutF = new Set();   // 찾는 동안 접은 폴더 (찾는 동안에는 모든 폴더를 펴서 보여요. 찾을 말을 바꾸면 다시 펴요)
-const finding = () => !!(Q.text.trim() || Q.nai || Q.use || Q.fresh);
+const finding = () => !!(Q.text.trim() || Q.nai || Q.use);
 const folds = () => (finding() ? shutF : closed);
 export const picked = new Set();   // 고른 그림들 (넣은 차례가 곧 놓는 차례예요. 2장 넘으면 썸네일에 번호가 붙어요)
 let anchor = null, lastClick = { id: null, t: 0 }, lastFold = null;   // lastFold: 마지막으로 누른 그림·폴더가 있는 폴더
@@ -40,7 +40,7 @@ export async function importInto(items, base = null) {
   return made;
 }
 function pick(dir) {
-  const i = h('input', { type: 'file', accept: 'image/*,.zip', multiple: true });   // NovelAI가 묶어 준 ZIP도 골라요 (풀어서 'ZIP 이름' 폴더로)
+  const i = h('input', { type: 'file', accept: 'image/*,.zip', multiple: true });   // ZIP도 골라요 (풀어서 'ZIP 이름' 폴더로)
   if (dir) { i.webkitdirectory = true; i.removeAttribute('accept'); }
   i.onchange = async () => importInto(dir ? fromPicker(i.files) : await expandItems([...i.files].map(file => ({ file, dir: '' }))));
   i.click();
@@ -98,7 +98,7 @@ async function removeAsk(ids, inBin = false) {
   const u = mediaUses(ids), all = [...document.querySelectorAll('.bin-tree .media')].map(x => x.dataset.id), last = Math.max(...ids.map(id => all.indexOf(id)));
   const next = all.slice(last + 1).find(id => !ids.includes(id)) || all.slice(0, last).reverse().find(id => !ids.includes(id)) || null;
   let how = 'all';
-  // 이 작업 안에서 쓰거나(그림판·컷·스티커·영상 장면·움직임 장면·얹은 그림) NovelAI 분위기 참고 그림이면 물어요. 일괄 처리 '내 방법'에만 든 그림은 빼도 그 방법이 그대로 써서 묻지 않아요
+  // 이 작업 안에서 쓰면(그림판·컷·스티커·영상 장면·움직임 장면·얹은 그림) 물어요. 일괄 처리 '내 방법'에만 든 그림은 빼도 그 방법이 그대로 써서 묻지 않아요
   if (u.inside || u.vibe) {
     const k = ids.length < 2 ? 1 : usedAmong(ids).length;
     how = await new Promise(res => dialog({ title: '보관함에서 빼기', onClose: v => res(v || null),
@@ -165,8 +165,6 @@ const target = (el, fid) => {
 // 썸네일 표시: 고른 차례 번호(2장 넘게 골랐을 때), '사용 중'(그림판·컷·장면에서 쓰는 그림), '투명'(배경이 투명한 그림)
 let USED = new Set(), ORDER = new Map(), HIT = null;   // HIT: 찾기·거르기에 맞는 그림 id (찾지 않으면 null)
 const tag = (t, cls, title) => h('span.media-tag' + (cls ? '.' + cls : ''), { title }, t);
-const NEW_STYLE = 'background:var(--potato);color:var(--potato-ink);font-weight:700';
-const newTag = () => h('span.media-tag.new', { title: 'NAIS3에서 새로 온 그림이에요. 어디에든 놓거나 열면 표시가 사라져요', style: NEW_STYLE }, 'NEW');
 // '투명' 알아보기: 작은 미리보기로 한 번만, 쉬는 틈에 몇 장씩 (수백 장이어도 화면이 멈추지 않게)
 const alpha = new Map(), alphaQ = new Set(); let alphaOn = false;
 function alphaOf(id) {
@@ -232,7 +230,7 @@ function mediaEl(m, siblings) {
         { label: '폴더에서 빼기', disabled: !list.some(x => x.folder), run: () => moveMedia(ids, null) },
         '-',
         { label: 'NAI 정보 지우기', disabled: !mayMeta(list), run: () => stripAsk(list, '고른') },
-        { label: '그림 정보 (NAI 프롬프트)…', disabled: many, run: () => run('nai.info', m.id) }, { label: 'NovelAI 패널에 채우기', disabled: many, run: () => run('nai.fill', m.id) },
+        { label: '그림 정보 (NAI 프롬프트)…', disabled: many, run: () => run('nai.info', m.id) },
         { label: many ? '고른 그림 저장…' : '파일로 저장…', run: () => saveDialog(list, { title: '그림 저장', zipName: '감자 편집기 그림.zip' }) },
         { label: many ? `고른 ${ids.length}장 일괄 처리…` : '이 그림 일괄 처리…', run: () => batchOn('picked') },
         '-',
@@ -241,7 +239,7 @@ function mediaEl(m, siblings) {
     },
   }, h('span.media-pic', null, h('img', { src: state.thumbs.get(m.id) || '', alt: '', loading: 'lazy' }),
     no && h('span.media-order', { 'aria-label': `${no}번째로 고름` }, String(no)),
-    h('span.media-tags', null, m.fresh && newTag(), used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
+    h('span.media-tags', null, used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
   m.meta && h('span.media-meta', { 'aria-label': 'NAI 정보 있음' }), h('span.media-name', null, m.name));
 }
 const grid = list => { if (HIT) list = list.filter(m => HIT.has(m.id)); return list.length ? h('div.media-grid', null, list.map(m => mediaEl(m, list))) : null; };
@@ -306,7 +304,7 @@ function hitSet() {
   if (!finding()) return null;
   const T = terms(), fp = new Map(), path = id => { if (!fp.has(id)) fp.set(id, norm(folderPath(id))); return fp.get(id); }, out = new Set();
   for (const m of state.project.media) {
-    if (m.hidden || (Q.nai && !m.meta) || (Q.fresh && !m.fresh) || (Q.use && USED.has(m.id) !== (Q.use === 'used'))) continue;
+    if (m.hidden || (Q.nai && !m.meta) || (Q.use && USED.has(m.id) !== (Q.use === 'used'))) continue;
     if (T.length) { const t = norm(m.name) + '\n' + (m.folder ? path(m.folder) : '') + '\n' + norm(m.prompt); if (!T.every(w => t.includes(w))) continue; }
     out.add(m.id);
   }
@@ -325,7 +323,7 @@ function refind0() {
   [...picked].forEach(id => { if (!state.project.media.some(m => m.id === id && !m.hidden)) picked.delete(id); });
   USED = usedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
   const all = mediaIn(null), foot = el.querySelector('.bin-foot');
-  el.querySelectorAll('.bin-hits, .bin-new').forEach(x => x.remove()); at.after(...[hitsRow(all.length), newRow()].filter(Boolean));
+  el.querySelectorAll('.bin-hits').forEach(x => x.remove()); at.after(...[hitsRow(all.length)].filter(Boolean));
   tree.replaceWith(treeEl()); if (foot) foot.remove(); if (all.length) el.append(footEl());
   const q = JSON.stringify(Q); if (q !== findQ) { findQ = q; el.scrollTop = 0; }   // 찾을 말이 바뀌었으면 맨 위부터
   el.binBase = baseKey(); el.panelKey = null;   // 패널 틀이 다음에 꼭 다시 견주게 (이 자리에서 바꾼 것을 모르니까요)
@@ -346,12 +344,11 @@ function focusFind() {
   setTimeout(() => { if (!go()) setTimeout(go, 150); }, 30);
 }
 function filterMenu(e) {
-  const r = e.currentTarget.getBoundingClientRect(), nf = freshIds().length;
+  const r = e.currentTarget.getBoundingClientRect();
   showMenu([{ head: '보관함 거르기' },
     { label: 'NAI 정보 있는 그림만', checked: Q.nai, run: () => run('bin.filterNai') },
     { label: '사용 중인 그림만', checked: Q.use === 'used', run: () => run('bin.filterUsed') },
     { label: '안 쓰는 그림만', checked: Q.use === 'unused', run: () => run('bin.filterUnused') },
-    { label: nf ? `새로 온 그림만 (NEW ${nf}장)` : '새로 온 그림만 (NEW)', checked: Q.fresh, disabled: !nf && !Q.fresh, run: () => run('bin.filterNew') },
     '-',
     { label: '프롬프트 전체에서 찾기…', run: () => { if (Q.text.trim()) settings.set('naiFind', Q.text.trim()); run('nai.find'); } },
     { label: '찾기·거르기 모두 풀기', disabled: !finding(), run: clearFind }], r.left, r.bottom + 2, e.currentTarget);
@@ -362,45 +359,18 @@ function findRow(n) {
     h('input.text', { type: 'search', value: Q.text, placeholder: '찾기: 이름·폴더·프롬프트', 'aria-label': '보관함에서 찾기', style: 'flex:1;height:26px',
       title: `그림 이름, 폴더 이름, 그림에 든 NAI 프롬프트에서 찾아요. 여러 낱말을 적으면 모두 들어간 그림만, 태그처럼 찾으려면 쉼표로 나눠요 (blue eyes, smile).${k ? ` ${k}로 여기에 와요.` : ''} ↓·Enter 찾은 첫 그림으로, Esc 지우기`,
       oninput: e => { Q.text = e.target.value; shutF.clear(); refind(); }, onkeydown: findKey }),
-    h('button.icon-btn' + (Q.nai || Q.use || Q.fresh ? '.on' : ''), { title: '거르기: NAI 정보 있음·사용 중·안 쓰는 그림·새로 온 그림', 'aria-label': '보관함 거르기', 'aria-pressed': String(!!(Q.nai || Q.use || Q.fresh)), onclick: filterMenu }, funnel()),
+    h('button.icon-btn' + (Q.nai || Q.use ? '.on' : ''), { title: '거르기: NAI 정보 있음·사용 중·안 쓰는 그림', 'aria-label': '보관함 거르기', 'aria-pressed': String(!!(Q.nai || Q.use)), onclick: filterMenu }, funnel()),
     h('button.icon-btn', { title: '보관함 차례 바꾸기 (이름·넣은 차례·크기)', 'aria-label': '보관함 차례 바꾸기', disabled: n < 2, onclick: e => { const r = e.currentTarget.getBoundingClientRect(); showMenu(sortItems(), r.left, r.bottom + 2, e.currentTarget); } }, sortIcon()));
 }
 // 찾는 중일 때 위쪽 줄: 찾은 수, 건 조건, 모두 고르기, 풀기
 function hitsRow(n) {
   if (!finding()) return null;
-  const k = HIT ? HIT.size : 0, left = Q.text.trim() ? promptsLeft() : 0, what = [Q.nai && 'NAI 정보 있음', Q.use === 'used' && '사용 중', Q.use === 'unused' && '안 쓰는 그림', Q.fresh && '새로 온 그림'].filter(Boolean);
+  const k = HIT ? HIT.size : 0, left = Q.text.trim() ? promptsLeft() : 0, what = [Q.nai && 'NAI 정보 있음', Q.use === 'used' && '사용 중', Q.use === 'unused' && '안 쓰는 그림'].filter(Boolean);
   return h('div.bin-hits', { role: 'status', style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:11px;color:var(--faint)' },
     h('span', { style: 'flex:1;min-width:0;line-height:1.35' }, `${n}장 가운데 ${k}장` + (what.length ? ' · ' + what.join(' · ') : '') + (left ? ` · 프롬프트를 읽는 중 (${left}장 남음)` : '')),
     k ? h('button.btn.small', { title: '찾은 그림을 모두 골라요 (Ctrl+A). Enter로 지금 작업실에 놓아요', onclick: () => run('bin.pickAll') }, '모두 고르기') : null,
     h('button.icon-btn.small', { title: '찾기·거르기 풀기', 'aria-label': '찾기·거르기 풀기', onclick: clearFind }, icon('close', 12)));
 }
-// NAIS3에서 새로 온 그림이 있으면 위쪽 줄에: 몇 장인지, 고르기, 모두 봤어요
-function newRow() {
-  const n = freshIds().length; if (!n) return null;
-  return h('div.bin-new', { style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:11px;color:var(--dim)' },
-    h('span.media-tag', { style: NEW_STYLE + ';flex:none' }, 'NEW'), h('span', { style: 'flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', title: `NAIS3에서 새로 온 그림 ${n}장. 어디에든 놓거나 열면 NEW 표시가 사라져요` }, `${n}장`),
-    h('button.btn.small', { title: '새로 온 그림을 모두 골라요. Enter로 지금 작업실에 놓아요', onclick: () => run('bin.pickNew') }, '고르기'),
-    h('button.btn.small', { title: 'NEW 표시를 모두 지워요', onclick: () => run('bin.seenAll') }, '모두 봤어요'));
-}
-// 새로 들어온 그림(NAIS3)을 보이게 해요: 그 그림의 접힌 폴더를 펴고, 그 자리로 굴리고, 잠깐 빛나요.
-// 보관함 위에 마우스가 있거나 보관함에서 키보드로 고르는 중·찾기 칸에 적는 중이면 굴리지 않아요. 초점은 옮기지 않아요 (하던 일을 방해하지 않게). force = 눌러서 보여 달라고 했어요
-export function showNew(ids, force) {
-  const ms = ids.map(mediaOf).filter(m => m && !m.hidden); if (!ms.length) return;
-  const busyNow = () => { const b = document.querySelector('.bin-panel'); return !b || (!force && (b.matches(':hover') || b.contains(document.activeElement))); };
-  if (!busyNow() && !finding()) { let open = false; for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) if (closed.delete(f.id)) open = true; if (open) emit(); }
-  setTimeout(() => {
-    const els = ms.map(m => document.querySelector(`.bin-tree .media[data-id="${m.id}"]`)).filter(Boolean); if (!els.length) return;
-    if (!busyNow()) { scrollShow(els.at(-1)); scrollShow(els[0]); }
-    els.forEach(el => el.animate && el.animate([{ boxShadow: '0 0 0 3px var(--potato)' }, { boxShadow: '0 0 0 3px var(--potato)', offset: 0.7 }, { boxShadow: '0 0 0 0 transparent' }], { duration: 2600 }));
-  }, 60);
-}
-// 보관함 안에서만 굴려요 (위쪽 줄·아래 안내 줄에 가리지 않게)
-function scrollShow(el) {
-  const z = el.closest('.bin-panel'); if (!z) return;
-  const top = (z.querySelector('.bin-bar') || {}).offsetHeight || 0, bot = (z.querySelector('.bin-foot') || {}).offsetHeight || 0, zr = z.getBoundingClientRect(), r = el.getBoundingClientRect();
-  if (r.top < zr.top + top) z.scrollTop -= zr.top + top - r.top + 4; else if (r.bottom > zr.bottom - bot) z.scrollTop += r.bottom - (zr.bottom - bot) + 4;
-}
-
 // 아래 안내 줄: 2장 넘게 골랐으면 번호 차례와 '풀기', 아니면 지금 작업실에서 두 번 누르면 어떻게 되는지
 function footEl() {
   const r = room(), how = r === 'cut' ? (quickPlace() ? '누르면 컷으로 놓여요.' : '두 번 누르면 컷으로 놓여요.') : r === 'video' ? '두 번 누르면 장면으로 들어가요.' : r === 'batch' ? '두 번 누르면 이미지 작업실에서 열어요.' : '두 번 누르면 레이어로 올라가요.';
@@ -417,7 +387,7 @@ function treeEl() {
     onclick: e => { if (e.target === tree && picked.size) { picked.clear(); emit(); } },
   }), null);
   if (!all.length && !roots.length) tree.append(h('p.empty', null, '그림이나 폴더를 여기로 끌어다 놓으세요. 폴더째 넣으면 하위 폴더까지 그 모양 그대로 들어와요.'));
-  else if (HIT && !HIT.size) tree.append(h('p.empty', null, Q.text.trim() ? `'${Q.text.trim()}'${Q.nai || Q.use || Q.fresh ? '(거르기와 함께)' : ''}에 맞는 그림이 없어요. ` : '거르기에 맞는 그림이 없어요. ', h('button.btn.small', { onclick: clearFind }, '찾기·거르기 풀기')));
+  else if (HIT && !HIT.size) tree.append(h('p.empty', null, Q.text.trim() ? `'${Q.text.trim()}'${Q.nai || Q.use ? '(거르기와 함께)' : ''}에 맞는 그림이 없어요. ` : '거르기에 맞는 그림이 없어요. ', h('button.btn.small', { onclick: clearFind }, '찾기·거르기 풀기')));
   else tree.append(...roots.map(f => folderEl(f, 0)).filter(Boolean), grid(loose) || '');
   return tree;
 }
@@ -425,7 +395,7 @@ function treeEl() {
 // 찾는 중이면 찾을 말·거르기와, 뒤에서 읽어 적은 프롬프트 수도 넣어요 (프롬프트가 더 적히면 찾은 것을 다시 맞춰요)
 let lastBase = '';
 const promptCount = () => state.project.media.reduce((a, m) => a + (m.prompt ? 1 : 0), 0);
-const baseKey = () => { const p = state.project; return JSON.stringify([p.id, room(), settings.get('binClick') || '', p.media.map(m => (m.hidden ? 0 : [m.id, m.name, m.folder || 0, m.meta ? 1 : 0, m.fresh ? 1 : 0])), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], state.thumbs.size, [...usedIds()], finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
+const baseKey = () => { const p = state.project; return JSON.stringify([p.id, room(), settings.get('binClick') || '', p.media.map(m => (m.hidden ? 0 : [m.id, m.name, m.folder || 0, m.meta ? 1 : 0])), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], state.thumbs.size, [...usedIds()], finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
 // 찾기 칸에 초점이 있는 동안에는 패널 틀이 보관함을 다시 그리지 않아요 (적던 칸이 사라지지 않게). 그사이 그림이 들어오거나 빠지거나
 // 뒤에서 프롬프트가 더 적히면 찾기 칸은 두고 나머지만 그 자리에서 다시 맞춰요
 onChange(() => { const a = document.activeElement, el = a && a.closest && a.closest('.bin-find') && a.closest('.bin-panel'); if (el && state.project && el.binBase !== baseKey()) refind(); });
@@ -455,7 +425,7 @@ export const binPanel = {
       h('button.icon-btn', { title: '새 폴더', 'aria-label': '새 폴더', onclick: () => run('bin.newFolder') }, icon('folderPlus')),
       h('span.grow'),
       h('button.icon-btn', { title: '보관함 전체를 폴더째 저장', 'aria-label': '폴더째 저장', disabled: !all.length, onclick: () => run('bin.saveAll') }, icon('folderOut')),
-      findRow(all.length), hitsRow(all.length), newRow());
+      findRow(all.length), hitsRow(all.length));
     el.classList.add('flush', 'bin-panel'); el.append(bar, treeEl());
     if (all.length) el.append(footEl());
     el.binBase = baseKey();
@@ -532,9 +502,5 @@ export function registerBinCmds() {
   flt('bin.filterNai', '보관함: NAI 정보 있는 그림만', '메타데이터 프롬프트 노벨', () => Q.nai, () => ({ nai: !Q.nai }));
   flt('bin.filterUsed', '보관함: 사용 중인 그림만', '쓰는 놓은', () => Q.use === 'used', () => ({ use: Q.use === 'used' ? '' : 'used' }));
   flt('bin.filterUnused', '보관함: 안 쓰는 그림만', '쓰지 않는 정리 안쓰는', () => Q.use === 'unused', () => ({ use: Q.use === 'unused' ? '' : 'unused' }));
-  flt('bin.filterNew', '보관함: 새로 온 그림(NEW)만', 'nais3 새 그림 new', () => Q.fresh, () => ({ fresh: !Q.fresh }));
   addCmd({ id: 'bin.findClear', title: '보관함 찾기·거르기 풀기', menu: null, words: '검색 필터 해제', enabled: finding, run: clearFind });
-  // NAIS3에서 새로 온 그림(NEW): 모두 고르기, 모두 봤어요(표시 지우기)
-  addCmd({ id: 'bin.pickNew', title: '새로 온 그림(NEW) 모두 고르기', menu: null, words: 'nais3 새 그림 new 고르기 선택', enabled: () => freshIds().length > 0, run: () => { const ids = freshIds(); picked.clear(); ids.forEach(id => picked.add(id)); anchor = ids[0] || null; emit(); showNew(ids, true); } });
-  addCmd({ id: 'bin.seenAll', title: '새로 온 그림 모두 봤어요 (NEW 표시 지우기)', menu: 'AI', group: 'link', words: 'nais3 새 그림 new 표시 지우기 확인', enabled: () => freshIds().length > 0, run: () => { const n = seenFresh(); if (Q.fresh) setQ({ fresh: false }); toast(`새로 온 그림 ${n}장의 NEW 표시를 지웠어요.`); } });
 }

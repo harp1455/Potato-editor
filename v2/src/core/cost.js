@@ -17,7 +17,7 @@ const PRICES = [
   [/^gemini-omni/, [[null, 1.5, 17.5]]],
 ];
 const dayOf = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-// 기록 한 줄 → 달러 (요금을 모르는 모델이나 NovelAI는 null)
+// 기록 한 줄 → 달러 (요금을 모르는 모델은 null)
 export function costOf(row) {
   const P = PRICES.find(p => p[0].test(String(row.model || ''))); if (!P) return null;
   const day = dayOf(row.t), r = P[1].find(x => !x[0] || day <= x[0]) || P[1].at(-1);
@@ -58,10 +58,10 @@ export function estMix(model, parts, extra) {
 }
 // t0 뒤로 그 종류(kind, 없으면 모두)에 쓴 금액 (달러, 요금을 아는 것만)
 export const spentSince = (log, t0, kind) => log.filter(r => r.t >= t0 && (!kind || r.kind === kind)).reduce((a, r) => a + (costOf(r) || 0), 0);
-// 이번 달: 제미나이 금액(달러)과 NovelAI에 쓴 Anlas (쓴 양을 확인한 요청만), NovelAI 요청 수
+// 이번 달 제미나이 금액(달러)
 export function monthOf(log) {
-  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), M = log.filter(r => r.t >= m0), nai = M.filter(r => String(r.kind).startsWith('nai'));
-  return { usd: M.reduce((a, r) => a + (costOf(r) || 0), 0), anlas: nai.reduce((a, r) => a + (+r.anlas || 0), 0), nai: nai.length, key: `${now.getFullYear()}-${now.getMonth() + 1}` };
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime(), M = log.filter(r => r.t >= m0);
+  return { usd: M.reduce((a, r) => a + (costOf(r) || 0), 0), key: `${now.getFullYear()}-${now.getMonth() + 1}` };
 }
 // 예산(원, 0이면 없음)
 export const budget = () => Math.max(0, +settings.get('apiBudget') || 0);

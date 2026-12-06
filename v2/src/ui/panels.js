@@ -12,7 +12,6 @@ import { drag } from './dom.js';
 import { showMenu, cmdItem } from './overlay.js';
 import { cmd } from '../core/cmd.js';
 import { binPanel } from './bin.js';
-import { naiPanel } from './naipanel.js';
 import { jobsPanel } from './aitools.js';
 import { dubPanel } from './geminitools.js';
 import { sfxPanel } from './sfxpanel.js';
@@ -177,7 +176,6 @@ export const PANELS = {
       const on = el.querySelector('.hist.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     },
   },
-  nai: naiPanel,
   dub: dubPanel,
   jobs: jobsPanel,
 };

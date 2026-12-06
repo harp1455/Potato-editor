@@ -183,7 +183,7 @@ with sync_playwright() as pw:
     page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); shot(page, 'k03-help')
     secs = P(page, "[...document.querySelectorAll('.help-sec')].map(s => s.dataset.sec)")
     assert secs[:3] == ['새로 바뀐 것', '8.x와 다른 키', '시작하기'], secs
-    for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '캐릭터 작업실', '일괄 처리 작업실', 'AI 도구', 'NovelAI·제미나이']: assert s in secs, s
+    for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '캐릭터 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
     rows = P(page, "[...document.querySelectorAll('.help tr')].map(r => [r.closest('.help-sec').dataset.sec, r.querySelector('th').textContent, r.querySelector('td').textContent])")
     assert len(rows) > 110, len(rows)
     dup = {}
@@ -200,10 +200,10 @@ with sync_playwright() as pw:
     assert 'Alt + Shift + W' in R[('이미지 작업실', '자동 흰칠 검토')] and '흰칠 없이 확인할까요?' in R[('이미지 작업실', '자동 흰칠 검토')]
     assert '선화' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')] and '30장' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')]
     assert '기다리기 / 멈추고 바꾸기' in R[('작업', '일이 도는 동안 바꾸기')] and '투명도' in R[('보관함', '저장할 때 NAI 정보')] and '백업 ZIP' in R[('보관함', '저장할 때 NAI 정보')]
-    assert '원래 정보를 그대로 남겨요' not in ' '.join(R.values())   # NAIS3로 보내기도 NAI 정보 설정을 따라요 (예전 안내가 남지 않게)
-    for k in [('이미지 작업실', '대사 번역·다듬기'), ('이미지 작업실', '컷 페이지로'), ('컷 작업실', '빈 컷 채우기'), ('컷 작업실', '컷으로 돌려보내기'), ('영상 작업실', '메뉴'), ('NovelAI·제미나이', 'API 금액과 예산'), ('새로 바뀐 것', 'NAI 정보 지키기'), ('새로 바뀐 것', '영상에 넣는 자리')]: assert k in R, k
+    assert '원래 정보를 그대로 남겨요' not in ' '.join(R.values())   # 예전 안내가 남지 않게
+    for k in [('이미지 작업실', '대사 번역·다듬기'), ('이미지 작업실', '컷 페이지로'), ('컷 작업실', '빈 컷 채우기'), ('컷 작업실', '컷으로 돌려보내기'), ('영상 작업실', '메뉴'), ('NAI 정보·제미나이', 'API 금액과 예산'), ('새로 바뀐 것', 'NAI 정보 지키기'), ('새로 바뀐 것', '영상에 넣는 자리')]: assert k in R, k
     assert any(s == '이미지 작업실' and a == '되돌리기' and '다른 탭에 다녀와도' in b for s, a, b in rows)   # 이미지 갈래가 고친 줄(옛 줄 대신)
-    assert any(s == 'NovelAI·제미나이' and a == 'NAIS3 잇기' and '60장까지' in b for s, a, b in rows)
+    assert not [r for r in rows if any(w in r[1] + r[2] for w in ('NovelAI', 'NAIS3', 'Anlas'))]   # NovelAI·NAIS3 연동은 뺐어요 (안내도 남지 않게)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '흰칠'); page.wait_for_timeout(80)
     vis = P(page, "[...document.querySelectorAll('.help tr:not([hidden])')].map(r => r.textContent)"); assert vis and all('흰칠' in t for t in vis), vis
     assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].length") < len(secs)

@@ -368,6 +368,6 @@ function editDialog() {
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,
     h('p.dlg-text', null, layerOf() ? '고른 레이어를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요. 원래 레이어는 그대로 남아요.' : '그림판 전체를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요.'),
     ta, h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: O.model, 'aria-label': '그림 모델', oninput: e => { O.model = e.target.value; } })),
-    h('p.dlg-text', null, '구글의 그림 거름막은 안전 설정으로 끌 수 없어서, 수위 있는 그림은 거절될 수 있어요. 그럴 때는 NovelAI의 고른 곳만 다시 그리기를 써 주세요.')),
+    h('p.dlg-text', null, '구글의 그림 거름막은 안전 설정으로 끌 수 없어서, 수위 있는 그림은 거절될 수 있어요. 그럴 때는 가리기 붓이나 AI로 지우기로 직접 고쳐 주세요.')),
     buttons: [{ label: '취소' }, { label: '고치기', primary: true, run: () => { go(); } }] });
 }
