@@ -76,13 +76,15 @@ let toastBox = null;
 let onErrClick = null, whereFn = null;
 export const setErrUi = (open, where) => { onErrClick = open; whereFn = where; };
 const toastWhere = () => { try { return whereFn ? whereFn() : ''; } catch (_) { return ''; } };
-export function toast(text, kind = '') {
+// act = { label, run }: 알림 끝에 붙는 단추 하나 (예: '저장', '다른 폴더 고르기'). 단추가 있으면 조금 더 오래 떠 있어요
+export function toast(text, kind = '', act = null) {
   if (!toastBox) { toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); }
   // 오류는 화면을 막지 않아요: 기록에 남기고, 짧은 알림만 잠깐 보여요. 알림을 누르면 오류 기록이 열려요
   if (kind === 'err') logErr(toastWhere(), text, takeDetail(text));
-  const t = h('div.toast' + (kind ? '.' + kind : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); t.click(); } } } : null, text);
+  const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, text,
+    act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); } }, act.label));
   toastBox.append(t); while (toastBox.querySelectorAll('.toast.err').length > 3) toastBox.querySelector('.toast.err').remove();
-  setTimeout(() => t.remove(), Math.min(12000, (kind === 'err' ? 5000 : 3200) + Math.max(0, String(text).length - 30) * 55));   // 긴 글은 읽을 시간을 더 줘요
+  setTimeout(() => t.remove(), Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55));   // 긴 글은 읽을 시간을 더 줘요
 }
 
 // ---- 대화 창 ----
