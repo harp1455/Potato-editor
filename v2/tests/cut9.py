@@ -31,6 +31,7 @@ with sync_playwright() as pw:
     for yy in (200, 300): page.mouse.move(SX(200), SY(yy)); page.mouse.down(); page.mouse.move(SX(500), SY(yy + 10), steps=6); page.mouse.up()
     cv = P(page, ELS + ".at(-1)"); assert P(page, ELS + ".length") == 2 and cv['type'] == 'cover' and cv['shape'] == 'brush' and len(cv['strokes']) == 2 and cv['kind'] == 'white', cv
     page.keyboard.press('v'); page.keyboard.press('Escape'); page.wait_for_timeout(150)
+    page.wait_for_function("(%s).join() === '255,255,255'" % (px % (SX(350), SY(205))), timeout=5000)   # 느린 PC에서는 다시 그리기가 늦어요
     assert P(page, px % (SX(350), SY(205))) == [255, 255, 255] and P(page, px % (SX(350), SY(255))) != [255, 255, 255]   # 획 위는 흰색, 두 획 사이는 그대로
     # 모자이크로 바꾸고 부드럽게: 가장자리가 번져서 섞여요 (오류 없이 그려져요)
     P(page, "(() => { const e = %s.at(-1); e.kind = 'mosaic'; e.soft = 8; __potato.emit(); })()" % ELS); page.wait_for_timeout(200); shot(page, '101-cover-brush'); assert not errs, errs
