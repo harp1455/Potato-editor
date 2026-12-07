@@ -336,6 +336,12 @@ export async function writeInto(to, rel, blob, over) {
   }
   return [...segs, name].join('/');
 }
+// 학습 자료 폴더 고르기: 설치판은 폴더 고르는 창, 브라우저는 폴더 허락. 결과 { to, leaf(고른 폴더 이름) } 또는 null(취소)
+export async function pickFolder(id, title) {
+  const T = appApi();
+  if (T) { let d = null; try { d = await T.dialog.open({ directory: true, title }); } catch (_) { /* 취소로 봐요 */ } return d && !Array.isArray(d) ? { to: { path: String(d) }, leaf: String(d).split(/[\\/]/).filter(Boolean).pop() } : null; }
+  try { const d = await window.showDirectoryPicker({ id, mode: 'readwrite' }); return { to: { handle: d }, leaf: d.name }; } catch (_) { return null; }
+}
 // files = [{ name: '폴더/하위/그림.png', blob }]. 폴더를 고를 수 있으면 그 안에 폴더 모양 그대로, 아니면 ZIP 하나로.
 // 결과: 'dir' | 'zip' | false(취소)
 export async function saveFiles(files, zipName) {

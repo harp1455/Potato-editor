@@ -149,6 +149,7 @@ with sync_playwright() as pw:
     wait_toast(page, '학습에서 뺐어요'); st = STORED(page); assert st['review']['status'] == 'excluded' and st['review']['excludeWhy'] == '시험 그림이에요'
     page.click('.ts-tab >> text=검수'); page.click('.ts-side >> text=검수중으로 되돌리기'); page.wait_for_timeout(150); assert STORED(page)['review']['status'] == 'in_review'
     page.keyboard.press('Escape'); page.wait_for_selector('.ts-dlg', state='detached')
+    page.wait_for_selector('.ts-list-dlg .ts-item'); page.keyboard.press('Escape'); page.wait_for_selector('.ts-list-dlg', state='detached')   # 모음에서 연 창을 닫으면 모음으로 돌아와요
 
     # ---- 10) 같은 그림은 있던 샘플을, 다른 그림은 새 샘플을. PageUp / PageDown ----
     page.click('.char-item >> text=정답 고치기'); page.wait_for_selector('.dlg >> text=이미 있는 샘플'); page.click('.dlg-foot >> text=취소')
@@ -174,8 +175,8 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape')
     page.click('.char-room >> text=학습 데이터 모음…'); page.wait_for_selector('.ts-list-dlg .ts-item')
     assert page.locator('.ts-list-dlg .ts-item').count() == 2
-    page.locator('.ts-list-dlg select').select_option('confirmed'); page.wait_for_timeout(200); assert page.locator('.ts-list-dlg .ts-item').count() == 0
-    page.locator('.ts-list-dlg select').select_option('in_review'); page.wait_for_timeout(200); assert page.locator('.ts-list-dlg .ts-item').count() == 2
+    page.locator('.ts-list-dlg select[aria-label="상태로 거르기"]').select_option('confirmed'); page.wait_for_timeout(200); assert page.locator('.ts-list-dlg .ts-item').count() == 0
+    page.locator('.ts-list-dlg select[aria-label="상태로 거르기"]').select_option('in_review'); page.wait_for_timeout(200); assert page.locator('.ts-list-dlg .ts-item').count() == 2
     assert not errs, errs
     br.close()
 print('통과')

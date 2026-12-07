@@ -10,8 +10,9 @@ import { addCmd } from '../core/cmd.js';
 import { runJob, jobs, aiReset, aiProbe, modelSource, aiErrText } from '../core/ai.js';
 import { dialog, toast, confirmBox } from './overlay.js';
 import { flatten, originOf } from '../rooms/image.js';
-import { appApi, writeInto, download, makeZip, canvasBlob } from '../core/files.js';
+import { appApi, writeInto, download, makeZip, canvasBlob, pickFolder } from '../core/files.js';
 import { isAuto, czPacks, findCz } from './czreview.js';
+import { blobs, trace, simplify } from '../core/poly.js';
 import { ensureModels, ensurePacks, censorCfg } from './aitools.js';
 import KIT_PY from '../../tools/czkit/train.py';
 import KIT_BAT from '../../tools/czkit/train.bat';
@@ -46,50 +47,6 @@ export function toLayerFrac(l, x, y) {
 // ---- 흰칠 → 덩어리 → 상자·다각형 ----
 // 흰칠로 보는 레이어: 자동 흰칠, 가리기 붓의 도형 흰칠(cover), (고르면) 그리기 레이어(가리기 붓·검토 줄의 칠하기가 들어가는 곳)
 const isCover = (l, o) => isAuto(l) || !!l.cover || (!!o.paint && !!l.paint);
-// 8방향으로 이어진 덩어리들. 너무 작은 것(minA 화소 미만)은 부스러기라 빼요
-function blobs(M, W, H, minA) {
-  const lab = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H), out = [];
-  for (let s = 0; s < W * H; s++) {
-    if (!M[s] || lab[s] >= 0) continue; const id = out.length; let h0 = 0, t = 0, x0 = W, y0 = H, x1 = -1, y1 = -1; q[t++] = s; lab[s] = id;
-    while (h0 < t) {
-      const i = q[h0++], x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (M[j] && lab[j] < 0) { lab[j] = id; q[t++] = j; } }
-    }
-    out.push({ id, n: t, s, box: [x0, y0, x1 + 1, y1 + 1], ok: t >= minA });
-  }
-  return { lab, list: out };
-}
-// 바깥 윤곽 따라가기 (무어 이웃, 8방향). s = 덩어리에서 화면 차례로 처음 만난 점 (왼쪽·위가 늘 바깥이라 거기서 시작해요). 구멍은 메운 셈이에요
-function trace(lab, W, H, id, s) {
-  const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], inn = (x, y) => x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] === id;
-  const sx = s % W, sy = (s - sx) / W, pts = [[sx, sy]]; let cx = sx, cy = sy, bd = 4, first = null;
-  for (let guard = 0; guard < 4 * W * H + 16; guard++) {
-    let moved = false;
-    for (let k = 1; k <= 8; k++) {
-      const d = (bd + k) % 8, nx = cx + D[d][0], ny = cy + D[d][1]; if (!inn(nx, ny)) continue;
-      const pd = (bd + k + 7) % 8, ox = cx + D[pd][0] - nx, oy = cy + D[pd][1] - ny; bd = D.findIndex(v => v[0] === ox && v[1] === oy); cx = nx; cy = ny; moved = true; break;
-    }
-    if (!moved || bd < 0) break;
-    if (first === null) first = [cx, cy];
-    else { const l = pts[pts.length - 1]; if (l[0] === sx && l[1] === sy && cx === first[0] && cy === first[1]) { pts.pop(); break; } }
-    pts.push([cx, cy]);
-  }
-  return pts;
-}
-// 점 줄이기 (닫힌 도형, 더글러스-포이커): 윤곽에서 eps 화소보다 덜 벗어나는 점은 빼요
-function simplify(pts, eps) {
-  const n = pts.length; if (n < 5) return pts;
-  const P = pts.concat([pts[0]]), keep = new Uint8Array(n + 1); keep[0] = keep[n] = 1;
-  let far = 1, fd = -1; for (let i = 1; i < n; i++) { const d = (P[i][0] - P[0][0]) ** 2 + (P[i][1] - P[0][1]) ** 2; if (d > fd) { fd = d; far = i; } }
-  keep[far] = 1; const st = [[0, far], [far, n]];
-  while (st.length) {
-    const [a, c] = st.pop(); if (c - a < 2) continue;
-    const ax = P[a][0], ay = P[a][1], bx = P[c][0], by = P[c][1], L = Math.hypot(bx - ax, by - ay); let md = 0, mi = -1;
-    for (let i = a + 1; i < c; i++) { const d = L > 1e-6 ? Math.abs((bx - ax) * (ay - P[i][1]) - (ax - P[i][0]) * (by - ay)) / L : Math.hypot(P[i][0] - ax, P[i][1] - ay); if (d > md) { md = d; mi = i; } }
-    if (md > eps && mi > 0) { keep[mi] = 1; st.push([a, mi], [mi, c]); }
-  }
-  const out = []; for (let i = 0; i < n; i++) if (keep[i]) out.push(P[i]); return out;
-}
 // 그림판 하나 → { pic(흰칠을 뺀 그림, 원래 크기), objs: [{ c(부위), box: [x0,y0,x1,y1](0~1), poly: [[x,y]…](0~1) }] }
 // 부위 정하기 (가장 단순하고 튼튼한 방법): 흰칠을 모두 합친 뒤 이어진 덩어리로 나누고, 자동 흰칠이 덩어리마다 적어 둔 부위 점(czCls)이
 // 그 덩어리 안에 있으면 그 부위(여럿이면 많은 쪽), 없으면(손으로 칠한 흰칠·예전 흰칠) 내보내기 창에서 고른 기본 부위로 해요.
@@ -203,12 +160,8 @@ function learnDialog() {
   const go = how => { const L = listOf(O); if (!L.length) { toast(note.textContent); return false; } learnExport(L, O, how); };
   dialog({ title: '흰칠 모델 가르칠 자료 내보내기', wide: true, body, buttons: [{ label: '취소' }, ...(canDir() ? [{ label: '폴더에 넣기…', run: () => go('dir') }] : []), { label: 'ZIP으로 받기', primary: true, run: () => go('zip') }] });
 }
-// 폴더 고르기: 설치판은 폴더 고르는 창, 브라우저는 폴더 허락. 고른 폴더가 학습 폴더가 아니면 그 안에 학습 폴더를 만들어요
-async function pickDir() {
-  const T = appApi();
-  if (T) { let d = null; try { d = await T.dialog.open({ directory: true, title: '학습 폴더 고르기 (처음이면 아무 폴더나)' }); } catch (_) { /* 취소로 봐요 */ } return d && !Array.isArray(d) ? { to: { path: String(d) }, leaf: String(d).split(/[\\/]/).filter(Boolean).pop() } : null; }
-  try { const d = await window.showDirectoryPicker({ id: 'potato-czlearn', mode: 'readwrite' }); return { to: { handle: d }, leaf: d.name }; } catch (_) { return null; }
-}
+// 폴더 고르기: 고른 폴더가 학습 폴더가 아니면 그 안에 학습 폴더를 만들어요
+const pickDir = () => pickFolder('potato-czlearn', '학습 폴더 고르기 (처음이면 아무 폴더나)');
 async function learnExport(list, o, how) {
   let dest = null; if (how === 'dir') { dest = await pickDir(); if (!dest) return; }
   try {

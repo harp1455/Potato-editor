@@ -110,6 +110,7 @@ export function migrate(s) {
   s.errors = s.errors || []; s.depth = s.depth || { personOrder: s.persons.filter(p => !p.removed).sort((a, b) => a.order - b.order).map(p => p.pid) };
   s.review = Object.assign({ status: 'unreviewed', at: null, note: '', excludeWhy: null, checks: {} }, s.review);
   s.split = Object.assign({ set: null, locked: false, by: 'hash' }, s.split);
+  s.dup = Object.assign({ group: s.id, exact: [], near: [], notDup: [] }, s.dup);
   return s;
 }
 export function validate(s) {
@@ -163,7 +164,7 @@ export async function create(trace, origin = {}, models = {}, pipeline = {}) {
   if (old && await sget('samples', old)) throw Object.assign(new Error('같은 그림의 샘플이 이미 있어요'), { code: 'dup', id: old });
   const id = uid(), now = Date.now(), { ai, persons } = fromTrace(trace);
   const s = { schema: SCHEMA, id, created: now, updated: now, revision: 1,
-    review: { status: 'unreviewed', at: null, note: '', excludeWhy: null, checks: {} }, split: { set: null, locked: false, by: 'hash' }, dup: { group: id, exact: [], near: [] },
+    review: { status: 'unreviewed', at: null, note: '', excludeWhy: null, checks: {} }, split: { set: null, locked: false, by: 'hash' }, dup: { group: id, exact: [], near: [], notDup: [] },
     image: { key: id, w: c.width, h: c.height, scale: Math.round(trace.scale * 1e6) / 1e6, ...hs, origin }, models, pipeline: { app: APP, ...pipeline }, ai, persons,
     depth: { personOrder: [...persons].sort((a, b) => a.order - b.order).map(p => p.pid) }, errors: [] };
   validate(s);
@@ -171,6 +172,7 @@ export async function create(trace, origin = {}, models = {}, pipeline = {}) {
   const png = await blobOf(c, 'image/png'), k = Math.min(1, 256 / Math.max(c.width, c.height)), t = mk(c.width * k, c.height * k), tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(c, 0, 0, t.width, t.height);
   const thumb = await blobOf(t, 'image/webp', 0.85);
   await tx(['samples', 'images', 'thumbs', 'meta'], 'readwrite', ([S, I, T, M]) => { S.put(s, id); I.put(png, id); T.put(thumb, id); M.put(id, 'sha:' + hs.sha256); });
+  await dupAdd(s);
   if (!asked) { asked = true; try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { /* 브라우저가 거절해도 그대로 써요 */ } }
   return id;
 }
@@ -188,6 +190,7 @@ export async function put(s) {
     if (!same(old.ai, s.ai)) throw Object.assign(new Error('AI 처음 값은 바꿀 수 없어요'), { code: 'ai' });
     for (const o of old.persons) { if (!o.ai) continue; const n = s.persons.find(p => p.pid === o.pid); if (!n || !same(o.ai, n.ai)) throw Object.assign(new Error('AI 처음 값은 바꿀 수 없어요'), { code: 'ai' }); }
     if (old.created !== s.created || !same(old.image, s.image)) throw Object.assign(new Error('그림 정보는 바꿀 수 없어요'), { code: 'ai' });
+    s.dup = Object.assign({ group: s.id, exact: [], near: [], notDup: [] }, old.dup);   // 비슷한 그림 묶음은 저장소가 따로 맞춰요 (열어 둔 창의 옛 값으로 덮지 않게)
   }
   for (const p of s.persons) if (!old || !old.persons.some(o => o.pid === p.pid)) { if (p.ai) throw Object.assign(new Error('새로 더한 사람에는 AI 값이 없어야 해요'), { code: 'ai' }); }
   s.errors = autoErrors(s); s.updated = Date.now();
@@ -212,7 +215,7 @@ export async function setStatus(x, status, why) {
   const now = Date.now();
   if (status === 'confirmed') {
     for (const p of s.persons) if (!p.removed) ensureGt(p, s.image.w, s.image.h);
-    if (!s.split.locked) s.split = { set: splitOf(s.dup.group || s.id), locked: true, by: 'hash' };
+    if (!s.split.locked) s.split = await groupSplit(s);
   }
   s.review = { ...s.review, status, at: now, excludeWhy: status === 'excluded' ? String(why).trim() : null };
   return put(s);
@@ -227,6 +230,7 @@ export const thumb = id => sget('thumbs', id);
 export async function remove(id) {
   const s = await sget('samples', id);
   await tx(['samples', 'images', 'thumbs', 'meta'], 'readwrite', ([S, I, T, M]) => { S.delete(id); I.delete(id); T.delete(id); if (s) M.delete('sha:' + s.image.sha256); });
+  const ix = await dupIndex(); if (ix[id]) { delete ix[id]; for (const e of Object.values(ix)) e.nd = (e.nd || []).filter(x => x !== id); await syncDups(ix); }
 }
 export async function count() { return tx('samples', 'readonly', o => o.count()); }
 // 저장 공간: 브라우저가 알려 주는 쓴 양·남은 양
@@ -236,3 +240,56 @@ export const metaPut = (k, v) => tx('meta', 'readwrite', o => o.put(v, k));
 
 // 점 묶음 정보 (화면에서 씀)
 export const groupSize = g => GROUPS[g][1] - GROUPS[g][0] + 1;
+
+// ---- 비슷한 그림 (중복) ----
+// dHash 해밍 거리 ≤ NEAR(6)이면 '비슷한 그림 후보', ≤ ALMOST(2)이면 '거의 같음'. 이어진 것끼리 한 묶음(union-find)이고 묶음 이름 = 가장 먼저 만든 샘플 id.
+// 같은 묶음은 늘 같은 나누기(학습·검증·시험)로 가요(시험 자료가 학습 자료로 새지 않게). '다른 그림이에요'(notDup)로 고른 둘은 잇지 않아요.
+// 묶음 계산은 가벼운 색인(meta 'dupidx' = { id: { d: dhash, c: 만든 때, nd: 다른 그림 목록, g: 묶음, n: 가까운 것 } })으로 해서 샘플 전체를 읽지 않아요
+export const NEAR = 6, ALMOST = 2;
+async function dupIndex() {
+  let ix = await sget('meta', 'dupidx');
+  if (!ix) { ix = {}; for (const s of await list()) ix[s.id] = { d: s.image.dhash, c: s.created, nd: (s.dup && s.dup.notDup) || [], g: s.dup && s.dup.group, n: (s.dup && s.dup.near) || [] }; }
+  return ix;
+}
+// 색인 → { id: { group, near: [id…] } }
+export function dupGroups(ix) {
+  const ids = Object.keys(ix).sort((a, b) => ix[a].c - ix[b].c || (a < b ? -1 : 1)), par = Object.fromEntries(ids.map(i => [i, i])), near = Object.fromEntries(ids.map(i => [i, []]));
+  const find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    const a = ids[i], b = ids[j]; if (!ix[a].d || !ix[b].d || (ix[a].nd || []).includes(b) || (ix[b].nd || []).includes(a)) continue;
+    if (hamming(ix[a].d, ix[b].d) <= NEAR) { near[a].push(b); near[b].push(a); const ra = find(a), rb = find(b); if (ra !== rb) { if (ids.indexOf(ra) < ids.indexOf(rb)) par[rb] = ra; else par[ra] = rb; } }
+  }
+  return Object.fromEntries(ids.map(i => [i, { group: find(i), near: near[i].sort() }]));
+}
+// 묶음을 다시 계산해서 바뀐 샘플의 dup만 고쳐 써요 (고친 때·판은 그대로: 내용이 바뀐 게 아니에요)
+async function syncDups(ix) {
+  const G = dupGroups(ix), changed = Object.keys(G).filter(id => ix[id].g !== G[id].group || !same(ix[id].n, G[id].near));
+  for (const id of changed) { ix[id].g = G[id].group; ix[id].n = G[id].near; }
+  const recs = (await Promise.all(changed.map(id => sget('samples', id)))).filter(Boolean);
+  await tx(['samples', 'meta'], 'readwrite', ([S, M]) => { for (const r of recs) { r.dup = { ...(r.dup || {}), exact: (r.dup && r.dup.exact) || [], group: G[r.id].group, near: G[r.id].near, notDup: ix[r.id].nd || [] }; S.put(r, r.id); } M.put(ix, 'dupidx'); });
+  return G;
+}
+async function dupAdd(s) { const ix = await dupIndex(); ix[s.id] = { d: s.image.dhash, c: s.created, nd: [], g: s.id, n: [] }; await syncDups(ix); }
+// 묶음 다시 맞추기 (목록 화면을 열 때·내보내기 전에). 결과: { id: { group, near } }
+export async function refreshDups() { return syncDups(await dupIndex()); }
+// '다른 그림이에요': 두 샘플을 비슷한 그림으로 잇지 않아요 (확정해서 잠긴 나누기는 그대로예요)
+export async function markNotDup(a, b) {
+  const ix = await dupIndex(); if (!ix[a] || !ix[b]) return;
+  ix[a].nd = [...new Set([...(ix[a].nd || []), b])]; ix[b].nd = [...new Set([...(ix[b].nd || []), a])];
+  ix[a].g = ix[b].g = null;   // 다시 써지게
+  return syncDups(ix);
+}
+// 확정할 때 나누기: 같은 묶음에 이미 잠긴 샘플이 있으면 그 나누기를 따라요 (by: 'group'), 없으면 묶음 이름의 해시로 (by: 'hash')
+async function groupSplit(s) {
+  const ix = await dupIndex(), G = dupGroups(ix), group = (G[s.id] && G[s.id].group) || (s.dup && s.dup.group) || s.id;
+  const mates = Object.keys(G).filter(id => id !== s.id && G[id].group === group), locked = [];
+  for (const id of mates) { const o = await sget('samples', id); if (o && o.split && o.split.locked && o.split.set && o.review && o.review.status !== 'excluded') locked.push(o); }
+  locked.sort((a, b) => (a.review.at || 0) - (b.review.at || 0));
+  return locked.length ? { set: locked[0].split.set, locked: true, by: 'group' } : { set: splitOf(group), locked: true, by: 'hash' };
+}
+// 나누기를 손으로 바꾸기 (by: 'user'). 같은 묶음의 다른 샘플과 달라지면 내보낼 때 경고하고 나중에 확정한 쪽을 빼요
+export async function setSplit(id, set) {
+  if (!['train', 'val', 'test'].includes(set)) throw new Error('나누기는 train·val·test 중 하나예요');
+  const s = await get(id); if (!s) throw new Error('샘플이 없어요');
+  s.split = { set, locked: true, by: 'user' }; return put(s);
+}

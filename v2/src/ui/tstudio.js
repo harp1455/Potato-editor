@@ -495,21 +495,3 @@ export async function openStudio(id, opts = {}) {
   if (!(await load(id))) { d.close(); return; }
   stage.focus({ preventScroll: true });
 }
-
-// ---- 학습 데이터 모음 (2단계 전까지는 간단한 목록) ----
-export async function openTrainList() {
-  const box = h('div.ts-list'), info = h('p.ts-note'); let filter = '';
-  const draw = async () => {
-    const all = await T.list(), shown = all.filter(s => !filter || s.review.status === filter), est = await T.estimate();
-    const cnt = st => all.filter(s => s.review.status === st).length;
-    info.textContent = `샘플 ${all.length}개 (확정 ${cnt('confirmed')}, 검수중 ${cnt('in_review')}, 미검수 ${cnt('unreviewed')}, 제외 ${cnt('excluded')})` + (est.usage ? ` · 이 편집기가 쓰는 저장 공간 약 ${(est.usage / 1e6).toFixed(0)}MB` : '');
-    const items = await Promise.all(shown.map(async s => { const b = await T.thumb(s.id), url = b ? URL.createObjectURL(b) : '';
-      return h('div.ts-item', null, h('button.ts-open', { title: '정답 고치기 창으로 열기', onclick: () => { d.close(); openStudio(s.id, { ids: shown.map(x => x.id) }); } }, h('img', { src: url, alt: '', onload: () => URL.revokeObjectURL(url) }), h('span.ts-badge.' + s.review.status, null, T.STATUS_KO[s.review.status]), h('small', null, (s.image.origin && s.image.origin.name) || s.id)),
-        h('button.btn.small', { title: '이 샘플 지우기', onclick: async () => { if (await confirmBox('샘플 지우기', '이 샘플(그림과 정답)을 지울까요? 되돌릴 수 없어요.', '지우기', true)) { await T.remove(s.id); draw(); } } }, '지우기')); }));
-    box.replaceChildren(...(items.length ? items : [h('p.ts-note', null, "아직 샘플이 없어요. 캐릭터 작업실에서 레이어 줄의 '정답 고치기'를 눌러 만들어요.")]));
-  };
-  const sel = h('select.text', { 'aria-label': '상태로 거르기', onchange: e => { filter = e.target.value; draw(); } }, [['', '모두'], ...T.STATUS.map(s => [s, T.STATUS_KO[s]])].map(([v, t]) => h('option', { value: v }, t)));
-  const d = dialog({ title: '학습 데이터 모음', wide: true, body: h('div', null, h('p.dlg-text', null, 'AI가 틀린 곳을 고친 그림들이에요. 그림과 정답은 이 컴퓨터에만 저장돼요. 내보내기는 다음 판에서 더해져요.'), h('div.btn-row', null, sel, info), box), buttons: [{ label: '닫기', primary: true }] });
-  d.el.classList.add('ts-list-dlg');
-  await draw();
-}

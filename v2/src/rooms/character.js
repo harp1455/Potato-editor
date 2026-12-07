@@ -10,7 +10,8 @@ import { flatten, layerFromBlob, view } from './image.js';
 import { openRig, rigSaved, prepareForTrain, trainPacksReady, trainProgress, pipelineInfo } from '../legacy/shim.js';
 import { dialog, toast, busy, confirmBox } from '../ui/overlay.js';
 import * as TS from '../core/tsdata.js';
-import { openStudio, openTrainList } from '../ui/tstudio.js';
+import { openStudio } from '../ui/tstudio.js';
+import { openTrainList, exportDialog } from '../ui/tslist.js';
 import { aiErrText } from '../core/ai.js';
 import { download, clearStealth } from '../core/files.js';
 import { sel } from '../core/select.js';
@@ -169,5 +170,6 @@ export function registerCharCmds() {
   addCmd(imgOnly({ id: 'char.rigLayer', title: '이 레이어로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => rigLayer(canvasOf().layers.find(l => l.id === state.project.sel)) }, ['image', 'character']));   // 그림판의 레이어로 (컷·영상 작업실에서는 꺼요)
   addCmd(imgOnly({ id: 'char.train', title: '이 레이어로 AI 정답 고치기 (학습 데이터)', menu: 'AI', group: 'rig', words: '학습 데이터 정답 고치기 교정 라벨 라벨링 관절 키포인트 마스크 training studio', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => trainLayer(canvasOf().layers.find(l => l.id === state.project.sel)) }, ['image', 'character']));
   addCmd({ id: 'char.trainList', title: '학습 데이터 모음…', menu: 'AI', group: 'rig', words: '학습 데이터 정답 샘플 목록 검수 training studio', run: () => openTrainList() });
+  addCmd({ id: 'char.trainExport', title: '학습 데이터 내보내기 (COCO·YOLO)…', menu: 'AI', group: 'rig', words: '학습 자료 데이터셋 내보내기 coco yolo wholebody dwpose 키포인트 마스크 training studio export', run: () => exportDialog() });
   addCmd(imgOnly({ id: 'char.rigCanvas', title: '그림판 전체로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!canvasOf(), run: rigCanvas }, ['image', 'character']));
 }

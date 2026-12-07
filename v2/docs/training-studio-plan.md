@@ -450,3 +450,37 @@ WP 사이 약속(먼저 정해 두는 함수 모양): `tsdata.create(trace, orig
 - **1단계에 안 넣은 것**: 부위의 가려진 모양(amodal) 칠하기 UI(스키마는 받아요), '리깅 부위 가져오기' 이름 짝짓기 창(대신 AI가 뗀 부위를 고른 부위로 가져오는 단추), 리깅 창의 '학습 데이터로 보내기'(1단계 후반·선택), 'AI 다시 보기'(ai2), 그림 크기 줄여 저장. 얼굴·손 시그마는 `kp133.SIGMAS`에 `null`로 자리만 있어요(3단계에서 mmpose 고정 판에서 옮겨요).
 - **kp133**: 얼굴 점의 좌우(`SIDE`)는 iBUG 차례로 정했어요. 짝의 앞 번호가 캐릭터의 오른쪽인데, 아랫입술(55·56·65)만 반대예요.
 - **시험**: `tests/tsfake.py`(흉내 AI·그림·팩 넣은 척, 두 시험이 같이 씀), `tests/tsdata.py`, `tests/tstudio.py`. 진짜 팩으로는 손으로만 확인했어요(그림은 올리지 않음).
+
+---
+
+## 2단계 구현 메모 (계획과 달라진 곳·3단계가 알 것)
+
+### 만든 것
+- `v2/src/core/poly.js` — czlearn의 `blobs/trace/simplify`를 그대로 옮기고(czlearn은 import만 바꿈, `tests/czlearn.py` 통과), `maskPolys(M, W, H, minA)`(덩어리마다 다각형, 화소 가운데 좌표, ε = 긴 쪽/800)와 `mergeSegments(segs)`(Ultralytics `merge_multi_segment`와 같은 결과, `tests/tsexport.py`가 진짜 함수와 견줘요)를 더했어요.
+- `v2/src/core/tsexport.js` — `plan(all)`(무엇이 들어가고 빠지는지 + 문제 목록, 이미지 안 읽음), `build(all, { fmt: 'png'|'jpg', yoloImages, stamp }, say, job)` → `{ dir, files: [{ name, blob }], count, problems, skipped, info }`, `kpOut(p, W, H)`(내보낼 점 규칙 하나), `datasetHash(items)`, `ROOT = '감자리깅학습'`, `SPLITS`, `FORMAT = 'potato-ts-export/1'`.
+- `v2/src/ui/tslist.js` — 학습 데이터 모음(`openTrainList`), 내보내기 창(`exportDialog`), `runExport(all, o, 'zip'|'dir')`, `stats(all)`. tstudio.js의 임시 목록은 지웠어요. AI 메뉴에 '학습 데이터 내보내기 (COCO·YOLO)…'(`char.trainExport`).
+- `files.js`에 `pickFolder(id, title)`(czlearn의 pickDir를 옮겨 같이 씀).
+- 시험 `tests/tsexport.py`, `tests/tslist.py` (package.json·release-v2.yml 등록, CI에 `pip install pycocotools`). tsexport.py는 pycocotools `COCO()`로 15개 파일을 읽어 마스크를 풀고, Ultralytics가 있으면 `check_det_dataset`·`verify_image_label`로 YOLO 폴더 6개를 검사해요(없으면 그 부분만 건너뜀, CI에는 Ultralytics를 깔지 않아요 — 무거워서).
+
+### 계획과 달라진 곳
+- **중복 묶음**: `dup.group`을 확정 여부와 상관없이 모든 샘플에서 다시 계산해요(union-find, 묶음 이름 = 가장 먼저 만든 샘플). 잠긴 나누기는 안 바뀌어요. 대신 **확정할 때 같은 묶음에 이미 잠긴 샘플이 있으면 그 나누기를 따라가요**(`split.by: 'group'`, 새 값). 그래서 앞으로 확정하는 비슷한 그림은 늘 같은 나누기예요. 그래도 어긋나면(손으로 바꾼 `setSplit` → `by: 'user'`, 또는 1단계에서 이미 잠긴 것) 내보낼 때 먼저 확정한 쪽을 따르고 나중 것을 빼며 경고해요(4.4 그대로).
+- 묶음 계산은 `potato2-train/meta`의 `dupidx` 색인(`{ id: { d: dhash, c: created, nd: notDup, g, n } }`)으로 해요. 만들 때·지울 때·'다른 그림이에요'(`markNotDup(a, b)` → 두 샘플의 `dup.notDup`)·모음을 열 때(`refreshDups()`) 맞춰요. `dup`은 저장소가 관리해서 `put()`은 저장된 `dup`을 유지해요(열린 창의 옛 값이 덮지 않게). 이어짐은 이행적이에요(A~B, B~C면 A·C가 '다른 그림'이어도 한 묶음).
+- **'거의 같음'(≤2)**: 같은 묶음 안에서 거리 ≤ 2로 이어진 것끼리 가장 최근에 확정(`review.at`)한 하나만 내보내요.
+- **가려진 모양 파일** `coco/amodal_{split}.json`: 확실한(`amodalSure`) 것이 하나라도 있으면 세 나누기 모두 만들어요. category 1 = person, 2..21 = 부위(부위 번호 + 2). 각 주석에 `visible_id`(보이는 곳 주석 id).
+- **덧붙인 필드**(COCO 도구는 무시함): image `potato_id`, `potato_revision`; 사람 주석 `potato_pid`, `depth_order`(내보내는 사람끼리 0 = 맨 앞); 부위 주석 `person_id`(instances의 id), `part_order`(내보내는 부위끼리 0 = 맨 앞, partOrder에 없으면 null). 사람 주석 id는 instances·person_keypoints·coco_wholebody에서 같아요. image id는 내보내는 샘플을 id 차례로 1부터(자료가 늘면 바뀌니 `potato_id`로 이어요).
+- WholeBody `face_box/lefthand_box/righthand_box` = 내보낸 점의 최소·최대에서 양쪽으로 10%씩. `*_valid` = 그 묶음에 내보낸 점이 있으면 true. 몸 category의 `keypoints`는 133개 이름, `person_keypoints`는 17개 + COCO 뼈대 19줄(1부터).
+- YOLO-det 손: 손 부위가 없으면 '다 봤어요'인 손 점(2개 이상)의 상자 + 양쪽 7.5%(= 15%). 눈은 `gt.eyes`의 `v === 2`만 — 눈 상자는 ensureGt가 AI 값으로 만들고 따로 '다 봤어요'가 없어서, 확정이 곧 검수예요(3단계에서 눈 확인 체크를 더할지 정해요).
+- 내보낼 사람이 없는 확정 샘플(사람을 모두 지운 것, 빈 마스크)은 빈 정답(빈 글 파일)으로 나가요(찾지 말아야 할 그림). 보이는 곳이 빈 사람은 그 사람만 빼요.
+- 그림: 저장한 PNG(만들 때 다시 구운 것, IHDR·IDAT·IEND만)를 그대로, JPG를 고르면 흰 바탕에 0.95로 다시 구워요. **YOLO 폴더마다 그림 사본**(`yoloImages`, 기본 켬)을 넣어요. 끄면 `data.yaml`에 '그림을 옮겨 쓰라'는 줄이 붙고 YOLO 폴더에는 labels만 있어요 → 3단계 train.py가 `images/{split}`에서 링크·복사해 주면 좋아요.
+- YOLO `data.yaml`: 검증용이 0장이면 `val: images/train`(주석으로 알림), 시험용이 0장이면 `test:` 줄을 빼요(Ultralytics가 없는 폴더에서 멈추지 않게).
+- 데이터 폴더에 `읽어보기.txt`(BOM·CRLF)를 넣었어요. 키트 파일은 아직 없어요(3단계).
+- 내보낼 때마다 `meta`에 `exports:<stamp>` = `{ dir, at, datasetHash, count, how }`.
+- 문제 알림 단계: `err`(막힘: 확정 0개), `warn`(그림 밖 점, 빈 마스크, '사람 수가 맞아요' 안 함, 나누기 어긋남, 거의 같은 그림, 검증용 0개), `info`(확정 안 한 샘플 수, 제외 수, 안 본 묶음, 짐작한 점, 시험용 0개). 모음의 '문제로 거르기 > 내보내기 문제가 있는 것'은 warn 이상만.
+- 엔진 오류(`engine-issues.json`)는 제외한 것만 빼고 상태와 상관없이 모든 샘플의 `stage: 'rig'`를 모아요(`{ id, name, status, pid, person, code, text, note }`).
+
+### 3단계가 쓸 것
+- **ZIP/폴더 모양**: `감자리깅학습/data-YYYYMMDD-HHMMSS/` 아래 4.2 그대로 — `images/{train,val,test}/<id>.png|jpg`, `coco/{instances,parts,person_keypoints,coco_wholebody}_{split}.json`(+ `amodal_{split}.json`), `yolo-seg/{person,parts}/`, `yolo-det/{person,head,hand,eye}/` (각 `images|labels/{split}/<id>.*`, `data.yaml`: `train/val/test` 상대 경로, `path` 없음 → yaml 폴더 기준), `kp133.json`, `parts-v1.json`, `info.json`, `engine-issues.json`, `읽어보기.txt`. ZIP 이름 `리깅학습자료-<stamp>.zip`. 키트는 `tslist.runExport`에서 czlearn처럼 `ROOT/` 맨 위에 덮어쓰기로 더하면 돼요(`build` 결과의 이름은 ROOT 아래 상대 경로).
+- COCO `file_name` = `<id>.<ext>`이고 그림 폴더는 `images/{split}/`. mmpose: `CocoWholeBodyDataset(ann_file='coco/coco_wholebody_train.json', data_prefix=dict(img='images/train/'))`. Ultralytics: `data='yolo-seg/person/data.yaml'`.
+- 같은 id가 여러 data- 폴더에 있으면 최근 폴더 것만(czkit 규칙). `info.json.samples[]` = `{ id, file, split, splitBy, revision, group, w, h, scale, persons }`로 합칠 때 판(revision)을 견줘요.
+- **벤치 자료**: 앱 안에서는 `T.list({ status: 'confirmed' })` → `X.plan(all).items.filter(it => it.split === 'test')`(중복·나누기 어긋남이 빠진 같은 목록), 지문은 `X.datasetHash(그 items)`(정렬한 `id:revision`의 SHA-256). 정답 점은 `X.kpOut(p, W, H)`(내보내기와 같은 규칙), 마스크는 `p.gt.mask.visible`(RLE, `rle.decode`). 파이썬 쪽은 `coco/*_test.json`이 같은 자료예요(`info.json.datasetHash`는 내보낸 전체의 지문이라, 시험용만의 지문은 bench.py가 test 샘플의 `id:revision`으로 다시 계산해야 해요).
+- `kp133.SIGMAS`의 얼굴·손은 아직 `null`(1단계 메모 그대로) → `kp133.json`에도 null로 나가요.

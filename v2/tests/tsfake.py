@@ -78,3 +78,37 @@ def start(pw, files):
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(files); page.wait_for_function("__potato.state.project.canvases.length === %d && __potato.state.bitmaps.size === %d" % (len(files), len(files)))
     return br, page, errs
+
+
+# 무늬 그림으로 샘플 만들기 (씨앗마다 다른 그림, tweak = 구석에 점 하나만 다른 '거의 같은 그림'). 결과 = 샘플 id
+# 정답 고치기 도우미: TSGT(id, f) = 정답을 만든 뒤 f(s, rle)로 고치고 저장, TSOK(id) = 확정
+MAKER = r"""(() => {
+  window.TSMK = async (seed, o = {}) => {
+    const W = o.w || 320, H = o.h || 400, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    let r = seed * 7919 + 13; const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+    for (let k = 0; k < 16; k++) { g.fillStyle = `hsl(${(rnd() * 360) | 0} 70% ${(25 + rnd() * 30) | 0}%)`; g.fillRect(Math.round(40 + rnd() * (W - 140)), Math.round(40 + rnd() * (H - 140)), Math.round(30 + rnd() * 60), Math.round(30 + rnd() * 60)); }
+    if (o.tweak) { g.fillStyle = '#223'; g.fillRect(W - 24, H - 24, 3, 3); }
+    const T = __potato.ts, rr = await T.shim.prepareForTrain(c, W, H, null);
+    return T.data.create(rr.trace, { name: 'pic-' + seed + (o.tweak ? 'b' : '') + '.png' }, rr.models, T.shim.pipelineInfo());
+  };
+  window.TSGT = async (id, f) => { const T = __potato.ts.data, s = await T.get(id); for (const p of s.persons) if (!p.removed) T.ensureGt(p, s.image.w, s.image.h); await f(s, __potato.ts.rle); T.touch(s); return T.put(s); };
+  window.TSOK = id => __potato.ts.data.setStatus(id, 'confirmed');
+})()"""
+
+
+def rle_decode(r):   # COCO 압축 RLE → 행 우선 0/1 목록 (pycocotools와 따로 짠 것)
+    cnts, p, s = [], 0, r['counts']
+    while p < len(s):
+        x, k, more = 0, 0, True
+        while more:
+            c = ord(s[p]) - 48; x |= (c & 0x1f) << (5 * k); more = bool(c & 0x20); p += 1; k += 1
+            if not more and (c & 0x10): x |= -1 << (5 * k)
+        if len(cnts) > 2: x += cnts[-2]
+        cnts.append(x)
+    h, w = r['size']; m = bytearray(w * h); pos, v = 0, 0
+    for c in cnts:
+        if v:
+            for q in range(pos, pos + c): x, y = divmod(q, h); m[y * w + x] = 1
+        pos += c; v ^= 1
+    return m
