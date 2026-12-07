@@ -2,8 +2,8 @@
 import { makeRig } from './rig.gen.js';
 import { makeAi2 } from './ai2.gen.js';
 import { idb as store } from '../core/store.js';
-import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText } from '../core/ai.js';
-import { missingFiles, idsOfPack } from '../core/packs.js';
+import { aiLoad, aiCall, samState, aiDevice, charMask, samIds, aiErrText, fileIdOf, modelSource, samBig } from '../core/ai.js';
+import { missingFiles, idsOfPack, MAN } from '../core/packs.js';
 import { saveFiles } from '../core/files.js';
 import { ensureModels } from '../ui/aitools.js';
 import { toast as say } from '../ui/overlay.js';
@@ -56,6 +56,30 @@ export const openRig = from => load().rgOpen(from);
 // 구멍 메우기(AI 지우개): px = RGBA, hole = 0~1(메울 곳) → { px, by: 'lama' | 'blur' }
 export const fillHole = (px, hole, W, H, tk) => load().dpFill(px, hole, W, H, tk);
 export const rigSaved = async key => !!(await store.get('blobs', 'kv:rig:' + key));
+
+// ---- Training Studio(학습 데이터 만들기)에서 쓰는 것 ----
+// 리깅 창 없이 '캐릭터 움직이기'와 똑같이 준비해서(같은 코드 = 나중에 견줄 때의 기준), AI가 처음 낸 값(trace)을 돌려줘요.
+// → { main, trace, models }. trace = { c(작업 그림), W, H, scale, A0raw, A0, boxesRaw, kept, people[{ cz, cid, name, box, K, A, fillM, eyes }], autoParts, bodyOnly, trim }
+export const trainPacksReady = () => ensureModels(NEED());
+export const trainProgress = title => czProgress(title);
+export async function prepareForTrain(src, W, H, tk) {
+  const main = await load().rgPrepare(src, W, H, tk);
+  if (!main.trace) throw new Error('AI 처음 값을 적어 두지 못했어요');
+  return { main, trace: main.trace, models: modelPrints() };
+}
+// 붙은 캐릭터 자동 나누기 후보 (리깅 창 ② 부위 나누기의 그것과 같아요)
+export const autoTwo = (rig, tk) => load().rgAutoTwo(rig, tk);
+// 이 준비에 쓴 모델의 지문: 어떤 팩 파일(sha256은 팩 파일 기준)이었는지, 내 모델로 바꿔 끼웠는지
+export const TRAIN_KEYS = ['isnet', 'person', 'pose', 'samE', 'samD', 'eye'];
+export function modelPrints() {
+  const out = {};
+  for (const key of TRAIN_KEYS) {
+    const file = fileIdOf(key), f = MAN.files.find(x => x.id === file);
+    out[key] = { file, sha256: f ? f.sha256 : null, mine: (modelSource.about && modelSource.about(key)) || null };
+  }
+  return out;
+}
+export const pipelineInfo = () => ({ rgMax: 2048, personThr: 0.4, skelThr: 0.3, samBig: samBig() });
 
 // 8.x의 AI 계산들(자동 흰칠·선화·깊이·중간 장면). 설정은 czCfg, 선화 세기는 aiLine에 넣어요
 export const aiLine = { model: 'F', gain: 1 };

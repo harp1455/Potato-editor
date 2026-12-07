@@ -7,8 +7,11 @@ import { settings } from '../core/settings.js';
 import { run } from '../core/cmd.js';
 import { addCmd } from '../core/cmd.js';
 import { flatten, layerFromBlob, view } from './image.js';
-import { openRig, rigSaved } from '../legacy/shim.js';
-import { dialog, toast, busy } from '../ui/overlay.js';
+import { openRig, rigSaved, prepareForTrain, trainPacksReady, trainProgress, pipelineInfo } from '../legacy/shim.js';
+import { dialog, toast, busy, confirmBox } from '../ui/overlay.js';
+import * as TS from '../core/tsdata.js';
+import { openStudio, openTrainList } from '../ui/tstudio.js';
+import { aiErrText } from '../core/ai.js';
 import { download, clearStealth } from '../core/files.js';
 import { sel } from '../core/select.js';
 import { encodeFrames, canMp4 } from '../core/encode.js';
@@ -102,6 +105,29 @@ async function rigLayer(l) {
   const { layerLook } = await import('../ui/aitools.js'), pic = await layerLook(l);
   rigOpen(pic, l.name, state.project.id + ':m' + m.id, () => selOnLayer(l, m), c && { c: c.id, l: l.id });
 }
+// ---- AI 정답 고치기 (학습 데이터) ----
+// 캐릭터 움직이기와 똑같이 AI로 준비해서, AI가 처음 낸 값을 샘플로 저장하고 정답 고치기 창을 열어요. 같은 그림이면 있던 샘플을 열어요
+async function trainFrom(pic, origin) {
+  const hs = await TS.hashes(TS.workImage(pic)), old = await TS.findBySha(hs.sha256);
+  if (old) { if (await confirmBox('이미 있는 샘플', '이 그림으로 만든 학습 샘플이 이미 있어요. 그 샘플을 열까요?', '열기')) openStudio(old); return; }
+  if (!(await trainPacksReady())) return;
+  const tk = trainProgress('AI 처음 값을 만드는 중');
+  let r;
+  try { tk.set('AI 모델 준비하는 중… (처음엔 조금 걸려요)', 0.03); r = await prepareForTrain(pic, pic.width, pic.height, tk); tk.done(); }
+  catch (e) { tk.done(); const msg = String(e && e.message); if (msg !== 'stop') toast(msg === 'nochar' ? '그림에서 캐릭터를 찾지 못했어요. 캐릭터가 또렷이 보이는 그림으로 해 주세요.' : 'AI 처음 값을 만들지 못했어요. ' + aiErrText(e), 'err'); return; }
+  let id;
+  try { id = await TS.create(r.trace, origin, r.models, pipelineInfo()); }
+  catch (e) { if (e && e.code === 'dup') { openStudio(e.id); return; } toast('샘플을 저장하지 못했어요. ' + ((e && e.message) || ''), 'err'); return; }
+  toast('AI가 처음 낸 값을 저장했어요. 틀린 곳을 고쳐 주세요.');
+  await openStudio(id);
+}
+async function trainLayer(l) {
+  const m = mediaOf(l), c = canvasOf(); if (!m) return;
+  const { layerLook } = await import('../ui/aitools.js'), pic = await layerLook(l);
+  trainFrom(pic, { name: l.name, projectId: state.project.id, mediaId: m.id, canvasId: c ? c.id : null, rigKey: state.project.id + ':m' + m.id });
+}
+async function trainCanvas() { const c = canvasOf(); if (c) trainFrom(await flatten(c), { name: c.name, projectId: state.project.id, mediaId: null, canvasId: c.id, rigKey: state.project.id + ':c' + c.id }); }
+
 async function rigCanvas() { const c = canvasOf(); if (c) rigOpen(await flatten(c), c.name, state.project.id + ':c' + c.id, () => (sel.any && sel.id === c.id ? sel.cv : null)); }
 
 export const characterRoom = {
@@ -125,9 +151,13 @@ export const characterRoom = {
         !c ? h('p.lead', null, '먼저 이미지 작업실에서 그림을 열어 주세요.') : h('div.char-list', null,
           [...c.layers].reverse().map((l, i) => h('div.char-item', null, h('img', { src: state.thumbs.get(l.mediaId) || '', alt: '' }),
             h('div', null, h('b', null, l.name), saved[c.layers.length - 1 - i] ? h('small.saved', null, '하던 작업이 있어요') : h('small', null, (m => m ? `${m.w} × ${m.h}` : '')(mediaOf(l)))),
-            h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => rigLayer(l) }, saved[c.layers.length - 1 - i] ? '이어서 움직이기' : '이 레이어 움직이기'))),
+            h('div.char-btns', null, h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => rigLayer(l) }, saved[c.layers.length - 1 - i] ? '이어서 움직이기' : '이 레이어 움직이기'),
+              h('button.btn', { title: 'AI가 이 그림에서 찾은 사람·관절·윤곽을 보고 틀린 곳을 고쳐 학습 데이터로 모아요', onclick: () => trainLayer(l) }, '정답 고치기')))),
           c.layers.length > 1 && h('div.char-item', null, h('span'), h('div', null, h('b', null, '그림판 전체'), h('small', null, '보이는 레이어를 한 장으로 합쳐서 움직여요. 캐릭터 찾기와 나누기를 AI가 알아서 해요.')), h('button.btn', { onclick: rigCanvas }, '전체로 움직이기'))),
-        h('p.lead', null, '처음 열 때 AI 팩(배경 지우기, AI 지우개, 캐릭터 움직이기 등)을 받아야 해요. 만든 움직임은 영상(MP4)이나 움짤(WebP, GIF)로 저장하거나, 영상 작업실로 보내 다른 장면과 이어 붙일 수 있어요.'));
+        h('p.lead', null, '처음 열 때 AI 팩(배경 지우기, AI 지우개, 캐릭터 움직이기 등)을 받아야 해요. 만든 움직임은 영상(MP4)이나 움짤(WebP, GIF)로 저장하거나, 영상 작업실로 보내 다른 장면과 이어 붙일 수 있어요.'),
+        h('div.char-steps', null,
+          step(4, 'AI 정답 고치기 (학습 데이터)', "AI가 틀린 곳을 직접 고쳐 두면, 나중에 내 그림에 맞게 AI를 더 가르칠 수 있어요. 위 레이어 줄의 '정답 고치기'를 누르면 AI가 찾은 사람·관절·윤곽이 열려요. 그림과 정답은 이 컴퓨터에만 저장돼요.",
+            h('div.char-btns', null, c && c.layers.length > 1 ? h('button.btn', { onclick: trainCanvas }, '그림판 전체로') : null, h('button.btn', { onclick: () => openTrainList() }, '학습 데이터 모음…')))));
     };
     update();
     return { update };
@@ -137,5 +167,7 @@ export const characterRoom = {
 
 export function registerCharCmds() {
   addCmd(imgOnly({ id: 'char.rigLayer', title: '이 레이어로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => rigLayer(canvasOf().layers.find(l => l.id === state.project.sel)) }, ['image', 'character']));   // 그림판의 레이어로 (컷·영상 작업실에서는 꺼요)
+  addCmd(imgOnly({ id: 'char.train', title: '이 레이어로 AI 정답 고치기 (학습 데이터)', menu: 'AI', group: 'rig', words: '학습 데이터 정답 고치기 교정 라벨 라벨링 관절 키포인트 마스크 training studio', enabled: () => !!(canvasOf() && canvasOf().layers.find(l => l.id === state.project.sel)), run: () => trainLayer(canvasOf().layers.find(l => l.id === state.project.sel)) }, ['image', 'character']));
+  addCmd({ id: 'char.trainList', title: '학습 데이터 모음…', menu: 'AI', group: 'rig', words: '학습 데이터 정답 샘플 목록 검수 training studio', run: () => openTrainList() });
   addCmd(imgOnly({ id: 'char.rigCanvas', title: '그림판 전체로 캐릭터 움직이기', menu: 'AI', group: 'rig', words: '리깅 뼈대 애니메이션', enabled: () => !!canvasOf(), run: rigCanvas }, ['image', 'character']));
 }

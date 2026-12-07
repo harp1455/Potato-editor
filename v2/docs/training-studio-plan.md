@@ -435,3 +435,18 @@ WP 사이 약속(먼저 정해 두는 함수 모양): `tsdata.create(trace, orig
 - **저장 공간**: 2048 PNG가 크면 사용자가 '그림 크기 줄여 저장(긴 쪽 1536)'을 고를 수 있게(좌표는 배율로 같이 바꿈). 기본은 원래 작업 그림.
 - **AI 다시 보기**: 모델을 바꾼 뒤 옛 샘플의 `ai`는 그대로 두고 `ai2`로 더해요(벤치가 아닌 비교 보기용).
 - **8.x 쪽 변경**: rgPrepare 글자가 바뀌면 legacy.mjs 패치가 빌드에서 멈춰요(의도한 안전장치). 패치는 찾을 글을 짧고 안정된 줄로 골라요.
+
+---
+
+## 1단계 구현 메모 (계획과 달라진 곳·다음 단계가 알 것)
+
+- **패치(legacy.mjs)**: 2.5의 패치 1·2를 그대로 넣었어요(엔진 동작은 그대로, `sh.trace`에 적기만). trace = `{ c, W, H, scale, A0raw, A0, boxesRaw, kept, people[{ cz, cid, name, box, K, A, fillM, eyes }], autoParts[{ cid, name, tex }], bodyOnly, trim }`. 몸만 남기기 비율은 엔진이 이미 두는 `sh.cutTried`를 읽어요. `rgFindEyes`가 점수를 버려서 눈 점수는 `null`이에요. 보통 '캐릭터 움직이기'에서도 `main.trace`가 붙지만 대부분 이미 있는 배열을 가리키는 것이라 늘어나는 메모리는 W×H 한 장(A0raw) 정도예요.
+- **shim.js**: `prepareForTrain(src, W, H, tk) → { main, trace, models }`, `trainPacksReady()`, `trainProgress(title)`, `autoTwo(rig, tk)`, `modelPrints()`, `pipelineInfo()`. 내 모델 정보는 `modelSource.about(key)`가 있으면 그 값을 적어요(3단계 `mymodels.js`가 채울 자리, 지금은 늘 `null`).
+- **스키마 더한 것**: `review.checks`(검수 탭 체크 `{ count, body, parts }`), 사람의 `removed: true`(AI가 찾은 사람을 지워도 AI 기록은 남겨야 해서 목록에서 빼지 않고 표시만 해요. 새로 더한 사람은 그냥 지워요), `ai.trim`. `revision`은 1부터, '확정 → 고침'일 때만 올라가요. `ai.autoTwo`는 아직 늘 `[]`(정답 고치기 창에 '붙은 캐릭터 자동 나누기'를 넣지 않았어요).
+- **나누기 잠금은 1단계에서 이미 해요**: 확정하는 순간 `split = { set: splitOf(dup.group), locked: true, by: 'hash' }`. 지금은 `dup.group` = 자기 id예요. 2단계에서 비슷한 그림 묶기를 넣을 때 **확정 전** 샘플의 `dup.group`만 바꾸고, 이미 잠긴 것은 4.4대로 경고·제외해요.
+- **자동 오류**: `det.person.miss/extra`는 '사람 수가 맞아요'를 체크한 뒤에만, `pose.lr_swap`·`pose.point`는 '다 봤어요'인 묶음의 짐작 아닌 점만으로 붙여요(저장할 때마다 다시 계산, 손으로 고른 `rig.*`는 그대로).
+- **단축키**: 숫자 1–5 = 탭인데, 부위 탭에서는 숫자가 부위(1–9, 0 / Shift+숫자)라서 이 탭에서만 탭 바꾸기가 Alt+숫자예요. 나머지는 3.2 그대로(한글 자판은 `baseKey`).
+- **화면**: 덮개는 확대 0.75배 미만이면 1/2 크기, 넘으면 원래 크기로 다시 그려요. 되돌리기는 RLE 글 스냅샷(≤60)이고 바뀐 층만 다시 담아요. 부위는 사람마다 부위 번호 지도(W×H 한 장)로 풀어 두고 `rle.encodeLabels`로 한 번에 담아요.
+- **1단계에 안 넣은 것**: 부위의 가려진 모양(amodal) 칠하기 UI(스키마는 받아요), '리깅 부위 가져오기' 이름 짝짓기 창(대신 AI가 뗀 부위를 고른 부위로 가져오는 단추), 리깅 창의 '학습 데이터로 보내기'(1단계 후반·선택), 'AI 다시 보기'(ai2), 그림 크기 줄여 저장. 얼굴·손 시그마는 `kp133.SIGMAS`에 `null`로 자리만 있어요(3단계에서 mmpose 고정 판에서 옮겨요).
+- **kp133**: 얼굴 점의 좌우(`SIDE`)는 iBUG 차례로 정했어요. 짝의 앞 번호가 캐릭터의 오른쪽인데, 아랫입술(55·56·65)만 반대예요.
+- **시험**: `tests/tsfake.py`(흉내 AI·그림·팩 넣은 척, 두 시험이 같이 씀), `tests/tsdata.py`, `tests/tstudio.py`. 진짜 팩으로는 손으로만 확인했어요(그림은 올리지 않음).

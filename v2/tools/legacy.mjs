@@ -100,6 +100,14 @@ patch("if (t.dataset.rgau) { A().auto[t.dataset.rgau] = v; dirty(); }", "if (t.d
 patch("  let rig = main; // 지금 고치는 캐릭터", "  let rig = main; // 지금 고치는 캐릭터\n  window.__rigDbg = { get rig() { return rig; }, get main() { return main; }, redraw: () => dirty() };   // 시험에서 들여다보는 곳", '시험용 창구');
 patch('<button class="btn sm" data-rga="pick2"', '<button class="btn sm" data-rga="autolegs" title="겹친 다리를 따로 떼어요. 뼈대가 맞춰져 있으면 알아서 찾고, 아니면 다리를 따라 붓으로 한 번 그은 뒤 누르면 윤곽을 맞춰 바로 떼어요">겹친 다리 떼기</button><button class="btn sm" data-rga="pick2"', '겹친 다리 단추');
 patch("else if (act === 'pick2') {", "else if (act === 'autolegs') { const M0 = pmMask(); busy('겹친 다리를 떼어 내는 중…', async tk => { const before = shot(); if (M0) { let N = await rgSamRefine(rig, M0, tk); if (N) { const n = M0.length, f = new Float32Array(n); for (let i = 0; i < n; i++) f[i] = M0[i] / 255; const bl = dpBox(f, rig.W, rig.H, Math.max(4, Math.round(Math.max(rig.W, rig.H) / 110))); for (let i = 0; i < n; i++) N[i] = bl[i] > 0.97 ? 255 : bl[i] < 0.03 ? 0 : N[i]; } else N = M0; const P = await rgSplit(rig, base(), N, '다리 ' + rig.layers.length, tk, chars()); if (!P) { toast('칠한 곳에 캐릭터가 거의 없어요'); return; } st.undo.push(before); st.redo.length = 0; st.selLayer = P.id; st.pm.getContext('2d').clearRect(0, 0, st.pm.width, st.pm.height); st.pmAny = false; toast(`'${P.name}'를 따로 떼어 냈어요. ③ 움직임 만들기에서 움직여 보세요.`, 4600); return; } const made = await rgAutoLegs(rig, tk, chars(), true); if (!made.length) { toast('뼈대만으로는 떼어 낼 다리를 찾지 못했어요. 떼고 싶은 다리를 따라 붓으로 한 번 그은 뒤 이 단추를 다시 눌러 주세요. 윤곽을 맞춰서 바로 떼어 드려요.', 6500); return; } rig.ver++; st.undo.push(before); st.redo.length = 0; toast(`'${made[0].name}'를 따로 떼어 냈어요. 모자라거나 넘친 곳은 붓으로 고칠 수 있어요.`, 4600); }); return; }\n    else if (act === 'pick2') {", '겹친 다리 처리');
+// Training Studio(학습 데이터 만들기): 준비하는 동안 AI가 처음 낸 값을 그대로 적어 둬요 (sh.trace → main.trace).
+// 엔진이 하는 일은 하나도 바꾸지 않고 '적어 두기'만 더해요. 보관본(rgStore)은 정해진 칸만 쓰니 크기도 그대로예요
+patch("const A0 = rgPolish(await aiMask(c, W, H, tk), px, W, H); stopQ();", "const A0raw = await aiMask(c, W, H, tk), A0 = rgPolish(A0raw, px, W, H); stopQ(); sh.trace = { c, W, H, scale: k, A0raw, A0, boxesRaw: [], kept: [], people: [], autoParts: [], bodyOnly: null, trim: 0 };", '학습 기록: 캐릭터 따내기');
+patch("let boxes = await soft(() => rgYolo('person', c, W, H, { x: 0, y: 0, w: W, h: H }, tk), []); stopQ();", "let boxes = await soft(() => rgYolo('person', c, W, H, { x: 0, y: 0, w: W, h: H }, tk), []); stopQ(); sh.trace.boxesRaw = boxes.map(b => ({ ...b }));", '학습 기록: 사람 상자');
+patch("  let people = [];\n  if (kept.length >= 2) {", "  sh.trace.kept = kept.map(b => ({ ...b }));\n  let people = [];\n  if (kept.length >= 2) {", '학습 기록: 고른 상자');
+patch("chars.push(rgNewChar(sh, tex, sk, eyes, i)); if (fillM) chars[chars.length - 1].layers[0].fillM = fillM;", "chars.push(rgNewChar(sh, tex, sk, eyes, i)); if (fillM) chars[chars.length - 1].layers[0].fillM = fillM;\n    sh.trace.people.push({ cz: i, cid: chars[chars.length - 1].cid, box: { ...P.box }, K: P.K ? P.K.map(p => p.slice()) : null, A: P.A, fillM, eyes: eyes.map(e => ({ ...e })) });", '학습 기록: 사람마다');
+patch("for (const L of made) main.autoParts.push((chars.length > 1 ? r.cname + ' ' : '') + L.name); }", "for (const L of made) { main.autoParts.push((chars.length > 1 ? r.cname + ' ' : '') + L.name); sh.trace.autoParts.push({ cid: r.cid, name: L.name, tex: L.tex }); } }", '학습 기록: 자동으로 뗀 부위');
+patch("  for (const r of chars) for (const L of r.layers) rgBuildLayer(r, L);\n  return main;", "  for (const r of chars) for (const L of r.layers) rgBuildLayer(r, L);\n  sh.trace.bodyOnly = sh.cutTried == null ? null : sh.cutTried; sh.trace.trim = sh.trim || 0; for (const p of sh.trace.people) { const r = chars.find(q => q.cid === p.cid); p.name = r ? r.cname : ''; }\n  main.trace = sh.trace;\n  return main;", '학습 기록: 끝');
 
 // 2) rig.js가 쓰는 8.x의 작은 계산 함수들을 그대로 가져와요
 function pick(file, names) {
@@ -115,7 +123,7 @@ export function makeRig(deps) {
   const { ${DEPS.join(', ')} } = deps;
 ${helpers}
 ${rig}
-  return { rgOpen, dpFill };
+  return { rgOpen, dpFill, rgPrepare, rgAutoTwo, rgPoseRun, rgYolo, rgSkeleton, rgFindEyes, rgRestore };
 }
 `);
 
