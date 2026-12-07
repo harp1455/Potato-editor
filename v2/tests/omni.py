@@ -45,9 +45,10 @@ def openItem(page, vid):
     if page.locator(item(page, vid) + '.on').count() == 0: page.click(item(page, vid) + ' .aiv-name')
     page.wait_for_selector(item(page, vid) + '.on')
 
+LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 900}).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 900}).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')

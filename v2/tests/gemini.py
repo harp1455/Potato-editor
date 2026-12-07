@@ -20,9 +20,10 @@ MOCK = """(() => { window.__sent = []; let polls = 0; __potato.settings.set('api
     return ++polls < 2 ? ok({ id: 'v1', status: 'in_progress' }) : ok({ id: 'v1', status: 'completed', steps: [{ content: [{ type: 'video', data: btoa('fakevideo'), mime_type: 'video/mp4' }] }] });
   }; })()"""
 
+LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
@@ -30,7 +31,7 @@ with sync_playwright() as pw:
     P(page, MOCK)
 
     # 더빙: 줄마다 대사·목소리·말투 → 소리 두 개 (만든 소리는 저장 공간에 남아요)
-    page.click('.zone-tab >> text=더빙')
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙')   # 더빙 칸은 컷·영상 작업실에 있어요
     page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕, 오랜만이야.')
     page.click('.zone-body .dub-chips >> text=속삭이듯')
     page.click('.zone-body >> text=+ 대사 더하기'); page.fill('.zone-body textarea[aria-label="2번 대사"]', '<sigh> 보고 싶었어.')
@@ -51,7 +52,7 @@ with sync_playwright() as pw:
 
     # AI 영상: 그림판 → 요청 → 기다림 → 결과
     P(page, "window.__noSafety = false; __sent.length = 0")
-    page.click('.mb-item >> text=AI'); page.click('.menu-more >> text=제미나이'); page.click('.menu-sub >> text=AI 영상 만들기')   # 제미나이 명령은 옆으로 펼치는 작은 메뉴(▸)에 모였어요
+    page.keyboard.press('Alt+1'); page.click('.zone-tab >> text=AI'); page.click('.ai-item >> text=AI 영상 만들기')   # AI는 오른쪽 AI 칸에만 있어요
     # 영상 비율은 16:9와 9:16뿐: 고르는 칸에 그 둘만 있고, 보낼 첫 장면이 그 비율로 다듬어져요
     assert [o for o in page.locator('select[aria-label="화면 비율"] option').all_inner_texts()][1:] == ['가로 16:9', '세로 9:16']
     page.select_option('select[aria-label="화면 비율"]', '9:16'); page.select_option('select[aria-label="맞추는 법"]', 'blur'); page.wait_for_timeout(300)

@@ -55,9 +55,10 @@ def drag(page, a, b):
     sa, sb = scr(page, *a), scr(page, *b); page.mouse.move(*sa); page.mouse.down(); page.mouse.move(*sb, steps=8); page.mouse.up()
 focus = lambda page: page.locator('canvas.viewport').focus()
 
+LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     page.wait_for_function("__potato.ai && __potato.ai.aiHooks.czr && __potato.packs && __potato.store && __potato.image && __potato.batch && __potato.cut")
@@ -67,7 +68,7 @@ with sync_playwright() as pw:
     P(page, "F.miss = 200")   # '나'는 못 찾아요
 
     # ---- 1) 열린 그림판 모두 자동 흰칠: 메뉴 → 그림판마다 바탕 그림에 이어진 흰칠 레이어, 못 찾은 그림판 알림 ----
-    page.click('.mb-item >> text=AI'); page.click('.menu >> text=열린 그림판 모두 자동 흰칠 (3개)'); czdone(page, 0)
+    page.click('.zone-tab[data-panel="ai"]'); page.click('.ai-item >> text=열린 그림판 모두 자동 흰칠 (3개)'); czdone(page, 0)   # 새 화면: AI는 오른쪽 AI 칸에
     cz = P(page, CVS + ".map(c => ({ czr: c.czr, ls: c.layers.map(l => ({ n: l.name, k: l.link && l.link.kind, of: l.link && l.link.of, paint: !!l.paint, x: l.x, y: l.y })), base: c.layers[0].id }))")
     assert [c['czr'] for c in cz] == [{'ok': False, 'hit': True}, {'ok': False, 'hit': False}, {'ok': False, 'hit': True}], cz
     assert [len(c['ls']) for c in cz] == [2, 1, 2] and all(c['ls'][1]['k'] == 'censor' and c['ls'][1]['of'] == c['base'] and c['ls'][1]['paint'] for c in (cz[0], cz[2]))
@@ -213,7 +214,7 @@ with sync_playwright() as pw:
     for k in ['ai.people', 'ai.bgSplit', 'ai.dof', 'ai.parallax', 'ai.editByText', 'char.rigLayer', 'ai.censorAll']:
         assert T(k)[1] is False, k
     assert T('ai.people')[0].endswith('(이미지 작업실에서)')
-    page.click('.mb-item >> text=AI'); shot(page, '04-cut-ai-menu'); page.click('.menu >> text=배경 지우기 (고른 컷 그림)')
+    page.click('.zone-tab[data-panel="ai"]'); shot(page, '04-cut-ai-menu'); page.click('.ai-item >> text=배경 지우기 (고른 컷 그림)')
     page.wait_for_function(PG + ".els[0].layers && " + PG + ".els[0].layers.length === 1")
     L = P(page, PG + ".els[0].layers[0]"); assert (L['ix'], L['iy'], L['is'], L['ir'], L['ifx']) == (30, -20, 1.3, 10, True), L   # 같은 자리·크기·돌리기·뒤집기
     assert hist() == lay0   # 이미지 작업실 그림판은 그대로
@@ -366,7 +367,7 @@ with sync_playwright() as pw:
     assert P(page, ELS + ".filter(e => e.type === 'bubble' && e.from == null).map(e => e.text)") == ['가', '나']
     P(page, "window.fetch = window.__gf; __potato.settings.set('textModel', 'gemini-3.8-flash')")
     # AI 더빙·AI 영상의 예상 금액도 같은 일·같은 모델의 지난 기록으로 보정해요 (기록이 하나면 아직 안 해요)
-    page.click('.zone-tab >> text=더빙')
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙')
     if not page.locator('.zone-body textarea[aria-label="1번 대사"]').count(): page.click('.zone-body button >> text=+ 대사 더하기')
     LN = '오늘은 정말 날씨가 좋네요. ' * 12; usd = lambda t: float(re.search(r'\(\$([\d.]+)\)', t).group(1))
     page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
@@ -463,7 +464,7 @@ with sync_playwright() as pw:
 
     # ---- 최종 검수: AI 일꾼은 쉬면(1분 반) 또는 작업을 바꾸면 모델을 내려놓아요, 'AI 메모리 비우기', 더빙의 설정 문제는 대사 줄 탓이 아니에요,
     #      그림판에서 검토하던 일괄 처리는 작업에 저장돼서 다시 열어도 '마저 하기'가 이어져요 ----
-    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.clock.install(); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
     P(page, FAKE); FREE = "__potato.cmds().find(c => c.id === 'ai.free')"
     P(page, "__potato.ai.aiLoad('isnet')"); page.wait_for_function("__potato.ai.aiHeld()")
@@ -478,11 +479,11 @@ with sync_playwright() as pw:
     assert P(page, FREE + ".enabled()") is False
     ctx.close()
     # 더빙: API 키가 없으면 그것만 알려요 (대사 줄을 빨갛게 하지 않고, AI 작업에도 '끝났어요'가 아니라 실패로)
-    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.add_init_script("(() => { const of = window.fetch; window.fetch = (u, o) => /generativelanguage|googleapis/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ error: { message: 'mock' } }), { status: 400 })) : of(u, o); })()")   # 진짜 API로는 보내지 않아요
     page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
     P(page, "__potato.settings.set('apiKey', '')"); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
-    page.click('.zone-tab >> text=더빙'); page.wait_for_selector('.zone-body .dub'); page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕')
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙'); page.wait_for_selector('.zone-body .dub'); page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕')
     page.click('.zone-body [data-dub="go"]'); page.wait_for_function("__potato.ai.jobs.some(j => j.title === '더빙' && j.state !== 'run')"); page.wait_for_timeout(200)
     ts = ' '.join(P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)"))
     assert 'API 키' in ts and '빨간 줄' not in ts, ts
@@ -490,7 +491,7 @@ with sync_playwright() as pw:
     assert '못 만듦' not in ' '.join(page.locator('.zone-body .dub').all_inner_texts())
     ctx.close()
     # 일괄 처리의 그림판 검토: 기다리는 일이 작업에 저장돼서, 다시 켜도 '일괄 처리 마저 하기'와 일괄 처리 작업실의 줄이 이어져요. '그만두기'로 지워요
-    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.image && __potato.batch")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(FILES[:1]); page.wait_for_function("__potato.state.project.media.length === 1")

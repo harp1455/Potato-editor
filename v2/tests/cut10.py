@@ -124,9 +124,9 @@ with sync_playwright() as pw:
     tt = P(page, ELS + ".at(-1)"); assert tt['type'] == 'text' and tt['text'] == '펑' and tt['glow'] == 45 and abs(tt['x'] + tt['w'] / 2 - 200) < 2 and abs(tt['y'] + tt['h'] / 2 - 1000) < 2, tt
     P(page, "__potato.settings.set('cutDef', {})"); page.keyboard.press('Escape')
     page.mouse.click(SX(100), SY(1200), button='right'); page.click('.menu-item >> text=여기에 글자 넣기'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')
-    tt = P(page, ELS + ".at(-1)"); assert abs(tt['x'] + tt['w'] / 2 - 100) < 2 and abs(tt['y'] + tt['h'] / 2 - 1200) < 2, tt
+    tt = P(page, ELS + ".at(-1)"); assert abs(tt['x'] + tt['w'] / 2 - 100) < 3 and abs(tt['y'] + tt['h'] / 2 - 1200) < 3, tt   # 화면이 작으면 1화소가 2px 넘게 돼요
     page.keyboard.press('Escape'); page.mouse.click(SX(650), SY(1100), button='right'); page.click('.menu-item >> text=여기에 말풍선 넣기'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')
-    bb = P(page, ELS + ".at(-1)"); assert bb['type'] == 'bubble' and abs(bb['x'] + bb['w'] / 2 - 650) < 2 and abs(bb['y'] + bb['h'] / 2 - 1100) < 2, bb
+    bb = P(page, ELS + ".at(-1)"); assert bb['type'] == 'bubble' and abs(bb['x'] + bb['w'] / 2 - 650) < 3 and abs(bb['y'] + bb['h'] / 2 - 1100) < 3, bb
     # 요소 위에서 우클릭하면 그 요소가 골라지고 그 요소의 메뉴가 떠요. 빈 곳 '여기에 붙여넣기'는 누른 자리에
     page.keyboard.press('Escape'); page.mouse.click(SX(b1['x'] + 120), SY(b1['y'] + 75), button='right'); page.wait_for_selector('.menu-item >> text=글자에 맞추기'); assert SEL() == 'b1'
     page.click('.menu-item >> text=복사'); page.mouse.click(SX(150), SY(250), button='left'); page.keyboard.press('Escape')
@@ -558,7 +558,7 @@ with sync_playwright() as pw:
     P(page, """(m => { const pg = %s; pg.w = 800; pg.h = 1280; pg.els = [{ id: 'q1', type: 'panel', x: 40, y: 40, w: 340, h: 260, mediaId: m[0], ix: 0, iy: 0, is: 1, bw: 3 }, { id: 'q2', type: 'panel', x: 420, y: 40, w: 340, h: 260, mediaId: m[1], ix: 0, iy: 0, is: 1, bw: 3 }];
       __potato.store.commit('시험: 컷 둘'); __potato.cut.pick('q1'); })(%s)""" % (PG, json.dumps(mids))); page.wait_for_timeout(150)
     page.locator('canvas.viewport').focus(); n0 = P(page, HN)
-    page.click('.mb-item >> text=컷'); page.wait_for_selector('.menu'); f0 = P(page, "document.activeElement.textContent")
+    page.click('.mb-item >> text=페이지'); page.wait_for_selector('.menu'); f0 = P(page, "document.activeElement.textContent")
     page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.wait_for_timeout(500)
     assert P(page, EL('q1') + ".y") == 40 and P(page, HN) == n0 and P(page, "document.activeElement.textContent") != f0   # 화살표는 메뉴 줄을 옮겨요 (고른 컷은 그대로)
     page.keyboard.press('Escape'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and SEL() == 'q1'   # Esc는 메뉴만 닫아요

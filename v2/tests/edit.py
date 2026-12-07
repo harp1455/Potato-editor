@@ -82,7 +82,7 @@ with sync_playwright() as pw:
 
     # 보정: 속성 칸의 밝기 → 원본은 그대로, 값만 레이어에
     P(page, "__potato.state.project.sel = __potato.state.project.canvases[0].layers[0].id; __potato.emit()")
-    page.keyboard.press('Control+d'); page.keyboard.press('v'); page.click('.zone-tab >> text=속성')
+    page.keyboard.press('Control+d'); page.keyboard.press('v'); page.click('.zone-tab >> text=보정')
     P(page, "(() => { const i = document.querySelector('input[aria-label=\"밝기\"]'); i.value = -60; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()")
     assert P(page, "__potato.state.project.canvases[0].layers[0].adj.bright") == -60
     shot(page, '32-adjust')
@@ -98,6 +98,7 @@ with sync_playwright() as pw:
     assert page.locator('input[aria-label="노출"]').count() == 1 and page.locator('input[aria-label="선명하게"]').count() == 1
     P(page, "(() => { const l = __potato.state.project.canvases[0].layers[0]; l.adj = { bright: -60, black: 80, temp: 60 }; __potato.emit(); })()")
     # 곡선: 가운데 점을 위로 끌면 중간 밝기가 밝아져요. 두 번 누르면 처음으로
+    page.click('summary >> text=더 많은 보정'); page.wait_for_function("document.querySelector('canvas.curve') && document.querySelector('canvas.curve').getBoundingClientRect().height > 0"); page.wait_for_timeout(200)   # 곡선은 '더 많은 보정' 안에 있어요
     page.locator('canvas.curve').scroll_into_view_if_needed(); cb = page.locator('canvas.curve').bounding_box(); pxa = P(page, FLAT)   # 보정 프리셋이 위에 생겨서 곡선이 조금 아래에 있어요
     page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] / 2); page.mouse.down(); page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] * 0.2, steps=3); page.mouse.up()
     cu = P(page, "__potato.state.project.canvases[0].layers[0].adj.curve"); pxb = P(page, FLAT); assert len(cu) == 5 and cu[2] > 0.7 and cu[0] == 0 and pxb[:3] != pxa[:3], (cu, pxa, pxb)
@@ -124,7 +125,7 @@ with sync_playwright() as pw:
     import zipfile as _z; zn = _z.ZipFile(dl.value.path()).namelist(); assert len(zn) == 4 and sum(n.endswith('.jpg') for n in zn) == 2, zn
     # 8.x에서 옮긴 것: 섞는 법, 뒤집기, 고른 곳 모자이크(새 레이어), 고른 곳으로 자르기
     C0 = "__potato.state.project.canvases[0]"
-    P(page, "(() => { const c = %s; __potato.state.layerId = c.layers[0].id; __potato.emit(); })()" % C0); assert page.locator('select[aria-label="섞는 법"]').count() == 1
+    P(page, "(() => { const c = %s; __potato.state.layerId = c.layers[0].id; __potato.emit(); })()" % C0); page.click('.zone-tab >> text=속성'); assert page.locator('select[aria-label="섞는 법"]').count() == 1
     P(page, "__potato.run('layer.flipX')"); assert P(page, C0 + ".layers[0].flipX") is True; page.keyboard.press('Control+z')
     nl = P(page, C0 + ".layers.length"); P(page, "__potato.sel.selRect('new', 30, 30, 120, 90)"); P(page, "__potato.run('sel.mosaic')"); page.wait_for_function(C0 + ".layers.length === %d" % (nl + 1)); assert P(page, C0 + ".layers.at(-1).name") == '모자이크'
     page.keyboard.press('Control+z'); wh = P(page, "[%s.w, %s.h]" % (C0, C0)); P(page, "__potato.sel.selRect('new', 30, 30, 120, 90)"); P(page, "__potato.run('sel.crop')"); assert P(page, "[%s.w, %s.h]" % (C0, C0)) == [120, 90]
@@ -199,7 +200,7 @@ with sync_playwright() as pw:
     assert P(page, A + "(40, 40)") == 255 and P(page, A + "(200, 200)") == 0
     P(page, "__potato.run('layer.maskOff')"); assert P(page, A + "(200, 200)") == 255
     P(page, "(id => { __potato.state.layerId = id; __potato.emit(); })('%s')" % lid)
-    page.click('text=보정 처음으로'); assert P(page, "__potato.state.project.canvases[0].layers[0].adj") is None
+    page.click('.zone-tab >> text=보정'); page.click('text=보정 처음으로'); assert P(page, "__potato.state.project.canvases[0].layers[0].adj") is None
 
     # NovelAI 연동은 뺐어요: 패널·명령이 없어요
     assert page.locator('.zone-tab >> text=NovelAI').count() == 0

@@ -1,13 +1,14 @@
 import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
-import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom } from './core/cmd.js';
+import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn } from './core/cmd.js';
 import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, setSaveErrHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
 import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
 import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText } from './ui/overlay.js';
 import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js';
-import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, resetLayout, layout, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
+import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
+import { menuOf, menusFor, aiCmds, subOf } from './ui/menus.js';
 import { PANELS } from './ui/panels.js';
 import { imageRoom, registerImageCmds, setMenuItem, openMedia, flatten } from './rooms/image.js';
 import { cutRoom, registerCutCmds, renderPage } from './rooms/cut.js';
@@ -22,14 +23,16 @@ import { registerAiCmds, packsPane, jobChip } from './ui/aitools.js';
 import { registerNaiInfo } from './ui/naiinfo.js';
 import { registerApiCost } from './ui/apicost.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
-import { costOf, money, totals, krw } from './core/cost.js';
+import { costOf, money, won, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
 import { preamble, check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
-const ROOMS = [imageRoom, cutRoom, videoRoom, characterRoom, batchRoom];
-const roomOf = () => ROOMS.find(r => r.id === settings.get('room')) || imageRoom;
-const MENUS = ['파일', '편집', '보기', '레이어', '고르기', '컷', '영상', 'AI', '도구', '작업실', '도움말'];
+const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
+const ROOM_KEY = { image: 1, cut: 2, video: 3, character: 4, batch: 5 };   // 알파와 같은 단축키
+// 작업실 바꾸기에 보이는 작업실: 캐릭터는 실험실에서 켜야 생겨요
+const shownRooms = () => ROOMS.filter(r => r.id !== 'character' || labOn('character'));
+const roomOf = () => shownRooms().find(r => r.id === settings.get('room')) || imageRoom;
 
 let live = null;      // 지금 가운데에 떠 있는 작업실
 const els = {};
@@ -66,24 +69,18 @@ function registerCmds() {
   addCmd({ id: 'edit.redo', title: '다시 하기', menu: '편집', keys: 'Ctrl+Shift+Z', enabled: canRedo, run: redo });
   addCmd({ id: 'app.settings', title: '설정…', menu: '편집', keys: 'Ctrl+,', run: () => settingsDialog() });
   addCmd({ id: 'view.palette', title: '명령 찾기…', menu: '보기', keys: 'Ctrl+K', words: '검색 찾기', run: palette });
-  addCmd({ id: 'view.rooms', title: '화면 방식: 작업실 나누기', menu: '보기', group: 'mode', checked: () => settings.get('layoutMode') === 'rooms', run: () => settings.set('layoutMode', 'rooms') });
-  addCmd({ id: 'view.single', title: '화면 방식: 한 화면에 모두', menu: '보기', group: 'mode', checked: () => settings.get('layoutMode') === 'single', run: () => settings.set('layoutMode', 'single') });
   Object.entries(PANELS).forEach(([id, p]) => addCmd({ id: 'panel.' + id, title: p.title + ' 패널', menu: '보기', group: 'panel', checked: () => hasPanel(id), run: () => togglePanel(id) }));
-  addCmd({ id: 'view.resetLayout', title: '패널 배치 처음으로', menu: '보기', group: 'panel', run: () => { resetLayout(); toast('이 화면의 패널 배치를 처음 모양으로 돌렸어요.'); } });
   // 자리 접기: 탭은 그대로 두고 자리만 접어요. 작업실마다 따로 기억해요 (8.x의 왼쪽 패널·오른쪽 속성 칸 켜고 끄기)
-  const hasTabs = z => () => layout()[z].tabs.length > 0;
   addCmd({ id: 'view.focus', title: '패널 모두 숨기기 (그림만 크게)', menu: '보기', group: 'fold', keys: 'Ctrl+\\', words: '집중 모드 넓게 접기 펼치기 전체', checked: focusOn, run: () => { const on = !focusOn(); toggleFocus(); if (on) toast(`패널을 모두 접었어요. ${fmtKeys(keysOf('view.focus'))}를 한 번 더 누르거나 가장자리의 패널 이름을 누르면 다시 펼쳐져요.`); } });
-  addCmd({ id: 'view.foldLeft', title: '왼쪽 자리 접기', menu: '보기', group: 'fold', words: '패널 숨기기 펼치기', enabled: hasTabs('left'), checked: () => folded('left'), run: () => foldZone('left') });
-  addCmd({ id: 'view.foldRight', title: '오른쪽 자리 접기', menu: '보기', group: 'fold', words: '패널 숨기기 펼치기 속성', enabled: hasTabs('right'), checked: () => folded('right'), run: () => foldZone('right') });
-  addCmd({ id: 'view.foldBottom', title: '아래 자리 접기', menu: '보기', group: 'fold', words: '패널 숨기기 펼치기', enabled: hasTabs('bottom'), checked: () => folded('bottom'), run: () => foldZone('bottom') });
+  addCmd({ id: 'view.foldLeft', title: '왼쪽 자리 접기', menu: '보기', group: 'fold', words: '패널 숨기기 펼치기', checked: () => folded('left'), run: () => foldZone('left') });
+  addCmd({ id: 'view.foldRight', title: '오른쪽 자리 접기', menu: '보기', group: 'fold', words: '패널 숨기기 펼치기 속성', checked: () => folded('right'), run: () => foldZone('right') });
   addCmd({ id: 'view.status', title: '아래 상태 줄', menu: '보기', group: 'fold', words: '상태 표시줄 숨기기', checked: () => settings.get('statusBar') !== false, run: () => settings.set('statusBar', settings.get('statusBar') === false) });
-  ROOMS.forEach((r, i) => addCmd({ id: 'room.' + r.id, title: r.title + ' 작업실', menu: '작업실', keys: 'Alt+' + (i + 1), checked: () => settings.get('room') === r.id, run: () => settings.set('room', r.id) }));
+  ROOMS.forEach(r => addCmd({ id: 'room.' + r.id, title: r.title + ' 작업실', menu: '보기', group: 'room', keys: 'Alt+' + ROOM_KEY[r.id], checked: () => settings.get('room') === r.id, run: () => settings.set('room', r.id) }));
   addCmd({ id: 'view.full', title: '전체 화면', menu: '보기', keys: 'F11', checked: () => !!document.fullscreenElement, run: async () => { const T = window.__TAURI__; try { if (T && T.window) { const w = T.window.getCurrentWindow(); await w.setFullscreen(!(await w.isFullscreen())); } else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (_) { toast('전체 화면으로 바꾸지 못했어요.', 'err'); } } });
   addCmd({ id: 'help.guide', title: '사용법', menu: '도움말', keys: 'F1', run: helpDialog });
   addCmd({ id: 'help.changes', title: '업데이트 기록', menu: '도움말', run: () => { const u = 'https://github.com/harp1455/Potato-editor/releases', T = window.__TAURI__; if (T && T.opener && T.opener.openUrl) T.opener.openUrl(u); else window.open(u, '_blank', 'noopener'); } });
   addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
   addCmd({ id: 'help.errors', title: '오류 기록…', menu: '도움말', words: '로그 log 에러 거절', run: errDialog });
-  addCmd({ id: 'help.plan', title: '2.0에서 달라지는 것', menu: '도움말', run: planDialog });
   addCmd({ id: 'help.update', title: '새 판 확인', menu: '도움말', run: () => checkUpdate(false) });
   addCmd({ id: 'tool.swatches', title: '색 견본…', menu: '도구', group: 'color', words: '팔레트 색상 스포이드 palette', run: swatchDialog });
   addCmd({ id: 'help.usage', title: 'API 사용 기록', menu: '도움말', run: usageDialog });
@@ -118,28 +115,40 @@ function registerCmds() {
 function build() {
   const app = h('div.app');
   els.menubar = h('nav.menubar', { 'aria-label': '메뉴' });
-  els.name = h('input.proj-name', { type: 'text', 'aria-label': '작업 이름', spellcheck: 'false', onchange: e => { state.project.name = e.target.value.trim() || '새 작업'; commit('작업 이름 바꾸기'); } });
-  els.switch = h('div.room-switch', { role: 'tablist', 'aria-label': '가운데 화면' });
-  // 작업 바꾸기: 이름 옆 단추로 최근 작업을 바로 (8.x의 작업 탭처럼 두 번 누르면 바뀌어요)
-  const pb = h('button.icon-btn.proj-btn', { title: `다른 작업으로 바꾸기 (최근 작업, ${fmtKeys(keysOf('file.nextProject'))})`, 'aria-label': '최근 작업', 'aria-haspopup': 'menu', onclick: async () => { await loadRecent(); const r = pb.getBoundingClientRect(), it = recentItems(9); showMenu([...(it.length ? it : [{ head: '최근 작업' }, { label: '아직 다른 작업이 없어요', disabled: true, run: () => {} }]), '-', cmdItem(cmd('file.new')), cmdItem(cmd('file.projects'))], r.left, r.bottom + 2, pb); } }, icon('chevron', 12));
+  els.switch = h('div.room-switch', { role: 'tablist', 'aria-label': '작업실' });
+  // 작업 이름: 누르면 최근 작업과 작업 목록 (8.x의 작업 탭처럼). 이름 바꾸기는 메뉴 안에서
+  els.proj = h('button.proj-btn', { 'aria-haspopup': 'menu', onclick: async () => { await loadRecent(); const r = els.proj.getBoundingClientRect(), it = recentItems(9);
+    showMenu([{ label: '이 작업 이름 바꾸기…', run: () => run('file.renameProject') }, cmdItem(cmd('file.projects')), cmdItem(cmd('file.new')), '-', ...(it.length ? it : [{ head: '최근 작업' }, { label: '아직 다른 작업이 없어요', disabled: true }])], r.left, r.bottom + 2, els.proj); } });
+  els.pal = h('button.top-chip.pal-chip', { onclick: () => run('view.palette') }, icon('search'), h('span.grow', null, '명령 찾기'), els.palKbd = h('kbd'));
+  els.send = h('button.top-chip', { 'aria-haspopup': 'menu', onclick: () => sendMenu() }, h('span', null, '보내기'), icon('chev', 12));
+  els.out = h('button.top-chip.primary', { onclick: () => exportNow() }, '내보내기');
+  els.gear = h('button.icon-btn.top-gear', { 'aria-label': '설정', onclick: () => run('app.settings') }, icon('gear'));
   const top = h('header.top', null,
-    h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' }), h('span.brand-name', null, APP_NAME)),
-    els.menubar, els.name, pb, els.switch, h('span.grow'),
-    els.pal = h('button.top-btn', { onclick: () => run('view.palette') }, icon('search'), h('span', null, '명령 찾기'), els.palKbd = h('kbd')),
-    els.mode = h('button.icon-btn', { onclick: () => settings.set('layoutMode', settings.get('layoutMode') === 'rooms' ? 'single' : 'rooms') }),
-    els.gear = h('button.icon-btn', { 'aria-label': '설정', onclick: () => run('app.settings') }, icon('gear')));
-  els.rail = h('nav.rail', { 'aria-label': '작업실' });
+    h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' })),
+    els.menubar, els.proj, h('span.grow'), els.switch, h('span.grow'), els.pal, els.send, els.out, els.gear);
   els.work = h('div.work');
   els.center = h('main.center');
   els.status = h('footer.status');
-  app.append(top, h('div.body', null, els.rail, els.work), els.status);
+  app.append(top, h('div.body', null, els.work), els.status);
   document.body.append(app);
-
-  MENUS.forEach(name => {
-    const b = h('button.mb-item', { 'aria-haspopup': 'menu', onclick: () => (b.classList.contains('on') ? closeMenu() : openMenu(b, name)), onpointerenter: () => { if (document.querySelector('.mb-item.on') && !b.classList.contains('on')) openMenu(b, name); } }, name);   // 열린 메뉴 이름을 다시 누르면 닫혀요
-    els.menubar.append(b);
-  });
 }
+function renderMenubar() {
+  els.menubar.replaceChildren(...menusFor(roomOf().id).map((name, i, all) => {
+    const own = i >= 3 && i < all.length - 1;   // 가운데 두 개는 작업실 메뉴 (금색 글자)
+    const b = h('button.mb-item' + (own ? '.own' : ''), { 'aria-haspopup': 'menu', onclick: () => (b.classList.contains('on') ? closeMenu() : openMenu(b, name)), onpointerenter: () => { if (document.querySelector('.mb-item.on') && !b.classList.contains('on')) openMenu(b, name); } }, name);   // 열린 메뉴 이름을 다시 누르면 닫혀요
+    return b;
+  }));
+}
+// 보내기: 지금 작업실에서 다른 작업실로 (이미지 → 컷·영상, 컷 → 영상·이미지)
+const SEND = { image: ['canvas.toCut', 'video.sendImage'], cut: ['video.sendCut', 'ai.cutEdit'], video: [], batch: [], character: [] };
+function sendMenu() {
+  const list = (SEND[roomOf().id] || []).map(id => cmd(id)).filter(Boolean), r = els.send.getBoundingClientRect();
+  showMenu(list.length ? list.map(cmdItem) : [{ label: '이 작업실에서는 보낼 곳이 없어요', disabled: true }], r.left, r.bottom + 2, els.send);
+}
+// 내보내기: 작업실마다 대표 내보내기 창
+const OUT = { image: 'file.exportDlg', cut: 'cut.exportDlg', video: 'video.export', batch: 'batch.run', character: null };
+const outCmd = () => { const id = OUT[roomOf().id]; return id ? cmd(id) : null; };
+function exportNow() { const c = outCmd(); if (c && canRun(c)) run(c.id); else toast('지금은 내보낼 것이 없어요.'); }
 const LAST = new Set(['packs']);
 const FIRST = { '컷': ['page', undefined, 'split', 'bubble'] };
 const JOIN = new Set(['naiinfo', 'rig', 'gemini']);   // 작은 메뉴(▸) 하나뿐인 묶음끼리는 줄을 긋지 않아요 (AI 메뉴가 720px 화면에 들어가게)   // 메뉴마다 먼저 보일 묶음 (컷: 페이지·컷 나누기·말풍선을 위에. 화면·AI는 그 아래)
@@ -149,17 +158,16 @@ function menuRows(list) {
   const pri = FIRST[(list[0] || {}).menu] || [], gi = new Map(); list.forEach(c => { if (!gi.has(c.group)) gi.set(c.group, pri.includes(c.group) ? pri.indexOf(c.group) - 100 : gi.size + (LAST.has(c.group) ? 1000 : 0)); });   // AI 팩 관리는 맨 아래로
   const items = []; let g;
   list.map((c, i) => [c, i]).sort((a, b) => gi.get(a[0].group) - gi.get(b[0].group) || a[1] - b[1]).forEach(([c]) => {
-    const sub = c.sub && items.find(x => x.subOf === c.sub);
+    const cs = subOf(c), sub = cs && items.find(x => x.subOf === cs);
     if (sub) { if (sub.g !== c.group) sub.sub.push('-'); sub.g = c.group; sub.sub.push(cmdItem(c)); return; }
-    if (items.length && c.group !== g && !(JOIN.has(c.group) && JOIN.has(g))) items.push('-'); g = c.group; items.push(c.sub ? { label: c.sub, subOf: c.sub, g: c.group, sub: [cmdItem(c)] } : cmdItem(c)); if (c.id === 'file.projects') items.push(...recentItems(5)); });
+    if (items.length && c.group !== g && !(JOIN.has(c.group) && JOIN.has(g))) items.push('-'); g = c.group; items.push(cs ? { label: cs, subOf: cs, g: c.group, sub: [cmdItem(c)] } : cmdItem(c)); if (c.id === 'file.projects') items.push(...recentItems(5)); });
   return items;
 }
 // 지금 작업실 것과 어디서나 쓰는 것을 보여 주고, 다른 작업실에서만 하는 명령(여기서는 꺼진 것)은 끝의 '○○ 작업실에서 ▸'로 접어요 (8.x처럼 메뉴가 작업실에 맞게 짧아요)
 function openMenu(b, name) {
-  const all = cmds().filter(c => c.menu === name), items = menuRows(all.filter(c => !awayRoom(c))), rooms = [...new Set(all.map(awayRoom).filter(Boolean))];
-  for (const r of ROOMS.map(x => x.id).filter(x => rooms.includes(x))) { if (items.length) items.push('-'); items.push({ label: `${roomTitle(r)}에서`, peek: true, sub: menuRows(all.filter(c => awayRoom(c) === r)) }); }
+  const room = roomOf().id, items = menuRows(cmds().filter(c => menuOf(c, room) === name && !awayRoom(c)));   // 다른 작업실의 명령은 보이지 않아요
   const rc = b.getBoundingClientRect();
-  showMenu(items, rc.left, rc.bottom + 2, b);
+  showMenu(items.length ? items : [{ label: '여기서 할 수 있는 일이 없어요', disabled: true }], rc.left, rc.bottom + 2, b);
   b.classList.add('on');
 }
 
@@ -172,33 +180,36 @@ function mountRoom() {
 }
 
 function renderChrome() {
-  const single = settings.get('layoutMode') === 'single', cur = settings.get('room');
-  document.body.dataset.mode = settings.get('layoutMode');
+  const cur = roomOf().id;
+  if (settings.get('room') !== cur) { settings.set('room', cur); return; }   // 실험실을 끄면 캐릭터 작업실에서 이미지 작업실로
+  document.body.dataset.room = cur;
   document.body.toggleAttribute('data-nostatus', settings.get('statusBar') === false);
-  const tab = cls => r => h('button.' + cls + (r.id === cur ? '.on' : ''), { role: 'tab', 'aria-selected': String(r.id === cur), title: `${r.title} 작업실 (${fmtKeys(keysOf('room.' + r.id))})`, onclick: () => settings.set('room', r.id) }, icon(r.icon, cls === 'rail-item' ? 20 : 15), h('span', null, r.title));
-  els.rail.replaceChildren(...ROOMS.map(tab('rail-item')));
-  els.switch.replaceChildren(...ROOMS.map(tab('switch-item')));
-  els.mode.replaceChildren(icon(single ? 'single' : 'panels'));
-  els.mode.title = single ? '지금: 한 화면에 모두. 눌러서 작업실 나누기로' : '지금: 작업실 나누기. 눌러서 한 화면에 모두로';
-  els.mode.setAttribute('aria-label', '화면 방식 바꾸기');
+  // 작업실 바꾸기: 고른 칸 바탕(.sw-pill)이 미끄러져 가요. 화면 전체는 움직이지 않아요
+  const pill = h('span.sw-pill', { 'aria-hidden': 'true' });
+  els.switch.replaceChildren(pill, ...shownRooms().map(r => h('button.switch-item' + (r.id === cur ? '.on' : ''), { role: 'tab', 'aria-selected': String(r.id === cur), title: `${r.title} 작업실 (${fmtKeys(keysOf('room.' + r.id))})`, onclick: () => settings.set('room', r.id) }, r.title)));
+  requestAnimationFrame(() => { const on = els.switch.querySelector('.switch-item.on'); if (!on) return; pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`; });
+  renderMenubar();
   // 위쪽 단추의 키 안내도 내가 바꾼 키로
   const pk = fmtKeys(keysOf('view.palette')), sk = fmtKeys(keysOf('app.settings'));
   els.pal.title = pk ? `명령 찾기 (${pk})` : '명령 찾기'; els.palKbd.textContent = pk.replace(/ \+ /g, ' '); els.palKbd.hidden = !pk;
   els.gear.title = sk ? `설정 (${sk})` : '설정';
+  const oc = outCmd(); els.out.title = oc ? oc.title : '내보내기'; els.out.disabled = !oc;
+  els.send.hidden = !(SEND[cur] || []).some(id => cmd(id));
 }
 
 function renderStatus() {
   const r = roomOf();
   const parts = (r.status ? r.status() : []).map(t => h('span.st-cell', null, t));
   const zoom = r.zoomText && r.zoomText();
+  const month = totals(gemLog()).month;
   els.status.replaceChildren(...[
     settings.get('hints') ? h('span.st-hint', null, r.hint ? r.hint() : '') : h('span.grow'),
     ...parts,
     zoom && h('button.st-cell.st-btn', { title: '화면에 맞추기', onclick: () => (r.fit ? r.fit() : run('view.fit')) }, zoom),
     jobChip(),   // 도는 AI 일 (어느 작업실에서든)
     holdChip(),   // 그 밖에 되돌리기를 쉬게 하는 일 (백업 등)
-    h('span.st-cell' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
-    h('button.st-cell.st-btn', { title: '2.0에서 달라지는 것', onclick: () => run('help.plan') }, VERSION),
+    h('span.st-cell.st-save' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
+    h('button.st-cell.st-btn', { title: 'API 사용 기록 보기', onclick: () => run('help.usage') }, '이번 달 API ' + won(month)),
   ].filter(Boolean));
 }
 
@@ -211,7 +222,7 @@ function holdChip() {
 }
 
 function refresh() {
-  if (document.activeElement !== els.name) els.name.value = state.project.name;
+  els.proj.replaceChildren(h('span.proj-name', null, state.project.name), icon('chev', 12)); els.proj.title = `작업: ${state.project.name} (누르면 최근 작업·작업 목록, 바로 전 작업 ${fmtKeys(keysOf('file.nextProject'))})`;
   document.title = state.project.name + ' - ' + APP_NAME;
   if (live && live.update) live.update();
   updatePanels(); renderStatus();
@@ -220,6 +231,9 @@ function refresh() {
 // ---------- 창들 ----------
 // 밝기: 어둡게 / 밝게 / 컴퓨터 설정 따르기
 function applyTheme() { const t = settings.get('theme'); document.documentElement.dataset.theme = t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark'; }
+// 움직임: 설정에서 끄거나 컴퓨터의 '움직임 줄이기'가 켜져 있으면 화면 꾸밈 움직임을 쓰지 않아요
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 8.x와 달라진 키는 '8.x와 다른 키'에 모아요
 function helpSections() {
@@ -754,22 +768,6 @@ function newDialog() {
   }
 }
 
-function planDialog() {
-  const rows = [
-    ['새 틀', '화면 뼈대, 붙였다 떼는 패널, 두 가지 화면 방식, 하나로 합친 되돌리기, 명령 찾기, API 통로', '지금'],
-    ['이미지 작업실', '고르는 도구, 보정·고급 보정(곡선·프리셋·원본 보기·색깔별·레벨·필터 파일·색 맞추기), 가림막, 레이어 묶기, 말풍선·효과음·도형·카메라 틀과 대사 번역, 수평 맞추기, 가리기·AI 지우개, 여러 장 자동 흰칠과 검토, 자르기·그림 크기·캔버스 크기, 글자, 뒤틀기, 여러 장 열고 넘기기, 그림판마다 따로 되돌리기, 범위·형식·NAI 정보를 고르는 내보내기가 들어왔어요', '지금'],
-    ['캐릭터 작업실', '배경과 인물 나누기, AI로 외곽선 따기, 고른 곳 가져오기, 뼈대와 움직임', '지금'],
-    ['영상 작업실', '장면 잇기와 시간 막대(고른 장면 바로 뒤에 넣기), 글자·자막·소리와 내 꾸밈, 넘김 효과·효과 묶음, 미리보기에서 끌어 고치기, 영상을 한 장씩 풀기, AI 중간 장면, AI 더빙, MP4·WebP·GIF 내보내기(용량 맞추기)가 들어왔어요', '지금'],
-    ['컷 작업실', '페이지, 컷, 빈 컷 채우기, 손그림 말풍선(종류 견본·이어 붙이기·그 자리에서 고치기), 글자, 대사 번역·다듬기, 그림 속 글자 번역, 효과음과 효과음 팩, 모양 묶음, 펜, 자동 흰칠, 컷 속 그림에 AI와 이미지 작업실에서 고치기, 가린 판·원본 판 내보내기가 들어왔어요', '지금'],
-    ['일괄 처리 작업실', '따라 하기, 자동 흰칠(확인 창이나 그림판에서 한 장씩 확인), 배경 지우기, 선화, 화질 키우기, 크기(폭 맞추기 등)·형식·이름 바꾸기, NAI 정보 지우기를 여러 장에 한 번에. 설정은 \'내 방법\'으로 저장해 다시 쓰고(8.x의 내 동작), 결과는 파일이나 보관함의 새 폴더로', '지금'],
-    ['작업과 보관함', '작업 목록·백업, 보관함 찾기(이름·폴더·프롬프트)와 거르기, 투명도에 숨은 NAI 정보까지 알아보고 지우기, 하던 일이 도는 동안 작업을 바꾸면 묻기가 들어왔어요', '지금'],
-    ['8.x 작업 가져오기', '8.x에서 "작업 파일 저장"으로 만든 파일을 파일 메뉴에서 가져오거나 창에 끌어 놓아요. 8.x처럼 새 작업으로 열려요. 그림은 보관함으로, 페이지는 컷 작업실로', '지금'],
-    ['단축키', `HTML판에서 브라우저가 먼저 가져가는 키(창을 닫는 Ctrl+Shift+W, 탭을 넘기는 Ctrl+Tab)를 피했어요. 자동 흰칠은 ${fmtKeys(keysOf('ai.censor')) || '단축키 없음'}, 작업 바꾸기는 ${fmtKeys(keysOf('file.nextProject')) || '작업 이름 옆 단추'}예요. 한글 자판으로 둔 채 눌러도 단축키가 들어요. 8.x와 다른 키는 사용법의 '8.x와 다른 키'에 모아 뒀어요`, '지금'],
-  ];
-  dialog({ title: '2.0에서 달라지는 것', wide: true, buttons: [{ label: '사용법의 새로 바뀐 것', run: () => { helpDialog(); } }, { label: '닫기', primary: true }],
-    body: h('div', null, h('p.dlg-text', null, APP_NAME + '는 새 틀 위에 8.x의 기능을 하나씩 옮겨 담는 중이에요. 아직 옮기지 않은 기능은 8.x에서 그대로 쓸 수 있어요.'),
-      h('table.plan', null, h('tbody', null, rows.map(r => h('tr' + (r[2] === '지금' ? '.now' : ''), null, h('th', { scope: 'row' }, r[0]), h('td', null, r[1]), h('td.plan-when', null, r[2])))))) });
-}
 
 const KIND = { write: '글쓰기', translate: '번역', dub: '더빙', video: 'AI 영상', edit: '그림 고치기' };
 // 예전 판의 NovelAI 기록(kind 'nai …')은 빼고 보여요
@@ -859,9 +857,10 @@ function resetKey(c) {
   delete ks[c.id]; clear.forEach(o => { ks[o.id] = ''; }); settings.set('keys', ks);
   if (clear.length) toast(`처음 키(${fmtKeys(def)})는 ${whereNames(clear)}에서 쓰고 있어서 그쪽 단축키는 비웠어요.`);
 }
+const KEY_ORDER = ['파일', '편집', '보기', '작업실', '레이어', '고르기', '도구', '컷', '영상', 'AI', '도움말'];   // 단축키 창에서 묶는 차례
 let keyFind = '';   // 단축키 창의 찾기 칸 (창을 다시 그려도 남아요)
 function keysPane() {
-  const box = h('div.keys'), MI = c => { const i = MENUS.indexOf(c.menu); return i < 0 ? 99 : i; };
+  const box = h('div.keys'), MI = c => { const i = KEY_ORDER.indexOf(c.menu); return i < 0 ? 99 : i; };
   const again = () => { const y = box.scrollTop; draw(); box.scrollTop = y; };   // 키를 바꾼 뒤 다시 그려도 보던 자리 그대로 (긴 목록 맨 위로 튀지 않게)
   const wait = (b, c) => {
     stopKeyWait(); b.textContent = '새 키를 누르세요'; b.classList.add('wait');
@@ -908,15 +907,13 @@ function keysPane() {
   ];
 }
 function settingsDialog(tab = 'screen') {
-  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['keys', '단축키'], ['about', '정보']];
+  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
   const nav = h('div.set-nav', { role: 'tablist' }), pane = h('div.set-pane');
   const d = dialog({ title: '설정', wide: true, body: h('div.set', null, nav, pane), buttons: [{ label: '닫기', primary: true }] , onClose: stopKeyWait });
   const radio = (name, cur, opts, on) => h('div.choice', { role: 'radiogroup' }, opts.map(([v, title, desc]) => h('label.choice-item' + (v === cur ? '.on' : ''), null,
     h('input', { type: 'radio', name, checked: v === cur, onchange: () => { on(v); show(tab); } }), h('span', null, h('b', null, title), h('small', null, desc)))));
   const P = {
     screen: () => [
-      h('h3', null, '화면 방식'),
-      radio('mode', settings.get('layoutMode'), [['rooms', '작업실 나누기', '이미지, 컷, 영상, 캐릭터 작업실을 오가요. 작업실마다 패널 배치를 따로 기억해요.'], ['single', '한 화면에 모두', '패널 배치 하나로 모든 일을 해요. 가운데 화면만 위쪽 단추로 바꿔요.']], v => settings.set('layoutMode', v)),
       h('h3', null, '그림을 끌어다 놓으면'),
       radio('drop', settings.get('dropNew') ? 'new' : 'layer', [['layer', '지금 그림판에 레이어로', '열려 있는 그림 위에 겹쳐 올려요. Shift를 누르고 놓으면 새 그림판으로 열려요.'], ['new', '새 그림판(탭)으로', '그림마다 탭을 새로 열어요. Shift를 누르고 놓으면 지금 그림판에 레이어로 올라가요.']], v => settings.set('dropNew', v === 'new')),
       h('h3', null, '컷 작업실에서 보관함 그림을 한 번 누르면'),
@@ -925,9 +922,9 @@ function settingsDialog(tab = 'screen') {
       radio('theme', settings.get('theme'), [['dark', '어두운 화면', '그림의 색이 가장 정확하게 보여요.'], ['light', '밝은 화면', '밝은 곳에서 일하거나 흰 종이 위 그림을 볼 때 편해요.'], ['system', '컴퓨터 설정 따르기', '윈도우의 밝게·어둡게 설정을 따라가요.']], v => { settings.set('theme', v); applyTheme(); }),
       h('h3', null, '도움말'),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('hints'), onchange: e => settings.set('hints', e.target.checked) }), '아래 상태 줄에 지금 도구의 쓰는 법 보여 주기'),
-      h('h3', null, '패널'),
-      h('p.set-note', null, '패널의 탭을 끌면 왼쪽, 오른쪽, 아래 중 원하는 자리로 옮길 수 있어요. 경계를 끌면 넓이가 바뀌어요.'),
-      h('button.btn', { onclick: () => run('view.resetLayout') }, '이 화면의 패널 배치 처음으로'),
+      h('h3', null, '움직임'),
+      h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('motion') !== false, onchange: e => settings.set('motion', e.target.checked) }), '토스트·탭·메뉴에 가벼운 움직임 쓰기'),
+      h('p.set-note', null, '컴퓨터에서 \'움직임 줄이기\'를 켜 두었으면 이 칸과 상관없이 움직임을 쓰지 않아요.'),
     ],
     api: () => {
       const out = h('p.set-note', { role: 'status' });
@@ -953,10 +950,16 @@ function settingsDialog(tab = 'screen') {
       ];
     },
     keys: () => keysPane(),
+    lab: () => [
+      h('p.set-note', null, '아직 다듬는 중인 기능이에요. 켜면 그 기능이 메뉴·AI 칸·명령 찾기에 나타나고, 끄면 화면 어디에도 보이지 않아요. 작업에 넣어 둔 결과는 끄더라도 그대로 남아요.'),
+      ...LAB.map(l => h('label.lab-item', null,
+        h('span.switch', null, h('input', { type: 'checkbox', role: 'switch', checked: labOn(l.id), onchange: e => { settings.set('lab', { ...(settings.get('lab') || {}), [l.id]: e.target.checked }); } }), h('span.switch-knob', { 'aria-hidden': 'true' })),
+        h('span', null, h('b', null, l.title), h('small', null, l.about)))),
+    ],
     about: () => [
       h('h3', null, APP_NAME + ' ' + VERSION),
-      h('p.set-note', null, '2.0은 새 틀 위에 8.x의 기능을 옮겨 담는 중인 미리보기판이에요. 작업은 이 컴퓨터의 브라우저 저장 공간에 저장되고, 8.x의 작업과는 따로 보관돼요.'),
-      h('div.btn-row', null, h('button.btn', { onclick: () => checkUpdate(false) }, '새 판 확인'), h('button.btn', { onclick: () => { d.close(); run('help.plan'); } }, '2.0에서 달라지는 것 보기')),
+      h('p.set-note', null, '감자 편집기 2.0 정식판이에요. 작업은 이 컴퓨터에 저장되고, 8.x·알파(감자 편집기 2)의 작업과는 따로 보관돼요. 알파에서 하던 작업은 파일 메뉴의 \'알파 작업 가져오기…\'로 옮겨요.'),
+      h('div.btn-row', null, h('button.btn', { onclick: () => checkUpdate(false) }, '새 판 확인')),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('autoUpd') !== false, onchange: e => settings.set('autoUpd', e.target.checked) }), '켤 때 하루에 한 번 새 판이 있는지 확인하기'),
     ],
   };
@@ -972,6 +975,7 @@ function settingsDialog(tab = 'screen') {
 // ---------- 시작 ----------
 async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+  applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
   swatchList();
   setErrHandler(e => { console.error(e); noteDetail(e.code || 'error', e.message || '', (e.detail ? e.detail + ' / ' : '') + String(e.stack || '').split('\n').slice(0, 4).join(' | ')); toast(e.message || '문제가 생겼어요.', 'err'); });
   setErrUi(errDialog, () => (ROOMS.find(r => r.id === settings.get('room')) || {}).title || '');
@@ -989,17 +993,26 @@ async function start() {
   renderChrome(); mountRoom(); refresh();
   onChange(refresh); onTick(renderStatus);
   settings.on(k => {
-    if (k === 'room' || k === 'layoutMode' || k === 'keys' || k === 'statusBar') renderChrome();
+    if (k === 'room' || k === 'lab' || k === 'keys' || k === 'statusBar') renderChrome();
     if (k === 'statusBar') dispatchEvent(new Event('resize'));
     if (k === 'room') keepRoom();
-    if (k === 'room' || k === 'layoutMode') mountRoom();
-    if (k === 'layouts') renderDock(els.work, els.center);
+    if (k === 'room') mountRoom();
+    if (k === 'dock' || k === 'lab') renderDock(els.work, els.center);
     refresh();
   });
   addEventListener('keydown', e => { if (document.querySelector('#vsStudio:not([hidden])')) return;   // 영상 자막 번역 창이 떠 있으면 밑의 편집기는 키를 받지 않아요
     if (document.querySelector('.dlg-back') && (keyName(e) !== keysOf('view.palette') || document.querySelector('.pal-dlg'))) return; if (handleKey(e)) closeMenu(); });   // 창이 떠 있어도 명령 찾기 키(내가 바꾼 키)는 들어요
   // 패널에서 초점이 빠지면 패널을 다시 그려요. 단추를 누르고 있는 중이면 뗀 뒤에 그려요 (누른 단추·끌던 칸이 사라져 누른 것이 없어지지 않게)
   let down = false; for (const [t, v] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) document.addEventListener(t, () => { down = v; }, true);
+  // 이름표: data-tip이 있는 단추(도구 줄 등)는 마우스를 올리면 바로 이름과 단축키가 떠요
+  let tip = null; const tipOff = () => { if (tip) { tip.remove(); tip = null; } };
+  document.addEventListener('pointerover', e => { const b = e.target.closest && e.target.closest('[data-tip]'); if (!b) return tipOff(); if (tip && tip.owner === b) return; tipOff();
+    const r = b.getBoundingClientRect(); tip = h('div.tip', { role: 'tooltip' }, b.dataset.tip, b.dataset.tipkey ? h('kbd', null, b.dataset.tipkey) : null); tip.owner = b;
+    tip.style.left = r.right + 8 + 'px'; tip.style.top = r.top + r.height / 2 - 13 + 'px'; document.body.append(tip); });
+  for (const t of ['pointerdown', 'scroll', 'blur']) addEventListener(t, tipOff, true);
+  // 그림판·시간 막대를 끄는 동안은 화면 꾸밈 움직임을 쉬어요 (붓질과 겹치지 않게)
+  document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.viewport, canvas, .tl, .vid-tl')) document.body.setAttribute('data-busy-hand', ''); }, true);
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => document.body.removeAttribute('data-busy-hand'), true);
   document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) { if (down) addEventListener('pointerup', () => setTimeout(() => updatePanels()), { once: true }); else setTimeout(() => updatePanels()); } });
   addEventListener('beforeunload', () => { if (!state.saved) saveNow(); });
   // 끌어 놓기: 작업 파일(백업 ZIP·8.x .json)과 ZIP은 어느 작업실에 놓든 여기서 받아요 (보관함 안에 놓으면 그 폴더로 보관함이 받아요).

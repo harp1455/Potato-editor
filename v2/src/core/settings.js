@@ -1,10 +1,11 @@
-// 설정: 이 컴퓨터에만 남는 값 (화면 방식, 패널 배치, 단축키, API 키, 성인 확인)
+// 설정: 이 컴퓨터에만 남는 값 (패널 자리, 실험실, 단축키, API 키, 성인 확인)
 import { NS } from './brand.js';
 const KEY = NS + '.settings';
 const DEFAULTS = {
-  layoutMode: 'rooms',      // rooms = 작업실 나누기, single = 한 화면에 모두
   room: 'image',
-  layouts: {},              // 화면 방식·작업실마다 저장된 패널 배치
+  dock: {},                 // 작업실마다 패널 자리: 고른 탭, 넓이, 접힘
+  lab: {},                  // 실험실에서 켠 기능 { omni: true }
+  motion: true,             // 화면 움직임 (시스템의 움직임 줄이기가 켜져 있으면 늘 꺼요)
   keys: {},                 // 내가 바꾼 단축키 { 명령 이름: 'Ctrl+K' }
   theme: 'dark',
   iop: { url: 'http://127.0.0.1:8080', prompt: '', neg: 'lowres, bad anatomy, bad hands, worst quality', steps: 25, strength: 1, mode: 'layer' },   // IOPaint(사용자 PC에서 따로 켠 채우기 프로그램)

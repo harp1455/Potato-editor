@@ -69,6 +69,7 @@ with sync_playwright() as pw:
         for m in mods: page.keyboard.up(m)
 
     key = lambda k: (page.keyboard.press(k), page.wait_for_timeout(120))
+    INS = lambda k: (page.click('.optbar .insert-btn'), page.click('.menu-item >> text=%s…' % k))   # 새 화면: 옮기기 도구 줄의 '+ 넣기' 하나로
     label = lambda: P(page, "__potato.store.history.items[__potato.store.history.at].label")
     labels = lambda n: P(page, "__potato.store.history.items.slice(-%d).map(i => i.label)" % n)
     names = lambda: P(page, AC + ".layers.map(l => l.name)")
@@ -109,7 +110,7 @@ with sync_playwright() as pw:
     shot(page, '02-props')
 
     # ---- 꼬리 끌기: 노란 점을 끌면 꼬리 끝이 마우스를 따라가고 몸통은 제자리 ----
-    page.click('.zone-tab[data-panel="layers"]'); key('v')
+    key('v')
     t0 = P(page, TAIL % (TOP, E)); want = {'x': t0['x'] + 160, 'y': t0['y'] + 40}
     rec(lambda: drag((t0['x'], t0['y']), (want['x'], want['y'])))
     assert label() == '말풍선 꼬리' and near(P(page, TAIL % (TOP, E)), want, 1.5) and near(P(page, MID % (TOP, E)), m0, 1), (P(page, TAIL % (TOP, E)), want)
@@ -148,7 +149,7 @@ with sync_playwright() as pw:
     key('Control+z'); P(page, "__potato.run('view.fit')"); page.wait_for_timeout(150)
 
     # ---- 말풍선 메뉴(위쪽 줄): 종류를 골라 넣어요. 우클릭 '여기에 말풍선 넣기'는 누른 자리에 ----
-    page.click('.optbar >> text=말풍선'); page.click('.menu-item >> text=해설'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('그날 밤')
+    INS('말풍선'); page.click('.menu-item >> text=해설'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('그날 밤')
     rec(lambda: page.keyboard.press('Control+Enter')); assert P(page, TOP + ".el.shape") == 'box' and P(page, TOP + ".el.tail") is False
     page.mouse.click(*S(150, 450), button='right'); page.click('.menu-item >> text=여기에 말풍선 넣기'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('여기')
     rec(lambda: page.keyboard.press('Control+Enter')); assert near(P(page, MID % (TOP, E)), {'x': 150, 'y': 450}, 3) and P(page, TOP + ".el.shape") == 'cloud'   # 마지막에 쓴 모양으로
@@ -158,14 +159,13 @@ with sync_playwright() as pw:
     # ---- 도형: 메뉴로 별·하트·폭발, 칠 색 바꾸기. 도형 도구(U)로 끌면 도형 레이어 (나중에 고쳐요) ----
     n = len(names())
     for kind, nm in [('star', '별'), ('heart', '하트'), ('burst', '폭발')]:
-        page.click('.optbar >> text=도형'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and names()[-1] == nm and label() == '도형 넣기'
+        INS('도형'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and names()[-1] == nm and label() == '도형 넣기'
     assert len(names()) == n + 3
     page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('input[aria-label="칠 색"]')
     rec(lambda: P(page, "(() => { const i = document.querySelector('input[aria-label=\"칠 색\"]'); i.value = '#ff0000'; i.dispatchEvent(new Event('change')); })()"))
     assert P(page, TOP + ".el.fill") == '#ff0000' and label() == '칠 색'
     c = P(page, MID % (TOP, E)); assert P(page, FLAT + "(%d, %d)" % (round(c['x']), round(c['y'])))[:3] == [255, 0, 0]
     rec(lambda: page.select_option('select[aria-label="모양"]', 'round')); assert P(page, TOP + ".el.kind") == 'round' and names()[-1] == '둥근 네모'   # 이름도 따라가요
-    page.click('.zone-tab[data-panel="layers"]')
     P(page, "__potato.settings.set('paint', { ...(__potato.settings.get('paint') || {}), shape: 'heart', color: '#00ff00', size: 6, alpha: 80, fill: true })"); key('u')
     assert page.locator('.optbar select[aria-label="도형 모양"] option[value="star"]').count() == 1
     rec(lambda: drag((500, 380), (660, 520)))
@@ -174,7 +174,7 @@ with sync_playwright() as pw:
     P(page, "__potato.settings.set('paint', { ...__potato.settings.get('paint'), shape: 'rect', shapeEl: false })"); n = len(names())
     rec(lambda: drag((20, 320), (80, 360))); assert names()[-1] == '그리기' and len(names()) == n + 1   # 끄면 예전처럼 그리기 레이어에
     key('Control+z'); P(page, "__potato.settings.set('paint', { ...__potato.settings.get('paint'), shapeEl: true })"); key('v')
-    page.click('.optbar >> text=도형'); rec(lambda: page.click('.menu-item >> text=색 화면'))
+    INS('도형'); rec(lambda: page.click('.menu-item >> text=색 화면'))
     assert P(page, TOP + ".el.screen") is True and abs(P(page, TOP + ".opacity") - 0.5) < 1e-6 and P(page, TOP + ".x") == 0 and P(page, "%s.mediaId" % TOP)
     page.mouse.click(*S(400, 100)); page.wait_for_timeout(100)   # 반만 비치는 색 화면은 눌러도 밑의 것이 골라져요
     assert P(page, "__potato.state.project.sel") != P(page, TOP + ".id")
@@ -182,7 +182,7 @@ with sync_playwright() as pw:
 
     # ---- 카메라 틀: CCTV·녹화 중·영화 띠·뷰파인더·비디오테이프를 그림판 전체에. 빈 곳을 누르면 밑의 그림이 골라져요 ----
     for kind, nm in [('rec', '녹화 중'), ('letterbox', '영화 띠'), ('viewfinder', '뷰파인더'), ('vhs', '비디오테이프'), ('cctv', 'CCTV')]:
-        page.click('.optbar >> text=카메라 틀'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and label() == '카메라 틀 넣기'
+        INS('카메라 틀'); rec(lambda: page.click('.menu-item >> text=' + nm)); assert P(page, TOP + ".el.kind") == kind and label() == '카메라 틀 넣기'
     assert P(page, "[%s.x, %s.y, %s.el.w, %s.el.h]" % (TOP, TOP, TOP, TOP)) == [0, 0, 800, 600]
     fid = P(page, TOP + ".id"); page.mouse.click(*S(400, 300)); assert P(page, "__potato.state.project.sel") != fid
     P(page, "__potato.image.pickLayer('%s')" % fid); page.locator('.viewport').focus(); key('Enter'); page.wait_for_selector('textarea.cut-edit[aria-label="틀 글 바로 고치기"]')
@@ -191,11 +191,10 @@ with sync_playwright() as pw:
     page.click('.zone-tab[data-panel="props"]'); rec(lambda: page.select_option('select[aria-label="틀"]', 'rec')); assert P(page, TOP + ".el.kind") == 'rec' and names()[-1] == '녹화 중'
     rec(lambda: (page.fill('input[aria-label="틀에 적힌 글"]', '00:01:02:03'), page.keyboard.press('Tab'))); assert P(page, TOP + ".el.text") == '00:01:02:03'
     shot(page, '04-frames')
-    page.click('.zone-tab[data-panel="layers"]')
 
     # ---- 효과음: 글자 효과음은 글자 레이어로, 효과음 탭의 그림 효과음은 이미지 작업실에서도 바로 놓여요 (모양 바꾸기·끌어 놓기) ----
-    page.click('.optbar >> text=효과음'); rec(lambda: page.click('.menu-item >> text=쾅! 충격')); assert P(page, TOP + ".text.text") == '쾅!' and label() == '글자 넣기'
-    page.click('.optbar >> text=효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
+    INS('효과음'); rec(lambda: page.click('.menu-item >> text=쾅! 충격')); assert P(page, TOP + ".text.text") == '쾅!' and label() == '글자 넣기'
+    INS('효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
     w0 = page.locator('.sfx-item').first.get_attribute('aria-label').replace('효과음 ', '')
     rec(lambda: page.locator('.sfx-item').first.click()); e = P(page, TOP + ".el")
     assert e['type'] == 'pic' and e['sv'] in ('ink', 'outline', 'white') and e.get('word') == w0 and names()[-1] == '효과음 ' + w0 and label() == '효과음 넣기', e
@@ -356,7 +355,7 @@ with sync_playwright() as pw:
     P(page, "(() => { const L = %s.layers; L[2].x = 10; L[2].y = 10; L[3].x = 60; L[3].y = 60; __potato.store.commit('자리'); })()" % AC); page.wait_for_timeout(200)
     nm = lambda: P(page, AC + ".layers.map(l => l.name + (l.group ? '@' : ''))")
     rows = lambda: P(page, "[...document.querySelectorAll('.layer-list .layer')].map(r => (r.dataset.gid ? 'G:' : '') + r.querySelector('.layer-name').textContent)")
-    page.click('.zone-tab[data-panel="layers"]'); page.click('.layer-list .layer >> text=빨강'); page.click('.layer-list .layer >> text=초록', modifiers=['Control'])
+    page.click('.layer-list .layer >> text=빨강'); page.click('.layer-list .layer >> text=초록', modifiers=['Control'])
     page.locator('.viewport').focus(); rec(lambda: key('Control+g'))
     assert label() == '레이어 묶기' and nm()[2:] == ['빨강@', '초록@'] and rows()[:3] == ['G:묶음 1', '초록', '빨강'] and P(page, "__potato.image.pickedGroup().name") == '묶음 1'
     s0 = P(page, LAST); page.click('.layer-grp button[aria-label="묶음 1 접기"]'); page.wait_for_timeout(120); assert rows()[:2] == ['G:묶음 1', '제목'] and P(page, LAST) == s0   # 접기는 기록에 남지 않아요
@@ -441,13 +440,14 @@ with sync_playwright() as pw:
         page.locator('.doc-tab-name').filter(has_text=name).first.click(); page.wait_for_function(AC + ".name === '%s'" % name); page.wait_for_timeout(150)
     tab('색띠'); page.locator('.viewport').focus(); key('v'); page.mouse.click(*S(180, 90)); page.wait_for_timeout(100)
     assert P(page, "__potato.image.picked().map(l => l.name)") == ['색띠']
-    page.click('.zone-tab[data-panel="props"]'); page.wait_for_timeout(200)
+    page.click('.zone-tab[data-panel="adjust"]'); page.wait_for_timeout(200)   # 새 화면: 보정은 '보정' 탭, 고급 보정은 '더 많은 보정' 안에
+    page.click('summary >> text=더 많은 보정'); page.wait_for_timeout(250)
     L0 = AC + ".layers[0]"; A0 = L0 + ".adj"
     FLAT2 = "(async (x, y) => { const f = await __potato.image.flatten(%s); return [...f.getContext('2d').getImageData(x, y, 1, 1).data]; })" % AC
     px = lambda x, y: P(page, FLAT2 + "(%d, %d)" % (x, y))
     MEAN = "(async () => { const f = await __potato.image.flatten(%s); const d = f.getContext('2d').getImageData(0, 0, f.width, f.height).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j]; return m.map(v => v / (d.length / 4)); })()" % AC
     def fold(title):   # 접힌 칸 열기 (사람처럼 제목을 눌러서)
-        d = page.locator('details.sec-fold', has=page.locator('summary', has_text=title)).first
+        d = page.locator('details.sec-fold', has=page.locator(':scope > summary', has_text=title)).last   # '더 많은 보정' 안에 접힌 칸이 또 있어서 가장 안쪽 것
         if d.get_attribute('open') is None: d.locator('summary').click(); page.wait_for_timeout(120)
     def sdrag(sel, frac):   # 막대를 마우스로 한 번 끌어요 (가운데에서 frac 자리까지)
         el = page.locator(sel); el.scroll_into_view_if_needed(); b = el.bounding_box(); y = b['y'] + b['height'] / 2
@@ -481,7 +481,7 @@ with sync_playwright() as pw:
     dd = P(page, "(async () => { const b = (await __potato.image.flatten(%s)).getContext('2d').getImageData(0, 0, 360, 120).data; let mx = 0, far = 0; for (let i = 0; i < b.length; i += 4) { const y = (i / 4 / 360) | 0, d = Math.abs(b[i] - __a[i]); if (Math.abs(y - 60) < 4) mx = Math.max(mx, d); else if (Math.abs(y - 60) > 12) far = Math.max(far, d); } return [mx, far]; })()" % AC)
     assert dd[0] > 6 and dd[1] <= 4, dd   # 경계(위 색 띠·아래 회색 띠)는 또렷해지고, 매끈한 곳은 거의 그대로
     # 채널 곡선: 파랑만 가운데를 내려요. 되돌리기·다시 하기는 한 번에 한 번 끈 것씩
-    page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑').click(delay=150); page.wait_for_timeout(150)   # 막대를 쓴 뒤 천천히 눌러도 눌려요 (패널이 누르는 사이에 새로 그려지지 않게)
+    page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑').click(delay=150); page.wait_for_timeout(150)
     page.wait_for_function("[...document.querySelectorAll('div[aria-label=\"곡선·레벨 채널\"] button[aria-pressed=\"true\"]')].map(b => b.textContent).join() === '파랑'", timeout=3000)
     cu = page.locator('canvas.curve'); cu.scroll_into_view_if_needed(); b = cu.bounding_box(); g0 = px(250, 90)
     rec(lambda: (page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2), page.mouse.down(), page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] * 0.8, steps=6), page.mouse.up()))
@@ -582,7 +582,7 @@ with sync_playwright() as pw:
     assert P(page, CMP2) <= 2
     P(page, "(() => { const c = %s; c.bg = 'transparent'; __potato.store.commit('바탕 없애기'); })()" % AC); page.wait_for_timeout(200); assert P(page, CMP2) <= 2   # 바둑판 위의 스크린도
     # 컷 페이지로 열기: 좌우로 뒤집은 효과음 그림은 컷에서도 뒤집혀 있고(fx), 위아래로 뒤집은 세모·좌우로 뒤집은 화살표는 반 바퀴 돌려서 같은 모양
-    page.click('.optbar >> text=효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
+    INS('효과음'); page.click('.menu-item >> text=그림 효과음 고르기'); page.wait_for_selector('.sfx-item')
     rec(lambda: page.locator('.sfx-item').nth(2).click()); rec(lambda: P(page, "__potato.run('layer.flipX')"))
     rec(lambda: P(page, "%s.addShape('tri', { x: 600, y: 420 })" % E)); rec(lambda: P(page, "__potato.run('layer.flipY')"))
     rec(lambda: P(page, "%s.addShape('arrow', { x: 200, y: 450 })" % E)); rec(lambda: P(page, "__potato.run('layer.flipX')"))

@@ -1,5 +1,5 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC } from './paint.js';
+import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
@@ -8,7 +8,7 @@ import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
-import { addCmd, run, keyName, keysOf, baseKey, cmds, roomOf } from '../core/cmd.js';
+import { addCmd, run, keyName, keysOf, baseKey, cmds, roomOf, cmd, canRun } from '../core/cmd.js';
 import { CURVE0, curveAt, advOn, advRun, advCached, keyOf as advKey, preKey, cmOn, cubeWait, glMax, tidyAdv, CM_KEYS } from './adjfx.js';
 import { lutLoad, matchMenu, matchAll, matchOff, refitCm, glNote } from './adjmore.js';
 export * as els from './imgels.js';   // 시험용: __potato.image.els
@@ -32,11 +32,17 @@ const TOOLS = [
   { id: 'wand', title: '비슷한 색 고르기', key: 'W', icon: 'wand', sel: 1, hint: '누른 곳과 비슷한 색이 이어진 곳을 골라요. 위의 허용 범위로 넓이를 정해요.' },
   { id: 'magic', title: '마법 붓', key: 'B', icon: 'magic', sel: 1, hint: '펜처럼 그으면 그 둘레의 비슷한 곳을 선(경계)까지 골라요. Shift를 누르면 더하고, Alt를 누르면 빼요. [ ]로 붓 굵기를 바꿔요.' },
   { id: 'sam', title: 'AI로 고르기', key: 'A', icon: 'aiSel', sel: 1, hint: '고르고 싶은 것을 누르면 AI가 외곽선을 따요. Shift를 누르고 누르면 같은 것에 점을 더하고, Alt를 누르고 누르면 그 자리는 빼요. 끌면 그 상자 안에서 찾아요.' },
-  ...PAINT_TOOLS,
+  ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'eraser' || t.id === 'cover'),
+  { id: 'fix', title: '고치기 붓', key: 'J', icon: 'brush', as: 'cover', d: 'M3 13l6.5-6.5 M8 4.5l3.5 3.5 M9.5 3l3.5 3.5-2 2-3.5-3.5z M2 14l1.5-.5L3 13z', hint: '칠한 곳을 고쳐요. 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 골라요. [ ]로 굵기를 바꿔요.' },
+  ...PAINT_TOOLS.filter(t => t.id === 'text' || t.id === 'shape'),
+  { id: 'eyedrop', title: '스포이트', key: 'I', icon: 'brush', d: 'M11.3 1.6a2 2 0 0 1 2.9 2.9l-1.7 1.7.8.8-1.4 1.4-.8-.8-5.9 5.9H2.6v-2.6l5.9-5.9-.8-.8 1.4-1.4.8.8z', hint: '그림을 누르면 그 자리 색을 뽑아 붓·도형·글자 색으로 써요. 다른 도구에서는 Alt를 누른 채 눌러도 돼요.' },
   { id: 'hand', title: '화면 옮기기', key: 'H', icon: 'hand', hint: '끌어서 화면을 옮겨요. 다른 도구를 쓰는 중에도 Space를 누르고 끌면 돼요.' },
   { id: 'zoom', title: '확대', key: 'Z', icon: 'zoom', hint: '눌러서 확대, Alt를 누르고 눌러서 축소해요. 마우스 휠로도 돼요.' },
 ];
-const toolOf = () => TOOLS.find(t => t.id === view.tool) || TOOLS[0];
+const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, fix: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
+// 가리기 붓과 고치기 붓은 같은 붓(cover)이에요. 지금 방식이 고치는 쪽이면 도구 줄에서 '고치기 붓'이 켜져요
+const shownTool = () => (view.tool === 'cover' && isFixMode(paintOpt().cover) ? 'fix' : view.tool);
+const toolOf = () => TOOLS.find(t => t.id === view.tool) || TOOLS[0];   // 실제 도구 (고치기 붓도 가리기 붓의 옵션을 써요)
 const toolIcon = (t, n) => { const s = icon(t.icon, n); if (t.d) s.querySelector('path').setAttribute('d', t.d); return s; };   // 그림 글자 목록에 없는 것(자르기)은 여기서 그려요
 const opt = (k, d) => { const o = settings.get('selOpt') || {}; return o[k] === undefined ? d : o[k]; };
 const setOpt = (k, v) => settings.set('selOpt', { ...(settings.get('selOpt') || {}), [k]: v });
@@ -402,7 +408,7 @@ function drawRing() {
 // 마우스 모양: 그리고 고르는 도구는 십자, 글자는 글자 커서, 옮기기는 화살표 (Space·손 도구·확대는 CSS가 정해요)
 function setCursor() {
   if (!cv) return; cv.dataset.tool = view.space ? 'hand' : view.tool;
-  cv.style.cursor = view.space || view.tool === 'hand' || view.tool === 'zoom' ? '' : view.pick ? 'crosshair' : view.tool === 'text' ? 'text' : view.tool === 'move' ? '' : view.tool === 'crop' && view.mouse && canvasOf() ? cropCursor((h => h && h.move && cropWhole(canvasOf(), cropOf(canvasOf()).r) ? null : h)(cropHit(cropOf(canvasOf()).r, view.mouse))) : 'crosshair';   // 그림판 전체를 남기는 동안 안쪽은 새로 고르기(십자)
+  cv.style.cursor = view.space || view.tool === 'hand' || view.tool === 'zoom' ? '' : view.pick || view.tool === 'eyedrop' ? 'crosshair' : view.tool === 'text' ? 'text' : view.tool === 'move' ? '' : view.tool === 'crop' && view.mouse && canvasOf() ? cropCursor((h => h && h.move && cropWhole(canvasOf(), cropOf(canvasOf()).r) ? null : h)(cropHit(cropOf(canvasOf()).r, view.mouse))) : 'crosshair';   // 그림판 전체를 남기는 동안 안쪽은 새로 고르기(십자)
 }
 
 // ---- 파일 ----
@@ -1111,6 +1117,7 @@ export const imageRoom = {
         pickLayer(t.id, 'one'); const x0 = t.x, y0 = t.y; let moved = false;
         return drag(e, ev => { if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return; if (!moved) moveStart([t.id]); moved = true; t.x = Math.round(x0 + (ev.clientX - e.clientX) / view.zoom); t.y = Math.round(y0 + (ev.clientY - e.clientY) / view.zoom); drawSoon(); }, () => { moveEnd(); if (moved) commit('레이어 옮기기'); else setTimeout(() => (bub ? editEl(t) : editText(t))); });   // 끄는 동안은 그림판만 (패널은 놓을 때)
       }
+      if (tool === 'eyedrop') return pickColor(c, p, view.eyeFor || 'brush');
       if (PAINT_TOOLS.some(t => t.id === tool)) return paintDown(e, c, p, tool, { view, at, draw, drawSoon, moveStart, moveEnd, drag, layerFromBlob, flatten, addShape });
       const cur = layerOf();
       if (cur && tool === 'move' && tailDown(e, cur, p, at)) return;   // 말풍선 꼬리 끝을 끌어 말하는 사람 쪽으로
@@ -1186,7 +1193,9 @@ export const imageRoom = {
     let optKey = null;
     const update = () => {
       const p = state.project, c = canvasOf(), t = toolOf(); mc = null;   // 무엇이 바뀌었을지 모르니 끄는 동안 그려 둔 레이어는 버려요
-      tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && !!t.sel !== !!TOOLS[i - 1].sel ? h('span.tool-sep') : null, h('button.tool' + (view.tool === t.id ? '.on' : ''), { title: `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-label': t.title, 'aria-pressed': String(view.tool === t.id), onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean));
+      const pc = paintOpt().color || '#000000';
+      tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && GROUP[t.id] !== GROUP[TOOLS[i - 1].id] ? h('span.tool-sep') : null, h('button.tool' + (shownTool() === t.id ? '.on' : ''), { 'data-tip': t.title, 'data-tipkey': fmtKeys(keysOf('tool.' + t.id)), 'aria-label': `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-pressed': String(shownTool() === t.id), 'data-tool': t.id, onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean),
+        h('span.grow'), h('label.tool-color', { 'data-tip': '지금 색 (붓·도형)', style: `background:${pc}` }, h('input', { type: 'color', value: pc, 'aria-label': '지금 색', onchange: e => { setPaint('color', e.target.value); view.optRev++; emit(); } })));
       const at = p.canvases.findIndex(d => d.id === p.activeCanvas), nTab = p.canvases.length;
       strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
         h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 저장·복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.czr ? h('span.tab-cz', { style: 'margin-right:4px;font-weight:700;color:' + (d.czr.ok ? 'var(--potato)' : '#e8862a'), title: d.czr.ok ? '자동 흰칠 확인 끝' : d.czr.hit ? '자동 흰칠 확인 전' : d.czr.none ? '자동 흰칠: 아직 찾지 않았어요. 꼭 직접 봐 주세요' : '자동 흰칠: 가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요' }, d.czr.ok ? '✓' : d.czr.hit ? '•' : '!') : null, d.name),   // 자동 흰칠 검토 표시
@@ -1209,6 +1218,7 @@ export const imageRoom = {
         optKey = key;
         optbar.replaceChildren(...(!key ? [] : [
           h('span.opt-name', null, t.id === 'crop' && lvOn ? '수평 맞추기' : t.title),
+          t.id === 'eyedrop' && h('span.opt-hint', null, `누른 자리 색을 ${{ brush: '붓', shape: '도형', text: '글자', cover: '흰칠' }[view.eyeFor || 'brush']} 색으로 써요.`),
           t.id === 'wand' && range('허용 범위', 'tol', 1, 100, 20, ''),
           t.id === 'wand' && h('label.check', null, h('input', { type: 'checkbox', checked: opt('contig', true), onchange: e => setOpt('contig', e.target.checked) }), '이어진 곳만'),
           t.id === 'magic' && range('붓 굵기', 'size', 6, 120, 28, 'px'),
@@ -1217,7 +1227,8 @@ export const imageRoom = {
           (t.sel || sel.any) && t.id !== 'crop' && Object.assign(range('경계 흐림', 'feather', 0, 40, 0, 'px'), { title: '고른 곳으로 새 레이어·지우기·복사·모자이크·흐리게·가림막을 할 때 가장자리를 이만큼 부드럽게 해요' }),
           ...(t.id === 'cover' ? (() => { const o = paintOpt(), pick = (label, k, list) => h('select.text', { 'aria-label': label, style: 'width:auto;flex:none', onchange: e => { setPaint(k, e.target.value); emit(); } }, list.map(([v, tt]) => h('option', { value: v, selected: o[k] === v }, tt))), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
             const brushOnly = o.cover === 'smudge' || o.cover === 'clone', shaped = !brushOnly && (o.cshape === 'ellipse' || o.cshape === 'rect');
-            return [pick('가리는 방식', 'cover', COVERS), !brushOnly && pick('가리는 모양', 'cshape', COVER_SHAPES), o.cover === 'white' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.ccolor, 'aria-label': '흰칠 색', onchange: e => setPaint('ccolor', e.target.value) })), o.cover === 'white' && eyeBtn('cover'), (brushOnly || o.cshape === 'brush') && rg('굵기', 'csize', 4, 400, 'px'),
+            const fixing = isFixMode(o.cover), modes = COVERS.filter(([v]) => isFixMode(v) === fixing);
+            return [h('select.text', { 'aria-label': fixing ? '고치는 방식' : '가리는 방식', style: 'width:auto;flex:none', onchange: e => { setPaint('cover', e.target.value); setPaint(fixing ? 'fixMode' : 'hideMode', e.target.value); emit(); } }, modes.map(([v, tt]) => h('option', { value: v, selected: o.cover === v }, tt))), !brushOnly && pick('가리는 모양', 'cshape', COVER_SHAPES), o.cover === 'white' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.ccolor, 'aria-label': '흰칠 색', onchange: e => setPaint('ccolor', e.target.value) })), o.cover === 'white' && eyeBtn('cover'), (brushOnly || o.cshape === 'brush') && rg('굵기', 'csize', 4, 400, 'px'),
               ['mosaic', 'blur', 'dodge', 'burn', 'smudge'].includes(o.cover) && rg('세기', 'cstr', 5, 100, ''), o.cover !== 'aierase' && rg('가장자리 부드럽게', 'csoft', 0, 100, '%'),
               o.cover === 'white' && shaped && h('label.check', { title: '끌 때마다 흰칠이 따로 레이어가 돼요. 옮기기 도구로 옮기고, 크기를 바꾸고, 지울 수 있어요.' }, h('input', { type: 'checkbox', checked: !!o.csep, onchange: e => setPaint('csep', e.target.checked) }), '나중에 옮길 수 있게'),
               h('button.btn.small', { title: '가린 곳을 다시 지워요 (X). 자동 흰칠로 가린 곳도 지워져요.', onclick: () => run('tool.eraser') }, '가린 곳 지우개'),
@@ -1231,7 +1242,7 @@ export const imageRoom = {
               t.id === 'shape' && ['rect', 'ellipse'].includes(o.shape) && h('label.check', { title: '끌 때마다 도형 레이어가 돼요. 나중에 모양·색·테두리를 속성에서 고쳐요. 끄면 그리기 레이어에 그려져요.' }, h('input', { type: 'checkbox', checked: o.shapeEl !== false, onchange: e => setPaint('shapeEl', e.target.checked) }), '나중에 고치기')]; })() : []),
           ...(t.id === 'text' ? textBar(c, tl) : []),
           t.id !== 'crop' && h('span.grow'),
-          ...(t.id === 'move' && !sel.any ? insertBar() : []),
+          ...(t.id === 'move' && !sel.any ? [insertBtn()] : []),
           ...(sel.any && t.id !== 'crop' ? [h('button.btn.small', { onclick: () => run('sel.toLayer') }, '새 레이어로'),
             h('button.btn.small', { onclick: () => run('sel.erase') }, '지우기'),
             h('button.btn.small', { title: '고른 곳을 둘레에 어울리게 메워요', onclick: () => run('ai.erase') }, 'AI로 지우기'),
@@ -1241,6 +1252,8 @@ export const imageRoom = {
         ].filter(Boolean)));
       }
       optbar.hidden = !key;
+      const qOld = wrap.querySelector('.quickbar'), qNew = c ? quickBar() : null;   // 같은 레이어면 단추만 바꿔요 (나타나는 움직임이 다시 돌지 않게)
+      if (qOld && qNew && qOld.dataset.lid === qNew.dataset.lid) qOld.replaceChildren(...qNew.childNodes); else { if (qOld) qOld.remove(); if (qNew) wrap.append(qNew); }
       empty.hidden = !!c; cv.hidden = !c; ringCv.hidden = !c;
       setCursor();
       if (c && (view.fitted !== c.id || view.fitSize !== c.w + 'x' + c.h)) fit(); else draw();   // 그림판 크기가 바뀌면(자르기·크기를 되돌렸을 때 등) 다시 맞춰요
@@ -1365,6 +1378,36 @@ export function editText(l, p) {
   return true;
 }
 // 옮기기 도구의 위쪽 줄 오른쪽: 말풍선·효과음·도형·카메라 틀 넣기 (8.x 위쪽 줄처럼)
+// 가리기 붓을 처음 고르면 한 번 알려 줘요 (아이콘만으로는 알아보기 어렵다는 의견이 있었어요)
+function coachCover() {
+  if (settings.get('coachCover')) return;
+  setTimeout(() => {
+    const b = document.querySelector('.tool[data-tool="cover"]'); if (!b || document.querySelector('.coach')) return;
+    const r = b.getBoundingClientRect(), box = h('div.coach', { role: 'dialog', 'aria-label': '가리기 붓 안내', style: `left:${r.right + 10}px;top:${Math.max(8, r.top - 8)}px` },
+      h('b', null, '가리기 붓 (수동 흰칠)'),
+      '칠하거나 끌어서 흰칠·모자이크·흐리게로 가려요. 위쪽 줄에서 가리는 방식과 모양을 골라요. 오른쪽 AI 칸의 \'가리기\' 묶음에도 같은 단추와 자동 흰칠이 있어요.',
+      h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => done() }, '알겠어요')));
+    // 안내는 그림을 가리지 않아요(눌러도 아래로 지나가요). 다른 곳을 누르거나 Esc를 누르면 닫히고 다시 안 떠요
+    const done = () => { settings.set('coachCover', true); box.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', esc, true); };
+    const away = e => { if (!box.contains(e.target)) done(); }, esc = e => { if (e.key === 'Escape') done(); };
+    addEventListener('pointerdown', away, true); addEventListener('keydown', esc, true);
+    document.body.append(box);
+  }, 60);
+}
+// 고른 것 바로 아래 빠른 단추 줄: 자주 쓰는 것 몇 개 (배경 지우기, 뒤집기, 복제, 가림막, 더 보기)
+function quickBar() {
+  const l = layerOf(); if (!l || view.tool !== 'move' || view.moving) return null;
+  const q = (label, id, title, alt) => { const c = cmd(id); return c ? h('button.qb-item', { title: title || c.title, disabled: !canRun(c) && !alt, onclick: () => (canRun(c) ? run(id) : alt && alt()) }, label) : null; };
+  return h('div.quickbar', { role: 'toolbar', 'aria-label': '빠른 단추', 'data-lid': l.id },
+    q('배경 지우기', 'ai.bgCut'), q('좌우 뒤집기', 'layer.flipX'), q('복제', 'layer.dup'),
+    q('가림막', 'layer.maskKeep', '고른 곳만 보이게 가림막을 씌워요. 고른 곳이 없으면 먼저 고르는 도구로 바꿔요', () => { run('tool.rect'); toast('가림막으로 남길 곳을 먼저 골라 주세요.'); }),
+    h('button.qb-item', { title: '이 레이어로 할 수 있는 일 모두', 'aria-label': '더 보기', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); showMenu(layerMenuIds().map(x => (x === '-' ? '-' : menuItem(x))).filter(Boolean), r.left, r.top - 4); } }, '⋯'));
+}
+// '넣기' 단추 하나: 말풍선 · 효과음 · 도형 · 카메라 틀 · 그림
+function insertBtn() {
+  return h('button.btn.small.insert-btn', { 'aria-haspopup': 'menu', title: '말풍선 · 효과음 · 도형 · 카메라 틀 · 그림', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(), x = r.left, y = r.bottom + 2;
+    showMenu([{ label: '말풍선…', run: () => bubbleMenu(x, y) }, { label: '효과음…', run: () => sfxMenu(x, y) }, { label: '도형…', run: () => shapeMenu(x, y) }, { label: '카메라 틀…', run: () => frameMenu(x, y) }, '-', { label: '그림 (레이어로)…', run: () => run('file.place') }], x, y, ev.currentTarget); } }, '+ 넣기', icon('chev', 12));
+}
 function insertBar() {
   const ib = (label, title, fn, ic) => h('button.btn.small', { title, 'aria-haspopup': 'menu', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); fn(r.left, r.bottom + 2); } }, ic ? icon(ic, 14) : null, label + ' ▾');
   return [ib('말풍선', `말풍선을 넣고 바로 대사를 적어요. 종류와 내 모양을 골라요 (기본 모양은 ${fmtKeys(keysOf('layer.addBubble')) || '레이어 메뉴'})`, (x, y) => bubbleMenu(x, y), 'bubble'),
@@ -1792,7 +1835,16 @@ export function registerImageCmds() {
   addCmd({ id: 'canvas.toCut', title: '이 그림판을 컷 페이지로 열기', menu: '레이어', group: 'el', room: 'image', words: '컷 작업실 페이지 만화 보내기 넘기기', enabled: elOk, run: toCutPage });
   addCmd({ id: 'layer.toAll', title: '이 레이어를 다른 그림판 모두에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 모든 그림 탭', enabled: () => hasLayer() && state.project.canvases.length > 1, run: () => toCanvases('all') });
   addCmd({ id: 'layer.toFolder', title: '이 레이어를 같은 폴더 그림판에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 폴더', enabled: () => hasLayer() && sameFolder().length > 1, run: () => toCanvases('fold') });
-  TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => view.tool === t.id, run: () => { if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool; view.tool = t.id; view.pick = null; emit(); } }));   // 도구를 바꾸면 기다리던 스포이트도 그만둬요
+  TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => shownTool() === t.id, run: () => {
+    if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool;
+    if (t.id === 'eyedrop') view.eyeFor = ['brush', 'shape', 'text'].includes(view.tool) ? view.tool : view.tool === 'cover' && paintOpt().cover === 'white' ? 'cover' : view.eyeFor || 'brush';
+    // 가리기 붓·고치기 붓: 각자 마지막에 쓴 방식으로
+    const o = paintOpt();
+    if (t.id === 'fix' && !isFixMode(o.cover)) setPaint('cover', o.fixMode && isFixMode(o.fixMode) ? o.fixMode : 'heal');
+    if (t.id === 'cover' && isFixMode(o.cover)) setPaint('cover', HIDE_MODES.includes(o.hideMode) ? o.hideMode : 'white');
+    view.tool = t.as || t.id; view.pick = null; emit();
+    if (t.id === 'cover') coachCover();
+  } }));   // 도구를 바꾸면 기다리던 스포이트도 그만둬요
   // 자르기 도구에서 (위쪽 줄의 단추와 같아요): Enter = 자르기, Esc = 그만두기
   const cropping = () => inImage() && hasCanvas() && view.tool === 'crop';
   addCmd({ id: 'crop.apply', title: '자르기 (남길 곳만 남기기)', menu: '도구', group: 'crop', room: 'image', words: '크롭 crop 비율 4:5 1:1 인스타', enabled: cropping, run: () => cropApply(false) });

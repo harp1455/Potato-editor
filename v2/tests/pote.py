@@ -32,7 +32,7 @@ with sync_playwright() as pw:
     page.wait_for_selector('.dlg >> text=성인 확인'); page.keyboard.press('Escape')
     page.wait_for_function("window.__potato && __potato.state.project")
     assert page.title().endswith('포테 스튜디오'), page.title()
-    assert '포테 스튜디오' in page.inner_text('.brand')
+    assert '포테 스튜디오' in page.get_attribute('.brand', 'title')
 
     # 알파가 남긴 저장 공간이 있어도 설정은 섞이지 않아요
     P(page, SEED)

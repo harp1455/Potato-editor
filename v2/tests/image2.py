@@ -83,7 +83,7 @@ with sync_playwright() as pw:
     tab('나'); key('Control+z')
     assert names() == ['나'] and label() == '되돌리기 · 붓' and P(page, AC + ".name") == '나'   # 나의 붓만 사라지고, 화면도 그대로 나
     tab('가'); assert names() == ['가', '그리기'] and P(page, FLAT + "(200, 255)")[3] == 255
-    page.click('.zone-tab >> text=기록'); assert page.locator('.hist >> text=· 나').count() >= 1; page.click('.zone-tab >> text=레이어')   # 다른 탭의 기록에는 그 탭 이름이 붙어요
+    page.click('.zone-tab >> text=기록'); assert page.locator('.hist >> text=· 나').count() >= 1   # 다른 탭의 기록에는 그 탭 이름이 붙어요
     n0 = P(page, "__potato.store.history.items.length"); key('Control+z')
     assert names() == ['가'] and P(page, "__potato.store.history.items.length") == n0 + 1
     key('Control+z'); page.wait_for_selector('.toast >> text=이 그림판에서는 더 되돌릴 게 없어요')
@@ -141,8 +141,9 @@ with sync_playwright() as pw:
     key('k'); cnt = lambda sel: page.locator('.optbar ' + sel).count()
     page.select_option('.optbar select[aria-label="가리는 방식"]', 'white'); page.wait_for_timeout(80); assert cnt('input[aria-label="흰칠 색"]') == 1 and cnt('input[aria-label="세기"]') == 0
     page.select_option('.optbar select[aria-label="가리는 방식"]', 'mosaic'); page.wait_for_timeout(80); assert cnt('input[aria-label="세기"]') == 1 and cnt('input[aria-label="흰칠 색"]') == 0
-    page.select_option('.optbar select[aria-label="가리는 방식"]', 'clone'); page.wait_for_timeout(80); assert cnt('select[aria-label="가리는 모양"]') == 0 and cnt('.opt-hint') == 1
-    page.select_option('.optbar select[aria-label="가리는 방식"]', 'white'); page.select_option('.optbar select[aria-label="가리는 모양"]', 'brush'); page.wait_for_timeout(80)
+    key('j'); page.select_option('.optbar select[aria-label="고치는 방식"]', 'clone'); page.wait_for_timeout(80); assert cnt('select[aria-label="가리는 모양"]') == 0 and cnt('.opt-hint') == 1   # 도장은 고치기 붓(J)에
+    assert 'white' not in page.locator('.optbar select[aria-label="고치는 방식"] option').evaluate_all("os => os.map(o => o.value)")   # 고치기 붓에는 가리는 방식이 섞이지 않아요
+    key('k'); page.select_option('.optbar select[aria-label="가리는 방식"]', 'white'); page.select_option('.optbar select[aria-label="가리는 모양"]', 'brush'); page.wait_for_timeout(80)
     P(page, "(() => { const c = %s; __potato.state.project.sel = c.layers[0].id; __potato.emit(); })()" % AC); stroke((100, 200), (200, 210))
     assert selName() == '가' and P(page, "__potato.image.picLayer().name") == '가'
     P(page, "(() => { const c = %s; __potato.state.project.sel = c.layers.find(l => l.paint).id; __potato.emit(); })()" % AC)
@@ -183,7 +184,7 @@ with sync_playwright() as pw:
     # 그림 위 오른쪽 단추 메뉴에도 복사·붙여넣기가 있어요
     page.mouse.click(*S(150, 150), button='right'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item >> text=붙여넣기').count() == 1; page.keyboard.press('Escape')
     # 메뉴(레이어)에도 있어요
-    page.click('.mb-item >> text=레이어'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item .menu-label >> text="붙여넣기"').count() == 1; page.keyboard.press('Escape')   # '보정 붙여넣기'와 헷갈리지 않게 딱 맞는 이름으로
+    page.click('.mb-item >> text=편집'); assert page.locator('.menu-item >> text=복사 (고른 곳이나 레이어)').count() == 1 and page.locator('.menu-item .menu-label >> text="붙여넣기"').count() == 1; page.keyboard.press('Escape')   # '보정 붙여넣기'와 헷갈리지 않게 딱 맞는 이름으로
     shot(page, '61-done')
     assert not errs, errs
 
@@ -294,7 +295,7 @@ with sync_playwright() as pw:
     # ---- 작업실 전용 키: 컷 작업실의 Ctrl+E는 그림판을 내보내지 않고, 파일 메뉴에서도 꺼져 있어요. 다른 작업실에서 붙여 넣은 그림은 보관함으로 ----
     downs = []; page.on('download', lambda d: downs.append(d.suggested_filename))
     key('Alt+2'); key('Control+e'); page.wait_for_timeout(500); assert not [d for d in downs if d.rsplit('.', 1)[0] in tabs()], downs
-    page.click('.mb-item >> text=파일'); page.click('.menu-more >> text=이미지 작업실에서'); assert page.locator('.menu-sub .menu-item:has-text("지금 그림판 바로 내보내기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')   # 다른 작업실 명령은 메뉴 끝 '이미지 작업실에서 ▸'에 접혀 있어요
+    page.click('.mb-item >> text=파일'); assert page.locator('.menu .menu-item:has-text("지금 그림판 바로 내보내기")').count() == 0; page.keyboard.press('Escape')   # 새 화면: 다른 작업실 명령은 메뉴에 안 나와요   # 다른 작업실 명령은 메뉴 끝 '이미지 작업실에서 ▸'에 접혀 있어요
     key('Alt+3'); nm, nc = P(page, "__potato.state.project.media.length"), len(tabs())
     P(page, """(async () => { const r = await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), b = await r.blob(), dt = new DataTransfer(); dt.items.add(new File([b], '붙임.png', { type: 'image/png' })); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true })); })()""")
     page.wait_for_function("__potato.state.project.media.length === %d" % (nm + 1)); assert len(tabs()) == nc; page.wait_for_selector('.toast >> text=보관함에 넣었어요')
@@ -383,7 +384,7 @@ with sync_playwright() as pw:
     P(page, "__potato.run('layer.editText')"); page.wait_for_selector(ED); page.keyboard.press('End'); page.keyboard.type('요'); page.keyboard.press('Escape'); waitLabel('글자 고치기')
     assert P(page, "[%s.rot, %s.flipX]" % (TL, TL)) == [30, True] and txt()[0] == '패널에서요' and close(mid(), c1), (txt(), mid(), c1)
     # 새 글자는 마지막에 쓴 모양으로 (크기·그림자)
-    page.click('.zone-tab >> text=레이어'); key('t'); page.mouse.click(*S(60, 260)); page.wait_for_selector(ED); page.keyboard.type('둘'); page.keyboard.press('Escape'); waitLabel('글자 넣기')
+    key('t'); page.mouse.click(*S(60, 260)); page.wait_for_selector(ED); page.keyboard.type('둘'); page.keyboard.press('Escape'); waitLabel('글자 넣기')
     assert P(page, "(() => { const l = %s.layers.at(-1); return [l.text.size, l.text.shA]; })()" % AC) == [80, 60]
     # 예전 판의 글자(그림으로 구운 것)는 고칠 수 없다고 알려요
     P(page, "__potato.image.editText(Object.assign(%s.layers[0], { text: true }))" % AC); page.wait_for_selector('.toast >> text=예전 판에서 넣은 글자'); P(page, "delete %s.layers[0].text" % AC)
@@ -492,7 +493,7 @@ with sync_playwright() as pw:
     key('c'); assert cin() == [100, 80], cin()
     key('Escape'); assert P(page, "__potato.image.view.tool") == 'rect'
     page.click('.optbar button:has-text("자르기")'); assert wh() == [100, 80] and label() == '고른 곳으로 자르기'; key('Control+z'); assert wh() == [400, 300]
-    page.click('.mb-item >> text=도구'); assert page.locator('.menu-item:has-text("자르기 도구") .menu-keys').inner_text() == 'C'; page.keyboard.press('Escape')
+    assert page.get_attribute('.tool[data-tip="자르기"]', 'data-tipkey') == 'C'   # 새 화면: 도구는 메뉴 대신 왼쪽 도구 줄에 이름·키가 떠요
     shot(page, '80-crop')
 
     # 그림 크기 (Ctrl+Alt+I): 절반 → 그림판과 레이어가 같이. 숫자를 적으면 비율 그대로
@@ -533,12 +534,12 @@ with sync_playwright() as pw:
     shot(page, '81-size')
 
     # 보정 프리셋: 견본 그림을 누르면 그 보정이 한 번에. 누르고 있는 동안(또는 \\) 원본 보기
-    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('button[aria-label="흑백 진하게 보정 프리셋"]')
+    P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.click('.zone-tab[data-panel="adjust"]'); page.wait_for_selector('button[aria-label="흑백 진하게 보정 프리셋"]')
     assert page.locator('.zone-body button.bub-pre[aria-label$="보정 프리셋"]').count() == 12
     page.click('button[aria-label="흑백 진하게 보정 프리셋"]'); waitLabel('보정 프리셋: 흑백 진하게'); assert P(page, AC + ".layers[0].adj.sat") == -100
     gray = P(page, FLAT + "(160, 140)"); assert abs(gray[0] - gray[1]) < 4 and abs(gray[1] - gray[2]) < 4, gray
     SCR = "(() => { const c = document.querySelector('.viewport'), v = __potato.image.view, d = devicePixelRatio; return [...c.getContext('2d').getImageData((v.ox + 160 * v.zoom) * d | 0, (v.oy + 140 * v.zoom) * d | 0, 1, 1).data]; })()"
-    g0 = P(page, SCR); bb = page.locator('button:has-text("누르고 원본 보기")').first.bounding_box()
+    page.locator('button:has-text("누르고 원본 보기")').first.scroll_into_view_if_needed(); g0 = P(page, SCR); bb = page.locator('button:has-text("누르고 원본 보기")').first.bounding_box()
     page.mouse.move(bb['x'] + 8, bb['y'] + 8); page.mouse.down(); page.wait_for_timeout(100); red = P(page, SCR); page.mouse.up(); page.wait_for_timeout(100)
     assert red[0] > red[1] + 100 and P(page, SCR) == g0 and not P(page, "__potato.image.view.bare"), (g0, red)
     page.locator('.viewport').focus(); page.keyboard.down('\\'); page.wait_for_timeout(80); assert P(page, "__potato.image.view.bare") and P(page, SCR)[0] > 150
@@ -627,7 +628,6 @@ with sync_playwright() as pw:
     # 글자 레이어 속성 탭에 'null' 같은 빈 글이 찍히지 않아요
     P(page, "__potato.image.pickLayer(%s.layers.find(l => l.text).id)" % AC); page.click('.zone-tab[data-panel="props"]'); page.wait_for_selector('.zone-body h3.sec >> text=글자')
     assert 'null' not in page.locator('.zone-body:has(button:has-text("그 자리에서 고치기"))').inner_text()
-    page.click('.zone-tab[data-panel="layers"]')
     # 레이어 줄을 끄는 사이에 목록이 다시 그려져도(저장 알림 등) 놓으면 순서가 바뀌어요
     nm = names(); rows = page.locator('.layer-list .layer'); ra = rows.nth(0).bounding_box(); rb = rows.nth(len(nm) - 1).bounding_box()
     page.mouse.move(ra['x'] + 90, ra['y'] + 19); page.mouse.down(); page.mouse.move(ra['x'] + 95, ra['y'] + 15, steps=2); page.mouse.move(rb['x'] + 90, rb['y'] + 10, steps=4)

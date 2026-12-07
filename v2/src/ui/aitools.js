@@ -10,6 +10,7 @@ import { download } from '../core/files.js';
 import { sel, selFor, selMask, selBounds } from '../core/select.js';
 import { fillHole, legacyAi, aiLine } from '../legacy/shim.js';
 import { settings } from '../core/settings.js';
+import { showPanel } from './dock.js';
 import { h as H } from './dom.js';
 import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } from '../rooms/image.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
@@ -94,7 +95,7 @@ export async function ensureModels(packs, why = '', own = false) {
 }
 
 // AI 작업 패널 보이기 (없으면 붙이고, 있으면 그 탭으로)
-export function showJobs() { const t = document.querySelector('.zone-tab[data-panel="jobs"]'); if (t) t.click(); else run('panel.jobs'); }
+export function showJobs() { showPanel('jobs'); }   // 작업 칸이 없는 작업실에서는 AI 칸 안의 작업 목록을 보여요
 // 결과를 넣기 직전: 멈췄으면 그만두고, 그 사이 그림판·레이어가 없어졌거나 다른 작업을 열었으면 넣지 않아요 (엉뚱한 곳에 들어가지 않게)
 // swap: 레이어 그림을 바꿔 끼우는 일. 그 사이 다른 일(배경 지우기·화질 키우기 등)이 이 레이어 그림을 먼저 바꿨으면, 옛 그림으로 만든 결과로 덮어쓰지 않아요
 export const ready = (j, c, l, swap) => {

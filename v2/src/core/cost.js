@@ -26,6 +26,8 @@ export function costOf(row) {
   return ((row.in || 0) * r[1] + ((row.out || 0) + (row.th || 0)) * r[2]) / 1e6;
 }
 export const krw = () => +settings.get('krw') || 1340;
+// 짧게: 원화만 (상태 줄)
+export const won = usd => { const w = (usd || 0) * krw(); return w > 0 && w < 1 ? '1원 미만' : Math.round(w).toLocaleString('ko-KR') + '원'; };
 export function money(usd) {
   if (usd == null) return '모름';
   const w = usd * krw();

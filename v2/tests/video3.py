@@ -155,37 +155,46 @@ with sync_playwright() as pw:
 
     # 4. 영상 메뉴: 덜 쓰는 것은 옆으로 펼치는 작은 메뉴에 (720p 화면에서도 넘치지 않게). 마우스를 올리거나 → 로 열고, ← 로 닫고, 명령 찾기에는 모두 있어요
     page.set_viewport_size({'width': 1280, 'height': 720}); page.locator('.vid-scene').nth(1).click()
-    page.click('.mb-item >> text=영상'); page.wait_for_selector('.menu'); m = page.locator('.menu').first
+    # 새 화면: 재생·재생 막대는 보기 메뉴, 장면 일은 장면 메뉴, 모두 고르기는 편집 메뉴
+    page.click('.mb-item >> text=보기'); page.wait_for_selector('.menu'); m = page.locator('.menu').first; page.wait_for_timeout(160)
     rows = page.locator('.menu > .menu-item').count(); bb = m.bounding_box(); assert rows <= 22 and bb['y'] + bb['height'] <= 716 and P(page, "document.querySelector('.menu').scrollHeight <= document.querySelector('.menu').clientHeight"), (rows, bb)
-    subs = page.locator('.menu > .menu-more').all_inner_texts(); assert len(subs) == 4, subs
+    subs = page.locator('.menu > .menu-more').all_inner_texts(); assert any('재생 막대 옮기기' in x for x in subs), subs
     page.hover('.menu > .menu-more >> text=재생 막대 옮기기'); page.wait_for_selector('.menu-sub'); sub = page.locator('.menu-sub').inner_text()
     assert '처음으로' in sub and '끝으로' in sub and '다음 장면 경계로' in sub, sub; shot(page, '04-menu')
     page.hover('.menu > .menu-item >> text=재생·멈춤'); page.wait_for_timeout(450); assert page.locator('.menu-sub').count() == 0   # 다른 줄로 옮기면 닫혀요
     page.hover('.menu > .menu-more >> text=재생 막대 옮기기'); page.click('.menu-sub >> text=끝으로'); assert page.locator('.menu').count() == 0
     T = P(page, "%s.scenes.reduce((a, x) => a + x.dur, 0)" % SQ); assert abs(P(page, "__potato.video.view().t") - T) < 0.1
-    # 키보드: 메뉴를 열고 ↓로 '장면 더'까지, →로 펼쳐 첫 줄에 초점, ←로 닫고 돌아와요, Enter로 실행
-    page.click('.mb-item >> text=영상'); page.wait_for_selector('.menu')
+    # 키보드: 장면 메뉴를 열고 ↓로 '장면 더'까지, →로 펼쳐 첫 줄에 초점, ←로 닫고 돌아와요
+    AE = "(document.activeElement.closest('.menu') ? document.activeElement.textContent : '')"
+    page.click('.mb-item >> text=장면'); page.wait_for_selector('.menu')
     for _ in range(40):
-        if P(page, "document.activeElement.textContent").startswith('장면 더'): break
+        if P(page, AE).startswith('장면 더'): break
         page.keyboard.press('ArrowDown')
     page.keyboard.press('ArrowRight'); assert page.locator('.menu-sub').count() == 1 and P(page, "!!document.activeElement.closest('.menu-sub')")
-    page.keyboard.press('ArrowLeft'); assert page.locator('.menu-sub').count() == 0 and P(page, "document.activeElement.textContent").startswith('장면 더')
-    page.keyboard.press('ArrowRight'); first = P(page, "document.activeElement.textContent"); assert first.startswith('고른 장면을 캐릭터') or first.startswith('장면 모두 고르기'), first
-    while not P(page, "document.activeElement.textContent").startswith('장면 모두 고르기'): page.keyboard.press('ArrowDown')
+    page.keyboard.press('ArrowLeft'); assert page.locator('.menu-sub').count() == 0 and P(page, AE).startswith('장면 더')
+    page.keyboard.press('Escape'); page.wait_for_timeout(50)
+    # Enter로 실행: 편집 메뉴의 '장면 모두 고르기'
+    page.click('.mb-item >> text=편집'); page.wait_for_selector('.menu')
+    for _ in range(40):
+        if P(page, AE).startswith('장면 모두 고르기'): break
+        page.keyboard.press('ArrowDown')
     page.keyboard.press('Enter'); assert page.locator('.menu').count() == 0 and len(P(page, "__potato.video.view().sel")) == P(page, SQ + ".scenes.length")
     ids = P(page, "__potato.cmds().filter(c => c.id.startsWith('video.') && c.title).map(c => c.id)")
     assert all(i in ids for i in ['video.import', 'video.importFrames', 'video.audio', 'video.addEmoji', 'video.srtIn', 'video.home', 'video.selectAll', 'video.left', 'video.zoomFit'])
     page.keyboard.press('Escape'); page.keyboard.press('End'); assert abs(P(page, "__potato.video.view().t") - T) < 0.1   # 작은 메뉴로 옮긴 명령도 단축키는 그대로
     # 메뉴 안에서 Home·End는 첫 줄·끝 줄로 가고 (재생 막대는 그대로), 작은 메뉴 안의 Esc는 그것만 닫아요. Space는 고른 줄을 눌러요 (재생으로 새지 않게)
-    AE = "(document.activeElement.closest('.menu') ? document.activeElement.textContent : '')"
-    P(page, "__potato.video.seek(1)"); page.click('.mb-item >> text=영상'); page.wait_for_selector('.menu'); page.keyboard.press('End')
-    assert page.locator('.menu').count() == 1 and P(page, "__potato.video.view().t") == 1 and P(page, AE).startswith('지금 화면을 PNG로 저장'), P(page, AE)
+    P(page, "__potato.video.seek(1)"); page.click('.mb-item >> text=장면'); page.wait_for_selector('.menu'); page.keyboard.press('End')
+    assert page.locator('.menu').count() == 1 and P(page, "__potato.video.view().t") == 1 and P(page, AE).startswith('장면 더'), P(page, AE)
     page.keyboard.press('Home'); assert P(page, AE).startswith('파일을 장면으로 넣기')
     while not P(page, AE).startswith('장면 더'): page.keyboard.press('ArrowDown')
     page.keyboard.press('ArrowRight'); assert page.locator('.menu-sub').count() == 1
     page.keyboard.press('Escape'); assert page.locator('.menu').count() == 1 and page.locator('.menu-sub').count() == 0 and P(page, AE).startswith('장면 더')
     page.keyboard.press('ArrowRight'); page.keyboard.press('ArrowLeft'); page.keyboard.press('ArrowUp'); assert page.locator('.menu-sub').count() == 0
-    while not P(page, AE).startswith('재생·멈춤'): page.keyboard.press('ArrowUp')
+    page.keyboard.press('Escape'); page.wait_for_timeout(50)
+    page.click('.mb-item >> text=보기'); page.wait_for_selector('.menu')
+    for _ in range(40):
+        if P(page, AE).startswith('재생·멈춤'): break
+        page.keyboard.press('ArrowDown')
     page.keyboard.press('Space'); page.wait_for_function("__potato.video.view().playing"); assert page.locator('.menu').count() == 0
     page.keyboard.press('Space'); page.wait_for_function("!__potato.video.view().playing")
     page.set_viewport_size({'width': 1440, 'height': 860})
@@ -284,29 +293,19 @@ with sync_playwright() as pw:
     shot(page, '06-looks')
     assert not errs, errs
 
-    # 7. 예전에 저장한 패널 배치에도 더빙 탭을 한 번만 넣어 줘요 (영상·컷 작업실). 그 뒤로 빼면 다시 넣지 않아요
+    # 7. 더빙은 실험실 기능: 꺼 두면 영상·컷 작업실에 더빙 탭이 없고, 설정의 실험실에서 켜면 바로 생겨요
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    old = lambda: {'left': {'tabs': ['media'], 'active': 'media', 'size': 232}, 'right': {'tabs': ['history', 'jobs'], 'active': 'history', 'size': 272}, 'bottom': {'tabs': [], 'active': None, 'size': 180}, 'known': ['media', 'sfx', 'layers', 'props', 'history', 'nai', 'dub', 'jobs']}
-    page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('pote.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('pote.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
-    page.goto(PAGE); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
+    page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('pote.settings') || '{}'); s.askedAdult = true; localStorage.setItem('pote.settings', JSON.stringify(s)); }")
+    page.goto(PAGE); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_timeout(200)
+    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0 and P(page, "__potato.cmds().some(c => c.id === 'ai.dub')") is False
+    P(page, "__potato.settings.set('lab', { ...__potato.settings.get('lab'), dub: true })"); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
-    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu-more >> text=패널'); page.click('.menu-sub >> text=더빙 패널')
-    page.wait_for_function("!document.querySelector('.zone-tab[data-panel=\"dub\"]') && JSON.parse(localStorage.getItem('pote.settings')).layouts['room:video'].late.includes('dub')")
-    assert 'dub' not in P(page, "JSON.parse(localStorage.getItem('pote.settings')).layouts['room:video'].right.tabs")   # 뺀 배치가 저장돼요
-    # 저장된 배치로 다시 그려도 뺀 것은 다시 넣지 않아요 (새로 고침 대신 작업실을 오가요: 테스트 브라우저의 file:// 저장소는 새로 고침에서 가끔 비어요)
-    page.keyboard.press('Alt+2'); page.wait_for_selector('[data-room="cut"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(300)
-    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
-    page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); assert page.locator('.zone-tab[data-panel="dub"]').count() == 0   # 이미지 작업실에는 없어요
     ctx.close()
 
     # 8. 다른 작업을 열면 앞 작업의 영상·소리 파일을 놓아줘요. 소리째 푼 클립의 소리 길이는 푼 장면들 길이와 같아요
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
-    # 처음 쓰는 사람(저장된 배치 없음)이 더빙 탭을 빼면 한 번에 빠지고, 작업실을 오가도 다시 나오지 않아요
-    page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu-more >> text=패널'); page.click('.menu-sub >> text=더빙 패널'); page.wait_for_timeout(200)
-    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
-    page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(200)
-    assert page.locator('.zone-tab[data-panel="dub"]').count() == 0
     P(page, DROP + "(['.vid-view', [['움직임.mp4', 'video/mp4', '%s']], null, null])" % mp4); page.wait_for_function("(%s || { scenes: [] }).scenes.length === 1" % SQ, timeout=20000)
     P(page, "(() => { const x = %s.scenes[0]; x.from = 0.3; x.dur = 0.53; __potato.emit(); })()" % SQ)
     page.keyboard.press('Space'); page.wait_for_timeout(500); page.keyboard.press('Space'); page.wait_for_function("__potato.video.mediaCache().clips === 1 && __potato.video.mediaCache().sounds === 1")

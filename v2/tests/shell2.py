@@ -360,8 +360,8 @@ with sync_playwright() as pw:
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); w0 = P(page, "document.querySelector('.viewport-wrap').clientWidth")
     page.keyboard.press('Control+\\'); page.wait_for_timeout(200); shot(page, '314-focus')
     assert P(page, "[...document.querySelectorAll('.zone.folded')].map(z => z.dataset.zone).sort()") == ['left', 'right'] and P(page, "document.querySelector('.viewport-wrap').clientWidth") > w0 + 400
-    page.click('.zone.right .fold-tab >> text=레이어'); page.wait_for_timeout(150)
-    assert P(page, "[...document.querySelectorAll('.zone.folded')].map(z => z.dataset.zone)") == ['left'] and page.locator('.zone.right .zone-tab.on').inner_text() == '레이어'
+    page.click('.zone.right .fold-tab >> text=기록'); page.wait_for_timeout(150)
+    assert P(page, "[...document.querySelectorAll('.zone.folded')].map(z => z.dataset.zone)") == ['left'] and page.locator('.zone.right .zone-tab.on').inner_text() == '기록'
     page.click('.mb-item >> text=보기'); assert page.locator('.menu-item:has-text("패널 모두 숨기기") .menu-check').inner_text() == '✓'; page.keyboard.press('Escape')
     page.keyboard.press('Control+\\'); page.wait_for_timeout(150); assert P(page, "document.querySelectorAll('.zone.folded').length") == 0
     P(page, "__potato.run('view.foldLeft')"); page.wait_for_timeout(100); assert P(page, "document.querySelector('.zone.left').classList.contains('folded')")

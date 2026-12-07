@@ -56,7 +56,7 @@ with sync_playwright() as pw:
         assert P(page, "__potato.keys.browserTakes('%s')" % k), k
     for k in ['Ctrl+`', 'Alt+W', 'Ctrl+E', 'Ctrl+Shift+E', 'PageDown']: assert not P(page, "__potato.keys.browserTakes('%s')" % k), k
     # 메뉴와 단추에도 새 키로 보여요 (옛 Ctrl+Shift+W가 남지 않게)
-    page.click('.mb-item >> text=AI'); menu = page.locator('.menu').inner_text(); page.keyboard.press('Escape')
+    page.click('.zone-tab[data-panel="ai"]'); menu = page.locator('.zone-body .ai-list').first.inner_text()   # 새 화면: AI는 오른쪽 AI 칸에
     assert re.search(r'자동 흰칠\s*Alt \+ W', menu), menu
     assert 'Ctrl + `' in page.locator('.proj-btn').get_attribute('title')
 
@@ -83,10 +83,10 @@ with sync_playwright() as pw:
     assert s1 > 16 and s2 < s1, (s1, s2)
     ime(page, 'Process', 'KeyV'); assert tool() == 'move'
     # 글자 칸에서 한글을 적는 동안(조합 중)은 어떤 키도 가로채지 않아요. 조합이 아니어도 글자 칸의 글쇠 하나는 글자예요
-    ime(page, 'ㅠ', 'KeyB', '.proj-name', isComposing=True); assert tool() == 'move'
-    ime(page, 'ㅠ', 'KeyB', '.proj-name'); assert tool() == 'move'
-    ime(page, 'Process', 'KeyK', '.proj-name', ctrlKey=True, isComposing=True, keyCode=229); assert page.locator('.pal-dlg').count() == 0
-    ime(page, 'ㅏ', 'KeyK', '.proj-name', ctrlKey=True); page.wait_for_selector('.pal-dlg'); page.keyboard.press('Escape'); page.wait_for_timeout(100)   # 조합이 아닌 Ctrl+(ㅏ=K)는 명령 찾기
+    ime(page, 'ㅠ', 'KeyB', 'input[aria-label="보관함에서 찾기"]', isComposing=True); assert tool() == 'move'
+    ime(page, 'ㅠ', 'KeyB', 'input[aria-label="보관함에서 찾기"]'); assert tool() == 'move'
+    ime(page, 'Process', 'KeyK', 'input[aria-label="보관함에서 찾기"]', ctrlKey=True, isComposing=True, keyCode=229); assert page.locator('.pal-dlg').count() == 0
+    ime(page, 'ㅏ', 'KeyK', 'input[aria-label="보관함에서 찾기"]', ctrlKey=True); page.wait_for_selector('.pal-dlg'); page.keyboard.press('Escape'); page.wait_for_timeout(100)   # 조합이 아닌 Ctrl+(ㅏ=K)는 명령 찾기
     assert page.locator('.pal-dlg').count() == 0
     # 진짜 키보드: Alt+W는 자동 흰칠(이미지 작업실은 레이어)
     P(page, HOOK % json.dumps(['ai.censor', 'cut.censor', 'file.nextProject', 'file.prevProject']))
@@ -218,10 +218,7 @@ with sync_playwright() as pw:
     H = P(page, "__potato.keys.help().flatMap(([s, r]) => r.map(([a, b]) => s + '|' + a + '|' + b))")
     assert any(x.startswith('시작하기|명령 찾기|Ctrl + P를') for x in H) and any(x.startswith('8.x와 다른 키|자동 흰칠|Ctrl + Alt + W.') for x in H)
     P(page, "__potato.settings.set('keys', {})")
-    # 2.0에서 달라지는 것: 이미 들어온 것을 '남았어요'로 안내하지 않아요
-    P(page, "__potato.run('help.plan')"); page.wait_for_selector('.dlg >> text=2.0에서 달라지는 것')
-    plan = page.locator('.dlg table.plan').inner_text(); assert '남았어요' not in plan and '단축키' in plan and 'Alt + W' in plan, plan
-    page.click('.dlg-foot >> text=사용법의 새로 바뀐 것'); page.wait_for_selector('.help-sec[data-sec="새로 바뀐 것"]'); page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    assert P(page, "__potato.cmds().some(c => c.id === 'help.plan')") is False   # 포테 스튜디오: 알파의 '2.0에서 달라지는 것' 창은 뺐어요
     assert not errs, errs
 
     # ---- K5: 새 시험이 기본 시험 목록(package.json)에 들어 있고, 포테 내보내기 일은 그 목록을 그대로 돌려요 ----
@@ -294,7 +291,7 @@ with sync_playwright() as pw:
     vis = P(page, "[...document.querySelectorAll('.help tr:not([hidden]) th')].map(t => t.textContent)"); assert '그림판 크기' in vis, vis
     while page.locator('.dlg').count(): page.keyboard.press('Escape'); page.wait_for_timeout(100)
     # 이미지 작업실 도구 단추의 키 안내도 내가 바꾼 키로
-    assert '(Q)' in (page.locator('button.tool[aria-label="옮기기"]').get_attribute('title') or ''), page.locator('button.tool[aria-label="옮기기"]').get_attribute('title')
+    assert page.get_attribute('button.tool[data-tip="옮기기"]', 'data-tipkey') == 'Q', page.get_attribute('button.tool[data-tip="옮기기"]', 'data-tipkey')   # 새 화면: 도구 이름·키는 바로 뜨는 말풍선으로
     P(page, "__potato.settings.set('keys', {})"); assert not errs, errs
 
     # ---- 검수 2 ----
@@ -315,7 +312,7 @@ with sync_playwright() as pw:
     assert P(page, DPV + "(%s)" % json.dumps({'key': 'd', 'code': 'KeyD', 'ctrlKey': True})) is True and P(page, "HIT") == []
     assert P(page, DPV + "(%s)" % json.dumps({'key': 'f', 'code': 'KeyF', 'ctrlKey': True})) is True   # Ctrl+F는 이제 보관함 찾기 칸(bin.find)이라 브라우저 찾기로 새지 않아요
     assert P(page, DPV + "(%s)" % json.dumps({'key': 'p', 'code': 'KeyP', 'ctrlKey': True})) is False
-    assert P(page, "(() => { const i = document.querySelector('.proj-name'), e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'd', code: 'KeyD', ctrlKey: true }); i.dispatchEvent(e); return e.defaultPrevented; })()") is False   # 글자 칸에서는 막지 않아요
+    assert P(page, "(() => { const i = document.querySelector('input[aria-label=\"보관함에서 찾기\"]'), e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'd', code: 'KeyD', ctrlKey: true }); i.dispatchEvent(e); return e.defaultPrevented; })()") is False   # 글자 칸에서는 막지 않아요
     P(page, UNHOOK)
     # + 글쇠 자체도 'Ctrl + +'로 보여요 (예전엔 'Ctrl +  + '), 사용법의 조사·구분도 바르게
     assert P(page, "__potato.keys.fmt('Ctrl++')") == 'Ctrl + +' and P(page, "__potato.keys.fmt('Ctrl+Shift+ArrowLeft')") == 'Ctrl + Shift + ←'
@@ -351,14 +348,11 @@ with sync_playwright() as pw:
     LAYERS = lambda: P(page, "__potato.state.project.canvases[0].layers.length")
     # 컷 작업실: 이미지 작업실 명령(레이어·고르기·도구)은 꺼지고 메뉴 끝 '이미지 작업실에서 ▸'로 접혀요. 보이지 않는 그림판을 몰래 고치지 않아요
     page.keyboard.press('Alt+2'); page.wait_for_timeout(200)
-    page.click('.mb-item >> text=레이어'); rows = page.locator('.menu > .menu-item').all_inner_texts(); page.keyboard.press('Escape')
-    assert [r.split('\n')[0] for r in rows] == ['이미지 작업실에서'], rows
+    assert page.locator('.mb-item').all_inner_texts() == ['파일', '편집', '보기', '페이지', '요소', '도움말'], page.locator('.mb-item').all_inner_texts()   # 새 화면: 메뉴는 그 작업실 것만
     assert P(page, "__potato.cmds().filter(c => ['layer.delete', 'layer.flipX', 'canvas.turnR', 'tool.text', 'view.fit', 'sel.all'].includes(c.id)).every(c => __potato.keys.roomOf(c) === 'image')")
-    page.click('.mb-item >> text=레이어'); page.click('.menu-more >> text=이미지 작업실에서'); page.wait_for_selector('.menu-sub')
-    assert page.locator('.menu-sub .menu-item:has-text("레이어 지우기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
     # 명령 찾기: 이 작업실 것이 먼저, 다른 작업실 것은 어디서 하는지 보이고 꺼져 있어요. Enter로 보이지 않는 레이어를 지우지 않아요
     page.keyboard.press('Control+k'); page.keyboard.type('지우기'); page.wait_for_timeout(100)
-    first = page.locator('.pal-item').first.inner_text(); assert first.startswith('컷'), first
+    first = page.locator('.pal-item').first.inner_text(); assert first.startswith(('페이지', '요소')), first   # 새 화면의 메뉴 이름
     assert page.locator('.pal-item:has-text("레이어 지우기")').first.is_disabled() and '이미지 작업실' in page.locator('.pal-item:has-text("레이어 지우기")').first.inner_text()
     page.keyboard.press('Escape'); page.keyboard.press('Control+k'); page.keyboard.type('레이어지우기'); page.wait_for_timeout(80); page.keyboard.press('Enter'); page.wait_for_timeout(100); page.keyboard.press('Escape')
     assert LAYERS() == 1
@@ -367,14 +361,14 @@ with sync_playwright() as pw:
     page.click('.mb-item >> text=편집'); ed = page.locator('.menu > .menu-item').all_inner_texts(); page.keyboard.press('Escape')
     assert any('요소 복제' in t and 'Ctrl + D' in t for t in ed) and any('모두 고르기' in t for t in ed), ed
     # 컷 메뉴는 같은 묶음이 한데 모여요 (요소 줄 사이에 다른 묶음이 끼지 않아요)
-    page.click('.mb-item >> text=컷'); kids = P(page, "[...document.querySelector('.menu').children].map(e => e.classList.contains('menu-sep') ? '-' : e.textContent)"); page.keyboard.press('Escape')
+    page.click('.mb-item >> text=요소'); kids = P(page, "[...document.querySelector('.menu').children].map(e => e.classList.contains('menu-sep') ? '-' : e.textContent)"); page.keyboard.press('Escape')
     i0, i1 = kids.index(next(t for t in kids if t.startswith('모두 고르기'))), kids.index(next(t for t in kids if t.startswith('요소 지우기')))
     assert '-' not in kids[i0:i1 + 1], kids
     # 이미지 작업실: 고른 곳이 없으면 8.x처럼 Ctrl+D가 레이어 복제, 고른 곳이 있으면 고르기 풀기. 글자 칸의 Ctrl+D는 아무 일도 안 해요
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); page.locator('.viewport').focus()
     page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2
     page.keyboard.press('Control+a'); page.wait_for_timeout(100); page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2 and not P(page, "__potato.sel.sel.any")
-    page.click('.proj-name'); page.keyboard.press('Control+d'); page.wait_for_timeout(100); assert LAYERS() == 2; P(page, "document.activeElement.blur()")
+    page.click('input[aria-label="보관함에서 찾기"]'); page.keyboard.press('Control+d'); page.wait_for_timeout(100); assert LAYERS() == 2; P(page, "document.activeElement.blur()")
     assert P(page, "__potato.cmds().find(c => c.id === 'layer.dupD').of") == 'layer.dup'
     # 작업실마다 되돌리기: 영상에 장면·글자 → 이미지 작업실에서 뒤집기 → 영상 작업실 Ctrl+Z는 글자를 빼고 그림판은 그대로
     page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, "(id => { __potato.picked.clear(); __potato.picked.add(id); __potato.run('video.addPicked'); })('%s')" % MID); page.wait_for_timeout(200)
@@ -411,17 +405,10 @@ with sync_playwright() as pw:
     OV = lambda: P(page, "(__potato.state.project.sequences[0].overs || []).length")
     els0 = ELS(); assert els0 >= 1 and OV() == 0
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); P(page, PICK)
-    # 이미지 작업실의 컷 메뉴: 컷 나누기·고른 그림으로 컷 채우기 등은 '컷 작업실에서 ▸'에 꺼진 채로, 키 없이
-    page.click('.mb-item >> text=컷'); rows = page.locator('.menu > .menu-item').all_inner_texts()
-    assert [r.split('\n')[0] for r in rows] == ['컷 작업실에서'], rows
-    page.click('.menu-more >> text=컷 작업실에서'); page.wait_for_selector('.menu-sub')
-    sub = P(page, "[...document.querySelectorAll('.menu-sub > .menu-item:not(.menu-more)')].map(b => [b.querySelector('.menu-label').textContent, b.disabled, b.querySelector('.menu-keys').textContent])")
-    assert sub and all(d for _, d, _ in sub) and not any(k for _, _, k in sub) and any('컷 채우기' in t for t, _, _ in sub), sub
-    page.keyboard.press('Escape'); page.keyboard.press('Escape')
-    # 영상 메뉴: 'T 지금 시각에 글자 얹기'가 이 작업실에 켜져 있지 않아요 (T는 여기서 글자 도구)
-    page.click('.mb-item >> text=영상'); assert not any('글자 얹기' in r for r in page.locator('.menu > .menu-item').all_inner_texts()); page.keyboard.press('Escape')
+    # 새 화면: 이미지 작업실 메뉴 줄에는 이미지 작업실 메뉴만 (컷·영상 명령은 안 보여요)
+    assert page.locator('.mb-item').all_inner_texts() == ['파일', '편집', '보기', '레이어', '고르기', '도움말'], page.locator('.mb-item').all_inner_texts()
     # 명령 찾기: 다른 작업실 명령은 꺼져 있고 키가 없어요. Enter로 보이지 않는 영상·컷을 고치지 않아요
-    for room in ['Alt+1', 'Alt+2', 'Alt+4']:
+    for room in ['Alt+1', 'Alt+2', 'Alt+5']:
         page.keyboard.press(room); page.wait_for_timeout(150); page.keyboard.press('Control+k'); page.keyboard.type('지금 시각에 글자 얹기'); page.wait_for_timeout(80)
         it = page.locator('.pal-item:has-text("지금 시각에 글자 얹기")').first; assert it.is_disabled() and it.locator('.menu-keys').inner_text() == '', it.inner_text()
         page.keyboard.press('Enter'); page.wait_for_timeout(100); page.keyboard.press('Escape'); assert OV() == 0
@@ -430,16 +417,17 @@ with sync_playwright() as pw:
     # 메뉴는 메뉴 줄 바로 아래에 열리고 화면 안에서 굴러요(컷 메뉴는 720px 화면에 다 들어가요). 메뉴 이름을 다시 누르면 닫혀요 (첫 줄 '말풍선 넣기'가 눌리지 않아요)
     MB = "(() => { const m = document.querySelector('.menu'), r = m.getBoundingClientRect(); return [r.top >= document.querySelector('.menubar').getBoundingClientRect().bottom - 1 && r.bottom <= innerHeight, m.scrollHeight <= m.clientHeight + 1, [...m.querySelectorAll(':scope > .menu-item .menu-label')].map(e => e.textContent)]; })()"
     L0 = P(page, "__potato.state.project.canvases[0].layers.length")
-    page.click('.mb-item >> text=레이어'); below, fits, labels = P(page, MB); assert below and len(labels) <= 26, labels   # 31줄이던 것을 접었어요 (넘치면 그 안에서 굴러요)
+    page.click('.mb-item >> text=레이어'); page.wait_for_timeout(160); below, fits, labels = P(page, MB); assert below and len(labels) <= 20, labels   # 넣기·자르기를 접어서 20줄 안쪽 (넘치면 그 안에서 굴러요)
     page.click('.mb-item >> text=레이어'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and P(page, "__potato.state.project.canvases[0].layers.length") == L0
     page.keyboard.press('Alt+2'); page.wait_for_timeout(200)
-    page.click('.mb-item >> text=컷'); below, fits, labels = P(page, MB); assert below and fits, labels
-    assert {'컷 나누기', '말풍선'} <= set(labels[:6]), labels   # 자주 쓰는 컷 나누기·말풍선이 위쪽에
-    page.click('.mb-item >> text=컷'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and page.locator('.dlg').count() == 0
-    # 캐릭터 작업실: 이미지 작업실 그림판의 뒤집기를 몰래 되돌리지 않고 어디서 되돌리는지 알려요
+    page.click('.mb-item >> text=페이지'); page.wait_for_timeout(160); below, fits, labels = P(page, MB); assert below and fits and '컷 나누기' in labels, labels
+    page.click('.mb-item >> text=페이지'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0
+    page.click('.mb-item >> text=요소'); page.wait_for_timeout(160); below, fits, labels = P(page, MB); assert below and fits and labels[0] == '말풍선', labels   # 자주 쓰는 말풍선이 맨 위에
+    page.click('.mb-item >> text=요소'); page.wait_for_timeout(100); assert page.locator('.menu').count() == 0 and page.locator('.dlg').count() == 0
+    # 일괄 처리 작업실(캐릭터 작업실은 실험실): 이미지 작업실 그림판의 뒤집기를 몰래 되돌리지 않고 어디서 되돌리는지 알려요
     page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "(p => { p.sel = p.canvases[0].layers[0].id; __potato.emit(); })(__potato.state.project)"); P(page, "__potato.run('layer.flipX')"); page.wait_for_timeout(150)
     FX = lambda: P(page, "!!__potato.state.project.canvases[0].layers[0].flipX"); assert FX()
-    page.keyboard.press('Alt+4'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
+    page.keyboard.press('Alt+5'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
     assert FX() and any('이미지 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)
     # 그림판이 하나도 없는 이미지 작업실: 컷 일은 몰래 되돌리지 않고, 그림판을 지운 일은 되돌려요
     page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 0")

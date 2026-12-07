@@ -25,7 +25,7 @@ if (/<\/script/i.test(mux)) throw new Error('mp4-muxer 안에 </script 가 있�
 const sfx = readFileSync(join(here, '..', 'src', 'sfx-packs.html'), 'utf8').trim();
 if ((sfx.match(/<script/g) || []).length !== 1 || !sfx.startsWith('<script type="application/json" id="cutSfxPacks">')) throw new Error('sfx-packs.html 모양이 달라졌어요');
 const notice = readFileSync(join(here, '..', 'tools', 'notice.txt'), 'utf8').trim();
-const css = readFileSync(join(here, 'src/style.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/rig.gen.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/legacy.css'), 'utf8');
+const css = readFileSync(join(here, 'src/style.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/pote.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/rig.gen.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/legacy.css'), 'utf8');
 const html = `<!doctype html>
 <html lang="ko">
 <head>

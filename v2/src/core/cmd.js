@@ -4,18 +4,39 @@ import { settings } from './settings.js';
 
 const list = new Map();
 
+// ---- 포테 스튜디오: 뺀 기능과 실험실 ----
+// 정식판에서 뺀 명령(알파 전용): 등록하지 않아요. 메뉴·명령 찾기·단축키 어디에도 없어요
+const DROP = new Set([
+  'char.train', 'char.trainList', 'char.trainExport', 'ai.czLearn', 'ai.czCompare', 'ai.rigBench', 'ai.rigPackIn',   // Training Studio, 흰칠 모델 가르치기, 내 리깅 모델
+  'view.rooms', 'view.single', 'view.resetLayout', 'view.foldBottom', 'help.plan',   // '한 화면에 모두', 패널 옮기기, 알파 안내
+]);
+// 실험실: 설정 › 실험실에서 켜야 보이고 들어요. 꺼 두면 화면 어디에도 없어요
+export const LAB = [
+  { id: 'omni', title: 'AI 영상 만들기 (제미나이 Omni)', about: '그림 한 장과 글로 몇 초짜리 영상을 만들어요. 유료 키가 필요해요.', ids: ['ai.video', 'video.aiVideo', 'video.aiBridge'] },
+  { id: 'dub', title: 'AI 더빙 (제미나이)', about: '대사를 목소리로 읽어 주고 영상에 얹어요.', ids: ['ai.dub', 'ai.dubPick', 'panel.dub'] },
+  { id: 'vsub', title: '영상 자막 번역 (제미나이)', about: '영상의 말소리를 받아 적고 번역해 자막으로 넣어요.', ids: ['ai.vsub'] },
+  { id: 'character', title: '캐릭터 움직이기', about: '켜면 작업실 줄에 \'캐릭터\'가 생겨요. 부위별·사람별 나누기, 부위 서버, IOPaint 잇기, 입체 움짤도 함께 켜져요.', ids: ['room.character', 'char.rigLayer', 'char.rigCanvas', 'video.rig', 'ai.parts', 'help.parts', 'ai.iopaint', 'help.iopaint', 'ai.parallax'] },
+  { id: 'draft', title: '대사 초안 (제미나이)', about: '컷 장면을 보고 대사 초안을 지어 줘요.', ids: ['cut.draft'] },
+  { id: 'editByText', title: '말로 그림 고치기 (제미나이)', about: '바꾸고 싶은 것을 글로 적으면 그림을 고쳐 줘요.', ids: ['ai.editByText'] },
+];
+const LAB_OF = new Map(LAB.flatMap(l => l.ids.map(id => [id, l.id])));
+export const labOn = k => !!(settings.get('lab') || {})[k];
+export const labOfCmd = id => LAB_OF.get(id) || null;
+const hidden = c => { const k = LAB_OF.get(c.id) || c.lab; return !!k && !labOn(k); };
+
 export function addCmd(c) {
-  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, checked?, hint?, room?: 'image' | 'cut' | 'video', of?: 다른 키로 이어 주는 원래 명령 id }
+  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, checked?, hint?, room?: 'image' | 'cut' | 'video', of?: 다른 키로 이어 주는 원래 명령 id, lab?: 실험실 이름 }
+  if (DROP.has(c.id)) return c;
   list.set(c.id, c);
   return c;
 }
-export const cmds = () => [...list.values()];
-export const cmd = id => list.get(id);
+export const cmds = () => [...list.values()].filter(c => !hidden(c));
+export const cmd = id => { const c = list.get(id); return c && !hidden(c) ? c : undefined; };
 // 예전에 저장한 키 이름(Shift와 누른 기호를 바뀐 글자로: 'Ctrl+Shift+{')도 지금 이름('Ctrl+Shift+[')으로 읽어요. 내가 정해 둔 키가 그대로 들게
 const SHIFTED = { '{': '[', '}': ']', '|': '\\', '_': '-', '+': '=', '<': ',', '>': '.', '?': '/', ':': ';', '"': "'", '~': '`' };
 const normKey = k => (k ? k.replace(/Shift\+(.)$/, (m, ch) => 'Shift+' + (SHIFTED[ch] || ch)) : k);
 export const keysOf = id => { const k = settings.get('keys')[id]; return k === undefined ? (list.get(id) || {}).keys || '' : normKey(k); };
-export const canRun = c => !c.enabled || !!c.enabled();
+export const canRun = c => !!c && (!c.enabled || !!c.enabled());   // 없는 명령(꺼 둔 실험실 기능)은 못 해요
 // 명령이 어느 작업실 것인지: c.room이 있으면 그것, 없으면 id 앞부분(tool.·layer.·sel.·canvas. → 이미지, video. → 영상, cut. → 컷)
 const OWN = { tool: 'image', layer: 'image', sel: 'image', canvas: 'image', video: 'video', cut: 'cut' };
 // id 앞부분과 쓰는 작업실이 다른 명령: 컷·레이어 메뉴의 '영상 작업실로 보내기'는 컷·이미지 작업실에서 눌러요 (단축키를 주면 그 작업실에서 들게).
@@ -46,7 +67,7 @@ const RESERVED = /^(Ctrl\+(Shift\+)?(W|N|T|Q|Tab|F4|PageUp|PageDown)|Alt\+F4)$/;
 export const browserTakes = k => !!k && !isApp() && RESERVED.test(k);
 
 export function run(id, arg) {
-  const c = list.get(id);
+  const c = cmd(id);
   if (!c || !canRun(c)) return false;
   try { const r = c.run(arg); if (r && r.catch) r.catch(reportErr); } catch (e) { reportErr(e); }
   return true;
@@ -91,7 +112,7 @@ export function handleKey(e) {
   if (typing && /^Ctrl\+(Z|Y|A|C|V|X|D|Shift\+Z)$/.test(name)) return false;   // 글자 칸의 Ctrl+D는 요소·장면·레이어 복제가 아니에요
   const room = settings.get('room'), here = c => { const r = roomOf(c); return !r || r === room; };   // 작업실 전용 단축키는 그 작업실에서만
   // 같은 키가 여러 명령에 있으면 지금 작업실 전용 명령이 먼저예요 (컷 작업실의 Ctrl+E는 페이지 내보내기)
-  const find = n => { for (const pass of [1, 2]) for (const c of list.values()) if (here(c) && (pass === 1) === !!roomOf(c) && keysOf(c.id) === n && canRun(c)) return c; return null; };
+  const find = n => { for (const pass of [1, 2]) for (const c of cmds()) if (here(c) && (pass === 1) === !!roomOf(c) && keysOf(c.id) === n && canRun(c)) return c; return null; };
   const c = find(name) || (ZOOM[name] && find(ZOOM[name]));
   if (c) { e.preventDefault(); run(c.id); return true; }
   // 지금은 못 하는 명령의 Ctrl 키(그림판이 없을 때의 Ctrl+D·Ctrl+O 등)가 브라우저 일(즐겨찾기·파일 열기·인쇄)로 새지 않게 막아요.

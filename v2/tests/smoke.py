@@ -75,7 +75,6 @@ with sync_playwright() as pw:
     shot(page, '04-history')
 
     # 레이어 이름 바꾸기(두 번 누르기), 속성 칸에서 값 바꾸기
-    page.click('.zone-tab >> text=레이어')
     page.dblclick('.layer-name >> nth=0')
     page.keyboard.type('주인공'); page.keyboard.press('Enter')
     assert P(page, "__potato.state.project.canvases[0].layers[1].name") == '주인공'
@@ -83,20 +82,14 @@ with sync_playwright() as pw:
     page.fill('input[aria-label="회전"]', '15'); page.keyboard.press('Tab')
     assert P(page, "__potato.state.project.canvases[0].layers[1].rot") == 15
 
-    # 패널 탭을 끌어 다른 자리로
-    page.drag_and_drop('.zone.right .zone-tab >> text=기록', '.zone.left .zone-tabs')
-    assert page.locator('.zone.left .zone-tab >> text=기록').count() == 1
+    # 오른쪽 칸: 속성·보정·AI·기록 탭, 레이어는 늘 보여요. 작업실 바꾸기는 가운데 단추로
+    assert page.locator('.zone.right .zone-tab').all_inner_texts() == ['속성', '보정', 'AI', '기록'], page.locator('.zone.right .zone-tab').all_inner_texts()
+    assert page.locator('.pin-head >> text=레이어').is_visible() and page.locator('.layer').count() >= 2
     shot(page, '05-docked')
-
-    # 화면 방식 바꾸기: 한 화면에 모두 ↔ 작업실 나누기 (배치는 따로 기억)
-    page.keyboard.press('Control+k'); page.keyboard.type('한 화면'); shot(page, '06-palette'); page.keyboard.press('Enter')
-    assert P(page, "document.body.dataset.mode") == 'single'
-    assert not page.locator('.rail').is_visible() and page.locator('.room-switch').is_visible()
-    shot(page, '07-single')
-    page.click('.switch-item >> text=캐릭터'); shot(page, '08-stub')
-    page.keyboard.press('Alt+1')
-    P(page, "__potato.run('view.rooms')")
-    assert page.locator('.zone.left .zone-tab >> text=기록').count() == 1
+    page.keyboard.press('Control+k'); page.keyboard.type('내보내기'); shot(page, '06-palette'); page.keyboard.press('Escape')
+    assert page.locator('.room-switch').is_visible() and page.locator('.switch-item >> text=캐릭터').count() == 0   # 캐릭터는 실험실
+    page.click('.switch-item >> text=컷'); assert P(page, "__potato.settings.get('room')") == 'cut'; shot(page, '07-cut')
+    page.keyboard.press('Alt+1'); assert P(page, "__potato.settings.get('room')") == 'image'
 
     # 메뉴, 설정
     page.click('.mb-item >> text=보기'); shot(page, '09-menu'); page.keyboard.press('Escape')
@@ -145,7 +138,7 @@ with sync_playwright() as pw:
     # 밝은 화면: 설정에서 고르면 바로 바뀌고 다시 켜도 그대로
     page.set_viewport_size({'width': 1280, 'height': 800})
     P(page, "__potato.settings.set('theme', 'light'); document.documentElement.dataset.theme = 'light'"); shot(page, '14-light')
-    assert P(page, "getComputedStyle(document.body).color") == 'rgb(31, 31, 31)'
+    assert P(page, "getComputedStyle(document.body).color") == 'rgb(30, 32, 35)'
     page.reload(); page.wait_for_function("window.__potato && __potato.state.project.canvases.length === 1"); assert P(page, "document.documentElement.dataset.theme") == 'light'
     assert not errs, errs
     br.close()

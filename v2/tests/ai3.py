@@ -51,6 +51,8 @@ def scr(page, x, y):   # 그림판 좌표 → 화면 좌표
 def drag(page, a, b):
     sa, sb = scr(page, *a), scr(page, *b); page.mouse.move(*sa); page.mouse.down(); page.mouse.move(*sb, steps=8); page.mouse.up()
 def menu(page, top, item):   # item = '작은 메뉴 > 줄'이면 옆으로 펼치는 작은 메뉴(▸)를 열고 눌러요
+    if top == 'AI':   # 새 화면: AI는 메뉴가 아니라 오른쪽 AI 칸에만 있어요
+        page.click('.zone-tab[data-panel="ai"]'); page.locator('.ai-item', has_text=item.split(' > ')[-1].rstrip('…')).first.click(); return   # AI 칸의 이름에는 '…'가 없어요
     page.click('.mb-item >> text=' + top)
     for part in item.split(' > ')[:-1]: page.click('.menu-more >> text=' + part)
     page.click('.menu >> text=' + item.split(' > ')[-1])
@@ -79,9 +81,10 @@ NAI_C1 = {'prompt': '1girl, smile, ep3 tag, very aesthetic, masterpiece, no text
   'v4_negative_prompt': {'caption': {'base_caption': 'nsfw, ' + UC_HEAVY + ', hat', 'char_captions': [{'char_caption': 'hat', 'centers': [{'x': 0.1, 'y': 0.5}]}, {'char_caption': '', 'centers': [{'x': 0.9, 'y': 0.5}]}]}}}
 NAI_C2 = {'prompt': '1boy, rain, night street', 'uc': 'blurry', 'seed': 777, 'steps': 28, 'scale': 5, 'sampler': 'k_euler', 'width': 1280, 'height': 768, 'request_type': 'Img2ImgRequest', 'strength': 0.42, 'noise': 0.1}
 
+LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다')
     page.wait_for_function("__potato.ai && __potato.packs && __potato.store")
@@ -93,7 +96,7 @@ with sync_playwright() as pw:
 
     # 1) 화질 2배: 상태 줄에 '도는 AI 일'이 보이고, 도는 동안 되돌리기는 쉬어요. 같은 일을 또 누르면 다시 시작하지 않아요
     P(page, "F.delay = 700")
-    page.click('.mb-item >> text=AI'); page.click('.menu-more >> text=화질 키우기'); page.click('.menu-sub >> text=화질 2배로 키우기 (빠르게)')
+    menu(page, 'AI', '화질 키우기 > 화질 2배로 키우기 (빠르게)')
     page.wait_for_selector('.status .st-job'); chip = page.locator('.status .st-job').inner_text()
     assert '화질 2배로 키우기 (빠르게)' in chip and '%' in chip and '멈추기' in chip, chip
     shot(page, '01-status-job')
@@ -101,7 +104,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); wait_toast(page, '끝난 뒤에 되돌릴 수 있어요'); assert P(page, "__potato.store.history.at") == h0
     P(page, "__potato.run('ai.up2f')"); wait_toast(page, '벌써 돌고 있어요')
     assert P(page, "__potato.ai.jobs.filter(j => j.state === 'run').length") == 1
-    page.click('.status .st-job button >> nth=0'); page.wait_for_selector('.zone-tab[data-panel="jobs"].on')   # 누르면 AI 작업 패널이 열려요
+    page.click('.status .st-job button >> nth=0'); page.wait_for_selector('.zone-tab[data-panel="ai"].on'); page.wait_for_selector('.ai-jobs')   # 누르면 AI 칸이 열리고 작업 목록이 보여요
     page.wait_for_selector('.job.run')
     page.wait_for_function("__potato.ai.jobs[0].state === 'done'", timeout=20000)
     m = P(page, "(() => { const l = %s[0], m = __potato.state.project.media.find(m => m.id === l.mediaId); return { w: m.w, h: m.h, scale: l.scale }; })()" % L0)
@@ -210,7 +213,7 @@ with sync_playwright() as pw:
 
     # 11) AI 결과 레이어는 원래 레이어와 같은 자리에 (뒤집기·돌리기까지) 올라가고, 함께 움직여요. 선화는 작은 창에서 골라요
     #     (새 창에서: 팩이 있는지 기억해 둔 것이 없는 상태로)
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.packs && __potato.store && __potato.image")
     P(page, PUT % "['czWasm', 'czM_sr4', 'czM_lineF', 'czM_lineC', 'czM_depth', 'czM_isnet', 'czM_samE', 'czM_samD', 'czM_lama']"); P(page, FAKE)
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
@@ -323,7 +326,7 @@ with sync_playwright() as pw:
     # 18) 그림에 든 NAI 정보: 글자 칸과 투명도 숨은 정보(글자 칸을 지운 그림)를 모두 읽어요. 보관함 우클릭으로 보고 복사해요 (NovelAI·NAIS3로 보내는 단추는 없어요)
     N1, N2, N3 = os.path.join(D, 'nai_글.png'), os.path.join(D, 'nai_숨은.png'), os.path.join(D, '정보없음.png')
     open(N1, 'wb').write(nai_png(64, 96, NAI_C1)); open(N2, 'wb').write(nai_png(128, 128, NAI_C2, text=False, stealth=True, rgb=(30, 160, 90))); open(N3, 'wb').write(png_bytes(40, 40, lambda x, y: (10, 10, 10, 255)))
-    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.store && __potato.nai && __potato.picked")
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([N1, N2, N3]); page.wait_for_function("__potato.state.project.media.length === 3 && __potato.state.project.canvases.length >= 1")
@@ -363,7 +366,7 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('.st-api').textContent.includes('/ 500원') && document.querySelector('.st-api').style.color.includes('bad')"); wait_toast(page, '예산(500원)을 넘었어요')
     P(page, "__potato.emit()"); page.wait_for_timeout(500)
     assert sum('예산(500원)' in t for t in toasts(page)) == 1 and P(page, "__potato.settings.get('apiBudgetWarned')")
-    page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕하세요', '반가워요']); est = page.locator('.zone-body .api-est').inner_text(); assert '예상 금액 약' in est and '남은 대사 2개' in est, est
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕하세요', '반가워요']); est = page.locator('.zone-body .api-est').inner_text(); assert '예상 금액 약' in est and '남은 대사 2개' in est, est
     P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); e1 = page.locator('.dlg .api-est').inner_text()
     page.select_option('select[aria-label="화질"]', '1080p'); e2 = page.locator('.dlg .api-est').inner_text()
     assert '예상 금액 약' in e1 and '8초 기준' in e1 and e1 != e2, (e1, e2)
@@ -371,7 +374,7 @@ with sync_playwright() as pw:
     assert not errs, errs
 
     # 22) 겹쳐 누르기·다시 하기 (검토에서 찾은 것)
-    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.ai && __potato.packs && __potato.store && __potato.image")
     P(page, PUT % "['czWasm', 'czM_sr4', 'czM_isnet']"); P(page, FAKE); P(page, "__potato.ai.AI_LIMIT.grace = 400")
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
@@ -388,7 +391,7 @@ with sync_playwright() as pw:
     st = P(page, "__potato.ai.jobs.slice(0, 2).map(j => [j.title, j.state, j.text])")
     assert st[0][0].startswith('화질') and st[0][1] == 'err' and '먼저 바꿔서' in st[0][2] and st[1] == ['배경 지우기', 'done', '끝났어요'], st
     assert '배경 지움' in P(page, MW + ".name") and P(page, MW + ".w") == 256 and P(page, "__potato.state.project.canvases[0].w") == 256
-    P(page, "F.delay = 0; document.querySelector('.zone-tab[data-panel=\"jobs\"]') || __potato.run('panel.jobs')"); page.click('.zone-tab[data-panel="jobs"]'); page.locator('.job.err >> text=다시 하기').first.click()
+    P(page, "F.delay = 0"); page.click('.zone-tab[data-panel="ai"]'); page.locator('.job.err >> text=다시 하기').first.click()
     page.wait_for_function("__potato.ai.jobs[0].state === 'done'", timeout=20000)
     assert P(page, MW + ".w") == 512 and '배경 지움 2배' in P(page, MW + ".name"), P(page, MW + ".name")
     # 다시 하기는 되돌리기로 작업이 새로 읽혀도 같은 레이어(id)에 하고, 그 레이어가 없어졌으면 다른 레이어에 하지 않아요
@@ -408,8 +411,8 @@ with sync_playwright() as pw:
     # 더빙: 도는 동안에도 되돌리기가 되고(작업 내용을 건드리지 않아요), 상태 줄의 멈추기로 기다리던 대사도 바로 끊어요
     P(page, """(() => { const of = window.fetch; window.__polls = 0; window.fetch = (u, o = {}) => { u = String(u); if (!u.includes('/interactions')) return of(u, o); if (!/\\/interactions\\//.test(u)) return Promise.resolve(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))); __polls++; return new Promise(r => setTimeout(() => r(new Response(JSON.stringify({ id: 'x1', status: 'in_progress' }))), 150)); }; })()""")
     P(page, "%s[0].name = '더빙 전'; __potato.store.commit('이름 바꾸기')" % L0); h0 = P(page, "__potato.store.history.at")
-    page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕', '잘 가']); page.click('.zone-body [data-dub="go"]')
-    page.wait_for_selector('.status .st-job'); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z')
+    page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙'); dub_lines(page, ['안녕', '잘 가']); page.click('.zone-body [data-dub="go"]')   # 더빙 칸은 컷·영상 작업실에 있어요
+    page.wait_for_selector('.status .st-job'); page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z')   # 레이어 이름은 이미지 작업실에서 되돌려요
     assert P(page, "__potato.store.history.at") == h0 - 1, '더빙 중에도 되돌리기가 돼요'
     page.wait_for_function("__polls >= 1", timeout=8000); page.click('.status .st-job button >> text=멈추기')
     page.wait_for_function("__potato.ai.jobs[0].title === '더빙' && __potato.ai.jobs[0].state === 'stop'", timeout=5000)

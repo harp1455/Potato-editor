@@ -1,7 +1,7 @@
 // 패널들: 어느 작업실에서든 같은 것을 써요. 어디에 붙일지는 dock.js가 정해요.
 import { h, icon, fmtKeys } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
-import { run, canRun, keysOf } from '../core/cmd.js';
+import { run, canRun, keysOf, labOn } from '../core/cmd.js';
 import { draw, drawSoon, adjQuick, view, ADJ, TONE, BLENDS, picked, pickLayer, layerMenuIds, editText, fontSel, myTextLooks, ADJ_LOOKS, myAdjLooks, applyLook, dropLook, bareView, adjThumbSrc, adjThumb, bgOn, grpOf, members, pickedGroup, pickGroup, renameGroup, groupFlag, groupShut, foldGroup, dropLayers } from '../rooms/image.js';
 import { isText, retext, presetPatch, textScale } from '../rooms/paint.js';
 import { isEl, editEl, elSec, reEl, EL_ICON, EL_NAME, FRAME_TEXT } from '../rooms/imgels.js';
@@ -16,6 +16,7 @@ import { jobsPanel } from './aitools.js';
 import { dubPanel } from './geminitools.js';
 import { sfxPanel } from './sfxpanel.js';
 import { advBox, adjBusy } from './adjpanel.js';
+import { aiPanel } from './aipanel.js';
 let propsN = 0;
 
 const num = (label, value, step, on, unit) => {
@@ -32,6 +33,10 @@ export const PANELS = {
   sfx: sfxPanel,
   layers: {
     title: '레이어',
+    // 늘 보이는 레이어 칸의 머리 줄 단추
+    actions: () => [['위로', 'layer.up', 'up'], ['아래로', 'layer.down', 'down'], ['묶기', 'layer.group'], ['합치기', 'layer.mergeDown'], ['지우기', 'layer.delete', 'trash']].map(([t, id, ic]) => ic
+      ? h('button.icon-btn.small', { title: `레이어 ${t}`, 'aria-label': `레이어 ${t}`, onclick: () => run(id) }, icon(ic))
+      : h('button.pin-act', { title: (cmd(id) || {}).title || t, onclick: () => run(id) }, t)),
     render(el) {
       const c = canvasOf();
       if (!c) return el.append(h('p.empty', null, '그림판을 열면 레이어가 보여요.'));
@@ -109,6 +114,7 @@ export const PANELS = {
         h('div.btn-row', null, ps.length > 1 ? btn(G ? '묶음 합치기' : `고른 ${ps.length}개 합치기`, 'layer.mergePicked', G ? '묶음을 보이는 그대로 그림 한 장으로 합쳐요' : '고른 레이어를 보이는 그대로 그림 한 장으로 합쳐요') : btn('아래와 합치기', 'layer.mergeDown', '바로 아래 레이어와 그림 한 장으로 합쳐요 (붓 자국·흰칠을 그림에 굳힐 때)'),
           btn('모두 합치기', 'layer.mergeVisible', '보이는 레이어를 모두 그림 한 장으로 합쳐요'), c.layers.some(x => !x.visible) ? btn('모두 보이기', 'layer.showAll', '숨긴 레이어를 모두 보이게 해요') : null),
         h('div.btn-row', null, G ? null : btn('묶기', 'layer.group', `고른 레이어를 한 묶음으로 (${fmtKeys(keysOf('layer.group'))}). 그림판에서 누르면 묶음째 골라지고 같이 움직여요`), ps.some(x => x.group) ? btn('묶음 풀기', 'layer.ungroup', `묶음을 풀어요 (${fmtKeys(keysOf('layer.ungroup'))}). 레이어는 그대로 남아요`) : null, G ? btn('이름 바꾸기', 'layer.renameGroup', '묶음 이름을 바꿔요') : null));
+      if (el.classList.contains('pin-body')) { const rows = look ? [...look.querySelectorAll(':scope > .btn-row')] : []; el.append(list, ...(rows.length ? [h('div.pin-foot', null, ...rows)] : [])); return; }   // 늘 보이는 레이어 칸: 목록 + 합치기·묶음 단추 (불투명도·섞는 법은 속성 칸)   // 오른쪽 아래에 늘 보이는 레이어: 목록만 (불투명도·섞는 법은 속성 칸, 묶기·합치기는 머리 줄)
       el.append(list, ...(look ? [look] : [h('p.panel-note', null, '레이어를 누르면 골라져요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 끌어서 순서를 바꾸고, 여러 개를 골라 Ctrl+G로 묶어요.')]), h('div.panel-foot', null,
         h('button.icon-btn', { title: '레이어 위로', 'aria-label': '레이어 위로', onclick: () => run('layer.up') }, icon('up')),
         h('button.icon-btn', { title: '레이어 아래로', 'aria-label': '레이어 아래로', onclick: () => run('layer.down') }, icon('down')),
@@ -130,17 +136,7 @@ export const PANELS = {
           h('label.field', { title: '그림 뒤에 깔리는 색이에요. 여백을 붙이거나 투명한 곳이 있을 때 보여요.' }, h('span.field-name', null, '바탕색'),
             h('input', { type: 'checkbox', checked: bgOn(c), 'aria-label': '바탕색 깔기', onchange: e => { c.bg = e.target.checked ? settings.get('padColor') || '#ffffff' : 'transparent'; commit(e.target.checked ? '바탕색 깔기' : '바탕색 없애기'); } }),
             bgOn(c) ? h('input', { type: 'color', value: c.bg, 'aria-label': '바탕색', onchange: e => { c.bg = e.target.value; settings.set('padColor', e.target.value); commit('바탕색'); } }) : h('span.field-unit', null, '투명')),
-          h('h3.sec', null, '전체 보정'),
-          ...adjTools(c),
-          ...[...ADJ.filter(a => a[0] !== 'blur'), ...TONE].map(([k, label, min, max]) => {
-            const v = (c.adj && c.adj[k]) || 0, out = h('span.field-unit', null, String(v));
-            return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': '전체 ' + label,
-              oninput: e => { (c.adj || (c.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; adjQuick(true); drawSoon(); },
-              onchange: () => { adjQuick(false); if (c.adj && !Object.values(c.adj).some(Boolean)) delete c.adj; commit('전체 보정: ' + label); } }), out);
-          }),
-          ...advBox(c, '전체 '),
-          h('button.btn.small', { disabled: !c.adj, onclick: () => { delete c.adj; commit('전체 보정 처음으로'); } }, '전체 보정 처음으로'),
-          h('p.panel-note', null, '전체 보정은 모든 레이어 위에 한 번에 입혀져요. 레이어를 고르면 그 레이어만 보정할 수 있어요.'));
+          h('p.panel-note', null, '그림 전체 보정은 보정 탭에 있어요.'));
       }
       if (isText(l)) el.append(...textSec(c, l).filter(Boolean));   // 빈 칸(null)이 글자로 찍히지 않게
       else if (isEl(l)) el.append(...elSec(c, l));   // 말풍선·도형·카메라 틀·효과음: 컷 작업실의 요소 칸과 같은 값들
@@ -153,20 +149,40 @@ export const PANELS = {
         h('div.field-row', null, num('크기', +(l.scale * (isEl(l) ? l.ek || 1 : 1) * 100).toFixed(1), 1, v => { l.scale = Math.min(50, Math.max(0.01, v / 100)) / (isEl(l) ? l.ek || 1 : 1); if (isText(l)) retext(l.id, {}, '글자 크기 바꾸기', true); else if (isEl(l)) reEl(l.id, {}, '크기 바꾸기', { fold: true }); else commit('크기'); }, '%'), num('회전', l.rot, 1, v => { l.rot = v; commit('회전'); }, '°')),
         h('h3.sec', null, '보이기'),
         h('label.field', null, h('span.field-name', null, '불투명도'), op, opv),
-        h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))),
-        h('h3.sec', null, '보정'),
-        ...adjTools(l),
-        ...[...ADJ, ...TONE].map(([k, label, min, max]) => {
-          const v = (l.adj && l.adj[k]) || 0, out = h('span.field-unit', null, String(v));
-          return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': label,
-            oninput: e => { (l.adj || (l.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; adjQuick(true); drawSoon(); },
-            onchange: () => { adjQuick(false); if (l.adj && !Object.values(l.adj).some(Boolean)) delete l.adj; commit('보정: ' + label); } }), out);
-        }),
-        ...advBox(l),
-        h('button.btn.small', { disabled: !l.adj, onclick: () => run('layer.resetAdj') }, '보정 처음으로'),
-        h('p.panel-note', null, '보정은 원본 그림을 바꾸지 않아요. 언제든 값을 되돌릴 수 있어요.'));
+        ...(() => { const G = pickedGroup(); if (!G) return []; const gv = h('span.field-unit', null, Math.round((G.op != null ? G.op : 1) * 100) + '%');
+          return [h('label.field', { title: '묶음을 한 장처럼 흐리게 해요. 묶음 속 레이어 각각의 불투명도는 그대로예요.' }, h('span.field-name', null, '묶음 불투명도'), h('input.range', { type: 'range', min: 0, max: 100, value: Math.round((G.op != null ? G.op : 1) * 100), 'aria-label': '묶음 불투명도',
+            oninput: e => { G.op = e.target.value / 100; gv.textContent = e.target.value + '%'; draw(); }, onchange: () => { if (G.op >= 1) delete G.op; commit('묶음 불투명도'); } }), gv)]; })(),
+        h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))));
     },
   },
+  adjust: {
+    title: '보정',
+    key: () => (adjBusy() ? 'drag' : ++propsN), patch: () => adjBusy(),
+    render(el) {
+      const c = canvasOf(), l = layerOf();
+      if (!c) return el.append(h('p.empty', null, '그림판을 열면 밝기·대비 같은 보정을 여기서 해요.'));
+      const t = l || c, whole = !l, pre = whole ? '전체 ' : '';
+      if (l && (isText(l) || isEl(l))) return el.append(h('p.empty', null, '글자·말풍선 레이어는 보정하지 않아요. 그림 레이어를 고르거나, 아무것도 안 고르면 그림 전체를 보정해요.'));
+      const all = [...(whole ? ADJ.filter(a => a[0] !== 'blur') : ADJ), ...TONE];
+      const slider = ([k, label, min, max]) => {
+        const v = (t.adj && t.adj[k]) || 0, out = h('span.field-unit', null, String(v));
+        return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, value: v, 'aria-label': pre + label,
+          oninput: e => { (t.adj || (t.adj = {}))[k] = +e.target.value; out.textContent = e.target.value; adjQuick(true); drawSoon(); },
+          onchange: () => { adjQuick(false); if (t.adj && !Object.values(t.adj).some(Boolean)) delete t.adj; commit(pre + '보정: ' + label); } }), out);
+      };
+      // 기본 다섯 가지와 프리셋만 펼쳐 두고, 나머지는 접어 둬요
+      const BASIC = ['bright', 'contrast', 'sat', 'temp', 'sharp'];
+      const moreOpen = settings.get('adjMoreOpen') === true;
+      el.append(h('h3.sec', null, whole ? '그림 전체 보정' : `'${l.name || '레이어'}' 보정`),
+        ...BASIC.map(k => all.find(a => a[0] === k)).filter(Boolean).map(slider),
+        ...adjTools(t),
+        h('details.sec-fold', { open: moreOpen, ontoggle: e => { if (e.target.open !== moreOpen) settings.set('adjMoreOpen', e.target.open); } }, h('summary', null, '더 많은 보정'),
+          ...all.filter(a => !BASIC.includes(a[0])).map(slider), ...advBox(t, pre)),
+        h('button.btn.small', { disabled: !t.adj, onclick: () => { if (whole) { delete c.adj; commit('전체 보정 처음으로'); } else run('layer.resetAdj'); } }, pre + '보정 처음으로'),
+        h('p.panel-note', null, whole ? '아무것도 안 고르면 모든 레이어 위에 한 번에 입혀져요. 레이어를 고르면 그 레이어만 보정해요.' : '보정은 원본 그림을 바꾸지 않아요. 언제든 값을 되돌릴 수 있어요.'));
+    },
+  },
+  ai: aiPanel,
   history: {
     title: '기록',
     render(el) {
@@ -176,7 +192,7 @@ export const PANELS = {
       const on = el.querySelector('.hist.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     },
   },
-  dub: dubPanel,
+  dub: { ...dubPanel, shown: () => labOn('dub') },
   jobs: jobsPanel,
 };
 

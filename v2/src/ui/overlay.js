@@ -1,4 +1,5 @@
 // 위에 뜨는 것들: 메뉴, 대화 창, 알림, 명령 찾기
+import { menuOf, isAi } from './menus.js';
 import { logErr, takeDetail } from '../core/errlog.js';
 import { h, icon, fmtKeys } from './dom.js';
 import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES, blind } from '../core/cmd.js';
@@ -84,7 +85,9 @@ export function toast(text, kind = '', act = null) {
   const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, text,
     act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); } }, act.label));
   toastBox.append(t); while (toastBox.querySelectorAll('.toast.err').length > 3) toastBox.querySelector('.toast.err').remove();
-  setTimeout(() => t.remove(), Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55));   // 긴 글은 읽을 시간을 더 줘요
+  // 사라질 때 120ms 아래로 내려가며 흐려져요 (움직임을 끈 때는 바로)
+  const leave = () => { if (!t.isConnected) return; if (document.documentElement.hasAttribute('data-calm')) return t.remove(); t.classList.add('out'); setTimeout(() => t.remove(), 120); };
+  setTimeout(leave, Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55));   // 긴 글은 읽을 시간을 더 줘요
 }
 
 // ---- 대화 창 ----
@@ -114,7 +117,7 @@ export const confirmBox = (title, text, okLabel = '확인', danger = false) => n
 
 // ---- 명령 찾기 (Ctrl+K) ----
 export function palette() {
-  const input = h('input.pal-input', { type: 'text', placeholder: '하고 싶은 일을 적어 보세요. 예: 내보내기, 화면 방식', 'aria-label': '명령 찾기' });
+  const input = h('input.pal-input', { type: 'text', placeholder: '하고 싶은 일을 적어 보세요. 예: 내보내기, 배경 지우기', 'aria-label': '명령 찾기' });
   const listEl = h('div.pal-list', { role: 'listbox' });
   let items = [], at = 0;
   const d = dialog({ title: '명령 찾기', body: h('div.pal', null, input, listEl) });
@@ -126,7 +129,8 @@ export function palette() {
     const room = settings.get('room'), rank = c => { const r = roomOf(c); return (r === room ? 0 : r || awayRoom(c) ? 4 : 2) + (canUse(c) ? 0 : 1); };
     items = items.map((c, i) => [c, i, rank(c)]).sort((a, b) => a[2] - b[2] || a[1] - b[1]).map(x => x[0]);
     at = Math.min(at, Math.max(0, items.length - 1));
-    const where = c => { const r = awayRoom(c) || roomOf(c); return r && r !== room ? `${c.menu || ''} · ${ROOM_NAMES[r] || r} 작업실` : c.menu || ''; };   // 다른 작업실 것은 어디서 하는지 같이 보여요
+    const place = c => { const m = menuOf(c, room); return m || (isAi(c) ? 'AI 칸' : String(c.id).startsWith('tool.') ? '도구' : ''); };
+    const where = c => { const r = awayRoom(c) || roomOf(c); return r && r !== room ? `${ROOM_NAMES[r] || r} 작업실` : place(c); };   // 다른 작업실 것은 어디서 하는지 같이 보여요
     listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canUse(c), onclick: () => { d.close(); run(c.id); } },
       h('span.pal-menu', null, where(c)), h('span.pal-title', null, c.title), h('span.menu-keys', null, blind(c) ? '' : fmtKeys(c.showKeys ? c.showKeys() : keysOf(c.id))))));   // 다른 작업실 키는 여기서 다른 일을 해서 적지 않아요
     if (!items.length) listEl.append(h('p.empty', null, '맞는 명령이 없어요. 다른 말로 찾아보세요.'));

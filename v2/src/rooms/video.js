@@ -1247,7 +1247,7 @@ export const videoRoom = {
     const tick = (label, val, on, title) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!val, 'aria-label': label, onchange: e => on(e.target.checked) }), label);
     const paint = (label, val, on) => h('label.field', null, h('span.field-name', null, label), h('input', { type: 'color', value: val, 'aria-label': label, onchange: e => on(e.target.value) }));
     const btn = (label, on, title, dis) => h('button.btn.small', { onclick: on, title, disabled: !!dis }, label);
-    const cbtn = (label, id) => { const c = cmd(id), k = keyOf(id); return btn(label, () => run(id), c ? c.title + (k ? ` (${k})` : '') : '', !canRun(c)); };
+    const cbtn = (label, id) => { const c = cmd(id), k = keyOf(id); if (!c) return null; return btn(label, () => run(id), c ? c.title + (k ? ` (${k})` : '') : '', !canRun(c)); };
     // 접는 칸: 열고 닫은 것을 기억해요 (다시 그려도 그대로)
     const fold = (key, title, kids, open) => { const d = h('details.sec-fold.vid-fold', { open: V.open.has(key) ? V.open.get(key) : open }, h('summary', { onclick: () => setTimeout(() => V.open.set(key, d.open)) }, title), ...kids); return d; };   // 사람이 열고 닫은 것만 기억해요
     const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);

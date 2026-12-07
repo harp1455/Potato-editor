@@ -11,6 +11,9 @@ export const PAINT_TOOLS = [
   { id: 'shape', title: '도형', key: 'U', icon: 'shape', hint: '끌어서 네모·동그라미·별·하트·폭발·둥근 네모·선·화살표를 그려요. 선과 화살표 말고는 도형 레이어가 되어 나중에 모양·색·테두리를 고쳐요. Shift를 누르면 반듯한 모양이 돼요. Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
   { id: 'text', title: '글자', key: 'T', icon: 'text', hint: '누른 자리에 바로 글자를 적어요. 넣은 글자를 누르거나 두 번 누르면(Enter도) 그 자리에서 고치고, 끌면 옮겨요. 글꼴·테두리·후광 같은 모양은 위쪽 줄과 속성 탭에서 바꿔요.' },
 ];
+// 가리기 붓(K)은 흰칠·모자이크·흐리게, 고치기 붓(J)은 그 밖의 방식이에요. 둘 다 같은 붓(cover)이고, 도구 줄에서 둘로 나눠 보여요
+export const HIDE_MODES = ['white', 'mosaic', 'blur'];
+export const isFixMode = m => !HIDE_MODES.includes(m);
 export const COVERS = [['white', '흰칠'], ['mosaic', '모자이크'], ['blur', '흐리게'], ['erase', '지우기'], ['clone', '도장'], ['heal', '잡티 지우기'], ['dodge', '밝게'], ['burn', '어둡게'], ['smudge', '문지르기'], ['aierase', 'AI 지우개']];
 export const COVER_SHAPES = [['brush', '붓으로 칠하기'], ['ellipse', '타원으로 끌기'], ['rect', '네모로 끌기'], ['outline', '끌어서 윤곽 따기']];
 export const COVER_HINT = { erase: '고른 레이어의 그림을 지워서 비워요.', clone: 'Alt를 누른 채 복사해 올 곳을 먼저 누르고, 칠하면 그곳의 그림이 옮겨져요.', heal: '칠한 곳을 둘레 색으로 매끈하게 메워요.', dodge: '칠한 곳만 밝게 해요.', burn: '칠한 곳만 어둡게 해요.', smudge: '붓이 지나간 방향으로 그림을 끌고 가요.', aierase: '칠한 곳의 물건을 AI가 둘레에 맞게 지워요. AI 지우개 팩이 필요해요.' };

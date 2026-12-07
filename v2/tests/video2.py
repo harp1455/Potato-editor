@@ -50,9 +50,10 @@ def gifinfo(p):   # GIF 장 수·전체 길이(초)·가로·세로
         while d[i]: i += d[i] + 1
         i += 1
     return n, t / 100, struct.unpack('<HH', d[6:10])
+LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
@@ -183,7 +184,7 @@ with sync_playwright() as pw:
         assert P(page, SQ + ".scenes.slice(-2).map(x => x.dur)") == [2, 2] and P(page, "__potato.state.project.folders.length") == nf
         assert P(page, "__potato.state.project.media.slice(-2).map(m => m.folder || null)") == [None, None]
     # ---- 2부: 미리보기에서 바로 고치기, 고른 것만 보이는 오른쪽 칸, 글자 크기·꾸미기·자막, 소리 되풀이 ----
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS); page.wait_for_function("__potato.state.project.media.length === 3")
@@ -242,7 +243,7 @@ with sync_playwright() as pw:
     P(page, "__potato.video.seek(0.5)"); page.keyboard.press('Escape'); page.keyboard.press('Escape'); page.keyboard.press('t'); page.keyboard.type('하나'); page.keyboard.press('Escape')
     P(page, "__potato.video.seek(1)"); page.locator('.vid-scene').nth(0).focus(); page.keyboard.press('t'); page.keyboard.type('둘'); page.keyboard.press('Escape')
     tops = P(page, "[...document.querySelectorAll('.vid-chip.over')].map(c => c.style.top)"); assert len(set(tops)) == 2, tops
-    page.keyboard.press('Escape'); assert VW()['focus'] is None and page.locator('.vid-side .vid-fhead').count() == 0 and page.locator('.vid-side select[aria-label="영상 크기"]').count() == 1
+    page.keyboard.press('Escape'); page.wait_for_timeout(100); assert VW()['focus'] is None and page.locator('.vid-side .vid-fhead').count() == 0 and page.locator('.vid-side select[aria-label="영상 크기"]').count() == 1
     assert page.locator('.vid-side .vid-item').count() == 2   # 아무것도 고르지 않으면 넣은 것 목록이 보여요
     one = P(page, SQ + ".overs[0]"); ch = page.locator('.vid-chip[data-id="%s"]' % one['id']).bounding_box(); page.mouse.click(ch['x'] + ch['width'] / 2, ch['y'] + 6)
     assert VW()['focus']['id'] == one['id'] and '하나' in page.locator('.vid-fhead').inner_text() and page.locator('.vid-side textarea[aria-label="얹는 글자"]').count() == 1 and page.locator('.vid-chip.on').count() == 1
@@ -303,7 +304,7 @@ with sync_playwright() as pw:
     shot(page, '84-sound')
 
     # ---- 3부 ----
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS[:2]); page.wait_for_function("__potato.state.project.media.length === 2")
@@ -413,7 +414,7 @@ with sync_playwright() as pw:
     assert P(page, "(() => { const c = n => { const x = document.createElement('canvas'); x.width = 64; x.height = 48; const g = x.getContext('2d'); g.fillStyle = '#58a'; g.fillRect(0, 0, 64, 48); g.fillStyle = '#fff'; g.fillRect(10 + n, 10, 20, 20); g.fillRect(0, 40, 64, 8); return x; }, d = document.createElement('canvas'); d.width = 64; d.height = 48; d.getContext('2d').fillStyle = '#f00'; d.getContext('2d').fillRect(0, 0, 64, 48); return [__potato.video.cutBetween(c(0), c(2)), __potato.video.cutBetween(c(0), d)]; })()") == [False, True]
 
     # ---- 4부 ----
-    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_timeout(300)
     VW = lambda: P(page, "__potato.video.view()"); toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
     # 26. Ctrl+O: 컴퓨터의 그림·소리 파일을 바로 장면·소리 줄로 (8.x처럼). 새 장면은 서서히 0.4초로 넘어오고, 맨 앞 장면은 넘김이 없어요
@@ -446,6 +447,7 @@ with sync_playwright() as pw:
     # 새 장면 넘김: 영상 설정에서 '바로 넘기기'로 바꾸면 새로 넣는 장면에는 넘김이 없어요
     page.keyboard.press('Escape'); page.click('.vid-side button[aria-label="새 장면 넘김"]'); page.wait_for_selector('.dlg >> text=새 장면 넘김 고르기')
     page.click('.vid-trt >> text=바로 넘기기'); page.click('.dlg-foot >> text=닫기'); assert P(page, SQ + ".ntr") == {'k': 'none', 'd': 0.4}
+    page.wait_for_timeout(150)   # 창이 닫히고 그림이 다시 그려진 뒤에
     with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
     fc.value.set_files([PICS[2]]); page.wait_for_function(SQ + ".scenes.length === 3"); assert not P(page, "%s.scenes.find(x => x.id === __potato.video.view().sel[0]).fade" % SQ)   # 넣은 장면(골라 둬요)
     P(page, "(() => { %s.scenes[1].fade = 0.5; delete %s.scenes[1].trans; __potato.emit(); })()" % (SQ, SQ)); page.locator('.vid-scene').nth(1).click()
@@ -497,9 +499,9 @@ with sync_playwright() as pw:
     # 30. 컷 작업실 페이지를 장면으로 (컷마다 하나, 말풍선·글자까지 보이는 그대로) · 이미지 작업실 그림판을 장면으로
     P(page, "(() => { const p = __potato.state.project; p.pages = [{ id: 'pg1', name: '1화', w: 800, h: 1200, bg: '#ffffff', els: [{ id: 'e1', type: 'panel', x: 20, y: 20, w: 760, h: 500, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }, { id: 'e2', type: 'panel', x: 20, y: 560, w: 760, h: 600, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }, { id: 'e3', type: 'text', x: 600, y: 480, w: 300, h: 80, text: '안녕', size: 40, color: '#000000' }] }]; p.activePage = 'pg1'; __potato.emit(); })()")
     # (합친 뒤 검수로 바뀜) 영상 작업실에서는 컷 메뉴의 '영상 작업실로 보내기'가 '컷 작업실에서 ▸'에 꺼진 채 있고, 같은 일은 영상 메뉴의 '컷 작업실 페이지를 장면으로 넣기…'로 해요
-    page.click('.mb-item >> text=컷'); assert '영상 작업실로 보내기' not in page.locator('.menu').inner_text(); page.click('.menu-more >> text=컷 작업실에서'); page.wait_for_selector('.menu-sub')
-    assert page.locator('.menu-sub .menu-item:has-text("영상 작업실로 보내기")').is_disabled(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
-    page.click('.mb-item >> text=영상'); assert '컷 작업실 페이지를 장면으로 넣기' in page.locator('.menu').inner_text(); page.keyboard.press('Escape')
+    # 새 화면: 영상 작업실 메뉴에는 컷 작업실 명령이 없고, 같은 일은 영상 작업실 메뉴의 '컷 작업실 페이지를 장면으로 넣기…'로 해요
+    MT = "(async () => { let t = ''; for (const b of document.querySelectorAll('.mb-item')) { b.click(); await new Promise(r => setTimeout(r, 30)); const m = document.querySelector('.menu'); t += (m ? m.innerText : '') + '\\n'; } document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return t; })()"
+    mt = P(page, MT); page.keyboard.press('Escape'); assert '영상 작업실로 보내기' not in mt and '컷 작업실 페이지를 장면으로 넣기' in mt, mt
     page.click('.vid-side >> text=컷 페이지를 장면으로…'); page.wait_for_selector('.dlg >> text=컷 작업실 페이지를 장면으로')
     page.click('.dlg >> text=컷마다 장면 하나 (2컷, 말풍선 포함)'); page.fill('.dlg input[aria-label="한 장면 길이 (초)"]', '1.5'); page.click('.dlg-foot >> text=장면으로 넣기')
     page.wait_for_function(SQ + ".scenes.length === 6"); cs = P(page, SQ + ".scenes.filter(x => __potato.video.view().sel.includes(x.id)).map(x => { const m = __potato.state.project.media.find(q => q.id === x.mediaId); return [x.dur, m.name, m.w, m.h, !!m.hidden]; })")

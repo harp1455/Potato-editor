@@ -1,116 +1,114 @@
-// 패널 배치: 왼쪽·오른쪽·아래 세 자리에 패널을 탭으로 붙여요. 탭을 끌어 다른 자리로 옮기고, 경계를 끌어 넓이를 바꿔요.
-// '작업실 나누기'는 작업실마다 배치를 따로 기억하고, '한 화면에 모두'는 배치 하나만 써요. 둘 다 이 파일 하나로 돌아가요.
-// 자리는 통째로 접을 수 있어요(탭은 그대로, 가장자리에 얇은 줄만 남아요). 그림을 넓게 볼 때 패널을 하나씩 끄지 않아도 돼요
+// 패널 자리 (포테 스튜디오): 화면 방식은 '작업실 나누기' 하나예요. 자리는 정해져 있고 끌어서 옮기지 않아요.
+//   왼쪽 236px: 보관함 (컷 작업실은 효과음 탭도)
+//   오른쪽 300px: 탭(속성·보정·AI·기록 …) + 이미지 작업실은 아래에 레이어가 늘 보여요
+// 왼쪽·오른쪽은 접고 펼 수 있고(작업실마다 기억), 경계를 끌어 넓이를 바꿔요.
 import { h, clamp, drag } from './dom.js';
 import { settings } from '../core/settings.js';
 import { PANELS } from './panels.js';
 
-const ZONES = ['left', 'right', 'bottom'];
+const ZONES = ['left', 'right'];
+// 작업실마다 자리: tabs = 탭으로 바꿔 보는 패널, pin = 탭 아래 늘 보이는 패널
 const BASE = {
-  image: { left: ['media'], right: ['layers', 'props', 'dub', 'history'], bottom: [] },
-  cut: { left: ['media', 'sfx'], right: ['history', 'jobs', 'dub'], bottom: [] },
-  video: { left: ['media'], right: ['history', 'jobs', 'dub'], bottom: [] },
-  other: { left: ['media'], right: ['history', 'jobs'], bottom: [] },
-  single: { left: ['media', 'history'], right: ['layers', 'props', 'dub', 'jobs'], bottom: [] },
+  image: { left: ['media', 'sfx'], right: ['props', 'adjust', 'ai', 'history'], pin: 'layers' },
+  cut: { left: ['media', 'sfx'], right: ['ai', 'history', 'dub'] },
+  video: { left: ['media'], right: ['ai', 'history', 'dub'] },
+  character: { left: ['media'], right: ['history', 'jobs'] },
+  batch: { left: ['media'], right: ['history', 'jobs'] },
 };
-const SIZE = { left: 232, right: 272, bottom: 180 };
-const LATE = { dub: ['room:video', 'room:cut'] };   // 패널 → 나중에 기본 배치에 들어간 작업실
+const SIZE = { left: 236, right: 300 };
+const MIN = { left: 180, right: 260 }, MAX = { left: 460, right: 520 };
 
-const keyOf = () => settings.get('layoutMode') === 'single' ? 'single' : 'room:' + settings.get('room');
-function fresh() {
-  const b = settings.get('layoutMode') === 'single' ? BASE.single : (BASE[settings.get('room')] || BASE.other);
-  const L = { known: Object.keys(PANELS), late: Object.keys(LATE) }; ZONES.forEach(z => { L[z] = { tabs: [...b[z]], active: b[z][0] || null, size: SIZE[z] }; });   // 새 배치는 이미 다 들어 있어요 (빼면 다시 넣지 않게)
-  return L;
+const room = () => settings.get('room');
+const base = () => BASE[room()] || BASE.batch;
+// 패널이 지금 쓸 수 있는지 (실험실 기능의 패널은 켜야 보여요)
+const usable = id => PANELS[id] && (!PANELS[id].shown || PANELS[id].shown());
+const tabsOf = () => base().right.filter(usable);
+const pinOf = () => (base().pin && usable(base().pin) ? base().pin : null);
+
+// 작업실마다 기억하는 것: 고른 탭, 넓이, 접힘
+function state0() {
+  const all = settings.get('dock') || {}, S = all[room()] || {};
+  return { left: { active: S.left && S.left.active, size: (S.left && S.left.size) || SIZE.left, fold: !!(S.left && S.left.fold) }, right: { active: S.right && S.right.active, size: (S.right && S.right.size) || SIZE.right, fold: !!(S.right && S.right.fold) }, unfold: S.unfold || null };
 }
-export function layout() {
-  const all = settings.get('layouts'), L = all[keyOf()];
-  if (L && ZONES.every(z => L[z] && Array.isArray(L[z].tabs))) {
-    ZONES.forEach(z => { L[z].tabs = L[z].tabs.filter(id => PANELS[id]); });
-    // 새 버전에서 생긴 패널은 제자리에 한 번 넣어 줘요 (그 뒤로 사용자가 빼면 다시 넣지 않아요)
-    const F = fresh(), known = L.known || ['media', 'layers', 'props', 'history', 'jobs'];
-    ZONES.forEach(z => F[z].tabs.forEach(id => { if (!known.includes(id) && !ZONES.some(y => L[y].tabs.includes(id))) L[z].tabs.push(id); }));
-    // 원래 있던 패널이 나중에 이 작업실 기본 배치에 들어간 것도 예전 배치에 한 번만 넣어 줘요 (더빙 탭이 영상·컷 작업실에 들어갔어요). 그 뒤로 빼면 다시 넣지 않아요
-    const late = L.late || (L.late = []);
-    for (const [id, keys] of Object.entries(LATE)) if (keys.includes(keyOf()) && !late.includes(id)) { late.push(id); const z = ZONES.find(y => F[y].tabs.includes(id)); if (z && !ZONES.some(y => L[y].tabs.includes(id))) L[z].tabs.push(id); }
-    L.known = Object.keys(PANELS);
-    return L;
-  }
-  return fresh();
-}
-function save(L) { settings.set('layouts', { ...settings.get('layouts'), [keyOf()]: L }); }
-export function resetLayout() { const all = { ...settings.get('layouts') }; delete all[keyOf()]; settings.set('layouts', all); }
-// 접은 자리 { left, right, bottom }: 작업실마다 따로 기억해요
-const foldOf = L => L.fold || (L.fold = {}), isFold = (L, z) => !!(L.fold && L.fold[z]);
-export const folded = z => { const L = layout(); return isFold(L, z) && L[z].tabs.length > 0; };
-export const hasPanel = id => { const L = layout(); return ZONES.some(z => L[z].tabs.includes(id) && !isFold(L, z)); };   // 접힌 자리의 패널은 안 보이는 것으로 쳐요
+function save(S) { settings.set('dock', { ...(settings.get('dock') || {}), [room()]: S }); }
+const tabsIn = z => (z === 'left' ? base().left.filter(usable) : tabsOf());
+const activeIn = (S, z) => { const t = tabsIn(z); return t.includes(S[z].active) ? S[z].active : t[0] || null; };
+
+export function layout() { return state0(); }
+export function resetLayout() { const all = { ...(settings.get('dock') || {}) }; delete all[room()]; settings.set('dock', all); }
+export const folded = z => state0()[z] && state0()[z].fold;
+export const hasPanel = id => { const S = state0(); if (id === pinOf()) return !S.right.fold; return ZONES.some(z => !S[z].fold && activeIn(S, z) === id); };
 export function foldZone(z, on = !folded(z), active) {
-  const L = layout(); foldOf(L)[z] = !!on; if (active && L[z].tabs.includes(active)) L[z].active = active;
-  save(L);
+  const S = state0(); if (!S[z]) return; S[z].fold = !!on; if (active && tabsIn(z).includes(active)) S[z].active = active;
+  save(S);
 }
-// 패널 모두 숨기기(그림만 크게): 켜는 동안 패널 하나를 잠깐 펼쳐 봐도 그대로예요. 끄면 켜기 전 모양으로 돌아와요
-export const focusOn = () => !!layout().unfold;
+// 그림만 크게: 양쪽을 접어요. 다시 누르면 접기 전 모양으로
+export const focusOn = () => !!state0().unfold;
 export function toggleFocus() {
-  const L = layout(), F = foldOf(L);
-  if (L.unfold) { L.fold = L.unfold; delete L.unfold; }
-  else { L.unfold = { ...F }; ZONES.forEach(z => { if (L[z].tabs.length) F[z] = true; }); }
-  save(L);
+  const S = state0();
+  if (S.unfold) { ZONES.forEach(z => { S[z].fold = !!S.unfold[z]; }); S.unfold = null; }
+  else { S.unfold = { left: S.left.fold, right: S.right.fold }; ZONES.forEach(z => { S[z].fold = true; }); }
+  save(S);
 }
+// 패널 보이기: 그 패널이 있는 자리를 펼치고 탭을 그것으로
 export function togglePanel(id) {
-  const L = layout(); let found = false;
-  const fz = ZONES.find(z => L[z].tabs.includes(id) && isFold(L, z)); if (fz) return foldZone(fz, false, id);   // 접힌 자리의 패널은 펼쳐서 보여 줘요
-  ZONES.forEach(z => { const i = L[z].tabs.indexOf(id); if (i >= 0) { found = true; L[z].tabs.splice(i, 1); if (L[z].active === id) L[z].active = L[z].tabs[0] || null; } });
-  if (!found) { const home = ZONES.find(z => fresh()[z].tabs.includes(id)) || 'right'; L[home].tabs.push(id); L[home].active = id; }
-  save(L);
+  const S = state0(), z = ZONES.find(x => tabsIn(x).includes(id)) || (id === pinOf() ? 'right' : null); if (!z) return;
+  if (!S[z].fold && activeIn(S, z) === id && id !== pinOf()) S[z].fold = true; else { S[z].fold = false; if (id !== pinOf()) S[z].active = id; }
+  save(S);
 }
-function movePanel(id, to, before) {
-  const L = layout();
-  ZONES.forEach(z => { const i = L[z].tabs.indexOf(id); if (i >= 0) { L[z].tabs.splice(i, 1); if (L[z].active === id) L[z].active = L[z].tabs[0] || null; } });
-  const i = before ? L[to].tabs.indexOf(before) : -1;
-  if (i >= 0) L[to].tabs.splice(i, 0, id); else L[to].tabs.push(id);
-  L[to].active = id; save(L);
-}
+export function showPanel(id) { const S = state0(); if (id === 'jobs' && !ZONES.some(x => tabsIn(x).includes('jobs'))) id = 'ai';   // AI 작업 목록은 AI 칸 안에 있어요
+  const z = ZONES.find(x => tabsIn(x).includes(id)); if (!z) return; S[z].fold = false; S[z].active = id; save(S); }
 
-let dragging = null;
 const bodies = {};
+const NAME = { left: '왼쪽', right: '오른쪽' };
 
 export function renderDock(work, center) {
-  const L = layout();
-  const NAME = { left: '왼쪽', right: '오른쪽', bottom: '아래' };
+  const S = state0();
   const zone = z => {
-    const Z = L[z];
-    // 접은 자리: 탭 이름만 얇은 줄에 남아요. 누르면 그 패널로 펼쳐져요
-    if (Z.tabs.length && isFold(L, z)) { bodies[z] = null; return h('section.zone.' + z + '.folded', { 'data-zone': z, 'aria-label': NAME[z] + ' 패널 (접힘)' }, Z.tabs.map(id => h('button.fold-tab', { title: `${PANELS[id].title} 펼치기 (${NAME[z]} 자리)`, onclick: () => foldZone(z, false, id) }, PANELS[id].title))); }
-    const el = h('section.zone.' + z + (Z.tabs.length ? '' : '.empty'), { 'data-zone': z, 'aria-label': NAME[z] + ' 패널' });
-    el.style.setProperty('--size', Z.size + 'px');
+    const tabs = tabsIn(z), act = activeIn(S, z), pin = z === 'right' ? pinOf() : null;
+    if (!tabs.length && !pin) { bodies[z] = null; bodies[z + 'Pin'] = null; return h('section.zone.' + z + '.empty', { 'data-zone': z }); }
+    // 접은 자리: 가장자리에 탭 이름만 얇게 남아요. 누르면 그 패널로 펼쳐져요
+    if (S[z].fold) { bodies[z] = null; bodies[z + 'Pin'] = null; return h('section.zone.' + z + '.folded', { 'data-zone': z, 'aria-label': NAME[z] + ' 패널 (접힘)' }, [...tabs, ...(pin ? [pin] : [])].map(id => h('button.fold-tab', { title: `${PANELS[id].title} 펼치기`, onclick: () => foldZone(z, false, id) }, PANELS[id].title))); }
+    const el = h('section.zone.' + z, { 'data-zone': z, 'aria-label': NAME[z] + ' 패널' });
+    el.style.setProperty('--size', S[z].size + 'px');
     const bar = h('div.zone-tabs', { role: 'tablist' });
-    Z.tabs.forEach(id => bar.append(h('button.zone-tab' + (id === Z.active ? '.on' : ''), {
-      role: 'tab', 'aria-selected': String(id === Z.active), draggable: 'true', 'data-panel': id, title: '끌어서 다른 자리로 옮길 수 있어요',
-      onclick: () => { Z.active = id; save(L); },
-      ondragstart: e => { dragging = id; e.dataTransfer.setData('application/x-potato-panel', id); e.dataTransfer.effectAllowed = 'move'; setTimeout(() => work.classList.add('dragging-panel')); },
-      ondragend: () => { dragging = null; work.classList.remove('dragging-panel'); },
+    const line = h('span.tab-line', { 'aria-hidden': 'true' });
+    tabs.forEach(id => bar.append(h('button.zone-tab' + (id === act ? '.on' : ''), {
+      role: 'tab', 'aria-selected': String(id === act), 'data-panel': id,
+      onclick: () => { if (S[z].active === id) return; S[z].active = id; save(S); },
     }, PANELS[id].title)));
+    bar.append(line, h('button.icon-btn.zone-fold', { title: `${NAME[z]} 패널 접기`, 'aria-label': `${NAME[z]} 패널 접기`, onclick: () => foldZone(z, true) }, z === 'left' ? '‹' : '›'));
     const body = h('div.zone-body', { role: 'tabpanel' });
-    bodies[z] = { el: body, id: Z.active };
-    el.append(bar, body, h('div.zone-drop', null, '여기에 놓기'));
-    el.addEventListener('dragover', e => { if (dragging) { e.preventDefault(); el.classList.add('over'); } });
-    el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('over'); });
-    el.addEventListener('drop', e => { if (!dragging) return; e.preventDefault(); const t = e.target.closest('.zone-tab'); movePanel(dragging, z, t && t.dataset.panel !== dragging ? t.dataset.panel : null); });
+    bodies[z] = act ? { el: body, id: act } : null;
+    el.append(bar, body);
+    if (pin) {
+      const pb = h('div.zone-body.pin-body');
+      bodies[z + 'Pin'] = { el: pb, id: pin };
+      el.append(h('div.pin-head', null, h('span.grow', null, PANELS[pin].title), ...(PANELS[pin].actions ? PANELS[pin].actions() : [])), pb);
+    } else bodies[z + 'Pin'] = null;
+    requestAnimationFrame(() => placeLine(bar));
     return el;
   };
-  const split = (z, dir) => h('div.split.' + dir + (L[z].tabs.length && !isFold(L, z) ? '' : '.empty'), {
-    role: 'separator', 'aria-orientation': dir === 'v' ? 'vertical' : 'horizontal', title: '끌어서 넓이 바꾸기, 두 번 누르면 이 자리 접기',
+  const split = z => h('div.split.v' + (!S[z].fold && (tabsIn(z).length || (z === 'right' && pinOf())) ? '' : '.empty'), {
+    role: 'separator', 'aria-orientation': 'vertical', title: '끌어서 넓이 바꾸기, 두 번 누르면 이 자리 접기',
     ondblclick: () => foldZone(z, true),
     onpointerdown: e => {
-      const s0 = L[z].size, el = work.querySelector('.zone.' + z);
+      const s0 = S[z].size, el = work.querySelector('.zone.' + z);
       drag(e, ev => {
-        const d = z === 'left' ? ev.clientX - e.clientX : z === 'right' ? e.clientX - ev.clientX : e.clientY - ev.clientY;
-        L[z].size = clamp(s0 + d, 160, z === 'bottom' ? 480 : 520); el.style.setProperty('--size', L[z].size + 'px'); dispatchEvent(new Event('resize'));
-      }, () => { if (L[z].size !== s0) save(L); });   // 누르기만 했으면 다시 그리지 않아요 (두 번 누르기가 같은 경계에 닿게)
+        const d = z === 'left' ? ev.clientX - e.clientX : e.clientX - ev.clientX;
+        S[z].size = clamp(s0 + d, MIN[z], MAX[z]); el.style.setProperty('--size', S[z].size + 'px'); dispatchEvent(new Event('resize'));
+      }, () => { if (S[z].size !== s0) save(S); });
     },
   });
-  work.replaceChildren(zone('left'), split('left', 'v'), h('div.mid', null, center, split('bottom', 'h'), zone('bottom')), split('right', 'v'), zone('right'));
-  document.body.toggleAttribute('data-focus', !!L.unfold);   // 그림만 크게: 컷·영상 작업실 안쪽의 속성 칸도 접어요 (style.css)
+  work.replaceChildren(zone('left'), split('left'), h('div.mid', null, center), split('right'), zone('right'));
+  document.body.toggleAttribute('data-focus', !!S.unfold);
   updatePanels(true);
+}
+// 탭 밑줄: 고른 탭 아래로 미끄러져요 (transform만 움직여요)
+function placeLine(bar) {
+  const on = bar.querySelector('.zone-tab.on'), line = bar.querySelector('.tab-line'); if (!line) return;
+  if (!on) { line.style.opacity = '0'; return; }
+  line.style.opacity = '1'; line.style.width = on.offsetWidth + 'px'; line.style.transform = `translateX(${on.offsetLeft}px)`;
 }
 
 let rendering = false;
@@ -119,7 +117,7 @@ export function updatePanels(force) {
   rendering = true; try { updatePanels0(force); } finally { rendering = false; }
 }
 function updatePanels0(force) {
-  for (const z of ZONES) {
+  for (const z of ['left', 'right', 'rightPin']) {
     const b = bodies[z]; if (!b || !b.id || !b.el.isConnected) continue;
     // 글자를 적고 있는 중에는 다시 그리지 않아요 (적던 칸이 사라지지 않게)
     const a = document.activeElement;
@@ -130,7 +128,7 @@ function updatePanels0(force) {
     const k = PANELS[b.id].key ? b.id + '|' + PANELS[b.id].key() : null;
     if (!force && k && b.el.panelKey === k) continue;
     if (!force && k && PANELS[b.id].patch && PANELS[b.id].patch(b.el)) { b.el.panelKey = k; continue; }   // 작은 변화는 패널이 제자리에서 고쳐요
-    const top = b.el.scrollTop; b.el.replaceChildren(); b.el.className = 'zone-body'; PANELS[b.id].render(b.el); b.el.scrollTop = top;
+    const top = b.el.scrollTop; b.el.replaceChildren(); b.el.className = 'zone-body' + (z === 'rightPin' ? ' pin-body' : ''); PANELS[b.id].render(b.el); b.el.scrollTop = top;
     b.el.panelKey = k;
     if (keep) { const again = [...b.el.querySelectorAll('[data-id]')].find(x => x.dataset.id === keep); if (again) again.focus({ preventScroll: true }); }
   }
