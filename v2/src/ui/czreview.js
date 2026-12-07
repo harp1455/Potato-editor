@@ -10,7 +10,8 @@ import { runJob, check, jobs } from '../core/ai.js';
 import { toast, dialog, showMenu } from './overlay.js';
 import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf, setUndoPre } from '../rooms/image.js';
 import { setPaint } from '../rooms/paint.js';
-import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
+import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';
+import { toLayerFrac, fromLayerFrac } from './czlearn.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
 
 const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
@@ -76,7 +77,11 @@ export async function putCz(c, l, r) {
   let n;
   if (base) { n = await overlay(c, base, pic, base.name + ' 흰칠', 'censor', { fresh: true }); delete n.cz; }   // fresh: 따로 움직이던 예전 흰칠이어도 새 흰칠은 원래 그림 자리에 (예전 자리에 두면 찾은 곳이 드러나요)
   else { const s0 = state.project.sel; n = await layerFromBlob(c, await png(r.canvas), c.name + ' 흰칠', { hidden: true, scale: c.w / r.canvas.width }); n.cz = n.id; state.project.sel = state.project.activeCanvas === c.id ? n.id : s0; }
-  n.paint = true; n.czAi = n.mediaId; return n;   // 지우개와 가리기 붓으로 고칠 수 있게. czAi = AI가 얹은 그대로의 그림 (손으로 고쳤는지 알려고)
+  n.paint = true; n.czAi = n.mediaId;   // 지우개와 가리기 붓으로 고칠 수 있게. czAi = AI가 얹은 그대로의 그림 (손으로 고쳤는지 알려고)
+  // 흰칠 덩어리마다 찾은 부위를 이 레이어 그림 위의 점으로 적어 둬요 (레이어를 옮겨도 따라가게). 흰칠 모델 가르치기의 학습 자료에 써요 (czlearn.js)
+  const parts = (r.parts || []).filter(p => p.c);
+  if (parts.length) n.czCls = parts.map(p => ({ c: p.c, ...toLayerFrac(n, ...(r.space === 'layer' && l ? fromLayerFrac(l, p.u, p.v) : [p.u * c.w, p.v * c.h])) })); else delete n.czCls;
+  return n;
 }
 // 이 그림판의 자동 흰칠을 손으로 고쳤는지 (검토 줄의 칠하기·지우기, 가리기 붓): 다시 찾으면 고친 것이 새 결과로 바뀌어서 알려 줘요
 const handEdited = c => autoIn(c).some(x => x.czAi && x.mediaId !== x.czAi);

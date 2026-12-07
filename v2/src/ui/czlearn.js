@@ -1,0 +1,356 @@
+// 흰칠 모델 직접 가르치기: 검토하며 고친 흰칠을 학습 자료로 내보내고, 그 자료로 가르친 '내 검열 모델'을 자동 흰칠에 끼워 써요.
+//   1) 학습 자료 내보내기 (이미지 작업실 > AI 메뉴): 확인 끝난 그림판의 흰칠 레이어가 정답이에요. 그림은 흰칠을 뺀 원래 그림(원래 크기, NAI 정보 없이).
+//      YOLO 자료 두 벌(찾기 = 상자, 모양 = 윤곽 다각형)과 학습 도구(학습하기.bat·train.py·코랩 노트)를 ZIP 하나(또는 폴더)에 담아요.
+//   2) 내 검열 모델 (설정 > AI 팩): 가르쳐 만든 .onnx를 넣으면 기본 모델 대신 써요. 넣을 때 한 번 돌려 보고 모양이 맞는지 봐요. 기본/내 모델은 언제든 바꿔요.
+//   3) 기본 모델과 비교하기: 지금 그림판을 다른 쪽 모델로 한 번 더 찾아 나란히 보여 줘요.
+import { h } from './dom.js';
+import { state, canvasOf, idb } from '../core/store.js';
+import { settings } from '../core/settings.js';
+import { addCmd } from '../core/cmd.js';
+import { runJob, jobs, aiReset, aiProbe, modelSource, aiErrText } from '../core/ai.js';
+import { dialog, toast, confirmBox } from './overlay.js';
+import { flatten, originOf } from '../rooms/image.js';
+import { appApi, writeInto, download, makeZip, canvasBlob } from '../core/files.js';
+import { isAuto, czPacks, findCz } from './czreview.js';
+import { ensureModels, ensurePacks, censorCfg } from './aitools.js';
+import KIT_PY from '../../tools/czkit/train.py';
+import KIT_BAT from '../../tools/czkit/train.bat';
+import KIT_NB from '../../tools/czkit/colab.ipynb';
+import KIT_README from '../../tools/czkit/readme.txt';
+
+const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
+const mediaOf = l => state.project.media.find(m => m.id === l.mediaId);
+const inImg = () => settings.get('room') === 'image';
+
+// ---- 부위 ----
+// 학습 자료의 부위 차례는 원래 모델과 똑같아야 해요 (차례가 다르면 가르친 모델이 엉뚱한 부위로 알아요)
+export const DET_NAMES = ['nipple_f', 'penis', 'pussy'];   // deepghs/anime_censor_detection
+export const SEG_NAMES = ['anus', 'nipple', 'penis', 'vagina', 'female face', 'male face', 'pubic hair'];   // 01miku/anime-nsfw-segm-yolo26
+const DET_ID = { nipple: 0, penis: 1, vagina: 2 }, SEG_ID = { anus: 0, nipple: 1, penis: 2, vagina: 3 };   // 찾기 모델에는 항문이 없어요 (항문 흰칠은 모양 모델에만 들어가요)
+export const PARTS = [['penis', '성기(남)'], ['anus', '항문'], ['nipple', '젖꼭지'], ['vagina', '성기(여)']];
+
+// ---- 레이어 그림 위의 점 ↔ 그림판 좌표 (그림판에 그릴 때와 같은 차례: 가운데로 옮기기 → 돌리기 → 뒤집기) ----
+// 흰칠 레이어에 적어 둔 부위 점(czCls)은 레이어 그림 비율(u, v)이라, 레이어를 옮기거나 돌려도 따라가요
+export function fromLayerFrac(l, u, v) {
+  const m = mediaOf(l); if (!m) return [u, v];
+  const w = m.w * l.scale, hh = m.h * l.scale, a = (l.rot || 0) * Math.PI / 180, dx = (u - 0.5) * w * (l.flipX ? -1 : 1), dy = (v - 0.5) * hh * (l.flipY ? -1 : 1);
+  return [l.x + w / 2 + dx * Math.cos(a) - dy * Math.sin(a), l.y + hh / 2 + dx * Math.sin(a) + dy * Math.cos(a)];
+}
+export function toLayerFrac(l, x, y) {
+  const m = mediaOf(l); if (!m) return { u: 0.5, v: 0.5 };
+  const w = m.w * l.scale, hh = m.h * l.scale, a = -(l.rot || 0) * Math.PI / 180, ox = x - (l.x + w / 2), oy = y - (l.y + hh / 2);
+  const dx = (ox * Math.cos(a) - oy * Math.sin(a)) * (l.flipX ? -1 : 1), dy = (ox * Math.sin(a) + oy * Math.cos(a)) * (l.flipY ? -1 : 1), r = v => Math.round(v * 1e5) / 1e5;
+  return { u: r(dx / w + 0.5), v: r(dy / hh + 0.5) };
+}
+
+// ---- 흰칠 → 덩어리 → 상자·다각형 ----
+// 흰칠로 보는 레이어: 자동 흰칠, 가리기 붓의 도형 흰칠(cover), (고르면) 그리기 레이어(가리기 붓·검토 줄의 칠하기가 들어가는 곳)
+const isCover = (l, o) => isAuto(l) || !!l.cover || (!!o.paint && !!l.paint);
+// 8방향으로 이어진 덩어리들. 너무 작은 것(minA 화소 미만)은 부스러기라 빼요
+function blobs(M, W, H, minA) {
+  const lab = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H), out = [];
+  for (let s = 0; s < W * H; s++) {
+    if (!M[s] || lab[s] >= 0) continue; const id = out.length; let h0 = 0, t = 0, x0 = W, y0 = H, x1 = -1, y1 = -1; q[t++] = s; lab[s] = id;
+    while (h0 < t) {
+      const i = q[h0++], x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (M[j] && lab[j] < 0) { lab[j] = id; q[t++] = j; } }
+    }
+    out.push({ id, n: t, s, box: [x0, y0, x1 + 1, y1 + 1], ok: t >= minA });
+  }
+  return { lab, list: out };
+}
+// 바깥 윤곽 따라가기 (무어 이웃, 8방향). s = 덩어리에서 화면 차례로 처음 만난 점 (왼쪽·위가 늘 바깥이라 거기서 시작해요). 구멍은 메운 셈이에요
+function trace(lab, W, H, id, s) {
+  const D = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], inn = (x, y) => x >= 0 && y >= 0 && x < W && y < H && lab[y * W + x] === id;
+  const sx = s % W, sy = (s - sx) / W, pts = [[sx, sy]]; let cx = sx, cy = sy, bd = 4, first = null;
+  for (let guard = 0; guard < 4 * W * H + 16; guard++) {
+    let moved = false;
+    for (let k = 1; k <= 8; k++) {
+      const d = (bd + k) % 8, nx = cx + D[d][0], ny = cy + D[d][1]; if (!inn(nx, ny)) continue;
+      const pd = (bd + k + 7) % 8, ox = cx + D[pd][0] - nx, oy = cy + D[pd][1] - ny; bd = D.findIndex(v => v[0] === ox && v[1] === oy); cx = nx; cy = ny; moved = true; break;
+    }
+    if (!moved || bd < 0) break;
+    if (first === null) first = [cx, cy];
+    else { const l = pts[pts.length - 1]; if (l[0] === sx && l[1] === sy && cx === first[0] && cy === first[1]) { pts.pop(); break; } }
+    pts.push([cx, cy]);
+  }
+  return pts;
+}
+// 점 줄이기 (닫힌 도형, 더글러스-포이커): 윤곽에서 eps 화소보다 덜 벗어나는 점은 빼요
+function simplify(pts, eps) {
+  const n = pts.length; if (n < 5) return pts;
+  const P = pts.concat([pts[0]]), keep = new Uint8Array(n + 1); keep[0] = keep[n] = 1;
+  let far = 1, fd = -1; for (let i = 1; i < n; i++) { const d = (P[i][0] - P[0][0]) ** 2 + (P[i][1] - P[0][1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  keep[far] = 1; const st = [[0, far], [far, n]];
+  while (st.length) {
+    const [a, c] = st.pop(); if (c - a < 2) continue;
+    const ax = P[a][0], ay = P[a][1], bx = P[c][0], by = P[c][1], L = Math.hypot(bx - ax, by - ay); let md = 0, mi = -1;
+    for (let i = a + 1; i < c; i++) { const d = L > 1e-6 ? Math.abs((bx - ax) * (ay - P[i][1]) - (ax - P[i][0]) * (by - ay)) / L : Math.hypot(P[i][0] - ax, P[i][1] - ay); if (d > md) { md = d; mi = i; } }
+    if (md > eps && mi > 0) { keep[mi] = 1; st.push([a, mi], [mi, c]); }
+  }
+  const out = []; for (let i = 0; i < n; i++) if (keep[i]) out.push(P[i]); return out;
+}
+// 그림판 하나 → { pic(흰칠을 뺀 그림, 원래 크기), objs: [{ c(부위), box: [x0,y0,x1,y1](0~1), poly: [[x,y]…](0~1) }] }
+// 부위 정하기 (가장 단순하고 튼튼한 방법): 흰칠을 모두 합친 뒤 이어진 덩어리로 나누고, 자동 흰칠이 덩어리마다 적어 둔 부위 점(czCls)이
+// 그 덩어리 안에 있으면 그 부위(여럿이면 많은 쪽), 없으면(손으로 칠한 흰칠·예전 흰칠) 내보내기 창에서 고른 기본 부위로 해요.
+// 손으로 고쳐서 두 덩어리가 하나로 붙으면 하나로, 하나를 둘로 나누면 둘로 나가요 (점이 없는 쪽은 기본 부위)
+export async function sample(c, o) {
+  const cov = c.layers.filter(l => isCover(l, o)), vis = cov.filter(l => l.visible);
+  const pic = await flatten({ ...c, layers: c.layers.filter(l => !cov.includes(l)) });
+  const k = Math.min(1, 4096 / Math.max(c.w, c.h)), objs = [];
+  if (vis.length) {
+    const mc = await flatten({ ...c, bg: '', adj: undefined, layers: vis.map(l => ({ ...l, opacity: 1, blend: '', adj: undefined })) }, null, k);
+    const W = mc.width, H = mc.height, d = mc.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data, M = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) M[i] = d[i * 4 + 3] >= 128 ? 1 : 0;   // 반 넘게 덮은 곳만 (부드러운 가장자리의 옅은 곳은 빼요)
+    const B = blobs(M, W, H, Math.max(9, W * H * 0.00001)), votes = B.list.map(() => ({}));
+    for (const l of vis) for (const p of l.czCls || []) {
+      const [x, y] = fromLayerFrac(l, p.u, p.v), px = Math.round(x * k - 0.5), py = Math.round(y * k - 0.5); let id = -1;
+      for (let r = 0; r <= 2 && id < 0; r++) for (let dy = -r; dy <= r && id < 0; dy++) for (let dx = -r; dx <= r && id < 0; dx++) { const X = px + dx, Y = py + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) id = B.lab[Y * W + X]; }   // 가장자리 점은 둘레 2화소까지 봐요
+      if (id >= 0) votes[id][p.c] = (votes[id][p.c] || 0) + 1;
+    }
+    const eps = Math.max(1, Math.max(W, H) / 800);
+    for (const b of B.list) {
+      if (!b.ok) continue;
+      const v = Object.entries(votes[b.id]).sort((x, y) => y[1] - x[1])[0], part = v ? v[0] : o.cls;
+      let poly = simplify(trace(B.lab, W, H, b.id, b.s), eps).map(([x, y]) => [x + 0.5, y + 0.5]);
+      if (poly.length < 3) { const [x0, y0, x1, y1] = b.box; poly = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; }   // 한 줄짜리 가는 덩어리는 상자로
+      objs.push({ c: part, box: [b.box[0] / W, b.box[1] / H, b.box[2] / W, b.box[3] / H], poly: poly.map(([x, y]) => [Math.min(1, Math.max(0, x / W)), Math.min(1, Math.max(0, y / H))]) });
+    }
+  }
+  return { pic, objs };
+}
+const f6 = v => (Math.round(v * 1e6) / 1e6).toString();
+export const detLine = ob => { const [x0, y0, x1, y1] = ob.box; return `${DET_ID[ob.c]} ${f6((x0 + x1) / 2)} ${f6((y0 + y1) / 2)} ${f6(x1 - x0)} ${f6(y1 - y0)}`; };
+export const segLine = ob => `${SEG_ID[ob.c]} ${ob.poly.map(([x, y]) => f6(x) + ' ' + f6(y)).join(' ')}`;
+
+// ---- 파일 이름과 나누기 ----
+// 이름은 그림을 연 파일 이름에서 만들어요 (같은 그림을 다시 내보내면 같은 이름 → 학습 도구가 나중 것만 써요). 영문·숫자만 남기고 짧은 서명을 붙여요
+const fnv = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+const nameKey = c => { const m = originOf(c); return (m && m.name) || c.name || c.id; };
+export const fileBase = c => { const key = nameKey(c), a = key.replace(/\.[a-z0-9]+$/i, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40); return (a || 'img') + '-' + fnv(key).toString(16).padStart(8, '0'); };
+// 확인용(val) 15%: 이름의 서명으로 정해서 몇 번을 내보내도 같은 그림은 같은 쪽이에요. 확인용이 하나도 없으면 서명이 가장 작은 것 하나를 확인용으로
+export function splitOf(names) {
+  const sc = names.map(n => fnv('split:' + n) % 100), sp = sc.map(v => (v < 15 ? 'val' : 'train'));
+  if (names.length > 1 && !sp.includes('val')) sp[sc.indexOf(Math.min(...sc))] = 'val';
+  if (names.length > 1 && !sp.includes('train')) sp[sc.indexOf(Math.max(...sc))] = 'train';
+  return sp;
+}
+const yaml = (what, names) => `# 감자 편집기 흰칠 학습 자료 (${what}). 부위 차례는 원래 모델과 같아요\ntrain: images/train\nval: images/val\nnc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`;
+const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+export const ROOT = '감자흰칠학습';
+const crlf = s => s.replace(/\r?\n/g, '\r\n');
+// 학습 도구: 윈도우에서 두 번 눌러 켜는 .bat은 CRLF, 메모장용 읽어보기는 BOM을 붙여요 (.bat에 BOM이 붙으면 첫 줄이 깨져요)
+export const kitFiles = () => [
+  { name: '학습하기.bat', blob: new Blob([crlf(KIT_BAT)], { type: 'text/plain' }) },
+  { name: 'train.py', blob: new Blob([KIT_PY], { type: 'text/x-python' }) },
+  { name: '코랩에서-학습하기.ipynb', blob: new Blob([KIT_NB], { type: 'application/json' }) },
+  { name: '읽어보기.txt', blob: new Blob(['﻿' + crlf(KIT_README)], { type: 'text/plain' }) },
+];
+
+// 그림판들 → 자료 파일들 [{ name: 'data-…/detect/images/train/x.jpg', blob }]과 요약. o = { cls, paint, fmt, scope }
+export async function learnFiles(list, o, say = () => {}, job = null) {
+  const dir = 'data-' + stamp(), used = new Map(), rows = [];
+  for (const [i, c] of list.entries()) {
+    if (job && job.stop) throw new Error('stop');
+    say(`${i + 1} / ${list.length}: ${c.name}`, i / list.length);
+    let base = fileBase(c); const n = (used.get(base) || 0) + 1; used.set(base, n); if (n > 1) base += '-' + n;   // 같은 파일에서 연 그림판이 둘이면
+    const r = await sample(c, o), type = o.fmt === 'png' ? 'image/png' : 'image/jpeg';
+    rows.push({ base, ext: o.fmt === 'png' ? 'png' : 'jpg', blob: await canvasBlob(r.pic, type, 0.95, false), objs: r.objs, name: c.name });   // NAI 정보(글자 칸·숨은 끝 비트)는 새로 구운 그림이라 남지 않아요
+  }
+  const sp = splitOf(rows.map(r => r.base)), files = [], count = { images: rows.length, empty: 0, train: 0, val: 0, parts: {} };
+  rows.forEach((r, i) => {
+    const splits = rows.length === 1 ? ['train', 'val'] : [sp[i]];   // 한 장뿐이면 학습용·확인용 둘 다에
+    if (!r.objs.length) count.empty++;
+    for (const ob of r.objs) count.parts[ob.c] = (count.parts[ob.c] || 0) + 1;
+    for (const s of splits) {
+      count[s]++;
+      for (const [task, line, ids] of [['detect', detLine, DET_ID], ['segment', segLine, SEG_ID]]) {
+        files.push({ name: `${dir}/${task}/images/${s}/${r.base}.${r.ext}`, blob: r.blob });
+        files.push({ name: `${dir}/${task}/labels/${s}/${r.base}.txt`, blob: new Blob([r.objs.filter(ob => ob.c in ids).map(line).join('\n') + (r.objs.some(ob => ob.c in ids) ? '\n' : '')], { type: 'text/plain' }) });   // 흰칠 없는 그림은 빈 글 파일 (찾지 말아야 할 그림)
+      }
+    }
+  });
+  files.push({ name: `${dir}/detect/data.yaml`, blob: new Blob([yaml('찾기 모델: 상자', DET_NAMES)]) }, { name: `${dir}/segment/data.yaml`, blob: new Blob([yaml('모양 모델: 윤곽', SEG_NAMES)]) });
+  const info = { app: '감자 편집기 ' + (typeof __VERSION__ === 'string' ? __VERSION__ : ''), made: new Date().toISOString(), scope: o.scope, defaultPart: o.cls, paint: !!o.paint, format: o.fmt, ...count,
+    files: rows.map((r, i) => ({ file: r.base + '.' + r.ext, split: rows.length === 1 ? 'train+val' : sp[i], parts: r.objs.map(ob => ob.c) })) };
+  files.push({ name: `${dir}/info.json`, blob: new Blob([JSON.stringify(info, null, 1)], { type: 'application/json' }) });
+  return { dir, files, count };
+}
+
+// ---- 내보내기 창 ----
+const LOPT = () => ({ scope: 'ok', cls: 'penis', paint: true, fmt: 'jpg', ...(settings.get('czLearn') || {}) });
+const reviewed = () => state.project.canvases.filter(c => c.czr && c.czr.ok);
+const listOf = o => (o.scope === 'all' ? state.project.canvases.slice() : reviewed());
+const canDir = () => !!appApi() || !!window.showDirectoryPicker;
+function learnDialog() {
+  const O = LOPT(), note = h('p.set-note', { role: 'status' }), body = h('div.vid-form');
+  const keep = () => settings.set('czLearn', { scope: O.scope, cls: O.cls, paint: !!O.paint, fmt: O.fmt });
+  const sel = (label, k, opts, title) => h('label.field', { title }, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { O[k] = e.target.value; keep(); show(); } }, opts.map(([v, t]) => h('option', { value: v, selected: O[k] === v }, t))));
+  const show = () => {
+    const L = listOf(O), bare = L.filter(c => !c.layers.some(l => isCover(l, O) && l.visible)).length;
+    note.textContent = L.length ? `그림판 ${L.length}개를 넣어요. 흰칠 있는 그림 ${L.length - bare}장, 흰칠 없는 그림 ${bare}장이에요. 흰칠 없는 그림도 '여기는 찾지 마' 하고 가르치는 좋은 자료라 같이 넣어요.`
+      : O.scope === 'ok' ? '확인 끝난 그림판이 없어요. 자동 흰칠 검토에서 다 고친 그림판에 확인 끝(Enter)을 누르거나, 위에서 열린 그림판 모두를 골라요.' : '열린 그림판이 없어요.';
+  };
+  body.append(
+    h('p.dlg-text', null, '자동 흰칠이 놓치거나 삐뚤게 칠한 곳을 고친 그림판으로, 흰칠 모델을 내 그림에 맞게 더 가르칠 자료를 만들어요. 고친 흰칠이 정답이 되고, 그림은 흰칠을 뺀 원래 그림(원래 크기, NAI 정보 없이)으로 들어가요. 학습 도구도 함께 넣어서, 풀고 학습하기.bat을 두 번 누르면 돼요.'),
+    sel('넣을 그림판', 'scope', [['ok', `확인 끝난 그림판만 (${reviewed().length}개, 추천)`], ['all', `열린 그림판 모두 (${state.project.canvases.length}개)`]], '확인 끝을 누른 그림판은 흰칠을 다 보고 고친 것이라 정답으로 믿을 수 있어요'),
+    sel('손으로 칠한 흰칠', 'cls', PARTS.map(([v, t]) => [v, t]), '자동 흰칠이 아니라 가리기 붓으로 칠한 곳은 어느 부위인지 몰라서, 여기서 고른 부위로 넣어요. 자동 흰칠이 찾은 곳은 찾은 부위 그대로예요'),
+    h('label.check', { title: '가리기 붓으로 칠한 흰칠과 검토 줄의 칠하기는 그리기 레이어에 들어가요. 그리기 레이어에 흰칠이 아닌 그림(낙서 등)을 그렸으면 꺼 주세요' }, h('input', { type: 'checkbox', checked: !!O.paint, onchange: e => { O.paint = e.target.checked; keep(); show(); } }), '그리기 레이어도 흰칠로 보기'),
+    sel('그림 형식', 'fmt', [['jpg', 'JPG (용량이 작아요, 화질 95)'], ['png', 'PNG (가장 깨끗해요, 용량이 커요)']]),
+    note,
+    h('p.set-note', null, `처음이면 ZIP을 풀어 '${ROOT}' 폴더를 원하는 곳(예: D 드라이브)에 두세요. 다음에 또 내보내면 새 ZIP 속 data-로 시작하는 폴더만 그 폴더 안에 넣으면 앞의 자료와 합쳐서 가르쳐요. 폴더에 넣기로 그 폴더를 고르면 바로 더해져요.`));
+  show();
+  const go = how => { const L = listOf(O); if (!L.length) { toast(note.textContent); return false; } learnExport(L, O, how); };
+  dialog({ title: '흰칠 모델 가르칠 자료 내보내기', wide: true, body, buttons: [{ label: '취소' }, ...(canDir() ? [{ label: '폴더에 넣기…', run: () => go('dir') }] : []), { label: 'ZIP으로 받기', primary: true, run: () => go('zip') }] });
+}
+// 폴더 고르기: 설치판은 폴더 고르는 창, 브라우저는 폴더 허락. 고른 폴더가 학습 폴더가 아니면 그 안에 학습 폴더를 만들어요
+async function pickDir() {
+  const T = appApi();
+  if (T) { let d = null; try { d = await T.dialog.open({ directory: true, title: '학습 폴더 고르기 (처음이면 아무 폴더나)' }); } catch (_) { /* 취소로 봐요 */ } return d && !Array.isArray(d) ? { to: { path: String(d) }, leaf: String(d).split(/[\\/]/).filter(Boolean).pop() } : null; }
+  try { const d = await window.showDirectoryPicker({ id: 'potato-czlearn', mode: 'readwrite' }); return { to: { handle: d }, leaf: d.name }; } catch (_) { return null; }
+}
+async function learnExport(list, o, how) {
+  let dest = null; if (how === 'dir') { dest = await pickDir(); if (!dest) return; }
+  try {
+    const r = await runJob('흰칠 학습 자료 내보내기', async (j, say) => {
+      const out = await learnFiles(list, o, say, j), kit = kitFiles();
+      say('파일로 묶는 중', 0.95);
+      if (dest) {
+        const pre = dest.leaf === ROOT ? '' : ROOT + '/';
+        for (const f of kit) await writeInto(dest.to, pre + f.name, f.blob, true);   // 학습 도구는 새것으로 덮어써요
+        for (const f of out.files) await writeInto(dest.to, pre + f.name, f.blob, false);
+      } else await download(await makeZip([...kit, ...out.files].map(f => ({ name: ROOT + '/' + f.name, blob: f.blob }))), `흰칠학습자료-${out.dir.slice(5)}.zip`);
+      return out;
+    }, { ai: false, hold: false });
+    if (!r) return;
+    const c = r.count, parts = Object.entries(c.parts).map(([k, n]) => `${(PARTS.find(p => p[0] === k) || [k, k])[1]} ${n}곳`).join(', ');
+    toast(`학습 자료를 ${dest ? `'${dest.leaf}' 폴더에 넣었어요` : 'ZIP으로 만들었어요'}: 그림 ${c.images}장 (학습용 ${c.train}, 확인용 ${c.val}, 흰칠 없는 그림 ${c.empty})${parts ? ', ' + parts : ''}. 학습하기.bat을 두 번 눌러 가르쳐요.`);
+  } catch (e) { toast('학습 자료를 만들지 못했어요. ' + (e.message || ''), 'err'); }
+}
+
+// ---- 내 검열 모델 ----
+// 자리: 찾기 모델(기본 deep·deepn을 같이 바꿔요), 모양 모델 빠르게(segN), 정밀하게(segM). 파일은 브라우저 저장 공간(IndexedDB)에 두어서 설치판·HTML판 모두 돼요
+export const SLOTS = [['det', '찾기 모델', ['deep', 'deepn']], ['segN', '모양 모델 (빠르게)', ['segN']], ['segM', '모양 모델 (정밀하게)', ['segM']]];
+const slotOf = key => SLOTS.find(s => s[2].includes(key));
+export const mine = () => settings.get('czMine') || {};
+let flip = false;   // 비교하기 동안에만 켜고 끄기를 거꾸로 봐요
+export const useMine = slot => { const m = mine()[slot]; return !!m && !!m.on !== flip; };
+modelSource.mine = key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; return idb.get('blobs', 'czmine:' + s[0]).then(b => { if (!b) throw new Error('내 검열 모델 파일이 없어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣어 주세요.'); return b.arrayBuffer(); }); };
+// 찾기 모델: 기본은 큰 모델·작은 모델을 그대로·뒤집어 네 번 본 평균이에요. 내 찾기 모델을 쓰면 그 모델 하나로 그대로·뒤집어 두 번 봐요
+export function syncMine(A) {
+  const D = A && A.CZ_MODELS && A.CZ_MODELS.deep; if (!D) return;
+  if (!D.views0) D.views0 = D.views;
+  D.views = useMine('det') ? [['deep', false], ['deep', true]] : D.views0;
+}
+const aiBusy = () => jobs.some(j => j.state === 'run' && j.ai);
+const busyNote = () => { if (!aiBusy()) return false; toast('AI 일이 도는 중이에요. 끝난 뒤에 바꿔 주세요.'); return true; };
+
+// .onnx 머리에서 적어 둔 정보(metadata_props: imgsz, names 등)만 읽어요. ONNX 파일이 아니면 null
+export function onnxMeta(u8) {
+  let i = 0; const out = {}, dec = new TextDecoder();
+  const vint = () => { let v = 0, s = 1, b; do { if (i >= u8.length) throw new Error('끝'); b = u8[i++]; v += (b & 127) * s; s *= 128; } while (b & 128); return v; };
+  try {
+    let seen = 0;
+    while (i < u8.length) {
+      const tag = vint(), f = Math.floor(tag / 8), wt = tag & 7;
+      if (wt === 0) vint(); else if (wt === 1) i += 8; else if (wt === 5) i += 4;
+      else if (wt === 2) {
+        const n = vint(), a = i; i += n; if (i > u8.length) return null;
+        if (f === 14) { let j = a, k = '', v = ''; while (j < a + n) { const t = u8[j++]; let len = 0, s = 1, b; do { b = u8[j++]; len += (b & 127) * s; s *= 128; } while (b & 128); const str = dec.decode(u8.subarray(j, j + len)); j += len; if (t === 10) k = str; else if (t === 18) v = str; } if (k) out[k] = v; }
+      } else return null;
+      seen |= f === 7 ? 1 : f === 8 ? 2 : 0;
+    }
+    return seen === 3 ? out : null;   // 그래프(7)와 opset(8)이 있어야 ONNX 모델이에요
+  } catch (_) { return null; }
+}
+const namesOf = s => { const out = []; for (const m of String(s || '').matchAll(/(\d+)\s*:\s*['"]([^'"]*)['"]/g)) out[+m[1]] = m[2]; return out; };
+// 넣은 모델을 한 번 돌려 보고 어느 자리 모델인지 정해요. 맞지 않으면 알아듣기 쉬운 말로 오류
+const PROBE = [1, 3, 320, 416], ANCH = 40 * 52 + 20 * 26 + 10 * 13;   // 길쭉한 크기로: 크기가 고정된 모델이면 여기서 걸려요 (감자 편집기는 그림 비율대로 넣어요)
+export async function judge(u8) {
+  const meta = onnxMeta(u8); if (!meta) throw new Error('ONNX 모델 파일(.onnx)이 아니에요. 학습 도구가 결과 폴더에 만든 .onnx 파일을 넣어 주세요.');
+  let r;
+  try { r = await aiProbe(u8.slice().buffer, [PROBE]); }
+  catch (e) { const m = String((e && e.message) || e); throw new Error(/height|width|dimension|shape|Got invalid dimensions|index: 2|index: 3/i.test(m) ? '그림 크기가 고정된 모델이에요. 학습 도구로 다시 내보내 주세요 (dynamic=True). (' + m.slice(0, 80) + ')' : '이 모델을 열거나 돌리지 못했어요. (' + m.slice(0, 120) + ')'); }
+  const outs = r.runs[0], o0 = outs.find(o => o.name === 'output0') || outs[0], o1 = outs.find(o => o.name === 'output1'), names = namesOf(meta.names);
+  if (o0.dims.length !== 3 || o0.dims[2] !== ANCH) throw new Error('결과 모양이 달라요. NMS를 넣었거나(end2end) 다른 방식으로 내보낸 모델이에요. 학습 도구로 내보낸 .onnx를 넣어 주세요. (' + o0.dims.join('×') + ')');
+  const want = (list, what) => { if (names.length && names.join('|') !== list.join('|')) throw new Error(`${what}의 부위 차례가 기본 모델과 달라요 (${names.join(', ')}). 감자 편집기가 내보낸 학습 자료로 가르친 모델만 써요.`); };
+  if (!o1) {
+    if (o0.dims[1] !== 4 + DET_NAMES.length) throw new Error(`찾기 모델은 부위가 ${DET_NAMES.length}가지(${DET_NAMES.join(', ')})여야 해요. 이 모델은 ${o0.dims[1] - 4}가지예요.`);
+    want(DET_NAMES, '찾기 모델'); return { slot: 'det', meta };
+  }
+  if (r.inputs[0] !== 'images') throw new Error(`입력 이름이 images가 아니에요 (${r.inputs[0]}).`);
+  if (o0.dims[1] !== 4 + SEG_NAMES.length + 32) throw new Error(`모양 모델은 부위가 ${SEG_NAMES.length}가지여야 해요. 이 모델은 ${o0.dims[1] - 36}가지예요.`);
+  if (o1.dims.join(',') !== [1, 32, PROBE[2] / 4, PROBE[3] / 4].join(',')) throw new Error('모양 모델의 두 번째 결과 모양이 달라요 (' + o1.dims.join('×') + ').');
+  want(SEG_NAMES, '모양 모델');
+  const sz = Math.max(0, ...(String(meta.imgsz || '').match(/\d+/g) || []).map(Number));
+  return { slot: sz >= 1024 ? 'segM' : 'segN', meta };
+}
+function pickOnnx() { return new Promise(res => { const i = h('input', { type: 'file', accept: '.onnx' }); i.onchange = () => res(i.files[0] || null); i.oncancel = () => res(null); i.click(); }); }
+export async function addMine(file, redraw) {
+  if (!file || busyNote()) return false;
+  if (!/\.onnx$/i.test(file.name)) { toast('.onnx로 끝나는 모델 파일을 넣어 주세요.', 'err'); return false; }
+  if (!await ensureModels(['czWasm'], '모델을 살펴보려면 ')) return false;
+  let r;
+  try { r = await runJob('내 검열 모델 살펴보기', async (j, say) => { say('모델을 한 번 돌려 보는 중', 0.3); return judge(new Uint8Array(await file.arrayBuffer())); }, { ai: true, errText: e => e.message || aiErrText(e) }); }
+  catch (e) { toast('내 검열 모델을 넣지 못했어요. ' + (e.message || ''), 'err'); return false; }
+  if (!r) return false;
+  const label = SLOTS.find(s => s[0] === r.slot)[1];
+  await idb.put('blobs', 'czmine:' + r.slot, new Blob([await file.arrayBuffer()]));
+  settings.set('czMine', { ...mine(), [r.slot]: { name: file.name, size: file.size, at: Date.now(), on: true, imgsz: r.meta.imgsz || '' } });
+  aiReset(); if (redraw) redraw();
+  toast(`'${file.name}'을 내 ${label}로 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 검열 모델에서 바꿔요.`);
+  return true;
+}
+export function setMine(slot, on, redraw) {
+  const m = mine(); if (!m[slot] || !!m[slot].on === on || busyNote()) return;
+  settings.set('czMine', { ...m, [slot]: { ...m[slot], on } }); aiReset(); if (redraw) redraw();   // 올려 둔 모델을 내려놓아요 (다음 AI 일부터 바뀐 모델로)
+}
+export async function dropMine(slot, redraw) {
+  const m = { ...mine() }; if (!m[slot] || busyNote()) return;
+  delete m[slot]; await idb.del('blobs', 'czmine:' + slot); settings.set('czMine', m); aiReset(); if (redraw) redraw();
+}
+// 설정 > AI 팩 칸에 들어가는 '내 검열 모델'
+export function minePane(redraw) {
+  const m = mine(), day = t => { const d = new Date(t); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+  return [
+    h('b', null, '내 검열 모델'),
+    h('p.set-note', null, "자동 흰칠이 쓰는 모델을 내 그림으로 더 가르쳐 만든 모델(.onnx)로 바꿔요. 만드는 법은 사용법의 '흰칠 모델 직접 가르치기'에 있어요. 기본 모델로 언제든 돌릴 수 있어요."),
+    h('div.packs.cz-mine', null, SLOTS.map(([slot, label]) => {
+      const x = m[slot];
+      return h('div.pack' + (x && x.on ? '.on' : ''), { 'data-slot': slot }, h('div', null, h('b', null, label), h('small', null, x ? `${x.name} (${(x.size / 1e6).toFixed(1)}MB, ${day(x.at)}에 넣음)` : '넣은 모델이 없어요. 기본 모델을 써요.')),
+        x ? h('div.choice', { role: 'radiogroup', 'aria-label': label, style: 'display:flex;gap:4px' }, [[false, '기본'], [true, '내 모델']].map(([v, t]) => h('label.check', null, h('input', { type: 'radio', name: 'czmine-' + slot, checked: !!x.on === v, onchange: () => setMine(slot, v, redraw) }), t))) : null,
+        x ? h('button.btn.small', { onclick: async () => { if (await confirmBox('내 검열 모델 지우기', `내 ${label}(${x.name})을 지울까요? 기본 모델로 돌아가요. 학습 도구의 결과 폴더에 있는 파일은 그대로예요.`, '지우기', true)) dropMine(slot, redraw); } }, '지우기') : null);
+    })),
+    h('div.btn-row', null, h('button.btn', { onclick: async () => addMine(await pickOnnx(), redraw) }, '내 모델 넣기…')),
+  ];
+}
+
+// ---- 기본 모델과 비교하기 ----
+const anyMine = () => SLOTS.some(([s]) => mine()[s]);
+const otherName = () => (SLOTS.some(([s]) => mine()[s] && mine()[s].on) ? '기본 모델' : '내 모델');
+async function compareHere() {
+  const c = canvasOf(); if (!c || busyNote()) return;
+  if (!await ensurePacks(czPacks())) return;
+  const who = otherName();
+  try {
+    const r = await runJob(`${who}과 비교하기`, async (j, say) => {
+      flip = true; aiReset();
+      try { return await findCz(c, null, j, say); } finally { flip = false; aiReset(); }
+    }, { ai: true });
+    if (!r) return;
+    const pic = await flatten({ ...c, layers: c.layers.filter(l => !isAuto(l)) }), now = await sample(c, { paint: true, cls: 'penis' });
+    const k = Math.min(1, 460 / Math.max(c.w, c.h)), W = Math.max(1, Math.round(c.w * k)), H = Math.max(1, Math.round(c.h * k));
+    const view = (mask, color) => { const v = mk(W, H), g = v.getContext('2d'); g.drawImage(pic, 0, 0, W, H); if (mask) { const t = mk(W, H), tg = t.getContext('2d'); tg.drawImage(mask, 0, 0, W, H); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = color; tg.fillRect(0, 0, W, H); g.globalAlpha = 0.6; g.drawImage(t, 0, 0); } v.style.cssText = 'max-width:100%;border:1px solid var(--line)'; return v; };
+    const cur = mk(W, H), cg = cur.getContext('2d'); cg.fillStyle = '#000';
+    for (const ob of now.objs) { cg.beginPath(); ob.poly.forEach(([x, y], i) => (i ? cg.lineTo(x * W, y * H) : cg.moveTo(x * W, y * H))); cg.closePath(); cg.fill(); }
+    dialog({ title: `${who}과 비교하기`, wide: true, buttons: [{ label: '닫기', primary: true }], body: h('div', null,
+      h('p.dlg-text', null, `왼쪽은 지금 그림판의 흰칠(파랑), 오른쪽은 ${who}이 찾은 곳(빨강)이에요. ${r.found ? '' : `${who}은 가릴 곳을 찾지 못했어요. `}그림판은 바뀌지 않아요.`),
+      h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px' }, h('figure', { style: 'margin:0' }, view(cur, '#2f7bff'), h('figcaption.set-note', null, '지금 흰칠')), h('figure', { style: 'margin:0' }, view(r.found ? r.canvas : null, '#ff3030'), h('figcaption.set-note', null, who)))) });
+  } catch (e) { toast(`${who}과 비교하기: ${e.message || aiErrText(e) || '실패했어요'}`, 'err'); }
+}
+
+export function registerCzLearn() {
+  addCmd({ id: 'ai.czLearn', title: '흰칠 모델 가르칠 자료 내보내기…', menu: 'AI', group: 'cz', room: 'image', words: '학습 자료 데이터셋 파인튜닝 fine-tune 가르치기 yolo 내 모델 흰칠 고친 것 학습하기', enabled: () => inImg() && state.project.canvases.length > 0, run: learnDialog });
+  addCmd({ id: 'ai.czCompare', get title() { return `${otherName()}과 비교하기 (자동 흰칠)`; }, menu: 'AI', group: 'cz', room: 'image', words: '내 검열 모델 기본 모델 비교 흰칠 견주기', enabled: () => inImg() && !!canvasOf() && anyMine(), run: compareHere });
+  return { learnDialog, learnFiles, sample, splitOf, fileBase, kitFiles, onnxMeta, judge, addMine, setMine, dropMine, mine, useMine, syncMine, compareHere, fromLayerFrac, toLayerFrac };
+}

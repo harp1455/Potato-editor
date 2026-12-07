@@ -15,6 +15,7 @@ import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } 
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCutAi } from './aicut.js';
+import { syncMine, registerCzLearn, minePane } from './czlearn.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 // 미리 보기에 그릴 때 레이어처럼 뒤집어요 (보이는 그대로)
@@ -299,7 +300,7 @@ export function registerAiCmds(openPacks) {
   }, null, false, 'dof') });
   addCmd({ id: 'layer.aiLink', title: '원래 레이어와 함께 움직이기', menu: '레이어', group: 'flip', words: 'AI 결과 흰칠 선화 이어짐 따로 링크 link', checked: () => !!(selLayer() && selLayer().link && !selLayer().link.free), enabled: () => !!(selLayer() && selLayer().link),
     run: () => { const c = canvasOf(), n = selLayer(), k = n.link, l = c.layers.find(x => x.id === k.of); if (k.free) { if (!l) { toast('원래 레이어가 없어요.'); return; } delete k.free; placeLike(n, l, mediaOf(n).w); k.at = geo(l); commit('원래 레이어와 함께 움직이기'); toast('원래 레이어 자리로 돌아가서, 이제 같이 움직여요.'); } else { k.free = true; commit('원래 레이어와 따로 움직이기'); toast('이제 이 레이어만 따로 움직여요.'); } } });
-  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds() });
+  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds(), czl: registerCzLearn() });
   addCmd({ id: 'ai.packs', title: 'AI 팩 관리…', menu: 'AI', group: 'packs', run: openPacks });
   addCmd({ id: 'ai.free', title: 'AI 메모리 비우기', menu: 'AI', group: 'packs', words: '메모리 램 느림 모델 내리기 정리', enabled: () => aiHeld() && !jobs.some(j => j.state === 'run' && j.ai), run: () => { if (aiFree()) toast('AI 모델을 메모리에서 내렸어요. 다음 AI 일은 모델을 다시 올리느라 몇 초 더 걸려요. 쉬는 동안(1분 반)이나 작업을 바꾸면 저절로도 내려요.'); } });   // 메모리가 모자랄 때 손으로
   registerCutAi(cmd);   // 컷 작업실에서는 고른 컷의 그림에, 그 밖의 작업실에서는 꺼 두기 (보이지 않는 그림판을 고치지 않게)
@@ -503,6 +504,7 @@ export async function packsPane(redraw) {
     h('b', null, '윤곽 모델'),
     h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
+    ...minePane(redraw),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
       h('div', null, h('b', null, p.label), h('small', null, p.desc)),
       h('span.pack-size', null, mb(p.size)),
@@ -518,28 +520,52 @@ export const censorCfg = () => ({ ...CZ_DEF, ...(settings.get('censor') || {}) }
 // 그림(비트맵·캔버스) → { canvas(가릴 곳만 색칠, 나머지 투명), found }. 그림은 이 컴퓨터 안에서만 처리해요
 export async function censorMask(src, job, say) {
   const A = legacyAi(), k = censorCfg(), ds = Math.min(1, 4096 / Math.max(src.width, src.height)), W = Math.round(src.width * ds), Hh = Math.round(src.height * ds);
+  syncMine(A);   // 내 찾기 모델을 켜 두었으면 그 모델로 보기 (czlearn.js)
   const cv = mk(W, Hh), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh); g.drawImage(src, 0, 0, W, Hh);
   const pass = async (sens, small) => {
     Object.assign(A.czCfg, { model: k.model, shape: k.shape, pad: k.pad, sens, male: k.male, female: k.female, anus: k.anus, small, color: k.color });
     const st = A.czNewState(W, Hh, k.pad * Math.max(W, Hh) / 1000);
     await A.czAnalyze(cv, st, job, t => say && say(String(t).replace('…', ''), 0.5));
     let M = A.czComposeMask(st); const pad = Math.round(k.pad * Math.max(W, Hh) / 1000); if (pad > 0) M = A.czDilate(M, W, Hh, pad);
-    return M;
+    last = st; return M;
   };
   const any = M => { for (let i = 0; i < M.length; i++) if (M[i]) return true; return false; };
   // 못 찾으면 한 번 더: 작게 나온 것까지 잘게 나눠 보고, 민감도도 올려서 찾아요 (손에 가려졌거나 멀리 그려진 것)
-  let M = await pass(k.sens, !!k.small), retried = false;
+  let last = null, M = await pass(k.sens, !!k.small), retried = false;
   if (!any(M) && !(job && job.stop) && (k.sens < 85 || !k.small)) { if (say) say('더 꼼꼼히 찾는 중', 0.6); M = await pass(Math.max(k.sens, 85), true); retried = any(M); }
   const out = mk(W, Hh), og = out.getContext('2d'), id = og.createImageData(W, Hh), col = [1, 3, 5].map(i => parseInt(k.color.slice(i, i + 2), 16)); let found = 0;
   for (let i = 0; i < M.length; i++) if (M[i]) { id.data[i * 4] = col[0]; id.data[i * 4 + 1] = col[1]; id.data[i * 4 + 2] = col[2]; id.data[i * 4 + 3] = 255; found++; }
   og.putImageData(id, 0, 0);
-  return { canvas: out, found, retried };
+  // parts: 흰칠 덩어리마다 어느 부위로 찾았는지 ({ c, u, v }: 덩어리 안의 한 점, 그림 비율). 흰칠 모델 가르치기의 학습 자료에 써요 (czlearn.js)
+  return { canvas: out, found, retried, parts: found && last ? czParts(M, W, Hh, last, k) : [] };
+}
+// 흰칠 덩어리(4방향으로 이어진 곳)마다 부위 정하기: 분할 모델이 딴 조각과 겹친 만큼(점수를 곱해) 표를 주고, 가장 많은 부위로.
+// 분할 조각과 안 겹치면 찾기 모델 상자(덩어리 가운데를 품은 것)의 부위 점수로. 그래도 모르면 남성 성기만 찾는 설정일 때만 남성 성기, 아니면 null (내보낼 때 고른 기본 부위로)
+const CZ_ALIAS = { pussy: 'vagina' };
+function czParts(M, W, Hh, st, k) {
+  const N = W * Hh, lab = new Int32Array(N).fill(-1), comp = [], q = new Int32Array(N);
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!M[s0] || lab[s0] >= 0) continue; const id = comp.length; let h0 = 0, t = 0, sx = 0, sy = 0; q[t++] = s0; lab[s0] = id;
+    while (h0 < t) { const i = q[h0++], x = i % W; sx += x; sy += (i - x) / W; for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N && M[j] && lab[j] < 0) { lab[j] = id; q[t++] = j; } }
+    comp.push({ n: t, cx: sx / t, cy: sy / t, v: {}, best: 1e18, at: s0 });
+  }
+  const segs = [...Object.values(st.segi || {}).flat(), ...[...(st.zoom ? st.zoom.values() : [])].flat()].filter(o => o && o.data && o.s >= 0.1);
+  for (const o of segs) { const c = CZ_ALIAS[o.c] || o.c; for (let y = 0; y < o.h; y++) { const gy = y + o.y; if (gy < 0 || gy >= Hh) continue; for (let x = 0; x < o.w; x++) { const gx = x + o.x; if (gx < 0 || gx >= W || !o.data[y * o.w + x]) continue; const L = lab[gy * W + gx]; if (L >= 0) comp[L].v[c] = (comp[L].v[c] || 0) + o.s; } } }
+  const dets = Object.values(st.cands || {}).flat();
+  for (let i = 0; i < N; i++) { const L = lab[i]; if (L < 0) continue; const C = comp[L], x = i % W, y = (i - x) / W, d = (x - C.cx) ** 2 + (y - C.cy) ** 2; if (d < C.best) { C.best = d; C.at = i; } }   // 가운데에 가장 가까운 덩어리 안의 점
+  return comp.filter(C => C.n >= 12).map(C => {
+    let c = Object.entries(C.v).sort((a, b) => b[1] - a[1])[0]; c = c ? c[0] : null;
+    if (!c) { let bs = 0.1; for (const b of dets) if (b.sc && C.cx >= b.x && C.cx <= b.x + b.w && C.cy >= b.y && C.cy <= b.y + b.h) for (const [p, s] of Object.entries(b.sc)) if (s > bs && p !== 'anus') { bs = s; c = CZ_ALIAS[p] || p; } }
+    if (!c && k.male && !k.female && !k.anus) c = 'penis';
+    const x = C.at % W, y = (C.at - x) / W; return { c, u: (x + 0.5) / W, v: (y + 0.5) / Hh };
+  });
 }
 // 성기 자리를 뼈로 쓸 선분들로: 찾기 모델이 가린 덩어리마다 길게 뻗은 방향의 양 끝을 돌려줘요 (캐릭터 움직이기의 '가슴·성기에 뼈 넣기')
 // 돌려주는 값 = [{ a: {x, y}, b: {x, y}, name }] (그림 좌표)
 export async function censorSegments(src, job) {
   if (!await ensurePacks(['deep', 'deepn', 'segN', 'samE', 'samD'])) throw new Error('AI 팩이 없어요');
   const A = legacyAi(), k = censorCfg(), ds = Math.min(1, 2048 / Math.max(src.width, src.height)), W = Math.round(src.width * ds), Hh = Math.round(src.height * ds);
+  syncMine(A);
   const cv = mk(W, Hh), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh); g.drawImage(src, 0, 0, W, Hh);
   const pass = async (sens, small) => { Object.assign(A.czCfg, { model: 'fast', shape: 'contour', pad: 0, sens, male: true, female: false, anus: false, small, color: '#ffffff' }); const st = A.czNewState(W, Hh, 0); await A.czAnalyze(cv, st, job || {}, () => {}); return A.czComposeMask(st); };
   let M = await pass(k.sens, false); if (!M.some(v => v)) M = await pass(Math.max(k.sens, 85), true);

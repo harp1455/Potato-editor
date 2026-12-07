@@ -205,7 +205,8 @@ with sync_playwright() as pw:
     assert any(s == '이미지 작업실' and a == '되돌리기' and '다른 탭에 다녀와도' in b for s, a, b in rows)   # 이미지 갈래가 고친 줄(옛 줄 대신)
     assert not [r for r in rows if any(w in r[1] + r[2] for w in ('NovelAI', 'NAIS3', 'Anlas'))]   # NovelAI·NAIS3 연동은 뺐어요 (안내도 남지 않게)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '흰칠'); page.wait_for_timeout(80)
-    vis = P(page, "[...document.querySelectorAll('.help tr:not([hidden])')].map(r => r.textContent)"); assert vis and all('흰칠' in t for t in vis), vis
+    vis = P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].filter(s => !s.dataset.sec.includes('흰칠')).flatMap(s => [...s.querySelectorAll('tr:not([hidden])')].map(r => r.textContent))"); assert vis and all('흰칠' in t for t in vis), vis   # 제목에 찾는 말이 든 칸(흰칠 모델 직접 가르치기)은 줄을 모두 보여요
+    assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].some(s => s.dataset.sec === '흰칠 모델 직접 가르치기' && [...s.querySelectorAll('tr')].every(r => !r.hidden))")
     assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].length") < len(secs)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '없는말없는말'); page.wait_for_timeout(60); assert page.locator('.help >> text=찾는 말이 든 줄이 없어요').is_visible()
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', ''); page.click('.help-toc >> text=영상 작업실'); page.wait_for_timeout(100)

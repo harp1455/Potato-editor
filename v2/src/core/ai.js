@@ -28,6 +28,12 @@ function workerMain() {
         let r;
         try { r = await run(); } catch (err) { if (!S[m.key] || !S[m.key].gpu) throw err; S[m.key] = await make(m.key, false); r = await run(); }   // 그래픽카드에서 안 되면 CPU로
         reply({ data: r.d, dims: r.dims, ep: S[m.key].gpu ? 'webgpu' : 'wasm' }, [r.d.buffer]);
+      } else if (m.t === 'probe') {   // 넣은 모델 살펴보기 (내 검열 모델): CPU로 올려 빈 그림을 크기마다 한 번씩 돌려 보고, 들어가고 나오는 모양을 알려 줘요. 다 보면 내려놓아요
+        const s = await ort.InferenceSession.create(m.bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 }), runs = [];
+        try {
+          for (const dims of m.sizes) { const n = dims.reduce((a, b) => a * b, 1), r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n).fill(0.45), dims) }); runs.push(s.outputNames.map(k => ({ name: k, dims: [...r[k].dims] }))); }
+        } finally { try { if (s.release) await s.release(); } catch (_) { /* 이미 내려놓음 */ } }
+        reply({ inputs: s.inputNames, outputs: s.outputNames, runs });
       } else if (m.t === 'run2' && S[m.key] && S[m.key].inputNames.includes('pixel_values') && m.feeds.input_image) {
         // 큰 윤곽 모델(SAM 2.1): 부르는 쪽은 그대로 두고 여기서 모양만 맞춰요. 그림을 1024×1024로 맞추고 색을 고르게 한 뒤 읽혀요
         const v = m.feeds.input_image, th = v.dims[0], tw = v.dims[1], src = v.data, N = 1024, x = new Float32Array(3 * N * N), mean = [123.675, 116.28, 103.53], std = [58.395, 57.12, 57.375];
@@ -73,7 +79,7 @@ function workerMain() {
 //   모델 올리기는 그래픽카드로 할 때와, 여러 스레드가 처음 도는지 볼 때만 재요 (CPU로 큰 모델을 올리는 것은 느려도 멈춘 게 아니라서)
 // grace: 멈추기를 누른 뒤 모델이 이만큼 지나도 안 끝나면 일꾼을 끊어요. 시험에서는 줄여 써요
 export const AI_LIMIT = { init: 60000, load: 120000, grace: 1500 };
-const A = { w: null, ready: null, seq: 0, gen: 0, wait: new Map(), loaded: {}, ep: '', q: Promise.resolve(), threads: 1, mt: false, okMt: false, noThreads: false, cpu: false, fake: null, note: '' };
+const A = { w: null, ready: null, seq: 0, gen: 0, wait: new Map(), loaded: {}, own: {}, ep: '', q: Promise.resolve(), threads: 1, mt: false, okMt: false, noThreads: false, cpu: false, fake: null, note: '' };
 function call(msg, tr, ms) {   // 한 번에 하나씩 차례로. ms 안에 답이 없으면 일꾼을 끊어요 (기다리는 시간은 빼고, 보낸 때부터 재요)
   const gen = A.gen, send = () => new Promise((res, rej) => {
     if (!A.w || gen !== A.gen) return rej(new Error(A.w ? 'reset' : 'worker'));   // 그 사이 일꾼을 새로 만들었으면 옛 일은 보내지 않아요
@@ -136,12 +142,14 @@ export function aiLoad(key) {
       for (let tries = 0; ; tries++) {
         try {
           await init();
-          const b = A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));
+          const own = modelSource.mine && modelSource.mine(key), b = own ? await own : A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));   // 내 검열 모델을 켜 두었으면 그것을 올려요
+          if (own) A.own[key] = true; else delete A.own[key];
           const ms = A.ep === 'webgpu' || (A.mt && !A.okMt) ? AI_LIMIT.load + b.byteLength / 2000 : 0;   // 큰 모델은 넉넉하게 (1MB마다 0.5초 더)
           A.ep = (await call({ t: 'load', key, bytes: b }, [b], ms)).ep; if (A.mt) A.okMt = true;
           return;
         } catch (e) {
           const m = String((e && e.message) || '');
+          if (A.own[key] && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') throw Object.assign(new Error('내 검열 모델을 올리지 못했어요. 설정 > AI 팩 > 내 검열 모델에서 기본 모델로 바꾸거나 다시 넣어 주세요.'), { detail: m });   // 내 모델이 문제면 팩을 지우지 않아요
           if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m) && !/memory|alloc/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
           // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU
           if (tries >= 2 || stopLike(m)) throw e;
@@ -161,6 +169,10 @@ export const samBig = () => settings.get('samModel') === 'big';
 export const fileIdOf = key => 'czM_' + (samBig() && (key === 'samE' || key === 'samD') ? (key === 'samE' ? 'sam2E' : 'sam2D') : key);
 export const samIds = () => [fileIdOf('samE'), fileIdOf('samD')];
 export const aiRun = (key, data, dims) => call({ t: 'run', key, data, dims }, [data.buffer]);
+// 내 검열 모델 (czlearn.js가 채워요): mine(key) → 그 모델 대신 올릴 바이트(Promise<ArrayBuffer>) 또는 null(기본 모델)
+export const modelSource = { mine: null };
+// 모델 파일 살펴보기: sizes의 크기마다 빈 그림을 돌려 본 결과 { inputs, outputs, runs: [[{ name, dims }]] }. 쓰던 모델은 그대로 둬요
+export const aiProbe = async (bytes, sizes) => { await init(); return call({ t: 'probe', bytes, sizes }, [bytes]); };
 export const aiCall = (msg, tr) => call(msg, tr);
 // 윤곽 AI(SAM)가 지금 어떤 그림을 읽어 두었는지. 캐릭터 움직이기와 'AI로 고르기'가 같이 써요
 export const samState = { samEnc: '', samQ: Promise.resolve() };
