@@ -363,6 +363,17 @@ v2/tools/rigkit/
 정책(앱·키트에 그대로 적용):
 - 그림은 이 컴퓨터에만. 코랩은 사용자가 직접 드라이브에 올릴 때만, 노트 첫 칸에서 한 번 더 확인해요("그림이 구글 드라이브와 코랩으로 올라가요. 괜찮을 때만 계속해요.").
 - 모델팩 `manifest.license`에 바탕 모델 라이선스를 자동으로 적고, OpenRAIL/AGPL 바탕이면 넣을 때 "혼자 쓰는 모델이에요. 남에게 나눠 주지 마세요."를 보여요.
+- (3단계에 더함) **키트·내보낸 ONNX의 라이선스 한눈에**:
+
+| 키트가 하는 일 | 쓰는 것 | 라이선스 | 결과(.onnx·.potatomodel)를 어떻게 |
+|---|---|---|---|
+| 사람·큰 사람·머리 찾기 다시 가르치기 | deepghs .pt(MIT) + Ultralytics 8.4 | MIT + **AGPL-3.0** | 혼자 쓰기. 남에게 주면 AGPL 의무(소스 공개 등)가 따라와요 |
+| 눈·손 찾기 다시 가르치기 | deepghs .pt(**OpenRAIL**) + Ultralytics | OpenRAIL 사용 제한 + AGPL-3.0 | 혼자 쓰기. 나눌 때는 같은 사용 제한을 붙여야 해요 |
+| 관절 점(DWPose) 다시 가르치기 | dw-ll_ucoco_384.pth(Apache-2.0) + `potato_pose.py`(감자 편집기가 PyTorch만으로 다시 짠 RTMPose 몸통, MMPose 코드 안 씀) | Apache-2.0, 원래 학습 자료 COCO-WholeBody·UBody 약관 | UBody 약관을 확인하기 전에는 혼자 쓰기 |
+| ONNX 내보내기·검사 | PyTorch(BSD-3), onnx·onnxruntime(Apache-2.0/MIT), onnxslim(MIT) | 결과에 영향 없음 | — |
+| 인물 윤곽·인물별 나누기·윤곽 따기(SAM) | 키트에서 학습하지 않음(판정만) | 5.1 표 그대로 | — |
+
+  앱은 이 학습 도구를 담지 않아요(키트가 사용자 컴퓨터·코랩에서 받아요). 키트의 `읽어보기-학습도구.txt` 맨 끝과 `NOTICE.md`·`tools/notice.txt`의 '리깅 학습 도구' 항목에 같은 내용을 한국어로 적었어요. 모델팩 `manifest.license`는 `train.py`가 자리마다 바탕 라이선스를 이어 붙여 '혼자 쓰는 모델이에요. 남에게 나눠 주지 마세요.'로 시작해요.
 - `NOTICE.md`, `tools/notice.txt`에 키트가 받는 바탕 가중치(DWPose .pth, deepghs .pt, MobileSAM .pt)와 학습 도구(Ultralytics AGPL, MMPose/MMDet Apache)를 더해요. 앱 자체는 학습 도구를 담지 않아요(키트가 사용자 PC에서 받음).
 
 ---
@@ -484,3 +495,48 @@ WP 사이 약속(먼저 정해 두는 함수 모양): `tsdata.create(trace, orig
 - 같은 id가 여러 data- 폴더에 있으면 최근 폴더 것만(czkit 규칙). `info.json.samples[]` = `{ id, file, split, splitBy, revision, group, w, h, scale, persons }`로 합칠 때 판(revision)을 견줘요.
 - **벤치 자료**: 앱 안에서는 `T.list({ status: 'confirmed' })` → `X.plan(all).items.filter(it => it.split === 'test')`(중복·나누기 어긋남이 빠진 같은 목록), 지문은 `X.datasetHash(그 items)`(정렬한 `id:revision`의 SHA-256). 정답 점은 `X.kpOut(p, W, H)`(내보내기와 같은 규칙), 마스크는 `p.gt.mask.visible`(RLE, `rle.decode`). 파이썬 쪽은 `coco/*_test.json`이 같은 자료예요(`info.json.datasetHash`는 내보낸 전체의 지문이라, 시험용만의 지문은 bench.py가 test 샘플의 `id:revision`으로 다시 계산해야 해요).
 - `kp133.SIGMAS`의 얼굴·손은 아직 `null`(1단계 메모 그대로) → `kp133.json`에도 null로 나가요.
+
+---
+
+## 3단계 구현 메모 (계획과 달라진 곳·4단계가 알 것)
+
+### 만든 것
+- **`v2/tools/rigkit/`** (내보낸 ZIP의 `감자리깅학습/` 맨 위에 덮어써요 — 이름: `학습하기.bat`, `train.py`, `potato_pose.py`, `export_onnx.py`, `bench.py`, `코랩에서-학습하기.ipynb`, `읽어보기-학습도구.txt`(BOM·CRLF). 데이터 폴더의 `읽어보기.txt`와 이름이 겹치지 않게 했어요)
+  - `train.py`: czkit 구조 그대로(.venv 자동, torch 2.7.1+cu126·ultralytics 8.4.228 고정, 이어서 하기 = `자료서명`, 결과-요약.txt BOM·CRLF). `--task person|eye|head|hand|person-s|pose`, 묶음 `rig`(사람→눈), `detect`(머리·손·큰 사람), `all-local`. `isnet|people|samdec`은 안내 글만 내고 끝나요. `--dry-run`은 torch 없이 자료만 합쳐 `작업/자료-<종류>/`와 `작업/자료-요약.json`을 만들어요(시험용). `--data-root`, `--epochs`, `--batch`, `--pose-part auto|head|full`, `--lr`.
+  - YOLO: GTX 16xx에서 AMP 끔(NaN 방지), 메모리 모자라면 batch 반으로 다시, `freeze=10`, AdamW lr0 5e-4, 가르치기 전·후 mAP50(검증용). 내보낸 뒤 `export_onnx.check` 통과한 것만 `결과/`에.
+  - 관절 점: **MMPose 없이** `potato_pose.py`(CSPNeXt-L + RTMPose 머리, `dw-ll_ucoco_384.pth`를 그대로 읽어요, SimCC KL 손실, 데이터 증강은 cv2 아핀·좌우 뒤집기(133점 짝 바꿈)). 앱의 rgPoseRun과 같은 잘라내기(정답 상자 ×1.25, 3:4)를 1px 안쪽으로 맞춰 확인했어요. `auto`는 CPU이거나 그래픽카드 7.5GB 미만이면 **머리 부분만**(실험), 넘으면 전체. 앞으로 BN은 평가 모드 고정, warmup + cosine, 검증 OKS AP가 안 오르면 일찍 멈춤. opset 17, 고정 384×288, 여러 장(batch 축) 허용.
+  - `export_onnx.py`: `check(path, slot)`이 앱 `judgeRig`와 같은 규칙(아래), `export_yolo`, `export_pose`, `add_meta`/`meta_of`(`potato_slot`, `names`, `imgsz`, `dataset_hash`, `base_sha256`, `base_model`, `trained_at`, `license`). 원래 모델 7개가 모두 `check`를 통과해요.
+  - `bench.py`: 앱 `tsbench.js`와 같은 지표·같은 시험 묶음(가장 최근 data- 폴더의 test, 지문 = test 샘플 `id:revision` SHA-256 앞 12자리)·같은 전처리(rgYolo 레터박스 416, rgPoseRun 아핀, isnet 1024). 결과는 `결과/견주기-<자리>-<때>.json`(표는 화면에).
+  - 학습 끝에 `결과/내-리깅-모델.potatomodel`(가르친 자리를 모두 담은 모델팩)을 만들어요.
+  - `코랩에서-학습하기.ipynb`: 첫 칸이 '그림이 구글 드라이브·코랩으로 올라가요' 확인(`네`를 적어야 `UPLOAD_OK = True`, 올리는 칸이 `assert UPLOAD_OK`), 설치 → ZIP 올리기 → `--dry-run`으로 자료 확인 → TASK 칸(`rig` 기본, `pose` 권장) → 결과 받기 → 코랩에서 지우기. 고급 칸은 인물 윤곽·인물별 나누기가 왜 키트에 없는지 안내만.
+- **`v2/src/core/mymodels.js`**: 자리 그룹 등록(`registerSource({ mine, about, label })` — czlearn이 검열 3자리를 원래 저장소(`czMine`, `czmine:<slot>`) 그대로 등록), 리깅 자리 `person, eye, detP, detH, detN, pose, isnet, people, samD`(samD는 큰 SAM을 쓸 때 꺼져요). 설정 `myModels[slot] = { on, cur, hist: [{ ver, name, size, sha256, at, meta, pack? }], next }`, 파일 `mymodel:<slot>:<ver>`, 최근 3판(`KEEP`). `addVersion/setOn/useVersion/rollback/dropVersion/dropSlot`, 바꿀 때마다 `aiReset()`, AI 일이 도는 중이면 막아요(`aiBusy`). `judgeRig(u8, slot)`(한국어 오류 글), `importPack`(모두 통과해야 한 번에, `myModels.__packs` 최근 5개) / `undoPack` / `exportPack`, `withVariant(slot, 'base'|'mine', fn)`(견주기용, 설정은 안 바꿔요).
+- **`v2/src/core/ai.js`**: `t:'probe'`가 `{ 이름: { dims, data } }` feeds도 받아요(samD 판정). 오류 글은 `modelSource.label(key)`로 자리 이름(기본 '내 검열 모델' 그대로). `modelSource = { mine, about, label }`.
+- **`v2/src/ui/rigmodels.js`**: 설정 > AI 팩 '내 리깅 모델' 칸(자리마다 기본/내 모델, 판 고르기, 이전 판으로, 넣기…, 지우기 + 모델팩 넣기…/만들기/팩 넣기 전으로/견주기…), 명령 `ai.rigBench`, `ai.rigPackIn`.
+- **`v2/src/ui/tsbench.js`**: 6.2 지표(AP50 101점 보간, 문턱 위 재현율·정밀도·사람 수, OKS·OKS AP·묶음별 PCK@0.05·좌우 바뀜·v=1 오차, 마스크 IoU·경계 F 3px), `runBench(slot)` → `meta`의 `bench:<stamp>:<slot>`(`potato-bench/1`), 결과 창(표, CSV, 가장 나빠진 10장 열기). 문턱: person .4, eye .25, detP .25, detH .35, detN .33(앱 기본값과 같게).
+- **눈 상자 확인**: `gt.eyeCheck = 'todo'|'checked'|'na'`(새 필드, 옛 샘플은 `todo`로 채움). 정답 고치기 창 눈 칸에 '다 봤어요'/'안 보여요', 확정할 때 `todo`면 알림. 내보내기: 사람 하나라도 `todo`인 그림은 `yolo-det/eye`에서 **빼요**(정답 글 파일 없음 = 그 종류의 정답 없음), `na`는 빈 정답. `count.eyeImages/eyeSkipped`.
+- **YOLO 그림 한 곳**: `yoloImages` 기본 끔(설정 이름 `tsExport3`로 바꿔 옛 기본값을 덮지 않게). `train.py`가 `images/<split>`에서 정답 글이 있는 그림만 하드링크(안 되면 복사)해 `작업/자료-<종류>/`를 만들어요. 옛 자료(YOLO 폴더 안 그림 사본)도 읽어요.
+- `kp133.SIGMAS` 133개 모두 채움(COCO-WholeBody, mmpose 판과 같은 값) → `kp133.json`도.
+- `legacy/shim.js`에 `rigYolo`, `rigPose`(벤치가 앱과 같은 코드로 돌게). `*.gen.js`는 건드리지 않았어요.
+- 도움말: '캐릭터 학습 데이터' 항목 갱신 + 눈 상자 다 봤어요, 가르치기(내 컴퓨터/코랩), 가르친 모델 넣기, 되돌리기, 견주기, 라이선스, '새로 바뀐 것'.
+- 시험: `tests/rigkit.py`(진짜 앱 내보내기 → `--dry-run` 합치기·판 높은 것 이기기·시험용 빠짐·눈 안 본 그림 빠짐·하드링크·Ultralytics 검사, `export_onnx.check` 규칙·오류 글, `make_pack` → 앱이 그 팩을 넣음, torch가 있으면 SimCC·손실·ONNX 내보내기. onnx·torch·ultralytics가 없으면 그 부분만 건너뛰어요 — CI), `tests/tsmodels.py`, `tests/tsbench.py`(지표를 bench.py 함수와 같은 입력으로 견줘요). package.json·release-v2.yml 등록.
+
+### 계획과 달라진 곳
+- **DWPose를 MMPose 없이**: mmcv 빌드가 윈도·GTX 1650에서 너무 자주 깨져서 `potato_pose.py`로 다시 짰어요. 원래 가중치가 그대로 들어가고(키 이름 같음), 원래 모델을 자기 예측에 견주면 OKS AP 1.0이에요. 그래서 **4GB 로컬에서도 '머리 부분만' 가르치기**가 돼요(실험, 효과는 자료 양에 따라). 계획의 '클라우드만'은 '코랩 권장, 4GB는 머리 부분만'으로 바뀌었어요.
+- **isnet·people·samD는 학습을 넣지 않았어요**: 앱에서 판정(`judgeRig`)·넣기·되돌리기·견주기(isnet)는 되지만, 키트는 안내만 해요. people은 MMDetection 12GB+, isnet은 1024 입력 8GB+라서 코랩 무료(T4 15GB)에서도 빠듯하고, samD(MobileSAM 디코더)는 효과가 불확실해 계속 **실험** 표시예요. 사람이 다른 방법으로 만든 ONNX도 같은 규칙만 맞으면 넣을 수 있어요.
+- 판정 규칙(앱 `judgeRig` = `export_onnx.check`): person/eye = 첫 출력 `[1, 4+n, 2730]`(입력 [1,3,320,416]으로 돌려 봄), 크기 고정·NMS 넣은 모델은 거절, `names`가 있으면 자리 이름과 같아야 해요. detP/H/N = 입력 `images`, 출력 `output0` `[1,5,A]` 또는 `[1,N,6]`. pose = 입력 `input`, `simcc_x [1,133,576]`, `simcc_y [1,133,768]`. isnet = `[1,1,1024,1024]`. people = 입력 `image`, `scores/boxes/kernels(…×169)/mask_feat [1,8,80,80]`. samD = 6개 입력 feeds로 돌려 `masks [1,4,…]`, `iou_predictions [1,4]`.
+- 모델팩은 `.potatomodel` 그대로지만 `manifest.base`는 바탕 모델 SHA-256, 각 ONNX의 `metadata_props`에 `dataset_hash`가 있어 견주기 결과에 '어느 자료로 가르쳤는지'가 남아요. 견주기 자료 지문과 학습 자료 지문은 서로 다른 것(시험용 vs 학습·검증용)이라 같을 필요는 없어요.
+- 계획의 '사람별 분할 흐름 견주기'(rgPrepare 전체, 헝가리안)와 '리깅 영향(rgSkeleton PCK)'은 넣지 않았어요(4단계 후보). 견주기는 모델 단위만이에요.
+- 샘플 `models.*.mine` 기록은 하지 않았어요(AI 초기값은 `ai.*`에 이미 있고, 어느 판이 켜져 있었는지는 견주기 기록·설정 기록으로 충분해서).
+
+### 확인한 것 (손으로, 그림은 올리지 않음)
+- 앱 내보내기(흉내 AI 24장) → `train.py --dry-run` → Ultralytics `check_det_dataset` 통과, CPU로 `--task person --epochs 1`(합성 자료 mAP50 0 → 54.5, 12초) → ONNX 검사 통과 → 모델팩. `--task pose --epochs 1`(CPU, 머리 부분만) → 내보내기·검사 통과.
+- 진짜 onnxruntime-web으로 앱에서: 사람 찾기 넣기, 엉뚱한 자리(관절 모델을 사람 자리에)는 한국어 오류로 거절, 모델팩(사람 2판 + 관절) 넣기 → 관절 결과가 기본과 최대 6.8px 달라짐, 견주기 person·pose, 결과 창, 팩 넣기 전으로 — 오류 없음.
+- **앱 ↔ 파이썬 숫자 차이**(같은 진짜 그림, 같은 원래 모델): 사람 상자 5px 안쪽, 관절 점 중앙값 1.5~2.7px, 90번째 백분위 상자 대각선의 0.5~1.3%. 그림 줄이는 방법(브라우저 캔버스 vs cv2) 차이예요. 그래서 bench.py 숫자는 앱과 소수점까지 같지는 않아요 → **앱이 기준**(readme에도 적음). 무작위 사각형 같은 이상한 그림에서는 관절 OKS가 몇 점까지 벌어질 수 있어요(6.1 vs 7.1).
+- 지표 정의 자체는 `tests/tsbench.py`가 같은 입력으로 bench.py 함수와 앱 함수를 견줘 같은지 확인해요.
+
+### 한계·4단계가 알 것
+- GTX 1650에서 진짜 학습(GPU)은 이 저장소 환경에 그래픽카드가 없어 손으로 못 돌렸어요(CPU로 끝까지 흐름만). AMP 끔·batch 반으로 줄이기는 코드로만 있어요 → 사용자가 처음 돌릴 때 결과-요약.txt를 받아 보면 좋아요.
+- 관절 점 머리 부분만 가르치기는 **실험**이에요. 확정 샘플이 수십 장이면 오히려 나빠질 수 있어서, 견주기로 확인하고 아니면 '기본 모델로'.
+- 코랩 노트는 구조·첫 칸 확인만 시험했고(JSON), 진짜 코랩에서 돌려 보지는 않았어요.
+- 새 YOLO-seg 사람 모델(5.1 마지막 줄), 흐름 단위 견주기, people/isnet 학습은 4단계 후보예요.
+

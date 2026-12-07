@@ -31,7 +31,12 @@ function workerMain() {
       } else if (m.t === 'probe') {   // 넣은 모델 살펴보기 (내 검열 모델): CPU로 올려 빈 그림을 크기마다 한 번씩 돌려 보고, 들어가고 나오는 모양을 알려 줘요. 다 보면 내려놓아요
         const s = await ort.InferenceSession.create(m.bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 }), runs = [];
         try {
-          for (const dims of m.sizes) { const n = dims.reduce((a, b) => a * b, 1), r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(n).fill(0.45), dims) }); runs.push(s.outputNames.map(k => ({ name: k, dims: [...r[k].dims] }))); }
+          // 크기 하나(배열)면 첫 입력에 0.45로 채운 그림을, { 이름: { dims, data } }면 입력마다 (data가 없으면 0.45, 숫자면 그 값, 배열이면 그대로)
+          const ten = (dims, v) => { const n = dims.reduce((a, b) => a * b, 1), d = Array.isArray(v) ? Float32Array.from(v) : new Float32Array(n).fill(v == null ? 0.45 : v); return new ort.Tensor('float32', d, dims); };
+          for (const sz of m.sizes) {
+            const feeds = {}; if (Array.isArray(sz)) feeds[s.inputNames[0]] = ten(sz); else for (const [k, v] of Object.entries(sz)) feeds[k] = ten(v.dims, v.data);
+            const r = await s.run(feeds); runs.push(s.outputNames.map(k => ({ name: k, dims: [...r[k].dims] })));
+          }
         } finally { try { if (s.release) await s.release(); } catch (_) { /* 이미 내려놓음 */ } }
         reply({ inputs: s.inputNames, outputs: s.outputNames, runs });
       } else if (m.t === 'run2' && S[m.key] && S[m.key].inputNames.includes('pixel_values') && m.feeds.input_image) {
@@ -142,14 +147,15 @@ export function aiLoad(key) {
       for (let tries = 0; ; tries++) {
         try {
           await init();
-          const own = modelSource.mine && modelSource.mine(key), b = own ? await own : A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));   // 내 검열 모델을 켜 두었으면 그것을 올려요
+          const own = modelSource.mine && modelSource.mine(key);   // 내 모델(검열·리깅)을 켜 두었으면 그것을 올려요
+          const b = own ? await own : A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));
           if (own) A.own[key] = true; else delete A.own[key];
           const ms = A.ep === 'webgpu' || (A.mt && !A.okMt) ? AI_LIMIT.load + b.byteLength / 2000 : 0;   // 큰 모델은 넉넉하게 (1MB마다 0.5초 더)
           A.ep = (await call({ t: 'load', key, bytes: b }, [b], ms)).ep; if (A.mt) A.okMt = true;
           return;
         } catch (e) {
           const m = String((e && e.message) || '');
-          if (A.own[key] && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') throw Object.assign(new Error('내 검열 모델을 올리지 못했어요. 설정 > AI 팩 > 내 검열 모델에서 기본 모델로 바꾸거나 다시 넣어 주세요.'), { detail: m });   // 내 모델이 문제면 팩을 지우지 않아요
+          if (A.own[key] && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') { const L = (modelSource.label && modelSource.label(key)) || { what: '내 검열 모델', where: '내 검열 모델' }; throw Object.assign(new Error(`${L.what}을 올리지 못했어요. 설정 > AI 팩 > ${L.where}에서 기본 모델로 바꾸거나 다시 넣어 주세요.`), { detail: m }); }   // 내 모델이 문제면 팩을 지우지 않아요
           if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m) && !/memory|alloc/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
           // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU
           if (tries >= 2 || stopLike(m)) throw e;
@@ -169,9 +175,10 @@ export const samBig = () => settings.get('samModel') === 'big';
 export const fileIdOf = key => 'czM_' + (samBig() && (key === 'samE' || key === 'samD') ? (key === 'samE' ? 'sam2E' : 'sam2D') : key);
 export const samIds = () => [fileIdOf('samE'), fileIdOf('samD')];
 export const aiRun = (key, data, dims) => call({ t: 'run', key, data, dims }, [data.buffer]);
-// 내 검열 모델 (czlearn.js가 채워요): mine(key) → 그 모델 대신 올릴 바이트(Promise<ArrayBuffer>) 또는 null(기본 모델)
-export const modelSource = { mine: null };
-// 모델 파일 살펴보기: sizes의 크기마다 빈 그림을 돌려 본 결과 { inputs, outputs, runs: [[{ name, dims }]] }. 쓰던 모델은 그대로 둬요
+// 내 모델 (mymodels.js가 채워요: 흰칠 czlearn.js + 리깅): mine(key) → 그 모델 대신 올릴 바이트(Promise<ArrayBuffer>) 또는 null(기본 모델),
+//   about(key) → 지금 끼운 내 모델의 판·지문 또는 null, label(key) → 오류 문구에 쓸 { what, where }
+export const modelSource = { mine: null, about: null, label: null };
+// 모델 파일 살펴보기: sizes의 크기(또는 { 입력 이름: { dims, data } })마다 빈 그림을 돌려 본 결과 { inputs, outputs, runs: [[{ name, dims }]] }. 쓰던 모델은 그대로 둬요
 export const aiProbe = async (bytes, sizes) => { await init(); return call({ t: 'probe', bytes, sizes }, [bytes]); };
 export const aiCall = (msg, tr) => call(msg, tr);
 // 윤곽 AI(SAM)가 지금 어떤 그림을 읽어 두었는지. 캐릭터 움직이기와 'AI로 고르기'가 같이 써요

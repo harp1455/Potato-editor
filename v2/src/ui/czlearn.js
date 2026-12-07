@@ -7,7 +7,8 @@ import { h } from './dom.js';
 import { state, canvasOf, idb } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
-import { runJob, jobs, aiReset, aiProbe, modelSource, aiErrText } from '../core/ai.js';
+import { runJob, jobs, aiReset, aiProbe, aiErrText } from '../core/ai.js';
+import { registerSource } from '../core/mymodels.js';
 import { dialog, toast, confirmBox } from './overlay.js';
 import { flatten, originOf } from '../rooms/image.js';
 import { appApi, writeInto, download, makeZip, canvasBlob, pickFolder } from '../core/files.js';
@@ -188,7 +189,11 @@ const slotOf = key => SLOTS.find(s => s[2].includes(key));
 export const mine = () => settings.get('czMine') || {};
 let flip = false;   // 비교하기 동안에만 켜고 끄기를 거꾸로 봐요
 export const useMine = slot => { const m = mine()[slot]; return !!m && !!m.on !== flip; };
-modelSource.mine = key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; return idb.get('blobs', 'czmine:' + s[0]).then(b => { if (!b) throw new Error('내 검열 모델 파일이 없어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣어 주세요.'); return b.arrayBuffer(); }); };
+registerSource({   // 내 모델 묶음 하나로 (core/mymodels.js): 흰칠 자리는 예전 저장 그대로(czMine, czmine:자리)
+  mine: key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; return idb.get('blobs', 'czmine:' + s[0]).then(b => { if (!b) throw new Error('내 검열 모델 파일이 없어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣어 주세요.'); return b.arrayBuffer(); }); },
+  about: key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; const x = mine()[s[0]]; return { group: 'censor', slot: s[0], name: x.name, at: x.at }; },
+  label: key => { const s = slotOf(key); return s && useMine(s[0]) ? { what: '내 검열 모델', where: '내 검열 모델' } : null; },
+});
 // 찾기 모델: 기본은 큰 모델·작은 모델을 그대로·뒤집어 네 번 본 평균이에요. 내 찾기 모델을 쓰면 그 모델 하나로 그대로·뒤집어 두 번 봐요
 export function syncMine(A) {
   const D = A && A.CZ_MODELS && A.CZ_MODELS.deep; if (!D) return;

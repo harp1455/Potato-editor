@@ -128,11 +128,11 @@ export async function openTrainList() {
 }
 
 // ---- 내보내기 창 ----
-const EOPT = () => ({ fmt: 'png', yoloImages: true, ...(settings.get('tsExport') || {}) });
+const EOPT = () => ({ fmt: 'png', yoloImages: false, ...(settings.get('tsExport3') || {}) });   // 3단계부터 기본은 그림 한 곳(images/)만 (예전 설정 tsExport는 그림 사본이 기본이라 이름을 바꿨어요)
 const LV = { err: '막혀요', warn: '살펴볼 것', info: '알림' };
 export async function exportDialog(back) {
   await T.refreshDups();
-  const all = await T.list(), P = X.plan(all), O = EOPT(), keep = () => settings.set('tsExport', { fmt: O.fmt, yoloImages: !!O.yoloImages });
+  const all = await T.list(), P = X.plan(all), O = EOPT(), keep = () => settings.set('tsExport3', { fmt: O.fmt, yoloImages: !!O.yoloImages });
   const n = P.items.length, sp = sp_ => P.items.filter(it => it.split === sp_).length, persons = P.items.reduce((a, it) => a + it.persons.length, 0);
   const groups = ['err', 'warn', 'info'].map(lv => [lv, P.problems.filter(p => p.level === lv)]).filter(([, l]) => l.length);
   const report = h('div.tsl-report', { role: 'list' }, groups.length ? groups.map(([lv, l]) => h('div.tsl-lv.' + lv, null, h('b', null, `${LV[lv]} ${l.length}`),
@@ -141,9 +141,9 @@ export async function exportDialog(back) {
   const body = h('div.vid-form', null,
     h('p.dlg-text', null, `확정한 샘플 ${n}장을 내보내요 (학습용 ${sp('train')}, 검증용 ${sp('val')}, 시험용 ${sp('test')}, 사람 ${persons}명). COCO(사람 윤곽·부위·관절 17점·133점)와 YOLO(윤곽·상자) 자료, 그림(NAI 정보 없이)이 한 폴더에 들어가요. 짐작한 점과 '다 봤어요'를 안 한 묶음의 점은 정답 없이 나가요.`),
     sel('그림 형식', 'fmt', [['png', 'PNG (깨끗해요, 추천)'], ['jpg', 'JPG (용량이 작아요, 화질 95)']]),
-    h('label.check', { title: 'YOLO 학습 도구는 그림이 정답 글 파일 옆 폴더에 있어야 해요. 끄면 용량이 줄지만, 학습하기 전에 그림을 옮겨야 해요' }, h('input', { type: 'checkbox', checked: !!O.yoloImages, onchange: e => { O.yoloImages = e.target.checked; keep(); } }), 'YOLO 폴더마다 그림 사본 넣기 (바로 학습할 수 있어요, 용량이 커져요)'),
+    h('label.check', { title: "꺼 두면 그림은 images/ 한 곳에만 들어가고, 함께 넣는 학습 도구(학습하기.bat)가 가르칠 때 종류마다 이어 붙여요. 다른 YOLO 도구에 바로 넣으려면 켜요" }, h('input', { type: 'checkbox', checked: !!O.yoloImages, onchange: e => { O.yoloImages = e.target.checked; keep(); } }), 'YOLO 폴더마다 그림 사본 넣기 (다른 도구에 바로 넣을 때만, 용량이 몇 배로 커져요)'),
     h('b', null, '내보내기 전 살펴보기'), report,
-    h('p.set-note', null, `ZIP을 풀면 '${X.ROOT}' 폴더 안에 data-날짜 폴더가 생겨요. 다음에 또 내보내면 새 data- 폴더만 그 안에 넣으면 돼요. 그림은 이 컴퓨터에만 있어요. 공개된 곳에 올리지 마세요.`));
+    h('p.set-note', null, `학습 도구(학습하기.bat, 코랩 노트)도 함께 들어가요. 두 번 누르면 사람·눈 찾기와 관절 점 모델을 내 그림으로 더 가르쳐요. ZIP을 풀면 '${X.ROOT}' 폴더 안에 data-날짜 폴더가 생겨요. 다음에 또 내보내면 새 data- 폴더만 그 안에 넣으면 돼요. 그림은 이 컴퓨터에만 있어요. 공개된 곳에 올리지 마세요.`));
   const go = how => { if (!n) { toast('내보낼 확정 샘플이 없어요. 샘플을 열어 보고 확정해 주세요.', 'err'); return false; } runExport(all, O, how); };
   const d = dialog({ title: '학습 자료 내보내기', wide: true, body, buttons: [{ label: '취소', run: () => { if (back) setTimeout(back, 0); } }, ...(canDir() ? [{ label: '폴더에 넣기…', run: () => go('dir') }] : []), { label: 'ZIP으로 받기', primary: true, run: () => go('zip') }] });
   d.el.classList.add('tsl-export-dlg');
@@ -155,8 +155,9 @@ export async function runExport(all, o, how) {
     const r = await runJob('학습 자료 내보내기', async (j, say) => {
       const out = await X.build(all, o, say, j);
       say('파일로 묶는 중', 0.96);
-      if (dest) { const pre = dest.leaf === X.ROOT ? '' : X.ROOT + '/'; for (const f of out.files) await writeInto(dest.to, pre + f.name, f.blob, false); }
-      else await download(await makeZip(out.files.map(f => ({ name: X.ROOT + '/' + f.name, blob: f.blob }))), `리깅학습자료-${out.dir.slice(5)}.zip`);
+      const kit = X.kitFiles();   // 학습 도구: 폴더에 넣을 때는 새 판으로 덮어써요
+      if (dest) { const pre = dest.leaf === X.ROOT ? '' : X.ROOT + '/'; for (const f of out.files) await writeInto(dest.to, pre + f.name, f.blob, false); for (const f of kit) await writeInto(dest.to, pre + f.name, f.blob, true); }
+      else await download(await makeZip([...kit, ...out.files].map(f => ({ name: X.ROOT + '/' + f.name, blob: f.blob }))), `리깅학습자료-${out.dir.slice(5)}.zip`);
       await T.metaPut('exports:' + out.dir.slice(5), { dir: out.dir, at: Date.now(), datasetHash: out.info.datasetHash, count: out.count, how: dest ? 'dir' : 'zip' });
       return out;
     }, { ai: false, hold: false });

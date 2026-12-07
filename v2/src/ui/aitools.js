@@ -16,6 +16,7 @@ import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCutAi } from './aicut.js';
 import { syncMine, registerCzLearn, minePane } from './czlearn.js';
+import { rigPane, registerRigModels } from './rigmodels.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 // 미리 보기에 그릴 때 레이어처럼 뒤집어요 (보이는 그대로)
@@ -300,7 +301,7 @@ export function registerAiCmds(openPacks) {
   }, null, false, 'dof') });
   addCmd({ id: 'layer.aiLink', title: '원래 레이어와 함께 움직이기', menu: '레이어', group: 'flip', words: 'AI 결과 흰칠 선화 이어짐 따로 링크 link', checked: () => !!(selLayer() && selLayer().link && !selLayer().link.free), enabled: () => !!(selLayer() && selLayer().link),
     run: () => { const c = canvasOf(), n = selLayer(), k = n.link, l = c.layers.find(x => x.id === k.of); if (k.free) { if (!l) { toast('원래 레이어가 없어요.'); return; } delete k.free; placeLike(n, l, mediaOf(n).w); k.at = geo(l); commit('원래 레이어와 함께 움직이기'); toast('원래 레이어 자리로 돌아가서, 이제 같이 움직여요.'); } else { k.free = true; commit('원래 레이어와 따로 움직이기'); toast('이제 이 레이어만 따로 움직여요.'); } } });
-  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds(), czl: registerCzLearn() });
+  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds(), czl: registerCzLearn(), rig: registerRigModels() });
   addCmd({ id: 'ai.packs', title: 'AI 팩 관리…', menu: 'AI', group: 'packs', run: openPacks });
   addCmd({ id: 'ai.free', title: 'AI 메모리 비우기', menu: 'AI', group: 'packs', words: '메모리 램 느림 모델 내리기 정리', enabled: () => aiHeld() && !jobs.some(j => j.state === 'run' && j.ai), run: () => { if (aiFree()) toast('AI 모델을 메모리에서 내렸어요. 다음 AI 일은 모델을 다시 올리느라 몇 초 더 걸려요. 쉬는 동안(1분 반)이나 작업을 바꾸면 저절로도 내려요.'); } });   // 메모리가 모자랄 때 손으로
   registerCutAi(cmd);   // 컷 작업실에서는 고른 컷의 그림에, 그 밖의 작업실에서는 꺼 두기 (보이지 않는 그림판을 고치지 않게)
@@ -505,6 +506,7 @@ export async function packsPane(redraw) {
     h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
     ...minePane(redraw),
+    ...rigPane(redraw),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
       h('div', null, h('b', null, p.label), h('small', null, p.desc)),
       h('span.pack-size', null, mb(p.size)),

@@ -263,6 +263,7 @@ export async function openStudio(id, opts = {}) {
     if (st === 'checked') for (const i of K.idsOf(gid)) if (gt.kp.src[i] === 0) gt.kp.src[i] = 2;   // 보고 그대로 둔 점
     changed(false); renderSide();
   }
+  function setEyeCheck(st) { if (noEdit()) return; const E = E0(); if (!E) return; before(); gtOf(E).eyeCheck = st; changed(false); renderSide(); }   // 눈 상자: 다 봤어요(checked) / 안 보여요(na) / 다시 보기(todo)
   function stepPt(dir) {
     if (!S.shown.has(S.group)) return; const ids = K.idsOf(S.group);
     const k = ids.indexOf(S.pt); S.pt = ids[k < 0 ? (dir > 0 ? 0 : ids.length - 1) : (k + dir + ids.length) % ids.length]; draw(); renderSide();
@@ -373,6 +374,7 @@ export async function openStudio(id, opts = {}) {
     if (!S.P.length) { toast('사람이 없어요. 사람이 없는 그림이면 제외(Shift+Delete)해 주세요.', 'err'); return; }
     const todo = new Set(); for (const E of S.P) { const gs = E.p.gt ? E.p.gt.kpGroups : null; for (const gid of K.GROUP_IDS) if (!gs || gs[gid] === 'todo') todo.add(gid); }
     if (todo.size) miss.push(`${[...todo].map(gid => K.GROUP_KO[gid]).join('·')} 점은 안 보신 것 같아요. 안 본 묶음은 정답 없이 나가요.`);
+    if (S.P.some(E => !E.p.gt || (E.p.gt.eyeCheck || 'todo') === 'todo')) miss.push("눈 상자를 아직 '다 봤어요' 하지 않았어요. 안 본 그림은 눈 찾기 학습 자료에서 빠져요.");
     const ch = s.review.checks || {}; if (!ch.count) miss.push("'사람 수가 맞아요'를 아직 체크하지 않았어요.");
     if (miss.length && !(await confirmBox('확정할까요?', miss.join(' ') + ' 그래도 확정할까요?', '그래도 확정'))) return;
     await save();
@@ -452,10 +454,13 @@ export async function openStudio(id, opts = {}) {
           h('div.btn-row', null, h('button.btn.small', { onclick: () => setV(2, 0) }, '보여요'), h('button.btn.small', { onclick: () => setV(1, 0) }, '가려짐·자리 확실'), h('button.btn.small', { onclick: () => setV(1, 1) }, '가려짐·짐작'), h('button.btn.small', { onclick: () => setV(0, 0) }, '정답 없음')),
           h('p.ts-note', null, 'V로 차례대로 바꿔요. Tab / Shift+Tab = 다음·이전 점.')) : h('p.ts-note', null, '점을 누르면 이름과 상태가 보여요. Tab으로 고른 묶음의 점을 차례로 골라요.'),
         h('div.btn-row', null, h('button.btn.small', { disabled: !E, onclick: () => swapLR(false) }, `${K.GROUP_KO[S.group]} 좌우 바꾸기 (X)`), h('button.btn.small', { disabled: !E, onclick: () => swapLR(true) }, '사람 전체 좌우 바꾸기 (Shift+X)')),
-        h('div.ts-box', null, h('b', null, '눈 상자'), ...(gt ? gt.eyes : []).map((e, j) => h('div.ts-row' + (S.eye === j ? '.on' : ''), null, h('span', null, (e.side === 'l' ? '왼쪽 눈' : '오른쪽 눈') + (e.v === 1 ? ' (가려짐)' : '')),
+        h('div.ts-box', null, h('b', null, '눈 상자 '), h('span.ts-gst.' + ((gt && gt.eyeCheck) || 'todo'), null, GS[(gt && gt.eyeCheck) || 'todo']),
+          h('div.btn-row', null, h('button.btn.small', { disabled: !E, 'data-eyecheck': 'checked', title: '눈 상자를 다 보고 고쳤어요 (학습 자료에 들어가요)', onclick: () => setEyeCheck(gt && gt.eyeCheck === 'checked' ? 'todo' : 'checked') }, gt && gt.eyeCheck === 'checked' ? '다시 보기' : '다 봤어요'),
+            h('button.btn.small', { disabled: !E, 'data-eyecheck': 'na', title: '눈이 그림에 없거나 안 보여요 (눈 상자 없이 들어가요)', onclick: () => setEyeCheck('na') }, '안 보여요')),
+          ...(gt ? gt.eyes : []).map((e, j) => h('div.ts-row' + (S.eye === j ? '.on' : ''), null, h('span', null, (e.side === 'l' ? '왼쪽 눈' : '오른쪽 눈') + (e.v === 1 ? ' (가려짐)' : '')),
           h('button.btn.small', { onclick: () => { before(); e.side = e.side === 'l' ? 'r' : 'l'; changed(false); renderSide(); } }, '좌우'), h('button.btn.small', { onclick: () => { before(); e.v = e.v === 2 ? 1 : 2; changed(false); renderSide(); } }, e.v === 2 ? '가려짐으로' : '보임으로'), h('button.btn.small', { onclick: () => { before(); gt.eyes.splice(j, 1); S.eye = -1; changed(false); renderSide(); } }, '지우기'))),
           h('button.btn.small', { disabled: !E || S.view !== 'gt', onclick: () => { const g2 = gtOf(E); before(); const c = kp && kp.v[0] ? [kp.x[0], kp.y[0]] : [S.W / 2, S.H / 3], w = Math.max(8, S.W / 30); g2.eyes.push({ side: 'l', box: [Math.round(c[0] - w / 2), Math.round(c[1] - w / 2), Math.round(w), Math.round(w * 0.7)], v: 2 }); changed(false); renderSide(); } }, '눈 상자 더하기'),
-          h('p.ts-note', null, '상자 안을 끌면 옮겨지고, 오른쪽 아래 모서리를 끌면 크기가 바뀌어요.')));
+          h('p.ts-note', null, "상자 안을 끌면 옮겨지고, 오른쪽 아래 모서리를 끌면 크기가 바뀌어요. 눈 상자는 '다 봤어요'나 '안 보여요'를 누른 사람만 학습 자료(눈 찾기)에 들어가요.")));
     } else if (S.tab === 'order') {
       const order = s.depth.personOrder.map(pid => S.P.find(x => x.p.pid === pid)).filter(Boolean), gt = E && E.p.gt;
       const parts = gt ? (collect(), gt.partOrder) : [];

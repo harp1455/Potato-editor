@@ -7,6 +7,13 @@ import * as rle from './rle.js';
 import * as K from './kp133.js';
 import * as T from './tsdata.js';
 import { maskPolys, mergeSegments } from './poly.js';
+import KIT_PY from '../../tools/rigkit/train.py';
+import KIT_POSE from '../../tools/rigkit/potato_pose.py';
+import KIT_EXPORT from '../../tools/rigkit/export_onnx.py';
+import KIT_BENCH from '../../tools/rigkit/bench.py';
+import KIT_BAT from '../../tools/rigkit/train.bat';
+import KIT_NB from '../../tools/rigkit/colab.ipynb';
+import KIT_README from '../../tools/rigkit/readme.txt';
 
 export const FORMAT = 'potato-ts-export/1';
 export const ROOT = '감자리깅학습';
@@ -52,6 +59,27 @@ function polyLine(r, W, H) {
   const pts = polys.length > 1 ? mergeSegments(polys) : polys[0];
   return pts.map(([x, y]) => f6((x + x0) / W) + ' ' + f6((y + y0) / H)).join(' ');
 }
+// 사람 하나의 정답 상자(그림 픽셀 [x, y, w, h]): 사람 = 보이는 곳, 머리 = 머리카락+머리 부위, 손 = 손 부위(없으면 '다 봤어요'인 손 점 상자 + 15%),
+// 눈 = 보이는 눈(v=2). 눈 상자를 아직 안 봤으면(eyeCheck todo) eyes = null (이 그림은 눈 찾기 자료에서 빠져요), '안 보여요'(na)면 []
+export function personBoxes(p, k, W, H) {
+  const g = p.gt, pbox = {};
+  for (const name of T.PARTS) { const q = g.parts[name]; if (q && q.visible && !rle.empty(q.visible)) pbox[name] = rle.bbox(q.visible); }
+  const hands = [];
+  for (const [part, a, b] of [['hand_l', 91, 111], ['hand_r', 112, 132]]) {
+    let hb = pbox[part] || null;
+    if (!hb) { const kb = kpBox(k, a, b, 0.075, W, H); if (kb && kb.n >= 2 && kb.box[2] > 0 && kb.box[3] > 0) hb = kb.box; }
+    if (hb) hands.push(hb);
+  }
+  const ec = g.eyeCheck || 'todo';
+  return { person: rle.bbox(g.mask.visible), head: unionBox([pbox.hair, pbox.head]), hands,
+    eyes: ec === 'todo' ? null : ec === 'na' ? [] : (g.eyes || []).filter(e => e.v === 2 && e.box[2] > 0 && e.box[3] > 0).map(e => e.box) };
+}
+// 그림 하나의 정답 상자 묶음 (견주기도 같은 것을 써요). eye = null이면 눈 정답이 없는 그림
+export function imageBoxes(it) {
+  const W = it.s.image.w, H = it.s.image.h, out = { person: [], head: [], hand: [], eye: [] };
+  for (const { p, k } of it.persons) { const b = personBoxes(p, k, W, H); out.person.push(b.person); if (b.head) out.head.push(b.head); out.hand.push(...b.hands); if (out.eye && b.eyes) out.eye.push(...b.eyes); else out.eye = null; }
+  return out;
+}
 const boxLine = (cls, [x, y, w, h], W, H) => `${cls} ${f6((x + w / 2) / W)} ${f6((y + h / 2) / H)} ${f6(w / W)} ${f6(h / H)}`;
 const unionBox = bs => { const v = bs.filter(b => b && b[2] > 0 && b[3] > 0); if (!v.length) return null; const x0 = Math.min(...v.map(b => b[0])), y0 = Math.min(...v.map(b => b[1])), x1 = Math.max(...v.map(b => b[0] + b[2])), y1 = Math.max(...v.map(b => b[1] + b[3])); return [x0, y0, x1 - x0, y1 - y0]; };
 
@@ -94,6 +122,7 @@ export function plan(all) {
       if (todo.length) say('info', s, `${p.name}: ${todo.map(g => K.GROUP_KO[g]).join('·')} 점은 '다 봤어요'를 안 눌러서 정답 없이 나가요.`);
       const est = p.gt.kp.est.filter((e, i) => e && p.gt.kp.v[i] > 0).length;
       if (est) say('info', s, `${p.name}: 짐작한 점 ${est}개는 정답 없이 나가요.`);
+      if ((p.gt.eyeCheck || 'todo') === 'todo') say('info', s, `${p.name}: 눈 상자를 '다 봤어요' 하지 않아서 이 그림은 눈 찾기 자료(yolo-det/eye)에서 빠져요.`);
       const oi = order.indexOf(p.pid);
       persons.push({ p, order: oi < 0 ? order.length : oi, k });
     }
@@ -111,9 +140,9 @@ export function plan(all) {
 }
 
 // ---- 파일 만들기 ----
-// o = { fmt: 'png'|'jpg', yoloImages: true(YOLO 폴더마다 그림 사본) }. 결과 { dir, files: [{ name, blob }], count, problems, skipped, info }
+// o = { fmt: 'png'|'jpg', yoloImages: false(기본: 그림은 images/ 한 곳) | true(YOLO 폴더마다 그림 사본, 바로 Ultralytics에 넣을 수 있게) }. 결과 { dir, files: [{ name, blob }], count, problems, skipped, info }
 export async function build(all, o = {}, say = () => {}, job = null) {
-  o = { fmt: 'png', yoloImages: true, ...o };
+  o = { fmt: 'png', yoloImages: false, ...o };   // yoloImages: false = 그림은 images/ 한 곳에만 (학습 도구가 가르칠 때 종류마다 이어 붙여요)
   const P = plan(all), { items } = P; if (!items.length) throw Object.assign(new Error('내보낼 확정 샘플이 없어요.'), { code: 'empty', problems: P.problems });
   const dir = 'data-' + (o.stamp || stamp()), ext = o.fmt === 'jpg' ? 'jpg' : 'png', files = [], add = (name, data, type = 'application/json') => files.push({ name: dir + '/' + name, blob: data instanceof Blob ? data : new Blob([data], { type }) });
   const J = v => JSON.stringify(v);
@@ -125,7 +154,7 @@ export async function build(all, o = {}, say = () => {}, job = null) {
   const C = Object.fromEntries(SPLITS.map(sp => [sp, { images: [], inst: [], parts: [], amodal: [], kp17: [], wb: [] }]));
   const yolo = { segPerson: [], segParts: [], detPerson: [], detHead: [], detHand: [], detEye: [] };
   const count = { samples: items.length, persons: 0, images: Object.fromEntries(SPLITS.map(s => [s, 0])), personsBySplit: Object.fromEntries(SPLITS.map(s => [s, 0])), parts: Object.fromEntries(T.PARTS.map(n => [n, 0])), amodal: 0,
-    kp: Object.fromEntries(K.GROUP_IDS.map(g => [g, { points: 0, visible: 0, occluded: 0, persons: 0 }])), boxes: { person: 0, head: 0, hand: 0, eye: 0 } };
+    kp: Object.fromEntries(K.GROUP_IDS.map(g => [g, { points: 0, visible: 0, occluded: 0, persons: 0 }])), boxes: { person: 0, head: 0, hand: 0, eye: 0 }, eyeImages: 0, eyeSkipped: 0 };
   let annId = 0, partId = 0, amId = 0;
   for (const [n, it] of items.entries()) {
     if (job && job.stop) throw new Error('stop');
@@ -137,7 +166,7 @@ export async function build(all, o = {}, say = () => {}, job = null) {
     add(`images/${sp}/${file}`, blob);
     count.images[sp]++;
     c.images.push({ id: imgId, file_name: file, width: W, height: H, potato_id: s.id, potato_revision: s.revision || 1 });
-    const segP = [], segQ = [], dP = [], dHd = [], dHn = [], dE = [];
+    const segP = [], segQ = [], dP = [], dHd = [], dHn = []; let dE = [];
     for (const { p, order, k } of it.persons) {
       const g = p.gt, vis = g.mask.visible, id = ++annId, bb = rle.bbox(vis), area = rle.area(vis);
       count.persons++; count.personsBySplit[sp]++;
@@ -163,17 +192,16 @@ export async function build(all, o = {}, say = () => {}, job = null) {
         if (q.amodal && q.amodalSure && !rle.empty(q.amodal)) { c.amodal.push({ id: ++amId, image_id: imgId, category_id: ci + 2, segmentation: { size: q.amodal.size, counts: q.amodal.counts }, area: rle.area(q.amodal), bbox: rle.bbox(q.amodal), iscrowd: 0, visible_id: id, potato_pid: p.pid }); count.amodal++; }
       });
       const pl = polyLine(vis, W, H); if (pl) segP.push(`0 ${pl}`);
-      // 상자: 사람 = 보이는 곳, 머리 = 머리카락+머리 부위, 손 = 손 부위(없으면 '다 봤어요'인 손 점 상자 + 15%), 눈 = 보이는 눈(v=2)
-      dP.push(boxLine(0, bb, W, H)); count.boxes.person++;
-      const hd = unionBox([pbox.hair, pbox.head]); if (hd) { dHd.push(boxLine(0, hd, W, H)); count.boxes.head++; }
-      for (const [part, a, b] of [['hand_l', 91, 111], ['hand_r', 112, 132]]) {
-        let hb = pbox[part] || null;
-        if (!hb) { const kb = kpBox(k, a, b, 0.075, W, H); if (kb && kb.n >= 2 && kb.box[2] > 0 && kb.box[3] > 0) hb = kb.box; }
-        if (hb) { dHn.push(boxLine(0, hb, W, H)); count.boxes.hand++; }
-      }
-      for (const e of g.eyes || []) if (e.v === 2 && e.box[2] > 0 && e.box[3] > 0) { dE.push(boxLine(0, e.box, W, H)); count.boxes.eye++; }
+      // 상자 (personBoxes): 사람·머리·손, 눈은 '다 봤어요'한 사람만
+      const B = personBoxes(p, k, W, H);
+      dP.push(boxLine(0, B.person, W, H)); count.boxes.person++;
+      if (B.head) { dHd.push(boxLine(0, B.head, W, H)); count.boxes.head++; }
+      for (const hb of B.hands) { dHn.push(boxLine(0, hb, W, H)); count.boxes.hand++; }
+      if (B.eyes && dE) for (const e of B.eyes) { dE.push(boxLine(0, e, W, H)); count.boxes.eye++; }
+      if (!B.eyes) dE = null;   // 한 사람이라도 눈 상자를 안 봤으면 이 그림은 눈 찾기에서 빼요 (빠진 눈을 '없음'으로 가르치지 않게)
     }
-    const txt = a => (a.length ? a.join('\n') + '\n' : '');   // 사람이 없으면 빈 글 파일 (찾지 말아야 할 그림)
+    if (dE) count.eyeImages++; else count.eyeSkipped++;
+    const txt = a => (!a ? null : a.length ? a.join('\n') + '\n' : '');   // 사람이 없으면 빈 글 파일 (찾지 말아야 할 그림), null = 이 종류는 정답이 없어서 빼요
     for (const [key, lines] of [['segPerson', segP], ['segParts', segQ], ['detPerson', dP], ['detHead', dHd], ['detHand', dHn], ['detEye', dE]]) yolo[key].push({ sp, base: s.id, blob, txt: txt(lines) });
   }
   say('정답 파일 쓰는 중', 0.92);
@@ -189,8 +217,8 @@ export async function build(all, o = {}, say = () => {}, job = null) {
   // YOLO 폴더: images/<나누기>/<id>, labels/<나누기>/<id>.txt, data.yaml (이름 차례 고정)
   const YO = [['yolo-seg/person', 'segPerson', ['person'], '사람 윤곽'], ['yolo-seg/parts', 'segParts', T.PARTS, '부위 윤곽 (parts-v1)'], ['yolo-det/person', 'detPerson', ['person'], '사람 상자'], ['yolo-det/head', 'detHead', ['head'], '머리 상자'], ['yolo-det/hand', 'detHand', ['hand'], '손 상자'], ['yolo-det/eye', 'detEye', ['eye'], '눈 상자']];
   for (const [path, key, names, what] of YO) {
-    for (const r of yolo[key]) { if (o.yoloImages) add(`${path}/images/${r.sp}/${r.base}.${ext}`, r.blob); add(`${path}/labels/${r.sp}/${r.base}.txt`, r.txt, 'text/plain'); }
-    add(`${path}/data.yaml`, `# 감자 편집기 리깅 학습 자료 (${what}). 이름 차례를 바꾸지 마세요\n${o.yoloImages ? '' : '# 그림은 이 폴더에 없어요: 자료 폴더의 images/<나누기>/ 그림을 이 폴더의 images/<나누기>/로 옮겨(복사해) 써요\n'}train: images/train\n${count.images.val ? 'val: images/val' : '# 검증용 그림이 없어서 학습용으로 검증해요 (샘플이 늘면 val이 생겨요)\nval: images/train'}\n${count.images.test ? 'test: images/test\n' : ''}nc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`, 'text/yaml');
+    for (const r of yolo[key]) { if (r.txt == null) continue; if (o.yoloImages) add(`${path}/images/${r.sp}/${r.base}.${ext}`, r.blob); add(`${path}/labels/${r.sp}/${r.base}.txt`, r.txt, 'text/plain'); }
+    add(`${path}/data.yaml`, `# 감자 편집기 리깅 학습 자료 (${what}). 이름 차례를 바꾸지 마세요\n${o.yoloImages ? '' : '# 그림은 이 폴더에 없어요 (자료 폴더의 images/<나누기>/ 한 곳에 있어요). 학습 도구(train.py)가 가르칠 때 정답 글이 있는 그림만 이 모양으로 이어 붙여요.\n# 직접 쓸 때: python train.py --dry-run 을 켜면 작업/자료-<종류> 폴더에 Ultralytics가 바로 읽는 폴더를 만들어요 (또는 내보낼 때 "YOLO 폴더마다 그림 넣기"를 켜요).\n'}train: images/train\n${count.images.val ? 'val: images/val' : '# 검증용 그림이 없어서 학습용으로 검증해요 (샘플이 늘면 val이 생겨요)\nval: images/train'}\n${count.images.test ? 'test: images/test\n' : ''}nc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`, 'text/yaml');
   }
   // 표·설명
   add('kp133.json', J({ order: 'coco-wholebody-133 (DWPose와 같은 차례)', names: K.NAMES, names_ko: K.NAMES_KO, groups: K.GROUPS, flip_pairs: K.FLIP_PAIRS, side: K.SIDE, skeleton: K.SKELETON, sigmas: K.SIGMAS, rig: K.RIG, left_is: '캐릭터의 왼쪽 (COCO 규칙)' }));
@@ -213,4 +241,18 @@ export async function build(all, o = {}, say = () => {}, job = null) {
     'images/          그림 (NAI 정보 없이 다시 구운 것)\ncoco/            COCO 형식 정답: 사람 윤곽(instances), 부위(parts), 관절 17점(person_keypoints), 관절 133점(coco_wholebody), 가려진 모양(amodal, 있을 때만)\nyolo-seg/        YOLO 윤곽 자료 (사람, 부위 20가지)\nyolo-det/        YOLO 상자 자료 (사람, 머리, 손, 눈)\nkp133.json       관절 점 133개 이름·좌우 짝\nparts-v1.json    부위 20가지 이름\ninfo.json        자료 정보 (개수, 나누기, 만든 모델, 자료 지문)\nengine-issues.json  캐릭터 움직이기 엔진이 틀린 곳 (학습에는 안 써요)\n\n' +
     '정답 없음(0, 0, 0)인 관절 점은 짐작했거나 아직 안 본 점이에요. 학습할 때 빼고 봐요.\n시험용(test) 그림은 학습에 쓰지 마세요. 기본 모델과 내 모델을 견줄 때만 써요.\nYOLO 윤곽은 구멍을 나타내지 못해요(형식 한계). 구멍까지 맞는 정답은 coco/의 RLE 마스크예요.\n\n' + LICENSE + '\n'), 'text/plain');
   return { dir, files, count, problems: P.problems, skipped: P.skipped, info };
+}
+
+// ---- 학습 도구 (ZIP 맨 위 폴더에 같이 넣어요). .bat은 CRLF(BOM 없이), 읽어보기는 BOM+CRLF ----
+export function kitFiles() {
+  const crlf = t => t.replace(/\r?\n/g, '\r\n'), txt = (t, type = 'text/plain') => new Blob([t], { type });
+  return [
+    { name: '학습하기.bat', blob: txt(crlf(KIT_BAT)) },
+    { name: 'train.py', blob: txt(KIT_PY, 'text/x-python') },
+    { name: 'potato_pose.py', blob: txt(KIT_POSE, 'text/x-python') },
+    { name: 'export_onnx.py', blob: txt(KIT_EXPORT, 'text/x-python') },
+    { name: 'bench.py', blob: txt(KIT_BENCH, 'text/x-python') },
+    { name: '코랩에서-학습하기.ipynb', blob: txt(KIT_NB, 'application/json') },
+    { name: '읽어보기-학습도구.txt', blob: txt('\ufeff' + crlf(KIT_README)) },
+  ];
 }

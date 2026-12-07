@@ -83,23 +83,29 @@ with sync_playwright() as pw:
     name = dl.value.suggested_filename; assert re.match(r'^리깅학습자료-\d{8}-\d{6}\.zip$', name), name
     wait_toast(page, '학습 자료를 ZIP으로 만들었어요: 그림 1장')
     z = zipfile.ZipFile(dl.value.path()); names = z.namelist(); stamp = name[len('리깅학습자료-'):-4]
+    KIT = ['학습하기.bat', 'train.py', 'potato_pose.py', 'export_onnx.py', 'bench.py', '코랩에서-학습하기.ipynb', '읽어보기-학습도구.txt']   # 학습 도구도 맨 위 폴더에
+    assert sorted(n for n in names if not n.startswith(f'감자리깅학습/data-{stamp}/')) == sorted('감자리깅학습/' + k for k in KIT), names[:10]
+    bat = z.read('감자리깅학습/학습하기.bat'); assert b'\r\n' in bat and b'\n' not in bat.replace(b'\r\n', b'') and not bat.startswith(b'\xef\xbb\xbf') and b'chcp 65001' in bat
+    assert z.read('감자리깅학습/읽어보기-학습도구.txt').startswith(b'\xef\xbb\xbf') and json.loads(z.read('감자리깅학습/코랩에서-학습하기.ipynb'))['nbformat'] == 4
+    names = [n for n in names if n.startswith(f'감자리깅학습/data-{stamp}/')]
     pre = f'감자리깅학습/data-{stamp}/'; assert all(n.startswith(pre) for n in names), names[:3]
     rel = {n[len(pre):] for n in names}
     for f in [f'images/{sp2}/{S2}.png', 'coco/instances_train.json', 'coco/instances_val.json', 'coco/instances_test.json', 'coco/parts_train.json', 'coco/person_keypoints_val.json', 'coco/coco_wholebody_test.json',
-              f'yolo-seg/person/labels/{sp2}/{S2}.txt', f'yolo-seg/person/images/{sp2}/{S2}.png', 'yolo-seg/parts/data.yaml', 'yolo-det/eye/data.yaml', 'kp133.json', 'parts-v1.json', 'info.json', 'engine-issues.json', '읽어보기.txt']:
+              f'yolo-seg/person/labels/{sp2}/{S2}.txt', 'yolo-seg/parts/data.yaml', 'yolo-det/eye/data.yaml', 'kp133.json', 'parts-v1.json', 'info.json', 'engine-issues.json', '읽어보기.txt']:
         assert f in rel, f
+    assert not any('/images/' in n for n in rel if n.startswith('yolo-'))   # 기본: 그림은 images/ 한 곳에만
     assert not any(n.startswith('coco/amodal') for n in rel) and not any(S1 in n or S3 in n for n in rel)
     info = json.loads(z.read(pre + 'info.json')); assert [x['id'] for x in info['samples']] == [S2]
     iss = json.loads(z.read(pre + 'engine-issues.json'))['items']; assert [(x['id'], x['code']) for x in iss] == [(S3, 'rig.weight')]
     ex = P(page, "k => __potato.ts.data.metaGet(k)", 'exports:' + stamp); assert ex['datasetHash'] == info['datasetHash'] and ex['how'] == 'zip'
 
-    # ---- 7) 형식 기억 (JPG, YOLO 그림 사본 없이) · 명령 찾기 ----
+    # ---- 7) 형식 기억 (JPG, YOLO 그림 사본 넣기) · 명령 찾기 ----
     page.keyboard.press('Control+k'); page.fill('.pal-input', '학습 데이터 내보내기'); page.wait_for_timeout(200)
     assert '학습 데이터 내보내기 (COCO·YOLO)…' in page.locator('.pal-list').inner_text(); page.keyboard.press('Enter'); page.wait_for_selector('.tsl-export-dlg')
     page.locator('.tsl-export-dlg select[aria-label="그림 형식"]').select_option('jpg'); page.locator('.tsl-export-dlg >> text=YOLO 폴더마다 그림 사본 넣기').click()
-    assert P(page, "__potato.settings.get('tsExport')") == {'fmt': 'jpg', 'yoloImages': False}
+    assert P(page, "__potato.settings.get('tsExport3')") == {'fmt': 'jpg', 'yoloImages': True}
     with page.expect_download() as dl2: page.click('.tsl-export-dlg .dlg-foot >> text=ZIP으로 받기')
-    n2 = zipfile.ZipFile(dl2.value.path()).namelist(); assert any(n.endswith(f'images/{sp2}/{S2}.jpg') for n in n2) and not any('/yolo-seg/person/images/' in n for n in n2)
+    n2 = zipfile.ZipFile(dl2.value.path()).namelist(); assert any(n.endswith(f'images/{sp2}/{S2}.jpg') for n in n2) and any(n.endswith(f'/yolo-seg/person/images/{sp2}/{S2}.jpg') for n in n2)
     # 확정이 없으면 내보내지 않아요
     P(page, "id => __potato.ts.data.setStatus(id, 'in_review')", S2)
     P(page, "__potato.ts.list.exportDialog()"); page.wait_for_selector('.tsl-export-dlg >> text=내보낼 확정 샘플이 없어요')

@@ -32,6 +32,12 @@
     바꾼 점: @keyframes를 숫자 데이터로 옮겨 캔버스에서 계산
 - gl-transitions : Copyright (c) 2017-present gl-transitions contributors, MIT License (https://github.com/gl-transitions/gl-transitions)
     MIT로 공개된 장면 넘김 196가지 (지은이는 각 넘김에 적힌 대로)  ※ 움짤 특수 장면 넘김
+- 리깅 학습 도구(감자리깅학습, 학습 자료 ZIP에 함께 넣는 파이썬 파일): 이 프로그램에는 학습 도구와 바탕 가중치가 들어 있지 않고, 사용자 PC(또는 코랩)에서 처음 켤 때 받아요.
+    받는 것: PyTorch (BSD-3-Clause), Ultralytics YOLO 8.4 (AGPL-3.0, https://github.com/ultralytics/ultralytics), onnx (Apache-2.0),
+    바탕 가중치 deepghs person v1.1_n·v1.3_s·head v2.0_s (MIT), eye v1.0_n·hand v1.0_s (OpenRAIL, 사용 제한이 가르친 모델에도 따라가요),
+    DWPose dw-ll_ucoco_384.pth (Apache-2.0, 원래 학습 자료 COCO-WholeBody·UBody 약관이 따로 있어요).
+    potato_pose.py는 DWPose(RTMPose, MMPose Apache-2.0)의 구조를 PyTorch로 다시 쓴 거예요. 바꾼 점: MMPose 없이 읽고 가르치고 ONNX로 내보내요.
+    가르친 모델은 혼자 쓰는 용도로만 쓰세요 (Ultralytics AGPL-3.0, OpenRAIL 사용 제한). 사용자 그림(NovelAI 그림 포함)은 사용자 PC에만 둬요.
 참고: 두 찾기 모델은 Ultralytics YOLO 계열 구조예요. Ultralytics는 자기 도구로 학습한 모델에 AGPL-3.0이 적용된다고 보고 있어서,
       이 프로그램을 팔거나 상업 제품에 넣으려면 따로 확인이 필요해요.
 

@@ -79,6 +79,10 @@ export function modelPrints() {
   }
   return out;
 }
+// 견주기(tsbench.js): 캐릭터 움직이기와 똑같은 전처리로 한 모델만 돌려요. key = 'person' | 'eye', box = { x, y, w, h } → [{ x, y, w, h, s }]
+export const rigYolo = (key, src, W, H, box, tk) => load().rgYolo(key, src, W, H, box, tk);
+// → [[x, y, 점수] × 133]
+export const rigPose = (src, W, H, box, tk) => load().rgPoseRun(src, W, H, box, tk);
 export const pipelineInfo = () => ({ rgMax: 2048, personThr: 0.4, skelThr: 0.3, samBig: samBig() });
 
 // 8.x의 AI 계산들(자동 흰칠·선화·깊이·중간 장면). 설정은 czCfg, 선화 세기는 aiLine에 넣어요

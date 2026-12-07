@@ -98,7 +98,7 @@ export function ensureGt(p, W, H) {
     if (a.kp && a.kp[1][2] >= 0.3 && a.kp[2][2] >= 0.3) side = Math.hypot(a.kp[1][0] - cx, a.kp[1][1] - cy) <= Math.hypot(a.kp[2][0] - cx, a.kp[2][1] - cy) ? 'l' : 'r';
     else side = (a.eyes.length < 2 || cx >= Math.max(...a.eyes.map(q => q[0] + q[2] / 2))) ? 'l' : 'r';
     return { side, box: e.slice(0, 4), v: 2 }; });
-  p.gt = { mask: { visible: a.mask || rle.encode(new Uint8Array(W * H), W, H), amodal: null, amodalSure: false }, parts: {}, partOrder: [], kp, kpGroups: Object.fromEntries(GROUP_IDS.map(g => [g, 'todo'])), eyes };
+  p.gt = { mask: { visible: a.mask || rle.encode(new Uint8Array(W * H), W, H), amodal: null, amodalSure: false }, parts: {}, partOrder: [], kp, kpGroups: Object.fromEntries(GROUP_IDS.map(g => [g, 'todo'])), eyes, eyeCheck: 'todo' };   // eyeCheck: 눈 상자를 다 봤는지 (todo 아직 / checked 다 봤어요 / na 안 보여요)
   return p.gt;
 }
 
@@ -111,6 +111,7 @@ export function migrate(s) {
   s.review = Object.assign({ status: 'unreviewed', at: null, note: '', excludeWhy: null, checks: {} }, s.review);
   s.split = Object.assign({ set: null, locked: false, by: 'hash' }, s.split);
   s.dup = Object.assign({ group: s.id, exact: [], near: [], notDup: [] }, s.dup);
+  for (const p of s.persons) if (p.gt && !p.gt.eyeCheck) p.gt.eyeCheck = 'todo';   // 3단계 전 샘플: 눈 상자는 아직 안 본 것으로
   return s;
 }
 export function validate(s) {
@@ -132,6 +133,8 @@ export function validate(s) {
     if (g.kp.v.some(v => v !== 0 && v !== 1 && v !== 2)) bad('가시성');
     for (const [name, q] of Object.entries(g.parts)) { if (!PARTS.includes(name)) bad('부위 이름 ' + name); if (!okR(q.visible) || !okR(q.amodal)) bad('부위 마스크'); }
     for (const gid of GROUP_IDS) if (!['todo', 'checked', 'na'].includes(g.kpGroups[gid])) bad('점 묶음 상태');
+    if (g.eyeCheck != null && !['todo', 'checked', 'na'].includes(g.eyeCheck)) bad('눈 확인 상태');
+    if (!Array.isArray(g.eyes || [])) bad('눈 상자');
   }
   return true;
 }

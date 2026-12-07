@@ -94,15 +94,19 @@ with sync_playwright() as pw:
       g.partOrder = ['hand_l', 'hair', 'neck', 'head', 'torso'];
       const am = new Uint8Array(W * H); for (let y = Math.floor(y0); y < Math.min(H, y1 + 20); y++) for (let x = Math.floor(b[0]); x < Math.min(W, b[0] + b[2]); x++) am[y * W + x] = 1;
       g.mask.amodal = R.encode(am, W, H); g.mask.amodalSure = true;
-      g.eyes = [{ side: 'l', box: [50, 60, 12, 8], v: 2 }, { side: 'r', box: [70, 60, 12, 8], v: 1 }];
+      g.eyes = [{ side: 'l', box: [50, 60, 12, 8], v: 2 }, { side: 'r', box: [70, 60, 12, 8], v: 1 }]; g.eyeCheck = 'checked';
       s.review.checks = { count: true };
       s.errors.push({ code: 'rig.weight', stage: 'rig', pid: 'p1', auto: false, note: '팔 들면 옆구리가 딸려와요' });
       const m2 = new Uint8Array(W * H); for (let y = H - 30; y < H - 6; y++) for (let x = 4; x < 30; x++) m2[y * W + x] = 1; m2[(H - 3) * W + 2] = 1; for (let y = H - 30; y < H - 20; y++) for (let x = W - 30; x < W - 6; x++) m2[y * W + x] = 1;
       const z = n => new Array(133).fill(n);
-      s.persons.push({ pid: 'p2', name: '캐릭터 2', order: 1, ai: null, gt: { mask: { visible: R.encode(m2, W, H), amodal: null, amodalSure: false }, parts: {}, partOrder: [], kp: { x: z(0), y: z(0), v: z(0), est: z(0), src: z(0) }, kpGroups: { body: 'na', foot: 'na', face: 'na', lhand: 'na', rhand: 'na' }, eyes: [] } });
+      s.persons.push({ pid: 'p2', name: '캐릭터 2', order: 1, ai: null, gt: { mask: { visible: R.encode(m2, W, H), amodal: null, amodalSure: false }, parts: {}, partOrder: [], kp: { x: z(0), y: z(0), v: z(0), est: z(0), src: z(0) }, kpGroups: { body: 'na', foot: 'na', face: 'na', lhand: 'na', rhand: 'na' }, eyes: [], eyeCheck: 'na' } });
       s.depth.personOrder = ['p2', 'p1']; })"""
     P(page, EDIT_A, A)
     for o in others + [A2]: P(page, "id => TSGT(id, s => { s.persons[0].gt.kpGroups.body = 'checked'; s.review.checks = { count: true }; })", o)
+    # 눈 상자: others[0]만 '다 봤어요'를 안 해요 → 이 그림은 눈 찾기 자료에서 빠져요. 나머지는 다 봤어요
+    EYE_TODO = others[0]
+    assert P(page, "id => __potato.ts.data.get(id)", EYE_TODO)['persons'][0]['gt']['eyeCheck'] == 'todo'
+    for o in others[1:]: P(page, "id => TSGT(id, s => { s.persons[0].gt.eyeCheck = 'checked'; })", o)
     P(page, "id => TSGT(id, s => { s.persons[0].removed = true; s.review.checks = { count: true }; })", REM)
     P(page, "id => TSGT(id, (s, R) => { s.persons[0].gt.mask.visible = R.encode(new Uint8Array(s.image.w * s.image.h), s.image.w, s.image.h); })", EMP)
     P(page, "id => TSGT(id, s => { s.persons[0].gt.kpGroups.body = 'checked'; })", INR)
@@ -116,7 +120,7 @@ with sync_playwright() as pw:
     allS = {i: P(page, "id => __potato.ts.data.get(id)", i) for i in [A, A2, UN, INR, EXC, REM, EMP] + others}
 
     # ---- 2) 내보내기 ----
-    files, probs, skipped = export(page, {'stamp': '20260101-000000'})
+    files, probs, skipped = export(page, {'stamp': '20260101-000000', 'yoloImages': True})
     info = json.loads(files['info.json'])
     exported = sorted([A, REM, EMP] + others); assert sorted(x['id'] for x in info['samples']) == exported, info['samples']
     assert [x['id'] for x in skipped] == [A2] and '거의 같은 그림' in skipped[0]['why']
@@ -129,6 +133,7 @@ with sync_playwright() as pw:
     assert any('관절 점 1개가 그림 밖' in m for m in msgs) and any('보이는 곳 마스크가 비어 있어서' in m for m in msgs) and any('확정하지 않은 샘플 2개' in m for m in msgs) and any('제외한 샘플 1개' in m for m in msgs), msgs
     assert any("'사람 수가 맞아요'를 체크하지 않았어요" in p['msg'] and p['id'] == EMP for p in probs) and any('얼굴·오른손 점은' in p['msg'] and p['id'] == A for p in probs), msgs
     assert any('짐작한 점 2개' in p['msg'] and p['id'] == A for p in probs), msgs
+    assert [p['id'] for p in probs if '눈 상자를' in p['msg']] == [EYE_TODO], msgs
 
     # COCO: 확정만, 사람 = 보이는 마스크 그대로, 지운 사람·빈 마스크 사람 빠짐, 앞뒤 차례
     split_of = {i: allS[i]['split']['set'] for i in exported}; spA = split_of[A]
@@ -188,8 +193,9 @@ with sync_playwright() as pw:
     W, H = sa['image']['w'], sa['image']['h']
     for ds, nc in [('yolo-seg/person', 1), ('yolo-seg/parts', 20), ('yolo-det/person', 1), ('yolo-det/head', 1), ('yolo-det/hand', 1), ('yolo-det/eye', 1)]:
         y = files[ds + '/data.yaml'].decode(); assert f'nc: {nc}' in y and 'train: images/train' in y and ('val: images/val' in y) == (info['count']['images']['val'] > 0) and ('val: images/train' in y) == (info['count']['images']['val'] == 0), y
-        labs = sorted(n for n in files if n.startswith(ds + '/labels/')); assert labs == sorted(f'{ds}/labels/{split_of[i]}/{i}.txt' for i in exported), (ds, labs)
-        assert sorted(n for n in files if n.startswith(ds + '/images/')) == sorted(f'{ds}/images/{split_of[i]}/{i}.png' for i in exported)
+        has = [i for i in exported if not (ds == 'yolo-det/eye' and i == EYE_TODO)]   # 눈 상자를 안 본 그림은 눈 자료에서만 빠져요
+        labs = sorted(n for n in files if n.startswith(ds + '/labels/')); assert labs == sorted(f'{ds}/labels/{split_of[i]}/{i}.txt' for i in has), (ds, labs)
+        assert sorted(n for n in files if n.startswith(ds + '/images/')) == sorted(f'{ds}/images/{split_of[i]}/{i}.png' for i in has)
         for n in labs:
             for line in files[n].decode().splitlines():
                 t = line.split(); c = int(t[0]); v = [float(q) for q in t[1:]]
@@ -232,13 +238,14 @@ with sync_playwright() as pw:
     assert json.loads(files['parts-v1.json'])['names'][19] == 'prop'
     ids = sorted(f"{i}:{allS[i]['revision']}" for i in exported); assert info['datasetHash'] == hashlib.sha256('\n'.join(ids).encode()).hexdigest()
     assert info['format'] == 'potato-ts-export/1' and info['sampleSchema'] == 'potato-ts/1' and info['taxonomy'] == 'parts-v1' and info['amodalFiles'] is True and '공개 배포' in info['license']
+    assert info['count']['eyeSkipped'] == 1 and info['count']['eyeImages'] == len(exported) - 1 and info['options']['yoloImages'] is True
     assert info['count']['samples'] == len(exported) and info['count']['persons'] == 2 + len(others) and info['count']['parts']['hair'] == 1 and info['count']['amodal'] == 1 and info['count']['boxes']['eye'] >= 1
     assert set(info['models']) == {'isnet', 'person', 'pose', 'samE', 'samD', 'eye'} and sum(info['count']['images'].values()) == len(exported)
     iss = json.loads(files['engine-issues.json'])['items']; assert sorted((x['id'], x['code']) for x in iss) == sorted([(A, 'rig.weight'), (INR, 'rig.map')]) and iss[0]['text']
     rd = files['읽어보기.txt']; assert rd.startswith('﻿'.encode()) and b'\r\n' in rd
 
     # ---- 5) 결정성: 다시 내보내도 같고(만든 때만 빼고), 자료를 더해도 잠긴 나누기는 그대로 ----
-    files2, _, _ = export(page, {'stamp': '20260101-000000'})
+    files2, _, _ = export(page, {'stamp': '20260101-000000', 'yoloImages': True})
     assert set(files2) == set(files) and all(files2[n] == files[n] for n in files if n != 'info.json')
     i2 = json.loads(files2['info.json']); i2['made'] = info['made']; assert i2 == info
     new = [P(page, "s => TSMK(s)", k) for k in range(30, 34)]
@@ -258,8 +265,9 @@ with sync_playwright() as pw:
     assert P(page, "id => __potato.ts.data.get(id)", A2)['dup']['notDup'] == [A]
     _, _, sk5 = export(page, {'stamp': '20260101-000003'}); assert sk5 == []
 
-    # ---- 6) JPG, YOLO 그림 사본 없이 ----
-    files6, _, _ = export(page, {'stamp': '20260101-000004', 'fmt': 'jpg', 'yoloImages': False})
+    # ---- 6) JPG, YOLO 그림 사본 없이 (기본) ----
+    files6, _, _ = export(page, {'stamp': '20260101-000004', 'fmt': 'jpg'})
+    assert json.loads(files6['info.json'])['options']['yoloImages'] is False
     jp = [n for n in files6 if n.startswith('images/')]; assert jp and all(n.endswith('.jpg') and files6[n][:3] == b'\xff\xd8\xff' for n in jp)
     assert not any('/images/' in n for n in files6 if n.startswith('yolo-')) and '그림은 이 폴더에 없어요' in files6['yolo-seg/person/data.yaml'].decode()
     assert all(im['file_name'].endswith('.jpg') for sp in ('train', 'val', 'test') for im in json.loads(files6[f'coco/instances_{sp}.json'])['images'])
