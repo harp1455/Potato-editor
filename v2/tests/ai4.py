@@ -375,7 +375,7 @@ with sync_playwright() as pw:
     page.evaluate(CAL, ['dub', dm, 1]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN + '!'); page.wait_for_timeout(150); assert '보정' not in page.locator('.zone-body .api-est').inner_text()
     page.evaluate(CAL, ['dub', dm, 3]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
     d1 = page.locator('.zone-body .api-est').inner_text(); assert '(지난 3번 기록으로 보정)' in d1 and abs(usd(d1) - 2 * usd(d0)) <= 0.0003, (d0, d1)
-    page.evaluate(CAL, ['video', 'gemini-omni-1.1-flash', 2]); P(page, "__potato.settings.set('vid', { ...(__potato.settings.get('vid') || {}), model: 'gemini-omni-1.1-flash' })")
+    page.evaluate(CAL, ['video', 'gemini-omni-1.2-flash', 2]); P(page, "__potato.settings.set('vid', { ...(__potato.settings.get('vid') || {}), model: 'gemini-omni-1.2-flash' })")
     P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); v1 = page.locator('.dlg .api-est').inner_text(); assert '(지난 2번 기록으로 보정)' in v1 and '8초 기준' in v1, v1
     page.keyboard.press('Escape'); P(page, "localStorage.removeItem('potato2.costCal')")
 

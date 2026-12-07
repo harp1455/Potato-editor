@@ -1,11 +1,11 @@
 // 제미나이로 하는 일: 더빙(대사 → 목소리), AI 영상(그림 → 움직이는 영상). 요청은 모두 api/gemini.js의 통로를 지나요.
 import { h, icon } from './dom.js';
 import { imgOnly } from './aicut.js';
-import { state, idb, uid, canvasOf, layerOf, emit, commit, withProject, editClosed } from '../core/store.js';
+import { state, idb, uid, canvasOf, layerOf, emit, commit, withProject, editClosed, ensureBitmap } from '../core/store.js';
 import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
-import { speak, animate, generate } from '../api/gemini.js';
+import { speak, generate, omni, omniPrompt, omniSec, OMNI } from '../api/gemini.js';
 import { estDub, estVid, estText, money, costRun, spentText } from '../core/cost.js';
 import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
@@ -235,6 +235,7 @@ export const dubPanel = {
   },
 };
 
+// ---- AI 영상 (제미나이 Omni 1.2) ----
 // 영상 모델이 받는 화면 비율은 가로(16:9)와 세로(9:16) 둘뿐이에요. 그림은 보내기 전에 이 비율로 다듬어요
 const RATIOS = [['16:9', 16 / 9], ['9:16', 9 / 16]];
 const FITS = [['crop', '잘라서 맞추기 (가운데 기준)'], ['blur', '안 자르고, 남는 곳은 흐린 그림으로 채우기'], ['black', '안 자르고, 남는 곳은 검정으로 채우기']];
@@ -245,98 +246,291 @@ export function firstFrame(flat, k, fit) {
   if (fit === 'crop') put(cover); else { if (fit === 'blur') { g.filter = 'blur(28px) brightness(0.75)'; put(cover * 1.12); g.filter = 'none'; } put(inside); }
   return f;
 }
-const IDEAS = [['카메라가 천천히 다가가요', 'Slow cinematic push-in toward the subject.'], ['머리카락과 옷이 바람에 흔들려요', 'Hair and clothes sway gently in the wind; subtle natural motion.'], ['숨 쉬고 눈을 깜빡여요', 'The character breathes softly and blinks; minimal idle motion.'], ['카메라가 옆으로 천천히 움직여요', 'Slow lateral camera pan with gentle parallax.']];
+// 참고 그림을 보낼 모양으로: 긴 쪽 1536까지 줄이고, 투명한 곳은 흰색으로, JPEG (한 장 20MB를 넘지 않게 화질을 낮춰 가며)
+export function encPic(pic, max = 1536) {
+  const k = Math.min(1, max / Math.max(pic.width, pic.height)), t = document.createElement('canvas'); t.width = Math.max(1, Math.round(pic.width * k)); t.height = Math.max(1, Math.round(pic.height * k));
+  const g = t.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, t.width, t.height); g.imageSmoothingQuality = 'high'; g.drawImage(pic, 0, 0, t.width, t.height);
+  let q = 0.9, data; do { data = t.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.15; } while (data.length * 0.75 > 19.5e6 && q > 0.3);
+  return { data, mime: 'image/jpeg', w: t.width, h: t.height };
+}
+const jpg = f => ({ data: f.toDataURL('image/jpeg', 0.93).split(',')[1], mime: 'image/jpeg' });
+const toCan = b => { if (b.toDataURL) return b; const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); return c; };
+const IDEAS = [['카메라가 천천히 다가가요', 'Slow cinematic push-in toward the subject.'], ['머리카락과 옷이 바람에 흔들려요', 'Hair and clothes sway gently in the wind; subtle natural motion.'], ['숨 쉬고 눈을 깜빡여요', 'The character breathes softly and blinks; minimal idle motion.'], ['카메라가 옆으로 천천히 움직여요', 'Slow lateral camera pan with gentle parallax.'],
+  ['컷 없이 한 번에 이어 찍기', 'One continuous shot with no cuts.'], ['카메라는 가만히, 인물만 움직여요', 'Locked-off static camera; only the characters move.'], ['카메라가 주위를 천천히 돌아요', 'Slow orbiting camera move around the subject.'], ['카메라가 천천히 물러나요', 'Slow pull-back that reveals the surroundings.'], ['표정이 천천히 바뀌어요', 'The facial expression changes slowly and subtly.']];
+const MODES = [['image', '그림 한 장을 움직이기', '그림을 첫 장면으로 삼아 움직여요 (3~15초)'], ['pair', '첫 장면→끝 장면 잇기', '첫 그림에서 시작해 끝 그림에서 끝나요 (3~10초)'], ['ref', '참고 그림으로 새로 만들기', '인물·분위기 그림(6장까지)을 보고 새 장면을 만들어요'], ['text', '글로만 만들기', '그림 없이 적은 글로 만들어요 (3~15초)']];
+const SOUNDS = [['', '알아서 (어울리는 소리를 넣어요)'], ['sfx', '효과음만'], ['music', '배경 음악'], ['both', '효과음과 배경 음악'], ['none', '소리 없음']];
+const RESES = [['초안: 싸고 빨리 보기', [['360p', '360p 초안 (가장 쌈)'], ['720p', '720p 초안']]], ['완성: 늘려 만든 고화질', [['1080p', '1080p 완성'], ['4k', '4K 완성']]]];
+const KINDS = { new: '새로 만듦', edit: '말로 고침', extend: '뒤로 이어 만듦', up: '고화질로 완성', redo: '같은 설정으로 새로 만듦' };
+const GROUPS = [['A', '인물 A'], ['B', '인물 B'], ['M', '분위기·소품']];
+export { OMNI, omniPrompt, omniBodies, omniSec, refSentences, followFail } from '../api/gemini.js';
+export { estVid, costOf } from '../core/cost.js';
 // AI 영상 작업 창: 왼쪽에서 만들고, 오른쪽에 만드는 중인 것과 다 만든 영상이 쌓여요.
-// 창을 닫아도 만들기는 계속되고, 다 된 영상은 작업에 저장돼서 언제든 다시 열어 보고, 저장하고, 영상 작업실로 보낼 수 있어요.
+// 창을 닫아도 만들기는 계속되고, 다 된 영상은 작업에 저장돼서 언제든 다시 열어 보고, 다듬고, 저장하고, 영상 작업실로 보낼 수 있어요.
+// 다듬은 영상(말로 고치기·이어 만들기·고화질)은 parent로 원래 영상에 붙어 v2, v3…으로 보여요
 const RUN = [];   // 만드는 중이거나 실패한 것 (이 창을 켠 동안만)
-let vidPaint = null;
+let vidPaint = null, CUR = null;
 const vids = () => state.project.videos || (state.project.videos = []);
-async function makeVideo(c, V, ratio) {
-  const it = { id: uid('v'), prompt: V.prompt, model: V.model, res: V.res, ratio: ratio[0], t0: Date.now(), status: 'run', text: '그림을 준비하는 중이에요.', name: c.name, scene: V.swap ? c.scene : null, pj: state.project.id }; RUN.unshift(it); if (vidPaint) vidPaint();
-  const ctl = new AbortController(), cr = costRun('video', V.model, estVid(V.model, V.res, 8), 'video'); it.stop = () => ctl.abort();   // 쓴 금액을 재서 다음 어림을 보정해요 (8초 기준 어림과 견줘요)
+const vidById = (id, L = vids()) => L.find(v => v.id === id);
+export const rootOf = (v, L = vids()) => { let r = v; for (let n = 0; r && r.parent && vidById(r.parent, L) && n < 60; n++) r = vidById(r.parent, L); return r; };
+// 원래 영상 아래로 다듬은 판 모두 (만든 차례대로)
+export const treeOf = (root, L = vids()) => { const out = [], walk = (p, d) => { if (d > 60) return; L.filter(x => x.parent === p.id).forEach(x => { out.push(x); walk(x, d + 1); }); }; walk(root, 0); return out.sort((a, b) => (a.ver || 0) - (b.ver || 0)); };
+// 처음 만들 때 보낸 그림들 (같은 설정으로 새로 만들 때 써요). 원래 영상 쪽으로 거슬러 올라가며 찾아요
+async function inputsOf(v) {
+  for (let x = v, n = 0; x && n < 60; x = x.parent ? vidById(x.parent) : null, n++) if (x.inp) { const b = await idb.get('blobs', 'vin:' + x.id); if (b) try { return JSON.parse(await b.text()); } catch (_) { return null; } }
+  return null;
+}
+// J = { kind(new·edit·extend·up·redo), mode, model, res, ratio, sec(보낼 길이), total(다 된 영상 길이), text(보낼 글), prompt(내가 적은 말), req(다시 만들 때 쓸 설정),
+//       getImages(보낼 그림들), prev(이어서 고칠 대화 번호), parent, name, scene(바꿀 장면), bridge({ a, b, how }), keep(보낸 그림을 남길지) }
+async function makeVideo(J) {
+  const it = { id: uid('v'), prompt: J.prompt, model: J.model, res: J.res, ratio: J.ratio, kind: J.kind, t0: Date.now(), status: 'run', text: '그림을 준비하는 중이에요.', name: J.name, pj: state.project.id, J }; RUN.unshift(it); if (vidPaint) vidPaint();
+  const est = estVid(J.model, J.res, J.sec, { imgs: J.imgs || 0, text: J.text, prevSec: J.prevSec, prevRes: J.prevRes });
+  const ctl = new AbortController(), cr = costRun('video', J.model, est || 0, 'video'); it.stop = () => ctl.abort();   // 쓴 금액을 재서 다음 어림을 보정해요
+  let images = [];
   try {
     const r = await runJob('AI 영상', async (job, say) => {
       job.signal.addEventListener('abort', () => ctl.abort(), { once: true });
-      const f = firstFrame(c.flat || await flatten(c), ratio[1], V.fit || 'crop');
-      it.text = '제미나이에 보냈어요. 보통 1~3분 걸려요.'; say('제미나이가 영상을 만드는 중', 0.1); if (vidPaint) vidPaint();
-      return animate(V.model, f.toDataURL('image/jpeg', 0.93).split(',')[1], V.prompt, ratio[0], V.res, { signal: ctl.signal, onWait: n => { if (job.stop) ctl.abort(); say(`제미나이가 영상을 만드는 중 (${(n + 1) * 5}초째)`, Math.min(0.95, 0.1 + n * 0.02)); } });
+      images = J.getImages ? await J.getImages() : [];
+      it.text = J.prev ? '제미나이에 보냈어요. 앞서 만든 영상을 바탕으로 만드는 중이에요. 보통 1~3분 걸려요.' : '제미나이에 보냈어요. 보통 1~3분 걸려요.'; say('제미나이가 영상을 만드는 중', 0.1); if (vidPaint) vidPaint();
+      return omni({ model: J.model, mode: J.mode, images, text: J.text, ratio: J.ratio, res: J.res, sec: J.sec, prev: J.prev }, { signal: ctl.signal, onWait: n => { if (job.stop) ctl.abort(); say(`제미나이가 영상을 만드는 중 (${(n + 1) * 5}초째)`, Math.min(0.95, 0.1 + n * 0.02)); } });
     }, { hold: false, ai: false });   // 다 되면 그때의 작업에 넣어요. 만드는 1~3분 동안에도 되돌리기가 돼요
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
-    const usd = cr.end(true) || 0;   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로). 쓴 금액을 재서 다음 어림을 보정해요
+    const inp = !!(J.keep && images.length); if (inp) await idb.put('blobs', 'vin:' + it.id, new Blob([JSON.stringify(images.map(i => ({ data: i.data, mime: i.mime })))], { type: 'application/json' }));
+    const usd = cr.end(true) || 0;   // 이번 영상에 쓴 금액 (제미나이가 알려 준 토큰으로)
     // 만든 영상은 시작한 작업에 넣어요 (만드는 사이 다른 작업으로 바꿨으면 그 작업을 열지 않고 목록에만 더해요)
-    const v = { id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd };
+    const v = { id: it.id, name: it.name, prompt: it.prompt, model: it.model, res: it.res, ratio: it.ratio, sec: J.total || J.sec, at: Date.now(), size: r.blob.size, type: r.blob.type, note: r.note || '', usd, iid: r.id || '', kind: J.kind, mode: J.mode, req: J.req || null, parent: J.parent || null, inp };
+    const put = L => { const root = v.parent && vidById(v.parent, L) ? rootOf(vidById(v.parent, L), L) : null; v.ver = root ? 1 + Math.max(root.ver || 1, ...treeOf(root, L).map(x => x.ver || 1)) : 1; L.unshift(v); };
     RUN.splice(RUN.indexOf(it), 1);
-    const away = await withProject(it.pj, async here => { if (here) { vids().unshift(v); commit('AI 영상 만들기'); return null; } const p = await editClosed(it.pj, q => { (q.videos || (q.videos = [])).unshift(v); }, 'AI 영상 만들기'); if (p) return p.name; vids().unshift(v); commit('AI 영상 만들기'); return null; });
+    const away = await withProject(it.pj, async here => { if (here) { put(vids()); commit('AI 영상 만들기'); return null; } const p = await editClosed(it.pj, q => { put(q.videos || (q.videos = [])); }, 'AI 영상 만들기'); if (p) return p.name; put(vids()); commit('AI 영상 만들기'); return null; });
     if (away) { toast(`AI 영상이 다 됐어요(쓴 금액 약 ${money(usd)}). 만드는 사이 작업을 바꿔서 '${away}' 작업의 AI 영상 목록에 넣었어요.`); if (vidPaint) vidPaint(); return; }
-    // 영상 작업실 장면에서 시작했으면 그 장면을 이 영상으로 바꿔요 (같은 작업이 열려 있을 때만)
-    if (it.scene && state.project.id === it.pj) (await import('../rooms/video.js')).addClip(new File([r.blob], `${it.name} AI 영상.mp4`, { type: r.blob.type || 'video/mp4' }), { drop: it.scene, label: 'AI 영상으로 바꾸기' });
+    // 영상 작업실 장면에서 시작했으면 그 장면을 이 영상으로 바꾸고, 앞뒤 장면 잇기는 두 장면 사이에 넣어요 (같은 작업이 열려 있을 때만)
+    if ((J.scene || J.bridge) && state.project.id === it.pj) {
+      const { addClip } = await import('../rooms/video.js'), f = new File([r.blob], `${it.name} AI 영상.mp4`, { type: r.blob.type || 'video/mp4' });
+      if (J.bridge) addClip(f, J.bridge.how === 'replace' ? { drop: J.bridge.a, label: '앞뒤 장면 잇기' } : { after: J.bridge.a, label: '앞뒤 장면 잇기' });
+      else addClip(f, { drop: J.scene, label: 'AI 영상으로 바꾸기' });
+    }
     if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(방금 쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
   } catch (e) {
-    const used = spentText(cr.end(false)); it.status = 'fail'; it.text = (e.message || '영상을 만들지 못했어요.') + (used ? ` (${used})` : ''); logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
+    const used = spentText(cr.end(false)); it.status = 'fail'; it.redo = e.code === 'gone' || e.code === 'nofollow'; it.text = (e.message || '영상을 만들지 못했어요.') + (used ? ` (${used})` : ''); logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
     if (vidPaint) vidPaint(); else toast('AI 영상을 만들지 못했어요. AI 메뉴의 AI 영상에서 이유를 볼 수 있어요.', 'err');
   }
 }
-// from = { pic(첫 장면 그림), name, scene(영상 작업실 장면 id: 다 되면 그 장면을 이 영상으로 바꿔요) }. 없으면 이미지 작업실 그림판
+// 이어서 고치기가 안 될 때: 처음 만든 설정과 그림으로 새로 만들어요 (씨앗을 같게 할 수 없어서 움직임은 달라져요)
+export async function redoSame(J) {
+  const src = vidById(J.parent), root = src && rootOf(src), rq = root && root.req;
+  if (!rq) { toast('처음 만든 설정을 찾지 못했어요 (예전 판에서 만든 영상이에요). 왼쪽에서 다시 만들어 주세요.', 'err'); return false; }
+  const images = rq.mode === 'text' ? [] : await inputsOf(src);
+  if (!images) { toast('처음 보낸 그림을 찾지 못했어요. 왼쪽에서 그림을 골라 다시 만들어 주세요.', 'err'); return false; }
+  const add = J.kind === 'extend' ? (J.sec || 0) : 0, sec = omniSec(rq.mode, (src.sec || rq.sec || 8) + add), extra = J.kind === 'edit' || J.kind === 'extend' ? J.prompt : '', text = rq.text + (extra ? '\n' + extra : '');
+  makeVideo({ kind: 'redo', mode: rq.mode, model: J.model, res: J.res, ratio: src.ratio, sec, text, prompt: J.prompt || rq.prompt, req: { ...rq, text, sec, res: J.res }, getImages: async () => images, imgs: images.length, parent: src.id, name: src.name });
+  toast('같은 설정으로 새로 만들어요. 씨앗(seed)을 같게 할 수 없어서 움직임은 처음과 똑같지 않아요.');
+  return true;
+}
+// 그림 고르기 창: 열린 그림판, 보관함, 파일에서 한 장 → { pic(캔버스), name } (취소하면 null)
+function pickPic(title) {
+  return new Promise(res => {
+    let done = false, d = null; const fin = v => { if (done) return; done = true; if (d) d.close(); res(v); };
+    const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': '그림 파일', onchange: async () => { const f = fileIn.files[0]; if (!f) return; try { fin({ pic: toCan(await createImageBitmap(f)), name: f.name.replace(/\.[a-z0-9]+$/i, '') }); } catch (_) { toast('이 그림 파일은 열 수 없어요.', 'err'); } } });
+    const cvs = state.project.canvases || [], media = (state.project.media || []).filter(m => !m.hidden).slice(0, 240);
+    d = dialog({ title, wide: true, onClose: () => { if (!done) { done = true; res(null); } }, body: h('div.aiv-pick', null,
+      h('h3.sec', null, '열린 그림판'), cvs.length ? h('div.btn-row.wrap', null, cvs.map(x => h('button.btn.small', { onclick: async () => fin({ pic: await flatten(x), name: x.name }) }, x.name))) : h('p.empty', null, '열린 그림판이 없어요.'),
+      h('h3.sec', null, '보관함'), media.length ? h('div.aiv-pick-grid', null, media.map(m => h('button.aiv-pick-item', { title: m.name, 'aria-label': `보관함 그림 ${m.name}`, onclick: async () => { const b = await ensureBitmap(m.id); if (b) fin({ pic: toCan(b), name: m.name.replace(/\.[a-z0-9]+$/i, '') }); else toast('그림을 읽지 못했어요.', 'err'); } }, h('img', { src: state.thumbs.get(m.id) || '', alt: '' }), h('span', null, m.name)))) : h('p.empty', null, '보관함이 비어 있어요.'),
+      h('div.btn-row', null, h('button.btn', { onclick: () => fileIn.click() }, '파일에서 고르기…'), fileIn)),
+    buttons: [{ label: '취소' }] });
+  });
+}
+// 1.1 모델을 쓰던 설정은 한 번만 1.2로 바꿔요 (구글이 2026-12-03부터 1.1 요청을 1.2로 보내고 1.2 요금으로 받아요)
+export function vidSettings() {
+  const s = { ...(settings.get('vid') || {}) };
+  if (OMNI.old.test(s.model || '') && !s.m12) { s.model = OMNI.model; s.m12 = true; settings.set('vid', s); toast('AI 영상 모델을 gemini-omni-1.2-flash로 바꿨어요. 구글이 12월 3일부터 1.1 요청도 1.2로 보내고 1.2 요금으로 받아서, 바꿔도 손해는 없어요.'); }
+  return s;
+}
+const thumb = pic => { const k = 72 / Math.max(pic.width, pic.height), t = document.createElement('canvas'); t.width = Math.max(1, Math.round(pic.width * k)); t.height = Math.max(1, Math.round(pic.height * k)); t.getContext('2d').drawImage(pic, 0, 0, t.width, t.height); return t; };
+// from = { pic(첫 장면 그림), name, scene(영상 작업실 장면 id: 다 되면 그 장면을 이 영상으로 바꿔요), mode, end({ pic, name }: 끝 장면), bridge({ a, b }: 앞뒤 장면 잇기) }. 없으면 이미지 작업실 그림판
 function videoDialog(from) {
-  const c = from ? { name: from.name, w: from.pic.width, h: from.pic.height, flat: from.pic, scene: from.scene } : canvasOf(), okKey = settings.get('adult') && settings.get('apiKey').trim();
-  const V = { model: 'gemini-omni-1.1-flash', res: '720p', prompt: '', fit: 'crop', ...(settings.get('vid') || {}), ratio: '', swap: !!(from && from.scene) };
-  const auto = c ? RATIOS.reduce((a, b) => Math.abs(Math.log(b[1] / (c.w / c.h))) < Math.abs(Math.log(a[1] / (c.w / c.h))) ? b : a) : RATIOS[0];
-  const ratioNow = () => RATIOS.find(r => r[0] === V.ratio) || auto;
-  // 보낼 첫 장면 미리 보기: 비율과 맞추는 법을 바꾸면 바로 다시 그려요
-  const pre = h('canvas.aiv-pre', { 'aria-label': '보낼 첫 장면 미리 보기' }); let flatNow = null;
-  const drawPre = async () => { if (!c) return; flatNow = flatNow || c.flat || await flatten(c); const f = firstFrame(flatNow, ratioNow()[1], V.fit), k = 300 / Math.max(f.width, f.height); pre.width = Math.round(f.width * k); pre.height = Math.round(f.height * k); pre.getContext('2d').drawImage(f, 0, 0, pre.width, pre.height); };
-  const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 움직일지', placeholder: '영어로 적으면 더 잘 알아들어요', value: V.prompt });
-  const vEst = () => estText(estVid(V.model, V.res, 8), `8초 기준, 길이에 따라 ${money(estVid(V.model, V.res, 4) || 0)}~${money(estVid(V.model, V.res, 10) || 0)}`, 'video', V.model), est = h('p.dlg-text.api-est', null, vEst());   // 만들기 전에 드는 금액 어림
-  const list = h('div.aiv-list'), urls = new Map(); let open = (vids()[0] || {}).id || null;
+  const saved = vidSettings(), okKey = () => settings.get('adult') && settings.get('apiKey').trim();
+  let c = from && from.pic ? { name: from.name, w: from.pic.width, h: from.pic.height, flat: from.pic } : canvasOf();
+  let end = from && from.end ? { ...from.end } : null;
+  const scene = (from && from.scene) || null, bridge = (from && from.bridge) || null, refs = [], names = { A: '', B: '' }, flats = new WeakMap();
+  const V = { model: OMNI.model, res: '720p', sec: 8, prompt: '', fit: 'crop', sound: '', soundText: '', ...saved, lines: (saved.lines || []).map(l => ({ ...l })), ratio: '', swap: !!scene, how: 'between', mode: (from && from.mode) || (c ? 'image' : 'text') };
+  if (!OMNI.res.includes(V.res)) V.res = '720p';
+  const flatOf = async x => x.flat || x.pic || flats.get(x) || (flats.set(x, await flatten(x)), flats.get(x));
+  const auto = () => { const s = V.mode === 'ref' && refs[0] ? refs[0].pic : c && (V.mode === 'image' || V.mode === 'pair') ? c : null, k = s ? s.width / s.height || (s.w / s.h) : 16 / 9; return RATIOS.reduce((a, b) => Math.abs(Math.log(b[1] / k)) < Math.abs(Math.log(a[1] / k)) ? b : a); };
+  const ratioNow = () => RATIOS.find(r => r[0] === V.ratio) || auto();
+  // 보낼 첫·끝 장면 미리 보기: 비율과 맞추는 법을 바꾸면 바로 다시 그려요
+  const pre = h('canvas.aiv-pre', { 'aria-label': '보낼 첫 장면 미리 보기' }), preEnd = h('canvas.aiv-pre.end', { 'aria-label': '보낼 끝 장면 미리 보기' });
+  const drawTo = async (cv, src, max) => { if (!src) return; const f = firstFrame(await flatOf(src), ratioNow()[1], V.fit), k = max / Math.max(f.width, f.height); cv.width = Math.round(f.width * k); cv.height = Math.round(f.height * k); cv.getContext('2d').drawImage(f, 0, 0, cv.width, cv.height); };
+  const drawPre = () => { const pair = V.mode === 'pair'; if (c) drawTo(pre, c, pair ? 150 : 300); if (pair && end) drawTo(preEnd, end, 150); };
+  const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 움직일지', placeholder: '영어로 적으면 더 잘 알아들어요', value: V.prompt, oninput: () => { V.prompt = ta.value; showSend(); } });
+  const sendPre = h('pre.aiv-send-text'), sendBox = h('details.aiv-send', null, h('summary', null, '보낼 글 보기 (앱이 영어로 적어 보내는 글)'), sendPre);
+  const sendText = () => omniPrompt({ mode: V.mode, prompt: ta.value.trim(), refs, names, lines: V.lines, sound: V.sound, soundText: V.soundText });
+  const imgsNow = () => V.mode === 'image' ? 1 : V.mode === 'pair' ? 2 : V.mode === 'ref' ? refs.length : 0;
+  const est = h('p.dlg-text.api-est'), resName = r => r === '4k' ? '4K' : r;
+  const vEst = () => { const o = { imgs: imgsNow(), text: sendText() }, fin = OMNI.draft.includes(V.res) ? estVid(V.model, '1080p', V.sec, o) : null; return estText(estVid(V.model, V.res, V.sec, o), `${V.sec}초 기준 (${resName(V.res)})` + (fin != null ? ` · 같은 길이를 1080p로 완성하면 약 ${money(fin)}` : ''), 'video', V.model); };
+  const showSend = () => { sendPre.textContent = sendText(); est.textContent = vEst(); };
+  const save = () => settings.set('vid', { model: V.model, res: V.res, sec: V.sec, prompt: ta.value.trim(), fit: V.fit, sound: V.sound, soundText: V.soundText, lines: V.lines.filter(l => (l.text || '').trim()), m12: true });
+  const sel = (label, opts, val, on) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === val }, t))));
+  const step = (n, t, ...kids) => h('section.aiv-step', null, h('h3.sec', null, `${n}. ${t}`), ...kids);
+  const pickFirst = async () => { const p = await pickPic('첫 장면 그림 고르기'); if (p) { c = { name: p.name, w: p.pic.width, h: p.pic.height, flat: p.pic }; paintForm(); } };
+  const pickEnd = async () => { const p = await pickPic('끝 장면 그림 고르기'); if (p) { end = p; paintForm(); } };
+  const addRef = async g => { const p = await pickPic(`${GROUPS.find(x => x[0] === g)[1]} 그림 고르기`); if (p) { refs.push({ g, pic: p.pic, name: p.name, label: '' }); paintForm(); } };
+  const room = g => { const n = refs.filter(r => r.g === g).length; return refs.length < OMNI.refMax && (g === 'M' || n < OMNI.refPer); };
+  CUR = { setFirst: (pic, name) => { c = { name, w: pic.width, h: pic.height, flat: pic }; paintForm(); }, setEnd: (pic, name) => { end = { pic, name }; paintForm(); }, addRef: (g, pic, name, label = '') => { if (!room(g)) return false; refs.push({ g, pic, name, label }); paintForm(); return true; }, V, refs, names };
+  const intro = () => bridge ? `영상 작업실의 '${c.name}' 장면에서 '${end ? end.name : ''}' 장면으로 넘어가는 영상을 만들어요. 다 되면 두 장면 사이에 넣거나 앞 장면을 바꿔요.`
+    : scene ? `영상 작업실의 '${c.name}' 장면 그림을 첫 장면으로 삼아 짧은 영상을 만들어요. 영상은 가로(16:9)나 세로(9:16)로만 만들 수 있어서, 그림을 그 비율로 다듬어 보내요.`
+      : c ? `지금 그림판(${c.name})으로 짧은 영상을 만들어요. 아래 차례대로 고르고 적은 뒤 '영상 만들기'를 눌러요.` : '그림판을 열지 않아도 글이나 고른 그림으로 영상을 만들 수 있어요. 전에 만든 영상은 오른쪽에서 볼 수 있어요.';
+  const stuff = () => {
+    const m = V.mode, out = [];
+    if (m === 'image' || m === 'pair') {
+      if (!c) out.push(h('p.aiv-text', null, '첫 장면 그림이 없어요. 그림판을 열거나 아래에서 골라 주세요.'));
+      if (m === 'image') { if (c) out.push(pre, h('p.aiv-text', null, '위 그림이 보낼 첫 장면이에요.')); }
+      else out.push(h('div.aiv-pair', null, h('figure', null, c ? pre : h('div.aiv-empty', null, '첫 장면'), h('figcaption', null, '첫 장면' + (c ? `: ${c.name}` : ''))), h('span.aiv-arrow', { 'aria-hidden': 'true' }, '→'), h('figure', null, end ? preEnd : h('div.aiv-empty', null, '끝 장면'), h('figcaption', null, '끝 장면' + (end ? `: ${end.name}` : '')))));
+      out.push(h('div.btn-row.wrap', null, h('button.btn.small', { onclick: pickFirst }, c ? '첫 장면 바꾸기…' : '첫 장면 고르기…'), m === 'pair' ? h('button.btn.small' + (end ? '' : '.primary'), { onclick: pickEnd }, end ? '끝 장면 바꾸기…' : '끝 장면 고르기…') : null));
+      if (c || end) out.push(sel('맞추는 법', FITS, V.fit, v => { V.fit = v; drawPre(); }));
+      if (m === 'pair') out.push(h('p.aiv-text', null, '두 그림의 인물·배경이 비슷할수록 자연스럽게 이어져요. 끝 장면은 열린 다른 그림판, 보관함, 파일에서 골라요.'));
+    } else if (m === 'ref') {
+      out.push(h('p.aiv-text', null, `참고 그림은 모두 ${OMNI.refMax}장까지예요. 인물은 둘까지, 한 명에 ${OMNI.refPer}장까지 넣어요. 앱이 그림마다 무슨 그림인지 영어로 적어서 같이 보내요.`));
+      for (const [g, t] of GROUPS) {
+        const mine = refs.filter(r => r.g === g);
+        out.push(h('div.aiv-refs', { 'data-g': g }, h('div.aiv-refs-head', null, h('b', null, t), g !== 'M' ? h('input.text', { type: 'text', value: names[g], placeholder: '이름 (안 적어도 돼요)', 'aria-label': `${t} 이름`, maxlength: 30, oninput: e => { names[g] = e.target.value; showSend(); } }) : null),
+          h('div.aiv-slots', null, mine.map(r => h('div.aiv-slot', null, h('span.aiv-thumb', null, thumb(r.pic), h('button.icon-btn', { title: '빼기', 'aria-label': `${t} ${mine.indexOf(r) + 1} 빼기`, onclick: () => { refs.splice(refs.indexOf(r), 1); paintForm(); } }, icon('close', 12))), g === 'M' ? h('input.text', { type: 'text', value: r.label, placeholder: '예: 비 오는 카페', maxlength: 40, 'aria-label': `${t} ${mine.indexOf(r) + 1} 설명`, oninput: e => { r.label = e.target.value; showSend(); } }) : h('small', null, r.name))),
+          room(g) ? h('button.btn.small', { onclick: () => addRef(g) }, '+ 그림 넣기') : null)));
+      }
+    } else out.push(h('p.aiv-text', null, '그림 없이 만들어요. 아래 칸에 누가, 어디서, 무엇을 하는지 자세히 적어 주세요.'));
+    if (bridge) out.push(sel('다 되면', [['between', '두 장면 사이에 넣기'], ['replace', '앞 장면을 이 영상으로 바꾸기']], V.how, v => { V.how = v; }));
+    else if (scene) out.push(h('label.check', { title: '창을 닫아도 다 되면 바뀌어요. 되돌리기로 돌아갈 수 있어요.' }, h('input', { type: 'checkbox', checked: V.swap, 'aria-label': '다 되면 이 장면을 영상으로 바꾸기', onchange: e => { V.swap = e.target.checked; } }), '다 되면 이 장면을 이 영상으로 바꾸기'));
+    return out;
+  };
+  const lineRows = () => V.lines.map((l, i) => h('div.aiv-line', null,
+    h('input.text', { type: 'text', value: l.who || '', placeholder: '인물', 'aria-label': `대사 ${i + 1} 인물`, maxlength: 30, oninput: e => { l.who = e.target.value; showSend(); } }),
+    h('input.text', { type: 'text', value: l.text || '', placeholder: '대사', 'aria-label': `대사 ${i + 1}`, oninput: e => { l.text = e.target.value; showSend(); } }),
+    h('select.text', { 'aria-label': `대사 ${i + 1} 말투`, onchange: e => { l.tone = e.target.value; showSend(); } }, EMO.map(([v, t]) => h('option', { value: v, selected: (l.tone || '') === v }, t))),
+    h('button.icon-btn', { title: '이 대사 빼기', 'aria-label': `대사 ${i + 1} 빼기`, onclick: () => { V.lines.splice(i, 1); paintForm(); } }, icon('close', 12))));
+  const formEl = h('div.aiv-form');
+  const paintForm = () => {
+    const m = V.mode, hi = m === 'pair' ? OMNI.pairMax : OMNI.max; V.sec = omniSec(m, V.sec);
+    const secOut = h('b.aiv-sec', null, `${V.sec}초`);
+    formEl.replaceChildren(
+      h('p.dlg-text', null, intro()),
+      step(1, '만드는 방식', h('div.aiv-modes', { role: 'radiogroup', 'aria-label': '만드는 방식' }, MODES.map(([k, t, d]) => h('button.aiv-mode' + (k === m ? '.on' : ''), { role: 'radio', 'aria-checked': String(k === m), 'data-mode': k, onclick: () => { if (V.mode !== k) { V.mode = k; paintForm(); } } }, h('b', null, t), h('small', null, d))))),
+      step(2, '재료', ...stuff()),
+      step(3, '움직임·소리', h('label.stack', null, h('span.field-name', null, m === 'text' ? '어떤 장면인지' : m === 'ref' ? '어떤 장면을 만들지' : '어떻게 움직일지'), ta),
+        h('div.btn-row.wrap', null, IDEAS.map(([t, p]) => h('button.btn.small', { onclick: () => { ta.value = (ta.value.trim() + ' ' + p).trim(); V.prompt = ta.value; showSend(); } }, t))),
+        h('div.aiv-lines', null, h('span.field-name', null, '대사 (인물이 소리 내어 말해요. 입 모양도 맞춰요)'), ...lineRows(), h('button.btn.small', { onclick: () => { V.lines.push({ who: '', text: '', tone: '' }); paintForm(); const r = formEl.querySelectorAll('.aiv-line'); if (r.length) r[r.length - 1].querySelectorAll('input')[1].focus(); } }, '+ 대사 더하기')),
+        sel('소리', SOUNDS, V.sound, v => { V.sound = v; showSend(); }),
+        h('label.field', null, h('span.field-name.w', null, '소리 설명'), h('input.text', { type: 'text', value: V.soundText, placeholder: '예: 빗소리, 잔잔한 피아노', 'aria-label': '소리 설명', oninput: e => { V.soundText = e.target.value; showSend(); } })),
+        V.sound === 'none' && V.lines.some(l => (l.text || '').trim()) ? h('p.aiv-text', null, '소리 없음을 고르면 대사는 보내지 않아요.') : null),
+      step(4, '길이·화질', h('label.field', null, h('span.field-name.w', null, '길이'), h('input', { type: 'range', min: OMNI.min, max: hi, step: 1, value: V.sec, 'aria-label': '길이 (초)', oninput: e => { V.sec = +e.target.value; secOut.textContent = `${V.sec}초`; showSend(); } }), secOut),
+        m === 'pair' ? h('p.aiv-text', null, '첫→끝 잇기는 10초까지만 만들 수 있어요.') : null,
+        sel('화면 비율', [['', `알아서 (${auto()[0] === '16:9' ? '가로' : '세로'} ${auto()[0]})`], ['16:9', '가로 16:9'], ['9:16', '세로 9:16']], V.ratio, v => { V.ratio = v; drawPre(); }),
+        h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; showSend(); } }, RESES.map(([g, L]) => h('optgroup', { label: g }, L.map(([v, t]) => h('option', { value: v, selected: V.res === v }, t)))))),
+        h('p.aiv-text', null, '처음에는 초안(360p·720p)으로 움직임을 보고, 마음에 드는 영상만 오른쪽에서 \'고화질로 완성하기\'를 누르면 돈이 덜 들어요. 1080p·4K는 구글이 늘려서 만든 화질이에요.'), est),
+      sendBox,
+      h('details.aiv-adv', null, h('summary', null, '고급'), h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: V.model, 'aria-label': '영상 모델', onchange: e => { V.model = e.target.value.trim() || OMNI.model; showSend(); } })), h('p.aiv-text', null, `기본은 ${OMNI.model}이에요. 다른 모델 이름을 적으면 그 모델로 보내요.`)),
+      h('button.btn.primary', { onclick: go }, '영상 만들기'),
+      h('p.dlg-text', null, '영상은 결제를 연결한 키에서만 만들 수 있고 요금이 커요. 만드는 동안 이 창을 닫아도 계속 만들어지고, 다 되면 알려 드려요. 구글의 영상 거름막은 끌 수 없어서 수위 있는 그림은 거절될 수 있어요.'));
+    drawPre(); showSend();
+  };
+  const go = () => {
+    const m = V.mode; V.prompt = ta.value.trim();
+    if ((m === 'image' || m === 'pair') && !c) { toast('첫 장면 그림이 없어요. 그림판을 열거나 \'첫 장면 고르기…\'로 골라 주세요.', 'err'); return; }
+    if (m === 'pair' && !end) { toast('끝 장면 그림을 골라 주세요.', 'err'); return; }
+    if (m === 'ref' && !refs.length) { toast('참고 그림을 한 장 이상 넣어 주세요.', 'err'); return; }
+    if (m === 'text' && !V.prompt && !V.lines.some(l => (l.text || '').trim())) { toast('어떤 장면인지 적어 주세요.', 'err'); return; }
+    if (!okKey()) { toast('성인 확인과 제미나이 API 키가 필요해요. 설정 > AI와 API에서 넣어 주세요.', 'err'); return; }
+    save();
+    const ratio = ratioNow(), sec = omniSec(m, V.sec), text = sendText(), first = c, last = end, R = refs.map(r => ({ ...r })), fit = V.fit;
+    const getImages = async () => m === 'image' ? [jpg(firstFrame(await flatOf(first), ratio[1], fit))] : m === 'pair' ? [jpg(firstFrame(await flatOf(first), ratio[1], fit)), jpg(firstFrame(last.pic, ratio[1], fit))] : m === 'ref' ? R.map(r => encPic(r.pic)) : [];
+    const name = m === 'pair' ? `${first.name} → ${last.name}` : (m === 'image' && first) ? first.name : m === 'ref' ? (names.A.trim() || R[0].name) + ' 참고' : (V.prompt || '글로 만든 영상').slice(0, 24);
+    makeVideo({ kind: 'new', mode: m, model: V.model, res: V.res, ratio: ratio[0], sec, text, prompt: V.prompt, imgs: imgsNow(), getImages, name, keep: true, scene: V.swap && !bridge ? scene : null, bridge: bridge ? { ...bridge, how: V.how } : null,
+      req: { mode: m, prompt: V.prompt, lines: V.lines.filter(l => (l.text || '').trim()).map(l => ({ ...l })), sound: V.sound, soundText: V.soundText, sec, res: V.res, ratio: ratio[0], fit, names: { ...names }, refs: R.map(r => ({ g: r.g, label: r.label, name: r.name })), text } });
+  };
+  // ---- 오른쪽: 만드는 중인 것, 만든 영상과 다듬은 판 ----
+  const list = h('div.aiv-list'), urls = new Map(); let open = (vids()[0] || {}).id || null, fol = null;   // fol = { id, kind }: 열어 둔 다듬기 칸
   const urlOf = async v => { if (!urls.has(v.id)) { const b = await idb.get('blobs', 'vid:' + v.id); urls.set(v.id, b ? URL.createObjectURL(b) : ''); } return urls.get(v.id); };
   const when = t => new Date(t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' });
+  const runHead = it => it.status === 'fail' ? '만들지 못했어요' : `${it.kind && it.kind !== 'new' ? KINDS[it.kind] + ' ' : ''}만드는 중 (${Math.round((Date.now() - it.t0) / 1000)}초째)`;
+  const followGo = (v, kind, o = {}) => {
+    if (!okKey()) { toast('성인 확인과 제미나이 API 키가 필요해요. 설정 > AI와 API에서 넣어 주세요.', 'err'); return; }
+    const add = kind === 'extend' ? o.add : 0, res = kind === 'up' ? o.res : v.res, sec = kind === 'extend' ? add : (v.sec || 8);
+    fol = null; open = v.id;
+    makeVideo({ kind, mode: kind, model: v.model, res, ratio: v.ratio, sec, total: kind === 'extend' ? (v.sec || 0) + add : v.sec, text: omniPrompt({ mode: kind, prompt: o.prompt || '', add }), prompt: o.prompt || '', prev: v.iid, parent: v.id, name: v.name, imgs: 0, prevSec: v.sec || 8, prevRes: v.res });
+  };
+  const followBox = v => {
+    if (!fol || fol.id !== v.id) return null;
+    const cancel = h('button.btn.small', { onclick: () => { fol = null; paint(); } }, '취소'), S = v.sec || 8;
+    if (fol.kind === 'edit') {
+      if (S > OMNI.editMax) return h('div.aiv-follow', null, h('p.aiv-text', null, `말로 고칠 수 있는 영상은 ${OMNI.editMax}초까지예요. 이 영상은 ${S}초라 고칠 수 없어요.`), cancel);
+      const t = h('textarea.text.area', { rows: 2, 'aria-label': '고칠 내용', placeholder: '예: 배경을 밤으로 바꿔 줘. 영어로 적으면 더 정확해요 (Make it night).' });
+      return h('div.aiv-follow', null, h('p.aiv-text', null, '이 영상을 바탕으로 말한 곳만 고친 새 판을 만들어요. 원래 영상은 그대로 남아요.'), t, h('p.dlg-text.api-est', null, estText(estVid(v.model, v.res, S, { imgs: 0, prevSec: S, prevRes: v.res }), `${S}초 기준`, 'video', v.model)),
+        h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => { if (!t.value.trim()) { toast('어떻게 고칠지 적어 주세요.', 'err'); return; } followGo(v, 'edit', { prompt: t.value.trim() }); } }, '고친 판 만들기'), cancel));
+    }
+    if (fol.kind === 'extend') {
+      const room = Math.min(OMNI.addMax, OMNI.total - S);
+      if (room < OMNI.addMin) return h('div.aiv-follow', null, h('p.aiv-text', null, `이미 ${S}초예요. 이어 만들기는 모두 ${OMNI.total}초까지만 돼요.`), cancel);
+      let add = Math.min(5, room); const out = h('b', null, `${add}초 더 → 모두 ${S + add}초`), t = h('textarea.text.area', { rows: 2, 'aria-label': '이어질 내용', placeholder: '이어서 무엇이 일어날지 (안 적으면 자연스럽게 이어요)' });
+      return h('div.aiv-follow', null, h('p.aiv-text', null, `영상 끝에서 이어서 ${OMNI.addMin}~${room}초를 더 만들어요. 한 영상은 모두 ${OMNI.total}초까지 이을 수 있어요.`),
+        h('label.field', null, h('span.field-name.w', null, '더할 길이'), h('input', { type: 'range', min: OMNI.addMin, max: room, step: 1, value: add, 'aria-label': '이어 붙일 길이 (초)', oninput: e => { add = +e.target.value; out.textContent = `${add}초 더 → 모두 ${S + add}초`; } }), out), t,
+        h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => followGo(v, 'extend', { add, prompt: t.value.trim() }) }, '이어 만들기'), cancel));
+    }
+    let res = '1080p';
+    const e1 = () => estText(estVid(v.model, res, S, { imgs: 0, prevSec: S, prevRes: v.res }), `${S}초, ${resName(res)} 기준`, 'video', v.model), ep = h('p.dlg-text.api-est', null, e1());
+    return h('div.aiv-follow', null,
+      h('p.aiv-text', null, '이 초안을 바탕으로 같은 영상을 고화질로 다시 그려 달라고 이어서 요청해요. 움직임은 거의 그대로지만 아주 조금 달라질 수 있어요.'),
+      h('p.aiv-text', null, '구글 서버에 이 영상의 기록이 없으면(시간이 지나 지워졌거나 이어서 고치기를 받지 않으면), 같은 설정으로 새로 만들 수 있어요. 그때는 움직임이 처음과 달라져요.'),
+      sel('완성 화질', [['1080p', '1080p'], ['4k', '4K']], res, x => { res = x; ep.textContent = e1(); }), ep,
+      h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => followGo(v, 'up', { res }) }, '고화질로 만들기'), cancel));
+  };
+  const itemOf = async (v, sub, kids) => {
+    const on = v.id === open, src = on ? await urlOf(v) : '', tag = sub || kids ? `v${v.ver || 1}` : '', draft = !v.res || OMNI.draft.includes(v.res), noIid = !v.iid, why = noIid ? '예전에 만든 영상이라 이어서 고칠 수 없어요' : '';
+    const fb = (kind, label, tip, dis) => h('button.btn.small' + (fol && fol.id === v.id && fol.kind === kind ? '.on' : ''), { disabled: noIid || dis, title: why || tip, onclick: () => { fol = fol && fol.id === v.id && fol.kind === kind ? null : { id: v.id, kind }; paint(); } }, label);
+    return h('div.aiv-item' + (on ? '.on' : '') + (sub ? '.sub' : ''), { 'data-vid': v.id },
+      h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, sub ? `${tag} · ${KINDS[v.kind] || '다듬은 판'}` : (tag ? `${v.name} (${tag})` : v.name)), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${resName(v.res)}${v.sec ? `, ${v.sec}초` : ''}, ${(v.size / 1048576).toFixed(1)}MB${v.usd ? `, 약 ${money(v.usd)}` : ''}`)),
+      on ? (src ? h('video.vid-out', { src, controls: true, loop: true, autoplay: true, muted: true, playsinline: true }) : h('p.aiv-text', null, '영상 파일을 찾지 못했어요.')) : null,
+      on ? h('p.aiv-prompt', null, v.prompt || '(움직임 설명 없음)') : null, on && v.note ? h('p.aiv-text', null, v.note) : null,
+      on ? h('div.btn-row.wrap', null,
+        h('button.btn.small.primary', { disabled: !src, onclick: async () => download(await idb.get('blobs', 'vid:' + v.id), `${v.name} 영상 ${v.id.slice(-4)}.mp4`) }, 'MP4로 저장'),
+        h('button.btn.small', { disabled: !src, title: '영상을 클립 하나(장면 한 칸)로 영상 작업실에 넣어요. 거기서 자막·소리·효과를 더하고 다시 내보낼 수 있어요.', onclick: async () => { const b = await idb.get('blobs', 'vid:' + v.id), { clipToScenes } = await import('../rooms/video.js'); d.close(); settings.set('room', 'video'); clipToScenes(new File([b], `${v.name} AI 영상.mp4`, { type: b.type || 'video/mp4' })); } }, '영상 작업실로 보내기'),
+        h('button.btn.small', { onclick: () => { const q = (v.kind === 'new' || v.kind === 'redo') && v.req ? v.req : null; ta.value = q ? q.prompt : v.prompt || ''; if (q) Object.assign(V, { lines: (q.lines || []).map(l => ({ ...l })), sound: q.sound || '', soundText: q.soundText || '', sec: q.sec || V.sec }); V.prompt = ta.value; paintForm(); ta.focus(); } }, '이 말로 다시 쓰기'), h('span.grow'),
+        h('button.icon-btn', { title: '이 영상 지우기', 'aria-label': `${v.name} 영상 지우기`, onclick: () => delVid(v) }, icon('trash'))) : null,
+      on ? h('div.btn-row.wrap.aiv-polish', null, h('span.field-name', null, '결과 다듬기'),
+        fb('edit', '말로 고치기', '이 영상을 바탕으로 말한 곳만 고친 새 판을 만들어요'),
+        fb('extend', '뒤로 이어 만들기', `영상 끝에서 이어서 더 만들어요 (모두 ${OMNI.total}초까지)`),
+        draft ? fb('up', '고화질로 완성하기', '이 초안을 1080p·4K로 다시 만들어요', (v.sec || 0) > OMNI.editMax) : null) : null,
+      on ? followBox(v) : null);
+  };
+  const delVid = async v => {
+    const gone = [v, ...treeOf(v)];
+    if (!await confirmBox('AI 영상 지우기', gone.length > 1 ? `'${v.name}' 영상과 거기서 다듬은 판 ${gone.length - 1}개를 지워요. 영상 파일까지 지워서 되돌리기로 돌아오지 않아요.` : `'${v.name}' 영상을 지워요. 영상 파일까지 지워서 되돌리기로 돌아오지 않아요.`, '지우기', true)) return;
+    state.project.videos = vids().filter(x => !gone.includes(x));
+    for (const x of gone) { await idb.del('blobs', 'vid:' + x.id); if (x.inp) await idb.del('blobs', 'vin:' + x.id).catch(() => {}); if (urls.get(x.id)) URL.revokeObjectURL(urls.get(x.id)); urls.delete(x.id); }
+    commit('AI 영상 지우기'); paint();
+  };
   const paint = async focus => {
     if (focus) open = focus;
     const rows = [];
-    for (const it of RUN) rows.push(h('div.aiv-item' + (it.status === 'fail' ? '.fail' : '.run'), null,
-      h('div.aiv-head', null, h('b', null, it.status === 'fail' ? '만들지 못했어요' : `만드는 중 (${Math.round((Date.now() - it.t0) / 1000)}초째)`), h('span.grow'), it.status === 'fail' ? h('button.btn.small', { onclick: () => { ta.value = it.prompt; RUN.splice(RUN.indexOf(it), 1); paint(); } }, '같은 말로 다시 쓰기') : h('button.btn.small', { onclick: () => it.stop && it.stop() }, '멈추기'), it.status === 'fail' ? h('button.icon-btn', { title: '목록에서 지우기', 'aria-label': '실패한 것 지우기', onclick: () => { RUN.splice(RUN.indexOf(it), 1); paint(); } }, icon('close', 12)) : null),
-      it.status === 'run' ? h('div.job-bar.wait', null, h('span')) : null, h('p.aiv-text', null, it.text), h('p.aiv-prompt', null, it.prompt || '(움직임 설명 없음)')));
-    for (const v of vids()) {
-      const on = v.id === open, src = on ? await urlOf(v) : '';
-      rows.push(h('div.aiv-item' + (on ? '.on' : ''), null,
-        h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, v.name), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${v.res}, ${(v.size / 1048576).toFixed(1)}MB${v.usd ? `, 약 ${money(v.usd)}` : ''}`)),
-        on ? (src ? h('video.vid-out', { src, controls: true, loop: true, autoplay: true, muted: true, playsinline: true }) : h('p.aiv-text', null, '영상 파일을 찾지 못했어요.')) : null,
-        on ? h('p.aiv-prompt', null, v.prompt || '(움직임 설명 없음)') : null, on && v.note ? h('p.aiv-text', null, v.note) : null,
-        on ? h('div.btn-row', null,
-          h('button.btn.small.primary', { disabled: !src, onclick: async () => download(await idb.get('blobs', 'vid:' + v.id), `${v.name} 영상 ${v.id.slice(-4)}.mp4`) }, 'MP4로 저장'),
-          h('button.btn.small', { disabled: !src, title: '영상을 클립 하나(장면 한 칸)로 영상 작업실에 넣어요. 거기서 자막·소리·효과를 더하고 다시 내보낼 수 있어요.', onclick: async () => { const b = await idb.get('blobs', 'vid:' + v.id), { clipToScenes } = await import('../rooms/video.js'); d.close(); settings.set('room', 'video'); clipToScenes(new File([b], `${v.name} AI 영상.mp4`, { type: b.type || 'video/mp4' })); } }, '영상 작업실로 보내기'),
-          h('button.btn.small', { onclick: () => { ta.value = v.prompt; ta.focus(); } }, '이 말로 다시 쓰기'), h('span.grow'),
-          h('button.icon-btn', { title: '이 영상 지우기', 'aria-label': `${v.name} 영상 지우기`, onclick: async () => { if (!await confirmBox('AI 영상 지우기', `'${v.name}' 영상을 지워요. 영상 파일까지 지워서 되돌리기로 돌아오지 않아요.`, '지우기', true)) return; state.project.videos = vids().filter(x => x !== v); await idb.del('blobs', 'vid:' + v.id); if (urls.get(v.id)) URL.revokeObjectURL(urls.get(v.id)); urls.delete(v.id); commit('AI 영상 지우기'); paint(); } }, icon('trash'))) : null));
+    for (const it of RUN) { const b = h('b', null, runHead(it)); it.head = b; rows.push(h('div.aiv-item' + (it.status === 'fail' ? '.fail' : '.run'), null,
+      h('div.aiv-head', null, b, h('span.grow'),
+        it.status === 'fail' && it.redo ? h('button.btn.small.primary', { onclick: async () => { if (await redoSame(it.J)) { RUN.splice(RUN.indexOf(it), 1); paint(); } } }, '같은 설정으로 새로 만들기') : null,
+        it.status === 'fail' ? h('button.btn.small', { onclick: () => { ta.value = it.prompt || ''; V.prompt = ta.value; RUN.splice(RUN.indexOf(it), 1); paint(); showSend(); } }, '같은 말로 다시 쓰기') : h('button.btn.small', { onclick: () => it.stop && it.stop() }, '멈추기'),
+        it.status === 'fail' ? h('button.icon-btn', { title: '목록에서 지우기', 'aria-label': '실패한 것 지우기', onclick: () => { RUN.splice(RUN.indexOf(it), 1); paint(); } }, icon('close', 12)) : null),
+      it.status === 'run' ? h('div.job-bar.wait', null, h('span')) : null, h('p.aiv-text', null, it.text), h('p.aiv-prompt', null, it.prompt || '(움직임 설명 없음)'))); }
+    const L = vids();
+    for (const v of L.filter(x => !x.parent || !vidById(x.parent, L))) {
+      const kids = treeOf(v, L);
+      rows.push(await itemOf(v, false, kids.length > 0));
+      for (const k of kids) rows.push(await itemOf(k, true, true));
     }
-    if (!rows.length) rows.push(h('p.empty', null, '아직 만든 영상이 없어요. 왼쪽에서 움직임을 적고 영상 만들기를 누르면, 만드는 과정과 결과가 여기에 나와요.'));
+    if (!rows.length) rows.push(h('p.empty', null, '아직 만든 영상이 없어요. 왼쪽에서 차례대로 고르고 영상 만들기를 누르면, 만드는 과정과 결과가 여기에 나와요.'));
     list.replaceChildren(...rows);
   };
-  const go = () => {
-    if (!c) { toast('먼저 이미지 작업실에서 그림을 열어 주세요.', 'err'); return; }
-    if (!okKey) { toast('성인 확인과 제미나이 API 키가 필요해요. 설정 > AI와 API에서 넣어 주세요.', 'err'); return; }
-    V.prompt = ta.value.trim(); settings.set('vid', { ...V, ratio: undefined, swap: undefined }); makeVideo(c, { ...V }, ratioNow());
-  };
-  const tick = setInterval(() => { if (RUN.some(r => r.status === 'run')) paint(); }, 1000);
-  const d = dialog({ title: 'AI 영상', wide: true, onClose: () => { clearInterval(tick); vidPaint = null; urls.forEach(u => u && URL.revokeObjectURL(u)); },
-    body: h('div.aiv', null,
-      h('div.aiv-form', null,
-        h('p.dlg-text', null, c && c.scene ? `영상 작업실의 '${c.name}' 장면 그림을 첫 장면으로 삼아 짧은 영상을 만들어요. 영상은 가로(16:9)나 세로(9:16)로만 만들 수 있어서, 그림을 그 비율로 다듬어 보내요.` : c ? `지금 그림판(${c.name})을 첫 장면으로 삼아 짧은 영상을 만들어요. 영상은 가로(16:9)나 세로(9:16)로만 만들 수 있어서, 그림을 그 비율로 다듬어 보내요. 아래 그림이 보낼 첫 장면이에요.` : '이미지 작업실에서 그림을 열면 그 그림으로 영상을 만들 수 있어요. 전에 만든 영상은 오른쪽에서 볼 수 있어요.'),
-        c ? pre : null,
-        c ? h('label.field', null, h('span.field-name.w', null, '화면 비율'), h('select.text', { 'aria-label': '화면 비율', onchange: e => { V.ratio = e.target.value; drawPre(); } }, [['', `알아서 (${auto[0] === '16:9' ? '가로' : '세로'} ${auto[0]})`], ['16:9', '가로 16:9'], ['9:16', '세로 9:16']].map(([v, t]) => h('option', { value: v }, t)))) : null,
-        c ? h('label.field', null, h('span.field-name.w', null, '맞추는 법'), h('select.text', { 'aria-label': '맞추는 법', onchange: e => { V.fit = e.target.value; drawPre(); } }, FITS.map(([v, t]) => h('option', { value: v, selected: V.fit === v }, t)))) : null,
-        c && c.scene ? h('label.check', { title: '창을 닫아도 다 되면 바뀌어요. 되돌리기로 돌아갈 수 있어요.' }, h('input', { type: 'checkbox', checked: V.swap, 'aria-label': '다 되면 이 장면을 영상으로 바꾸기', onchange: e => { V.swap = e.target.checked; } }), '다 되면 이 장면을 이 영상으로 바꾸기') : null,
-        h('label.stack', null, h('span.field-name', null, '어떻게 움직일지'), ta),
-        h('div.btn-row.wrap', null, IDEAS.map(([t, p]) => h('button.btn.small', { onclick: () => { ta.value = (ta.value.trim() + ' ' + p).trim(); } }, t))),
-        h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; est.textContent = vEst(); } }, ['720p', '1080p'].map(r => h('option', { value: r, selected: V.res === r }, r)))),
-        h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: V.model, 'aria-label': '영상 모델', onchange: e => { V.model = e.target.value.trim(); est.textContent = vEst(); } })), est,
-        h('button.btn.primary', { disabled: !c, onclick: go }, '영상 만들기'),
-        h('p.dlg-text', null, '영상은 결제를 연결한 키에서만 만들 수 있고 요금이 커요. 만드는 동안 이 창을 닫아도 계속 만들어지고, 다 되면 알려 드려요. 구글의 영상 거름막은 끌 수 없어서 수위 있는 그림은 거절될 수 있어요.')),
-      h('div.aiv-side', null, h('h3.sec', null, '만든 영상'), list)),
+  const tick = setInterval(() => { for (const it of RUN) if (it.status === 'run' && it.head) it.head.textContent = runHead(it); }, 1000);   // 시간만 고쳐요 (다듬기 칸에 적던 글이 지워지지 않게)
+  const d = dialog({ title: 'AI 영상', wide: true, onClose: () => { clearInterval(tick); vidPaint = null; CUR = null; urls.forEach(u => u && URL.revokeObjectURL(u)); },
+    body: h('div.aiv', null, formEl, h('div.aiv-side', null, h('h3.sec', null, '만든 영상'), list)),
     buttons: [{ label: '닫기' }] });
-  vidPaint = paint; paint(); drawPre();
+  d.el.classList.add('aiv-dlg'); vidPaint = paint; paintForm(); paint();
 }
-
+export const vidUi = () => CUR;   // 시험용: 지금 열린 AI 영상 창 (그림 넣기)
 export const videoFrom = from => videoDialog(from);   // 영상 작업실 장면에서 AI 영상 만들기
 export function registerGeminiCmds() {
   addCmd({ id: 'ai.dub', title: 'AI 더빙… (제미나이)', menu: 'AI', group: 'gemini', words: '목소리 대사 읽기 tts 성우 소리 dub', run: () => dubOpen() });

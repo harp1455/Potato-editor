@@ -68,7 +68,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); P(page, "__potato.run('ai.video')"); page.wait_for_selector('video.vid-out'); assert page.locator('.aiv-item').count() == 1   # 닫았다 열어도 만든 영상이 남아 있어요
     page.keyboard.press('Escape')
     b = P(page, "__sent[0].b")
-    assert b['model'] == 'gemini-omni-1.1-flash' and b['response_format'] == {'type': 'video', 'aspect_ratio': '16:9', 'resolution': '720p'} and b['generation_config']['video_config']['task'] == 'image_to_video'
+    assert b['model'] == 'gemini-omni-1.2-flash' and b['response_format'] == {'type': 'video', 'aspect_ratio': '16:9', 'resolution': '720p', 'duration': '8s'} and b['generation_config']['video_config']['task'] == 'image_to_video'
     assert b['input'][0]['type'] == 'image' and b['input'][1]['text'].endswith('gentle wind') and 'Animate the scene as described' in b['system_instruction'] and len(b['safety_settings']) == 5
     assert [s['m'] for s in P(page, "__sent")][1:] == ['GET', 'GET']
     # 말로 그림 고치기: 그림과 말을 보내고(안내문 맨 앞, 안전 설정 5개 끔), 돌아온 그림을 받아요

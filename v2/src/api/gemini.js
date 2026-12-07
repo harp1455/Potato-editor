@@ -203,7 +203,7 @@ export async function interact(kind, type, bodies, { signal, onWait, pollMs = 30
     u8 = new Uint8Array(await res.arrayBuffer());
   }
   logUse(kind, (j && j.model) || [].concat(bodies)[0].model, j && j.usage);
-  return { u8, mime, note, usage: (j && j.usage) || null };
+  return { u8, mime, note, usage: (j && j.usage) || null, id: (j && j.id) || '' };   // id = 이 대화(interaction)의 번호: 이어서 고칠 때 써요
 }
 function pcmWav(u8, sr) {
   const b = new ArrayBuffer(44 + u8.length), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
@@ -229,4 +229,84 @@ export async function animate(model, jpegB64, prompt, ratio, resolution, opt) {
   const base = { model, input: [{ type: 'image', data: jpegB64, mime_type: 'image/jpeg' }, { type: 'text', text }], response_format: { type: 'video', aspect_ratio: ratio, resolution } };
   const r = await interact('video', 'video', [{ ...base, generation_config: { video_config: { task: 'image_to_video' } } }, base], { pollMs: 5000, ...opt });
   return { blob: new Blob([r.u8], { type: r.mime || 'video/mp4' }), note: r.note };
+}
+
+// ---- AI 영상: 제미나이 Omni 1.2 ----
+// 영상 요청의 모양은 모두 여기 한 곳에 모아 뒀어요. 구글 문서가 바뀌면 여기만 고치면 돼요 (2026-12-07에 구글 문서로 확인).
+// (?) 표시는 문서로 다 확인하지 못한 칸이에요. 서버가 그 칸을 모르면(400) 그 칸을 뺀 모양으로 한 번 더 보내요.
+export const OMNI = {
+  model: 'gemini-omni-1.2-flash',
+  old: /^gemini-omni-1\.1/,   // 구글이 2026-12-03부터 1.1 요청도 1.2로 보내고 1.2 요금으로 받아요
+  res: ['360p', '720p', '1080p', '4k'], draft: ['360p', '720p'], final: ['1080p', '4k'],   // 1080p·4K는 늘려 만든(업스케일) 화질
+  min: 3, max: 15, pairMax: 10,   // 길이(초): 첫→끝 잇기는 10초까지
+  addMin: 3, addMax: 10, total: 30, editMax: 15,   // 이어 만들기는 한 번에 3~10초, 모두 30초까지. 고칠 수 있는 영상은 15초까지
+  refMax: 6, refPer: 3,   // 참고 그림은 모두 6장, 인물 한 명에 3장까지 (인물은 둘까지)
+  // (?) generation_config.video_config.task
+  task: { image: 'image_to_video', pair: 'image_to_video', ref: 'reference_to_video', text: 'text_to_video', edit: 'edit', up: 'edit', extend: 'extend' },
+};
+// 방식마다 고를 수 있는 길이로 맞춰요 (정수 초)
+export function omniSec(mode, sec) {
+  const hi = mode === 'pair' ? OMNI.pairMax : mode === 'extend' ? OMNI.addMax : OMNI.max;
+  return Math.min(hi, Math.max(OMNI.min, Math.round(+sec || 8)));
+}
+const SOUND_TEXT = {
+  sfx: d => `Audio: natural sound effects that match the action${d ? ` (${d})` : ''}. No background music.`,
+  music: d => `Audio: background music${d ? `: ${d}` : ' that fits the mood'}.`,
+  both: d => `Audio: sound effects that match the action and background music${d ? ` (${d})` : ''}.`,
+  none: () => 'Audio: completely silent. No speech, no music, no sound effects.',
+};
+// 앱이 영어로 써서 보내는 글. o = { mode, prompt, refs: [{ g: 'A'|'B'|'M', label }], names: { A, B }, lines: [{ who, text, tone }], sound, soundText, add(이어 붙일 초) }
+export function omniPrompt(o = {}) {
+  const out = [], P = String(o.prompt || '').trim();
+  if (o.mode === 'image') out.push('Animate this image into a short video. Keep the art style, characters, colors and composition of the image exactly; start from this image as the first frame.');
+  else if (o.mode === 'pair') out.push('Make a short video that starts exactly on the first image and ends exactly on the second image. Keep the art style, characters and colors of both images, and move smoothly and naturally from the first frame to the last frame.');
+  else if (o.mode === 'ref') out.push('Make a new short video using the reference images below. Do not use any reference image as a frame; use them only to know how the characters and the setting look.');
+  else if (o.mode === 'text') out.push('Make a short video of this scene.');
+  else if (o.mode === 'edit') out.push('Edit the previous video. Keep the characters, art style, framing, timing and everything that is not mentioned exactly the same. Change:');
+  else if (o.mode === 'extend') out.push(`Extend the previous video by ${o.add || 5} seconds. Continue seamlessly from its last frame with the same characters, art style, camera and sound.`);
+  else if (o.mode === 'up') out.push('Re-render the previous video exactly as it is: the same motion, timing, framing, characters and sound, only at a higher resolution with finer detail. Do not change anything else.');
+  if (o.mode === 'ref') out.push(...refSentences(o.refs || [], o.names || {}));
+  if (P) out.push(P);
+  const L = (o.lines || []).filter(l => String(l.text || '').trim());
+  if (L.length && o.sound !== 'none') out.push('Spoken dialogue (say these exact words in the language they are written in, one speaker at a time, with accurate lip sync):\n' + L.map(l => `- ${String(l.who || '').trim() || 'A character'}${l.tone ? ` (${l.tone})` : ''}: "${String(l.text).trim().replace(/"/g, "'")}"`).join('\n'));
+  const S = SOUND_TEXT[o.sound], d = String(o.soundText || '').trim();
+  if (S) out.push(S(d)); else if (d) out.push(`Audio: ${d}.`);
+  return out.join('\n');
+}
+// 참고 그림의 역할을 말로 적어요 (구글은 <IMAGE_REF_0> 같은 표시 대신 말로 적으라고 해요). 그림은 이 차례대로 보내요
+export function refSentences(refs, names = {}) {
+  const n = i => `image ${i + 1}`, list = ix => ix.length === 1 ? n(ix[0]) : ix.slice(0, -1).map(n).join(', ') + ' and ' + n(ix.at(-1));
+  const out = [], at = g => refs.map((r, i) => (r.g === g ? i : -1)).filter(i => i >= 0);
+  for (const g of ['A', 'B']) {
+    const ix = at(g); if (!ix.length) continue;
+    const nm = String(names[g] || '').trim(), who = `Character ${g}${nm ? ` (${nm})` : ''}`;
+    out.push(`${list(ix).replace(/^i/, 'I')} ${ix.length > 1 ? 'show the same person' : 'shows'}: ${who}. Keep ${who}'s face, hair, outfit, body proportions and art style consistent with ${ix.length > 1 ? 'these images' : 'this image'}.`);
+  }
+  for (const i of at('M')) { const l = String(refs[i].label || '').trim(); out.push(`${n(i).replace(/^i/, 'I')} is a reference for the mood, setting, lighting and props${l ? ` (${l})` : ''}.`); }
+  return out;
+}
+// 보낼 요청 모양들 (앞의 것을 서버가 모르면 뒤의 것으로). o = { model, mode, images: [{ data(base64), mime }], text, ratio, res, sec, prev(이어서 고칠 대화 번호) }
+export function omniBodies(o) {
+  const input = [...(o.images || []).map(i => ({ type: 'image', data: i.data, mime_type: i.mime || 'image/jpeg' })), { type: 'text', text: o.text }];
+  const base = { model: o.model, input, response_format: { type: 'video', aspect_ratio: o.ratio, resolution: o.res, duration: `${o.sec}s` } };
+  if (o.prev) base.previous_interaction_id = o.prev;   // (?) 앞서 만든 영상을 이어서 고치기·이어 만들기·고화질로
+  return [{ ...base, generation_config: { video_config: { task: OMNI.task[o.mode] || 'image_to_video' } } }, base];
+}
+// 이어서 고치는 요청이 왜 안 됐는지: gone = 구글 서버에서 그 대화가 사라짐, nofollow = 이어서 고치는 칸을 받지 않음
+export function followFail(e) {
+  const d = String((e && e.detail) || (e && e.message) || '');
+  if (/unknown (name|field)[^.]*previous_interaction|previous_interaction[^.]*(not supported|unsupported|unknown field)/i.test(d)) return 'nofollow';
+  if ((e && e.code === 'model' && !/model/i.test(d)) || /interaction[^.]*(not found|expired|unknown|does not exist|no longer)|(not found|expired|unknown)[^.]*interaction/i.test(d)) return 'gone';
+  return '';
+}
+export async function omni(o, opt) {
+  try {
+    const r = await interact('video', 'video', omniBodies(o), { pollMs: 5000, ...opt });
+    return { blob: new Blob([r.u8], { type: r.mime || 'video/mp4' }), note: r.note, id: r.id, usage: r.usage };
+  } catch (e) {
+    const f = o.prev ? followFail(e) : '';
+    if (f === 'gone') throw new ApiError('gone', '이 영상을 만든 기록이 구글 서버에서 사라져서 이어서 고칠 수 없어요 (기록은 얼마 뒤 지워져요). 같은 설정으로 새로 만들 수는 있어요.', e.detail || e.message);
+    if (f === 'nofollow') throw new ApiError('nofollow', '이 모델은 만든 영상을 이어서 고치는 요청을 받지 않았어요. 같은 설정으로 새로 만들 수는 있어요.', e.detail || e.message);
+    throw e;
+  }
 }

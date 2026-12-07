@@ -1040,7 +1040,7 @@ export const videoRoom = {
       e.preventDefault(); if (!V.sel.has(x.id) || V.focus) { if (!V.sel.has(x.id)) V.sel = new Set([x.id]); V.focus = null; emit(); }
       const at = clamp(tAt(e), 0, total(seqOf()));
       const L = picks(seqOf()), multi = L.length > 1, gN = grpScenes(seqOf(), x).length;
-      showMenu([{ label: '누른 자리에서 나누기', run: () => splitAt(at) }, mi('재생 막대 자리에서 나누기', 'video.split'), ...(x.clip && !multi ? [mi('이 영상 장면을 한 장씩 풀기…', 'video.explode')] : []), ...(x.mediaId && !multi ? [mi('AI 영상으로 바꾸기…', 'video.aiVideo')] : []),
+      showMenu([{ label: '누른 자리에서 나누기', run: () => splitAt(at) }, mi('재생 막대 자리에서 나누기', 'video.split'), ...(x.clip && !multi ? [mi('이 영상 장면을 한 장씩 풀기…', 'video.explode')] : []), ...(x.mediaId && !multi ? [mi('AI 영상으로 바꾸기…', 'video.aiVideo')] : []), ...(bridgePair() ? [mi('앞뒤 장면 잇기… (AI 영상)', 'video.aiBridge')] : []),
         '-', mi('넘김 고르기…', 'video.trans'), ...(x.rig || x.mediaId ? [mi(x.rig ? '캐릭터 움직이기로 고치기…' : '캐릭터 움직이기…', 'video.rig')] : []), ...(x.seq ? [mi('한 장씩 풀기', 'video.explode')] : []), ...(multi ? [mi('한 장면으로 묶기', 'video.bundle')] : []),
         '-', mi('복제', 'video.dup'), mi('앞으로 옮기기', 'video.left'), mi('뒤로 옮기기', 'video.right'),
         '-', mi('모두 고르기', 'video.selectAll'), ...(gN > 1 ? [{ label: `같은 움짤·영상 장면 모두 고르기 (${gN}장)`, run: () => run('video.selectGroup') }] : []),
@@ -1441,7 +1441,7 @@ export const videoRoom = {
 // 영상 파일 → 클립 하나. 움짤(GIF·WebP)만 장면들로 풀어요. frames = true면 영상도 구간을 골라 한 장씩 풀어요 (움짤처럼 장면마다 손볼 때)
 function importClip(frames) { const inp = h('input', { type: 'file', accept: frames === true ? 'video/*' : 'video/*,.mkv,.mov,.m4v,image/gif,image/webp' }); inp.onchange = () => { if (inp.files[0]) clipToScenes(inp.files[0], frames === true, insAt()).then(n => { if (n) showMade(); }); }; inp.click(); }   // 넣는 자리는 Ctrl+O와 같아요 (고른 장면 뒤나 재생 막대 자리)
 // 영상 파일을 통째로 장면 하나(클립)로 넣어요. 소리도 같이 따라와요
-// o = { at(넣을 자리), drop(이 장면을 바꿔 넣기: AI 영상으로 바꾼 장면 등), label }. 넣은 장면 수를 돌려줘요
+// o = { at(넣을 자리), after(이 장면 바로 뒤에: 앞뒤 장면 잇기), drop(이 장면을 바꿔 넣기: AI 영상으로 바꾼 장면 등), label }. 넣은 장면 수를 돌려줘요
 export async function addClip(f, o = {}) {
   const b = busy('영상을 넣는 중이에요.'), v = document.createElement('video'), url = URL.createObjectURL(f);
   try {
@@ -1455,7 +1455,7 @@ export async function addClip(f, o = {}) {
     const fresh = !seqOf() || !seqOf().scenes.length, s = ensureSeq();
     if (fresh) { firstSize(s, W, H); s.fps = 30; }
     const x = { id: uid('s'), clip: id, name: f.name, from: 0, dur: D, cd: D, vw: W, vh: H, fit: 'contain', thumb: tc.toDataURL('image/jpeg', 0.7) };
-    const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1;
+    const j = o.drop ? s.scenes.findIndex(y => y.id === o.drop) : -1, ai = o.after ? s.scenes.findIndex(y => y.id === o.after) : -1; if (ai >= 0) o = { ...o, at: ai + 1 };
     if (j >= 0) { const y = s.scenes[j]; if (y.fade > 0) setTr(x, y.trans || '', y.fade); s.scenes.splice(j, 1, x); }   // 바꿔 넣으면 넘김은 그대로
     else { newTr(s, [x]); s.scenes.splice(o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
     V.sel = new Set([x.id]); V.focus = null; clipOf(id); commit(o.label || '영상 넣기');
@@ -1809,6 +1809,14 @@ async function interpRun(s, pairs, mult, slow, force) {
 }
 // ---- 여러 장면 한꺼번에 (8.x처럼): 빠르기, 거꾸로, 부메랑, 반으로 솎기, 효과 없이, 같은 움짤 장면 모두 고르기 ----
 const picks = s => s.scenes.filter(x => V.sel.has(x.id));
+// 앞뒤 장면 잇기: 고른 그림 장면과 바로 뒤 그림 장면 (또는 붙어 있는 그림 장면 둘을 고른 것). 없으면 null
+function bridgePair() {
+  const s = seqOf(); if (!s) return null;
+  const ix = picks(s).map(x => s.scenes.indexOf(x)).sort((a, b) => a - b);
+  if (!(ix.length === 1 || (ix.length === 2 && ix[1] === ix[0] + 1))) return null;
+  const a = s.scenes[ix[0]], b = s.scenes[ix[0] + 1];
+  return a && b && a.mediaId && b.mediaId ? [a, b] : null;
+}
 const fine = v => +(+v).toFixed(6);
 // 빠르기: 장면마다 길이를 f로 나눠요 (서로 다른 길이는 비율대로). 움직임 점·겹쳐 바뀜도 같이 빨라져요. 영상 클립은 길이를 줄이면 뒤가 잘려서 그대로 둬요
 export function speedScenes(f) {
@@ -2003,6 +2011,8 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.transAll', title: '모든 장면 사이에 같은 넘김', menu: null, group: 'trans', words: '전환 한꺼번에 페이드 서서히', enabled: () => any() && seqOf().scenes.length > 1, run: () => { const s = seqOf(), x = picks(s)[0], [v, d] = x && x.fade > 0 ? trOf(x) : [ntrOf(s).k, ntrOf(s).d]; transAll(v, d || 0.4); } });
   addCmd({ id: 'video.transNone', title: '고른 장면 넘김 없애기', menu: null, group: 'trans', words: '전환 없애기 바로 넘기기 컷', enabled: () => has() && picks(seqOf()).some(x => x.fade > 0), run: () => { picks(seqOf()).forEach(x => setTr(x, 'none')); commit('넘김 없애기'); } });
   addCmd({ id: 'video.aiVideo', title: '고른 장면을 AI 영상으로 바꾸기… (제미나이)', menu: null, group: 'scene', words: '움직이는 영상 omni 장면 바꾸기', enabled: () => { const L = inRoom() && seqOf() ? picks(seqOf()) : []; return L.length === 1 && !!L[0].mediaId; }, run: async () => { const x = picks(seqOf())[0], b = await ensureBitmap(x.mediaId); if (!b) return; const m = state.project.media.find(q => q.id === x.mediaId); (await import('../ui/geminitools.js')).videoFrom({ pic: toCanvas(b), name: m ? m.name.replace(/\.[a-z0-9]+$/i, '') : '장면', scene: x.id }); } });
+  const picName = id => { const m = state.project.media.find(q => q.id === id); return m ? m.name.replace(/\.[a-z0-9]+$/i, '') : '장면'; };
+  addCmd({ id: 'video.aiBridge', title: '앞뒤 장면 잇기… (AI 영상, 제미나이)', menu: null, group: 'scene', words: '첫 장면 끝 장면 이어 주기 사이 영상 omni 연결 전환', enabled: () => inRoom() && !!bridgePair(), run: async () => { const [a, b] = bridgePair(), A = await ensureBitmap(a.mediaId), B = await ensureBitmap(b.mediaId); if (!A || !B) return; (await import('../ui/geminitools.js')).videoFrom({ pic: toCanvas(A), name: picName(a.mediaId), mode: 'pair', end: { pic: toCanvas(B), name: picName(b.mediaId) }, bridge: { a: a.id, b: b.id } }); } });
   const item = () => inRoom() && !!curItem();
   addCmd({ id: 'video.dupItem', title: '고른 자막·글자·효과·소리 복제', menu: null, group: 'item', keys: 'Ctrl+D', words: '얹는 것 복사', enabled: item, run: dupItem });
   addCmd({ id: 'video.delItem', title: '고른 자막·글자·효과·소리 지우기', menu: null, group: 'item', words: '얹는 것 빼기 삭제 delete', enabled: item, run: delItem });

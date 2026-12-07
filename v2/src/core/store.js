@@ -520,7 +520,7 @@ const quoted = (text, out = new Set()) => { for (const x of text.matchAll(/"([a-
 const refMedia = p => [...quoted(JSON.stringify({ ...p, media: [] }))].filter(isMid);
 // 작업(또는 기록 속 모양)이 가리키는 조각 id들: 보관함 목록은 글로 바꾸지 않고 id만 넣어요 (그림이 수천 장이고 프롬프트가 길어도 정리가 멈칫하지 않게)
 const refsOf = (q, out = new Set()) => { if (!q) return out; quoted(JSON.stringify({ ...q, media: [] }), out); for (const m of q.media || []) if (m && m.id) out.add(m.id); return out; };
-export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).map(v => 'vid:' + v.id), ...(p.fonts || []).map(f => 'font:' + f.id)];
+export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).flatMap(v => ['vid:' + v.id, ...(v.inp ? ['vin:' + v.id] : [])]), ...(p.fonts || []).map(f => 'font:' + f.id)];
 export async function deleteProject(id) {
   const p = await idb.get('projects', id);
   await idb.del('projects', id); stash.delete(id); touchRecent(id, true); await idb.del('blobs', 'pt:' + id).catch(() => {});   // pt: = 작업 목록의 미리보기
@@ -530,7 +530,7 @@ export async function deleteProject(id) {
 // 보관함에서 뺀 그림은 되돌리기로 살릴 수 있게 바로 지우지 않아요. 대신 어느 작업에도, 되돌리기 기록에도, 열린 다른 탭에도 없는
 // 조각(그림·미리보기·소리·클립·영상·글꼴)을 여기서 지워요. AI 팩·연결 폴더 같은 다른 조각은 건드리지 않아요.
 // 방금(2분 안) 만든 조각은 아직 작업에 붙기 전일 수 있어서 남겨요. now = 나이와 상관없이 살펴볼 키들(지운 작업의 조각). 돌려주는 값 = { n, bytes }
-const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|font):([a-z][0-9a-z]{9,13})$/;
+const OWNED = /^(?:t:)?(m[0-9a-z]{9,13})$|^(?:aud|clip|vid|vin|font):([a-z][0-9a-z]{9,13})$/;
 // 작업 밖에서 그림 파일을 가리키는 것(일괄 처리의 '내 방법'에 담아 둔 그림판 등): pinRefs(() => 글자)로 알려 주면 정리할 때 남겨요
 const pins = []; export const pinRefs = f => { pins.push(f); };
 const pinned = () => pins.map(f => { try { return f() || ''; } catch (_) { return ''; } }).join('');

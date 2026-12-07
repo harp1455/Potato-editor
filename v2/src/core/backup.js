@@ -31,7 +31,7 @@ export async function readBackup(file) {
 // 그림 파일은 이미 있으면 다시 쓰지 않아요(같은 그림). 덮어쓰기만 백업의 파일로 바꿔요. 결과: { added, copied, replaced, skipped, ids }
 export async function restoreBackup(info, how = 'skip', onStep) {
   const keys = new Set(await idb.keys('blobs')), r = { added: 0, copied: 0, replaced: 0, skipped: 0, ids: [] }, day = info.at ? new Date(info.at) : new Date();
-  const type = async (k, e) => { const t = k.startsWith('t:') ? 'image/webp' : k.startsWith('font:') ? 'font/ttf' : ''; if (t) return t; try { return sniff(new Uint8Array(await (await e.blob()).slice(0, 16).arrayBuffer()), k.startsWith('aud:') ? 'audio/mpeg' : k.startsWith('vid:') || k.startsWith('clip:') ? 'video/mp4' : 'image/png'); } catch (_) { return ''; } };
+  const type = async (k, e) => { const t = k.startsWith('t:') ? 'image/webp' : k.startsWith('font:') ? 'font/ttf' : k.startsWith('vin:') ? 'application/json' : ''; if (t) return t; try { return sniff(new Uint8Array(await (await e.blob()).slice(0, 16).arrayBuffer()), k.startsWith('aud:') ? 'audio/mpeg' : k.startsWith('vid:') || k.startsWith('clip:') ? 'video/mp4' : 'image/png'); } catch (_) { return ''; } };
   let i = 0; const free = guardRefs(info.projects.map(x => x.p));   // 들여오는 동안 저장 공간 정리가 막 넣은 그림 파일을 지우지 않게 (작업이 아직 저장되기 전이에요)
   try {
   for (const { p, exists } of info.projects) {

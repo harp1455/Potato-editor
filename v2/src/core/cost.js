@@ -14,7 +14,8 @@ const PRICES = [
   [/^gemini-2\.5-pro/, [[null, 1.25, 10]]],
   [/^gemini-2\.5-flash-lite/, [[null, 0.1, 0.4]]],
   [/^gemini-2\.5-flash/, [[null, 0.3, 2.5]]],
-  [/^gemini-omni/, [[null, 1.5, 17.5]]],
+  [/^gemini-omni-1\.2/, [[null, 1.5, 12]]],   // 2026-12-07에 확인: 영상 1초 360p $0.023, 720p $0.07, 1080p $0.104, 4K $0.209
+  [/^gemini-omni/, [['2026-12-02', 1.5, 17.5], [null, 1.5, 12]]],   // 1.1: 12월 3일부터 구글이 1.2로 보내고 1.2 요금으로 받아요
 ];
 const dayOf = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // 기록 한 줄 → 달러 (요금을 모르는 모델은 null)
@@ -45,9 +46,10 @@ function speechSec(s) {
 }
 // 더빙: 대사마다 (지시 30 + 대사 + 말투) 보내고, 목소리 1초에 25토큰을 받아요
 export const estDub = (model, lines, style = '') => costOf({ model, in: lines.reduce((a, t) => a + 30 + tokOf(t) + tokOf(style), 0), out: lines.reduce((a, t) => a + speechSec(t) * 25, 0) });
-// AI 영상: 영상 1초당 받는 토큰 (720p 1초 = 5,792토큰)
-const VID_TOK = { '360p': 5792 / 3, '720p': 5792, '1080p': 5792 * 1.5 };
-export const estVid = (model, res, sec = 8) => costOf({ model, in: 1500, out: sec * (VID_TOK[res] || 5792) });
+// AI 영상: 영상 1초당 받는 토큰 (구글 요금표: 360p 1,931 · 720p 5,792 · 1080p 8,688 · 4K 17,376)
+export const VID_TOK = { '360p': 1931, '720p': 5792, '1080p': 8688, '4k': 17376 };
+// o = { imgs(보내는 그림 수, 기본 1), text(보내는 글), prevSec·prevRes(이어서 고칠 때 앞 영상: 다시 읽는 값은 어림) }
+export const estVid = (model, res, sec = 8, o = {}) => costOf({ model, in: 300 + (o.imgs ?? 1) * 1100 + tokOf(o.text || '') + (o.prevSec || 0) * (VID_TOK[o.prevRes] || 0), out: sec * (VID_TOK[res] || 5792) });
 // job·model을 주면 지난 기록으로 보정한 값을 보여요 (아래 calOf)
 export const estText = (usd, extra, job, model) => estMix(model, [[job, usd]], extra);
 // 여러 일을 한 번에 할 때 (예: 그림 속 글자 + 대사 번역): parts = [[일, 보정 전 달러] …]. 일마다 따로 보정해서 더해요
