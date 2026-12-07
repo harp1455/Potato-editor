@@ -1,4 +1,5 @@
 // API 금액 어림: 제미나이 요금표(100만 토큰당 달러, 2026-11-11에 확인한 값)로 계산해요. 실제 청구는 구글이 정해요.
+import { NS } from './brand.js';
 import { settings } from './settings.js';
 import { usageLog } from '../api/gemini.js';
 // [모델 이름, [[이날까지(그날 포함), 입력, 출력] …]] 마지막 칸은 그 뒤로 계속
@@ -80,7 +81,7 @@ export const estDraft = (model, bubbles, note = '') => costOf({ model, in: 1120 
 // ---- 지난 기록으로 보정 (8.x처럼): 일을 마칠 때마다 처음 어림(보정 전)과 실제로 쓴 금액을 적어 두고,
 // 같은 일·같은 모델의 최근 8번에서 (실제 ÷ 어림)의 가운데값을 다음 어림에 곱해요 (2번 이상 쌓이면, 0.3~4배 사이로)
 // 보정 전 어림을 적어 둬서, 보정이 다시 보정되며 흔들리지 않아요
-const CAL = 'potato2.costCal';
+const CAL = NS + '.costCal';
 const calLog = () => { try { const a = JSON.parse(localStorage.getItem(CAL) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
 export function calOf(job, model) {
   const R = calLog().filter(r => r.job === job && r.model === model && r.est > 0 && r.usd > 0).slice(0, 8).map(r => r.usd / r.est).sort((a, b) => a - b);

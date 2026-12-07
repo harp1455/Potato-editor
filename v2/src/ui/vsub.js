@@ -1,4 +1,5 @@
 // 영상 자막 번역: 영상에 박혀 있는 자막(따로 꺼낼 수 없는 자막)을 읽어 번역 자막으로
+import { NS } from '../core/brand.js';
 import * as MB from 'mediabunny';
 import { generate, ready } from '../api/gemini.js';
 import { settings } from '../core/settings.js';
@@ -35,8 +36,8 @@ const VS_FONT = '"Malgun Gothic","맑은 고딕","Apple SD Gothic Neo","Noto San
 const vsCfg = { src: 'auto', dst: 'ko', fps: 4, x0: 4, x1: 96, y0: 68, y1: 98, dark: false, cover: true, gloss: '', notes: '', bitrate: 0, readModel: 'gemini-3.8-flash', trModel: 'gemini-4-argon' };
 // 글자 읽기(조각 그림이 많아요)와 번역에 쓰는 모델은 따로 골라요. 어느 쪽이든 아르곤·플래시 모두 쓸 수 있어요
 const VS_MODELS = [['gemini-4-argon', 'Gemini 4 Argon'], ['gemini-4-carbon', 'Gemini 4 Carbon'], ['gemini-3.8-flash', 'Gemini 3.8 Flash (빠르고 쌈)'], ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro']];
-try { Object.assign(vsCfg, JSON.parse(localStorage.getItem('potato2VsCfg') || '{}')); } catch (_) { }
-const vsSaveCfg = () => { try { localStorage.setItem('potato2VsCfg', JSON.stringify(vsCfg)); } catch (_) { } };
+try { Object.assign(vsCfg, JSON.parse(localStorage.getItem(NS + 'VsCfg') || '{}')); } catch (_) { }
+const vsSaveCfg = () => { try { localStorage.setItem(NS + 'VsCfg', JSON.stringify(vsCfg)); } catch (_) { } };
 const vs = { built: false, file: null, url: '', W: 0, H: 0, D: 0, key: '', lines: [], scanned: false, busy: false, tk: null, cur: -2, raf: 0, from: '', to: '', msg: '', frac: 0, drop: 0 };
 const vsClock = (t, ms) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t) % 60, p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : m) + ':' + p(s) + (ms ? '.' + String(Math.floor(t * 10) % 10) : ''); };
 const vsParseT = s => { s = String(s || '').trim(); if (!s) return null; const p = s.split(':').map(Number); if (p.some(x => !isFinite(x))) return null; return p.reduce((a, x) => a * 60 + x, 0); };
@@ -390,12 +391,12 @@ async function vsTranslate(tk) {
 function vsPersist() {
   if (!vs.key) return;
   const lines = vs.lines.filter(l => l.src !== undefined).map(l => ({ t0: r2(l.t0), t1: r2(l.t1), box: [l.box.x, l.box.y, l.box.w, l.box.h].map(Math.round), src: l.src, ko: l.ko == null ? null : l.ko, fail: l.fail || undefined }));
-  let all = []; try { all = JSON.parse(localStorage.getItem('potato2VsJobs') || '[]'); } catch (_) { }
+  let all = []; try { all = JSON.parse(localStorage.getItem(NS + 'VsJobs') || '[]'); } catch (_) { }
   all = all.filter(j => j.key !== vs.key); if (lines.length) all.push({ key: vs.key, name: vs.file ? vs.file.name : '', at: Date.now(), lines });
-  for (let n = 0; n < 6; n++) { try { localStorage.setItem('potato2VsJobs', JSON.stringify(all.slice(-6))); return; } catch (_) { all.shift(); } }
+  for (let n = 0; n < 6; n++) { try { localStorage.setItem(NS + 'VsJobs', JSON.stringify(all.slice(-6))); return; } catch (_) { all.shift(); } }
 }
 function vsRestore() {
-  try { const j = JSON.parse(localStorage.getItem('potato2VsJobs') || '[]').find(x => x.key === vs.key); if (!j) return false; vs.lines = j.lines.map(l => ({ id: uid(), t0: l.t0, t1: l.t1, box: { x: l.box[0], y: l.box[1], w: l.box[2], h: l.box[3] }, src: l.src, ko: l.ko, fail: l.fail })); vs.scanned = true; return vs.lines.length > 0; } catch (_) { return false; }
+  try { const j = JSON.parse(localStorage.getItem(NS + 'VsJobs') || '[]').find(x => x.key === vs.key); if (!j) return false; vs.lines = j.lines.map(l => ({ id: uid(), t0: l.t0, t1: l.t1, box: { x: l.box[0], y: l.box[1], w: l.box[2], h: l.box[3] }, src: l.src, ko: l.ko, fail: l.fail })); vs.scanned = true; return vs.lines.length > 0; } catch (_) { return false; }
 }
 
 /* ---- 번역 자막 놓기·그리기 ---- */

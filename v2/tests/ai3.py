@@ -357,7 +357,7 @@ with sync_playwright() as pw:
 
     # 20) 상태 줄: 이번 달 API 금액과 예산. 넘으면 빨갛게, 그달에 한 번 알려요. 더빙·AI 영상은 만들기 전에 예상 금액을 보여요
     #     (예전 판의 NovelAI 기록이 남아 있어도 Anlas는 보이지 않아요)
-    P(page, "localStorage.setItem('potato2.usage', JSON.stringify([{ t: Date.now(), kind: 'translate', model: 'gemini-3.8-flash', in: 1000000, out: 0, th: 0 }, { t: Date.now(), kind: 'nai generate', model: 'nai-diffusion-4-5-full', anlas: 20 }, { t: Date.now() - 40 * 864e5, kind: 'translate', model: 'gemini-3.8-flash', in: 9000000, out: 0 }])); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.emit()")
+    P(page, "localStorage.setItem('pote.usage', JSON.stringify([{ t: Date.now(), kind: 'translate', model: 'gemini-3.8-flash', in: 1000000, out: 0, th: 0 }, { t: Date.now(), kind: 'nai generate', model: 'nai-diffusion-4-5-full', anlas: 20 }, { t: Date.now() - 40 * 864e5, kind: 'translate', model: 'gemini-3.8-flash', in: 9000000, out: 0 }])); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.emit()")
     page.wait_for_function("document.querySelector('.st-api') && document.querySelector('.st-api').textContent === 'API 750원'")
     page.click('.st-api'); page.wait_for_selector('.dlg[aria-label="API 금액과 예산"]'); page.fill('input[aria-label="이번 달 예산 (원)"]', '500'); page.click('.dlg button:has-text("정하기")')
     page.wait_for_function("document.querySelector('.st-api').textContent.includes('/ 500원') && document.querySelector('.st-api').style.color.includes('bad')"); wait_toast(page, '예산(500원)을 넘었어요')

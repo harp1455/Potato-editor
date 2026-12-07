@@ -6,3 +6,4 @@ packs/
 .cache/
 *.key
 __pycache__/
+src-tauri/*.build.json

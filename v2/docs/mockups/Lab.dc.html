@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>설정 실험실</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:left}
+.nv{height:34px;display:flex;align-items:center;padding:0 12px;border-radius:6px;font-size:13px;color:#C9CBD0}
+.lb{font-size:12px;line-height:1.5;color:#9EA3AB}
+.tg{width:36px;height:20px;border-radius:10px;flex:none;position:relative}
+.tg i{position:absolute;top:2px;width:16px;height:16px;border-radius:8px;background:#fff}
+</style>
+</helmet>
+<div style="width: 1100px; height: 760px; box-sizing: border-box; padding: 40px; background: #111214; font-family: 'IBM Plex Sans KR', system-ui, sans-serif; color: #E6E4DF; display: flex">
+<div style="flex: 1; display: flex; background: #1E2023; border: 1px solid #2F3338; border-radius: 10px; overflow: hidden">
+<nav aria-label="설정" style="width: 200px; flex: none; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; background: #1B1C1F; border-right: 1px solid #2F3338">
+<h1 style="margin: 0 0 10px 12px; font-size: 15px; font-weight: 600">설정</h1>
+<button class="nv">화면</button><button class="nv">저장과 내보내기</button><button class="nv">AI와 API 키</button><button class="nv">AI 팩</button><button class="nv">단축키</button>
+<button class="nv" style="background: #2B2A24; color: #E0A83A; font-weight: 600">실험실</button>
+<button class="nv">업데이트</button>
+</nav>
+<div style="flex: 1; padding: 24px 28px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0; font-size: 18px; font-weight: 600">실험실</h2>
+<p class="lb" style="margin: 0; font-size: 13px">아직 다듬는 중인 기능이에요. 켜면 해당 작업실의 AI 칸과 메뉴에 '실험' 표시와 함께 나타나요. 꺼 두면 화면 어디에도 보이지 않아요.</p>
+</div>
+<sc-for list="{{labs}}" as="x" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 8px; background: #17181A; border: 1px solid #2F3338">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 3px">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600">{{x.name}} <span style="font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 3px; border: 1px solid #E0A83A; color: #E0A83A">실험</span></div>
+<div class="lb">{{x.desc}}</div>
+<div class="lb" style="color: #B4B8BF">나타나는 곳: {{x.where}}</div>
+</div>
+<button class="tg" role="switch" aria-checked="{{x.checked}}" aria-label="{{x.name}} 켜기" style="background: {{x.bg}}"><i style="left: {{x.left}}"></i></button>
+</div>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="padding: 12px 16px; border-radius: 8px; border: 1px dashed #3A3F46; display: flex; flex-direction: column; gap: 4px">
+<div style="font-size: 13px; font-weight: 600; color: #B4B8BF">정식판에는 넣지 않는 것 (알파 개발자판에만)</div>
+<div class="lb">Training Studio · 흰칠 모델 직접 가르치기 · 내 리깅 모델 · 학습 데이터 내보내기</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const L = [
+      ['AI 영상 만들기', '그림 한 장과 움직임 설명으로 짧은 영상을 만들어요. 제미나이 Omni, 유료 키가 필요해요.', '이미지·영상 작업실의 AI 칸', 1],
+      ['AI 더빙', '대사를 목소리로 읽어 줘요. 캐릭터별 목소리 저장, 영상 소리 줄에 넣기.', '컷·영상 작업실의 AI 칸', 0],
+      ['영상 자막 번역', '영상에 박힌 자막을 읽어 한국어 자막으로 바꿔요. 세부 조절은 아직 다듬는 중이에요.', '영상 작업실의 AI 칸', 0],
+      ['캐릭터 움직이기', '캐릭터를 따내 뼈대로 움직여요. 켜면 작업실 줄에 "캐릭터"가 생겨요.', '맨 위 작업실 줄', 0],
+    ];
+    const labs = L.map(([name, desc, where, on]) => ({ name, desc, where, checked: on ? 'true' : 'false', bg: on ? '#E0A83A' : '#3A3F46', left: on ? '18px' : '2px' }));
+    return { labs };
+  }
+}
+</script>
+</body>
+</html>

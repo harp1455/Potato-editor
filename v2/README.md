@@ -4,7 +4,7 @@
 
     cd v2
     npm install
-    node build.mjs              # → ../dist/v2/index.html, ../dist/감자편집기2.html
+    node build.mjs              # → ../dist/v2/index.html, ../dist/포테스튜디오.html
     python3 -I tests/smoke.py   # 기본 시험 (끝에 폴더를 주면 화면 캡처를 남겨요)
 
 - `src/core` 작업 구조와 저장, 하나로 합친 되돌리기(store), 명령 목록(cmd), 설정(settings)

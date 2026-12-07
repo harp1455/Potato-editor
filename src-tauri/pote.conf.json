@@ -1,0 +1,42 @@
+{
+  "productName": "포테 스튜디오",
+  "mainBinaryName": "pote-studio",
+  "identifier": "com.harp1455.potestudio",
+  "build": {
+    "frontendDist": "../dist/v2",
+    "beforeBuildCommand": "npm --prefix v2 ci && node v2/build.mjs"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "포테 스튜디오",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "dragDropEnabled": false,
+        "maximized": true
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": true,
+    "shortDescription": "포테 스튜디오",
+    "icon": [
+      "icons-pote/32x32.png",
+      "icons-pote/128x128.png",
+      "icons-pote/128x128@2x.png",
+      "icons-pote/icon.icns",
+      "icons-pote/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/harp1455/Potato-editor/releases/download/pote-update/latest.json"
+      ]
+    }
+  }
+}

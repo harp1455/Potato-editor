@@ -301,7 +301,7 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([F_PLAIN]); page.wait_for_function("__potato.state.project.media.length === 1")
     P(page, """(async () => { __potato.state.project.media[0].fresh = true; __potato.store.commit('예전 표시'); await __potato.store.saveNow();
-      const k = 'potato2.settings', o = JSON.parse(localStorage.getItem(k) || '{}'); Object.assign(o, { naiToken: 'pst-old', nai: { prompt: 'x', vibe: null }, naiFillSeed: true, naiTool_emotion: { prompt: 'a' }, linkOn: true, linkName: 'nais3', linkInto: 'date' });
+      const k = 'pote.settings', o = JSON.parse(localStorage.getItem(k) || '{}'); Object.assign(o, { naiToken: 'pst-old', nai: { prompt: 'x', vibe: null }, naiFillSeed: true, naiTool_emotion: { prompt: 'a' }, linkOn: true, linkName: 'nais3', linkInto: 'date' });
       localStorage.setItem(k, JSON.stringify(o)); })()""")
     page.reload(); page.wait_for_function("window.__potato && __potato.store && __potato.state.project && __potato.state.project.media.length === 1"); page.wait_for_timeout(1500)
     assert page.locator('.media-tag.new').count() == 0 and page.locator('.bin-new').count() == 0 and page.locator('.st-link').count() == 0

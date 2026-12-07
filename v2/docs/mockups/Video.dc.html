@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>영상 작업실</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.mn{padding:6px 9px;border-radius:5px;font-size:13px;color:#C9CBD0}
+.ph{height:34px;display:flex;align-items:center;padding:0 12px;font-size:12px;font-weight:600;color:#B4B8BF;border-bottom:1px solid #2F3338}
+.lb{font-size:12px;color:#9EA3AB}
+.in{height:26px;border-radius:5px;background:#17181A;border:1px solid #33373D;color:#E6E4DF;font-size:12px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;box-sizing:border-box}
+.chip{height:26px;padding:0 10px;border-radius:5px;background:#26292D;border:1px solid #33373D;font-size:12px;color:#D5D7DB;display:flex;align-items:center;gap:6px}
+.rt{padding:5px 16px;border-radius:6px;color:#B4B8BF;font-size:13px}
+.tr{height:44px;display:flex;border-bottom:1px solid #26292D}
+.th{width:120px;flex:none;display:flex;align-items:center;padding:0 12px;font-size:12px;color:#B4B8BF;background:#1E2023;border-right:1px solid #2F3338}
+.tl{flex:1;position:relative}
+.cl{position:absolute;top:5px;height:34px;border-radius:4px;font-size:11px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box;overflow:hidden;white-space:nowrap;color:#111214}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #17181A; color: #E6E4DF; font-family: 'IBM Plex Sans KR', system-ui, sans-serif; font-size: 13px; overflow: hidden">
+
+<header style="height: 44px; flex: none; display: flex; align-items: center; padding: 0 10px; gap: 4px; background: #1E2023; border-bottom: 1px solid #2F3338">
+<svg viewBox="0 0 64 64" style="width: 26px; height: 26px; flex: none; margin-right: 6px" role="img" aria-label="포테 스튜디오 로고"><rect width="64" height="64" rx="14.500" fill="#17181A" stroke="#2F3338"/><defs><clipPath id="pote"><path d="M18.2 45.6C10.4 38.2 11.6 25.6 21 17.9 30 10.5 43.6 10.4 50.4 18.2 56.4 25.1 55 36.6 46.600 44.6 38.2 52.6 25.4 52.4 18.2 45.6Z"/></clipPath></defs><g transform="translate(1.6 0)"><g clip-path="url(#pote)"><rect x="-8" y="0" width="80" height="23.9" fill="#F4CF7A" transform="rotate(-9 32 32)"/></g></g><g transform="translate(0 0)"><g clip-path="url(#pote)"><rect x="-8" y="28.1" width="80" height="7.8" fill="#E0A83A" transform="rotate(-9 32 32)"/></g></g><g transform="translate(-1.6 0)"><g clip-path="url(#pote)"><rect x="-8" y="40.1" width="80" height="30" fill="#B6781F" transform="rotate(-9 32 32)"/></g></g></svg>
+<button class="mn">파일</button><button class="mn">편집</button><button class="mn">보기</button>
+<button class="mn" style="color: #E0A83A">장면</button><button class="mn" style="color: #E0A83A">자막·글자</button>
+<button class="mn">도움말</button>
+<div style="flex: 1"></div>
+<nav aria-label="작업실" style="display: flex; gap: 2px; padding: 3px; background: #17181A; border-radius: 8px; border: 1px solid #2F3338">
+<button class="rt">이미지</button><button class="rt">컷</button><button class="rt" style="background: #E0A83A; color: #17181A; font-weight: 600">영상</button><button class="rt">일괄 처리</button>
+</nav>
+<div style="flex: 1"></div>
+<button class="chip" style="width: 190px; justify-content: space-between; color: #9EA3AB"><span>명령 찾기</span><span style="font-size: 11px">Ctrl K</span></button>
+<button class="chip">1080 × 1920 · 30fps ▾</button>
+<button class="chip" style="background: #E0A83A; border-color: #E0A83A; color: #17181A; font-weight: 600">내보내기</button>
+</header>
+
+<div style="flex: 1; min-height: 0; display: flex">
+<aside style="width: 236px; flex: none; display: flex; flex-direction: column; background: #1E2023; border-right: 1px solid #2F3338">
+<div role="tablist" style="height: 34px; display: flex; border-bottom: 1px solid #2F3338; font-size: 12px">
+<button role="tab" aria-selected="true" style="flex: 1; font-weight: 600; border-bottom: 2px solid #E0A83A">보관함</button><button role="tab" style="flex: 1; color: #9EA3AB">효과</button><button role="tab" style="flex: 1; color: #9EA3AB">넘김</button><button role="tab" style="flex: 1; color: #9EA3AB">소리</button>
+</div>
+<div style="flex: 1; padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start">
+<sc-for list="{{clips}}" as="c" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="height: 70px; border-radius: 4px; background: {{c.bg}}; position: relative"><span style="position: absolute; right: 4px; bottom: 4px; font-size: 11px; padding: 0 4px; border-radius: 3px; background: #17181A; color: #D5D7DB">{{c.tag}}</span></div>
+<span style="font-size: 11px; color: #B4B8BF">{{c.name}}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding: 8px 12px; font-size: 11px; line-height: 1.5; color: #9EA3AB; border-top: 1px solid #2F3338">끌어서 아래 시간 막대에 놓으세요. 영상 파일은 클립 하나로 들어가요.</div>
+</aside>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #111214">
+<div style="flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center">
+<div style="width: 232px; height: 412px; background: #34414E; position: relative; box-shadow: 0 8px 30px #000; display: flex; align-items: center; justify-content: center; color: #AEB9C4; font-size: 12px">[ 미리보기 ]
+<span style="position: absolute; left: 20px; right: 20px; bottom: 44px; text-align: center; font-size: 15px; font-weight: 600; color: #fff; border: 1.500px solid #6FA8FF; padding: 4px">기다렸어.</span>
+</div>
+</div>
+<div style="height: 44px; flex: none; display: flex; align-items: center; justify-content: center; gap: 14px; background: #1B1C1F; border-top: 1px solid #2F3338">
+<span class="lb">00:04.12 / 00:18.00</span>
+<button class="chip" aria-label="처음으로">⏮</button><button class="chip" aria-label="한 장 뒤로">◀</button>
+<button class="chip" style="background: #E0A83A; border-color: #E0A83A; color: #17181A; width: 44px; justify-content: center" aria-label="재생">▶</button>
+<button class="chip" aria-label="한 장 앞으로">▶</button><button class="chip" aria-label="끝으로">⏭</button>
+<span class="lb">반복 켬 · 화면에 맞춤</span>
+</div>
+</main>
+
+<aside style="width: 300px; flex: none; display: flex; flex-direction: column; background: #1E2023; border-left: 1px solid #2F3338">
+<div role="tablist" style="height: 34px; flex: none; display: flex; border-bottom: 1px solid #2F3338; font-size: 12px">
+<button role="tab" aria-selected="true" style="flex: 1; font-weight: 600; border-bottom: 2px solid #E0A83A">속성</button><button role="tab" style="flex: 1; color: #9EA3AB">움직임</button><button role="tab" style="flex: 1; color: #9EA3AB">AI</button><button role="tab" style="flex: 1; color: #9EA3AB">기록</button>
+</div>
+<div style="flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 12px; font-weight: 600">▾ 자막 "기다렸어."</div>
+<div class="in">나눔스퀘어 네오 · 굵게 <span>▾</span></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px"><div class="in"><span class="lb">시작</span>00:03.20</div><div class="in"><span class="lb">길이</span>2.4초</div></div>
+<div class="in"><span class="lb">나타나기</span><span>한 글자씩 ▾</span></div>
+<div class="in"><span class="lb">사라지기</span><span>흐려지며 ▾</span></div>
+<div style="font-size: 12px; font-weight: 600; color: #B4B8BF">▸ 위치와 크기</div>
+<div style="font-size: 12px; font-weight: 600; color: #B4B8BF">▸ 꾸밈 (외곽선 · 그림자)</div>
+<div style="font-size: 12px; font-weight: 600; color: #B4B8BF">▸ 키프레임 2개</div>
+<div class="lb" style="line-height: 1.5">장면을 고르면 길이·넘김·확대 이동이, 소리를 고르면 크기·점점 작게가 나와요.</div>
+</div>
+</aside>
+</div>
+
+<section aria-label="시간 막대" style="height: 290px; flex: none; display: flex; flex-direction: column; background: #17181A; border-top: 1px solid #2F3338">
+<div style="height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #1E2023; border-bottom: 1px solid #2F3338">
+<button class="chip" style="color: #E0A83A">고르기</button><button class="chip">자르기</button><button class="chip">지금 시각에서 나누기</button>
+<span class="lb" style="margin-left: 6px">자석 켬</span>
+<div style="flex: 1"></div>
+<button class="chip">+ 글자</button><button class="chip">+ 자막</button><button class="chip">+ 효과</button><button class="chip">+ 소리</button>
+<span class="lb" style="margin-left: 6px">확대</span><div style="width: 90px; height: 4px; border-radius: 2px; background: #33373D"><div style="width: 40%; height: 4px; border-radius: 2px; background: #E0A83A"></div></div>
+</div>
+<div style="height: 24px; flex: none; display: flex; border-bottom: 1px solid #26292D"><div class="th" style="height: 24px"></div><div style="flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; font-size: 11px; color: #9EA3AB"><span>0초</span><span>3초</span><span>6초</span><span>9초</span><span>12초</span><span>15초</span><span>18초</span></div></div>
+<div style="flex: 1; position: relative">
+<div class="tr"><div class="th">글자 · 자막</div><div class="tl"><span class="cl" style="left: 18%; width: 14%; background: #E6E4DF; outline: 2px solid #6FA8FF">기다렸어.</span><span class="cl" style="left: 40%; width: 16%; background: #E6E4DF">늦었네.</span><span class="cl" style="left: 70%; width: 12%; background: #E6E4DF">…가자.</span></div></div>
+<div class="tr"><div class="th">효과</div><div class="tl"><span class="cl" style="left: 34%; width: 8%; background: #B9A5D6">번쩍</span><span class="cl" style="left: 60%; width: 30%; background: #B9A5D6">눈 내리기</span></div></div>
+<div class="tr"><div class="th">장면</div><div class="tl"><span class="cl" style="left: 0; width: 22%; background: #8FA0AE">표지_01</span><span class="cl" style="left: 22.300%; width: 20%; background: #B7A590">본편_03</span><span class="cl" style="left: 42.600%; width: 30%; background: #9AA79A">클립_01.mp4 (소리 포함)</span><span class="cl" style="left: 72.900%; width: 27%; background: #A7A0B4">본편_04</span></div></div>
+<div class="tr"><div class="th">소리 1</div><div class="tl"><span class="cl" style="left: 0; width: 100%; background: #6FA08A">배경음.mp3</span></div></div>
+<div class="tr"><div class="th">소리 2</div><div class="tl"><span class="cl" style="left: 33%; width: 6%; background: #6FA08A">쾅</span></div></div>
+<div style="position: absolute; left: calc(120px + 23%); top: -24px; bottom: 0; width: 2px; background: #E0A83A" role="img" aria-label="지금 시각"></div>
+</div>
+</section>
+
+<footer style="height: 26px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 12px; background: #1E2023; border-top: 1px solid #2F3338; font-size: 11px; color: #9EA3AB">
+<span style="flex: 1">Space: 재생·멈춤, S: 지금 시각에서 나누기, 장면 끝을 끌면 길이가 바뀌어요</span>
+<span>장면 4개 · 18초</span><span>예상 용량 6.2MB</span><span>저장됨</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const clips = [['표지_01.png', '#34414E', '그림'], ['본편_03.png', '#4E463A', '그림'], ['클립_01.mp4', '#3F4A3E', '0:05'], ['본편_04.png', '#463A4E', '그림'], ['배경음.mp3', '#2F4A40', '0:42'], ['움짤_02.gif', '#4A3F3A', '0:02']].map(([name, bg, tag]) => ({ name, bg, tag }));
+    return { clips };
+  }
+}
+</script>
+</body>
+</html>

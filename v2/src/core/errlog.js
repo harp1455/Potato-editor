@@ -1,5 +1,6 @@
 // 오류 기록: 오류나 거절이 생기면 화면을 막지 않고 여기에 남겨요 (가장 새것 400개, 이 컴퓨터에만).
-const KEY = 'potato2.errlog';
+import { NS, APP_NAME } from './brand.js';
+const KEY = NS + '.errlog';
 let last = '', lastAt = 0;
 export function errLog() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { return []; } }
 export function errClear() { try { localStorage.removeItem(KEY); } catch (_) { /* 건너뜀 */ } }
@@ -12,7 +13,7 @@ export function logErr(where, msg, detail) {
 }
 export function errText(rows = errLog()) {
   const p2 = n => String(n).padStart(2, '0'), when = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
-  return ['감자 편집기 2 오류 기록', `만든 때: ${when(Date.now())}`, `브라우저: ${navigator.userAgent}`, '', ...rows.map(r => `[${when(r.t)}] ${r.ver ? '(' + r.ver + ') ' : ''}${r.where ? r.where + ': ' : ''}${r.msg}${r.detail ? '\n    자세히: ' + r.detail.replace(/\n/g, '\n    ') : ''}`)].join('\n');
+  return [APP_NAME + ' 오류 기록', `만든 때: ${when(Date.now())}`, `브라우저: ${navigator.userAgent}`, '', ...rows.map(r => `[${when(r.t)}] ${r.ver ? '(' + r.ver + ') ' : ''}${r.where ? r.where + ': ' : ''}${r.msg}${r.detail ? '\n    자세히: ' + r.detail.replace(/\n/g, '\n    ') : ''}`)].join('\n');
 }
 // API 오류(ApiError)가 만들어질 때 자세한 내용을 붙여 두면, 뒤따르는 화면 알림과 합쳐서 한 줄로 남겨요
 let pending = null;

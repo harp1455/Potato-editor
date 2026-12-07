@@ -1,6 +1,7 @@
 // Training Studio(학습 데이터 만들기)의 저장소: 그림 한 장 = 샘플 하나 (스키마 potato-ts/1).
 // AI가 처음 낸 값(ai)과 사용자가 고친 정답(gt)을 따로 담아요. ai는 한 번 쓰면 다시 바뀌지 않아요(put이 막아요).
-// 작업(potato2)과 따로 'potato2-train' 저장소에 둬서, 작업을 지워도 학습 데이터는 남아요. 그림과 정답은 이 컴퓨터에만 있어요.
+// 작업(pote)과 따로 'pote-train' 저장소에 둬서, 작업을 지워도 학습 데이터는 남아요. 그림과 정답은 이 컴퓨터에만 있어요.
+import { NS } from './brand.js';
 import * as rle from './rle.js';
 import { N as KN, GROUP_IDS, idsOf, FLIP, GROUPS } from './kp133.js';
 
@@ -19,7 +20,7 @@ export const RIG_ERRORS = { 'rig.map': '관절 자리 옮기기(목·머리 끝�
 export const AUTO_ERRORS_KO = { 'det.person.miss': 'AI가 사람을 놓쳤어요', 'det.person.extra': 'AI가 사람이 아닌 것을 사람으로 봤어요', 'pose.lr_swap': 'AI가 좌우를 바꿔 봤어요', 'pose.point': 'AI 관절 자리가 많이 틀렸어요', 'seg.instance': '사람 경계가 많이 틀렸어요' };
 
 // ---- 저장소 ----
-const DB = 'potato2-train';
+const DB = NS + '-train';
 let dbp = null;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {

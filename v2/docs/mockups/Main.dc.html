@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>이미지 작업실 기본 화면</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.tb{width:34px;height:34px;border-radius:6px;display:flex;align-items:center;justify-content:center}
+.tb svg,.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mn{padding:6px 9px;border-radius:5px;font-size:13px;color:#C9CBD0}
+.ph{height:34px;display:flex;align-items:center;padding:0 12px;font-size:12px;font-weight:600;color:#B4B8BF;border-bottom:1px solid #2F3338}
+.lb{font-size:12px;color:#9EA3AB}
+.in{height:26px;border-radius:5px;background:#17181A;border:1px solid #33373D;color:#E6E4DF;font-size:12px;display:flex;align-items:center;padding:0 8px;box-sizing:border-box}
+.sec{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#E6E4DF}
+.chip{height:26px;padding:0 10px;border-radius:5px;background:#26292D;border:1px solid #33373D;font-size:12px;color:#D5D7DB;display:flex;align-items:center;gap:6px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #17181A; color: #E6E4DF; font-family: 'IBM Plex Sans KR', system-ui, sans-serif; font-size: 13px; overflow: hidden">
+
+<header style="height: 44px; flex: none; display: flex; align-items: center; padding: 0 10px; gap: 4px; background: #1E2023; border-bottom: 1px solid #2F3338">
+<svg viewBox="0 0 64 64" style="width: 26px; height: 26px; flex: none; margin-right: 6px" role="img" aria-label="포테 스튜디오 로고"><rect width="64" height="64" rx="14.500" fill="#17181A" stroke="#2F3338"/><defs><clipPath id="pote"><path d="M18.2 45.6C10.4 38.2 11.6 25.6 21 17.9 30 10.5 43.6 10.4 50.4 18.2 56.4 25.1 55 36.6 46.600 44.6 38.2 52.6 25.4 52.4 18.2 45.6Z"/></clipPath></defs><g transform="translate(1.6 0)"><g clip-path="url(#pote)"><rect x="-8" y="0" width="80" height="23.9" fill="#F4CF7A" transform="rotate(-9 32 32)"/></g></g><g transform="translate(0 0)"><g clip-path="url(#pote)"><rect x="-8" y="28.1" width="80" height="7.8" fill="#E0A83A" transform="rotate(-9 32 32)"/></g></g><g transform="translate(-1.6 0)"><g clip-path="url(#pote)"><rect x="-8" y="40.1" width="80" height="30" fill="#B6781F" transform="rotate(-9 32 32)"/></g></g></svg>
+<button class="mn">파일</button><button class="mn">편집</button><button class="mn">보기</button>
+<button class="mn" style="color: #E0A83A">레이어</button><button class="mn" style="color: #E0A83A">고르기</button>
+<button class="mn">도움말</button>
+<div style="flex: 1"></div>
+<nav aria-label="작업실" style="display: flex; gap: 2px; padding: 3px; background: #17181A; border-radius: 8px; border: 1px solid #2F3338">
+<button style="padding: 5px 16px; border-radius: 6px; background: #E0A83A; color: #17181A; font-weight: 600; font-size: 13px">이미지</button>
+<button style="padding: 5px 16px; border-radius: 6px; color: #B4B8BF; font-size: 13px">컷</button>
+<button style="padding: 5px 16px; border-radius: 6px; color: #B4B8BF; font-size: 13px">영상</button>
+<button style="padding: 5px 16px; border-radius: 6px; color: #B4B8BF; font-size: 13px">일괄 처리</button>
+</nav>
+<div style="flex: 1"></div>
+<button class="chip" style="width: 190px; justify-content: space-between; color: #9EA3AB"><span>명령 찾기</span><span style="font-size: 11px">Ctrl K</span></button>
+<button class="chip">보내기 ▾</button>
+<button class="chip" style="background: #E0A83A; border-color: #E0A83A; color: #17181A; font-weight: 600">내보내기</button>
+<button class="tb" aria-label="설정" style="color: #B4B8BF"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg></button>
+</header>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<aside style="width: 236px; flex: none; display: flex; flex-direction: column; background: #1E2023; border-right: 1px solid #2F3338">
+<div class="ph" style="justify-content: space-between"><span>보관함</span><span style="font-weight: 400; color: #9EA3AB">그림 48장</span></div>
+<div style="padding: 8px 10px; display: flex; gap: 6px">
+<div class="in" style="flex: 1; color: #9EA3AB">이름·폴더·프롬프트로 찾기</div>
+<button class="tb" aria-label="폴더째 넣기" style="width: 26px; height: 26px; background: #26292D; color: #D5D7DB"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3zM12 12v5M9.500 14.500h5"/></svg></button>
+</div>
+<div style="padding: 0 10px 8px; display: flex; flex-direction: column; gap: 2px; font-size: 12px">
+<div style="padding: 5px 8px; border-radius: 5px; background: #2B2A24; color: #E0A83A">▾ 1화 원본 <span style="color: #9EA3AB">· 24</span></div>
+<div style="padding: 5px 8px 5px 22px; color: #C9CBD0">표지 <span style="color: #9EA3AB">· 3</span></div>
+<div style="padding: 5px 8px 5px 22px; color: #C9CBD0">본편 <span style="color: #9EA3AB">· 21</span></div>
+<div style="padding: 5px 8px; color: #C9CBD0">▸ 2화 원본 <span style="color: #9EA3AB">· 24</span></div>
+</div>
+<div style="flex: 1; min-height: 0; padding: 4px 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; border-top: 1px solid #2F3338; padding-top: 10px">
+<sc-for list="{{thumbs}}" as="t" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="height: 118px; border-radius: 5px; background: {{t.bg}}; border: 2px solid {{t.ring}}; position: relative"><span style="position: absolute; left: 5px; bottom: 5px; font-size: 11px; padding: 1px 5px; border-radius: 3px; background: #17181A; color: {{t.tagColor}}">{{t.tag}}</span></div>
+<span style="font-size: 11px; color: #B4B8BF">{{t.name}}</span>
+</div>
+</sc-for>
+</div>
+<div style="padding: 8px 12px; font-size: 11px; line-height: 1.5; color: #9EA3AB; border-top: 1px solid #2F3338">파일·폴더를 여기로 끌어다 놓으세요. 두 번 누르면 새 그림판, 끌어서 그림 위에 놓으면 레이어가 돼요.</div>
+</aside>
+
+<div style="width: 46px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; background: #1E2023; border-right: 1px solid #2F3338">
+<sc-for list="{{tools}}" as="t" hint-placeholder-count="13">
+<button class="tb" aria-label="{{t.name}}" title="{{t.name}}" style="background: {{t.bg}}; color: {{t.fg}}; margin-top: {{t.gap}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{t.d}}"/></svg></button>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="width: 22px; height: 22px; border-radius: 5px; background: #17181A; border: 2px solid #E6E4DF" role="img" aria-label="지금 색"></div>
+</div>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="height: 34px; flex: none; display: flex; align-items: stretch; background: #1E2023; border-bottom: 1px solid #2F3338; font-size: 12px">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #17181A; border-right: 1px solid #2F3338; border-top: 2px solid #E0A83A">표지_01.png <span style="width: 6px; height: 6px; border-radius: 3px; background: #E0A83A" role="img" aria-label="고친 뒤 저장 안 함"></span></div>
+<div style="display: flex; align-items: center; padding: 0 12px; color: #9EA3AB; border-right: 1px solid #2F3338">본편_03.png</div>
+<div style="display: flex; align-items: center; padding: 0 12px; color: #9EA3AB; border-right: 1px solid #2F3338">본편_04.png</div>
+<button style="padding: 0 12px; color: #9EA3AB; font-size: 15px" aria-label="새 그림판">+</button>
+</div>
+<div style="height: 38px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #1B1C1F; border-bottom: 1px solid #2F3338">
+<span style="font-weight: 600; font-size: 12px">옮기기</span>
+<span class="lb">누른 레이어 바로 고르기</span><span class="chip" style="height: 22px; color: #E0A83A">켬</span>
+<span class="lb">자석</span><span class="chip" style="height: 22px">켬</span>
+<span class="lb" style="margin-left: 6px">맞추기</span>
+<span class="chip" style="height: 22px">왼쪽</span><span class="chip" style="height: 22px">가운데</span><span class="chip" style="height: 22px">오른쪽</span>
+<div style="flex: 1"></div>
+<button class="chip" style="border-color: #E0A83A; color: #E0A83A">+ 넣기 ▾</button>
+<span class="lb">말풍선 · 효과음 · 도형 · 카메라 틀 · 그림</span>
+</div>
+<div style="flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: #111214">
+<div style="width: 420px; height: 600px; background: #34414E; position: relative; box-shadow: 0 8px 30px #000">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #AEB9C4; font-size: 13px">[ 그림 ]</div>
+<div style="position: absolute; left: 110px; top: 150px; width: 200px; height: 290px; border: 1.500px solid #6FA8FF">
+<span style="position: absolute; left: -4px; top: -4px; width: 7px; height: 7px; background: #fff; border: 1px solid #6FA8FF"></span><span style="position: absolute; right: -4px; top: -4px; width: 7px; height: 7px; background: #fff; border: 1px solid #6FA8FF"></span><span style="position: absolute; left: -4px; bottom: -4px; width: 7px; height: 7px; background: #fff; border: 1px solid #6FA8FF"></span><span style="position: absolute; right: -4px; bottom: -4px; width: 7px; height: 7px; background: #fff; border: 1px solid #6FA8FF"></span>
+<span style="position: absolute; left: 0; top: -24px; font-size: 11px; padding: 2px 6px; border-radius: 3px; background: #6FA8FF; color: #111214">인물 · 200 × 290</span>
+</div>
+</div>
+<div style="position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: #26292D; border: 1px solid #3A3F46">
+<button class="chip" style="border: 0; background: none">배경 지우기</button><button class="chip" style="border: 0; background: none">좌우 뒤집기</button><button class="chip" style="border: 0; background: none">복제</button><button class="chip" style="border: 0; background: none">가림막</button><button class="chip" style="border: 0; background: none">⋯</button>
+</div>
+</div>
+</main>
+
+<aside style="width: 300px; flex: none; display: flex; flex-direction: column; background: #1E2023; border-left: 1px solid #2F3338">
+<div role="tablist" style="height: 34px; flex: none; display: flex; border-bottom: 1px solid #2F3338; font-size: 12px">
+<button role="tab" aria-selected="true" style="flex: 1; font-weight: 600; border-bottom: 2px solid #E0A83A">속성</button><button role="tab" style="flex: 1; color: #9EA3AB">보정</button><button role="tab" style="flex: 1; color: #9EA3AB">AI</button><button role="tab" style="flex: 1; color: #9EA3AB">기록</button>
+</div>
+<div style="flex: 1; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div class="sec">▾ 위치와 크기</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px">
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">X</span><div class="in" style="flex: 1">110</div></div>
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">Y</span><div class="in" style="flex: 1">150</div></div>
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">너비</span><div class="in" style="flex: 1">200</div></div>
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">높이</span><div class="in" style="flex: 1">290</div></div>
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">회전</span><div class="in" style="flex: 1">0°</div></div>
+<div style="display: flex; align-items: center; gap: 6px"><span class="lb" style="width: 28px">비율</span><div class="in" style="flex: 1; color: #E0A83A">잠금</div></div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div class="sec">▾ 보이기</div>
+<div style="display: flex; align-items: center; gap: 8px"><span class="lb" style="width: 52px">불투명도</span><div style="flex: 1; height: 4px; border-radius: 2px; background: #E0A83A"></div><span class="lb">100%</span></div>
+<div style="display: flex; align-items: center; gap: 8px"><span class="lb" style="width: 52px">섞는 법</span><div class="in" style="flex: 1; justify-content: space-between">보통 <span>▾</span></div></div>
+</div>
+<div class="sec" style="color: #B4B8BF">▸ 효과 <span class="lb" style="font-weight: 400">외곽선 · 그림자 · 빛</span></div>
+<div class="sec" style="color: #B4B8BF">▸ 가림막 <span class="lb" style="font-weight: 400">없음</span></div>
+<div style="font-size: 11px; line-height: 1.5; color: #9EA3AB">고른 것에 맞는 항목만 보여요. 글자를 고르면 글꼴·줄 간격이, 말풍선을 고르면 꼬리·테두리가 나와요.</div>
+</div>
+<div class="ph" style="border-top: 1px solid #2F3338; justify-content: space-between"><span>레이어</span><span style="display: flex; gap: 10px; font-weight: 400; color: #C9CBD0"><span>+ 새</span><span>묶기</span><span>합치기</span><span>지우기</span></span></div>
+<div style="height: 232px; flex: none; display: flex; flex-direction: column; font-size: 12px">
+<sc-for list="{{layers}}" as="l" hint-placeholder-count="5">
+<div style="height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 {{l.pad}}; background: {{l.bg}}; border-bottom: 1px solid #26292D">
+<span style="width: 12px; height: 8px; border-radius: 50%; border: 1.500px solid #9EA3AB" role="img" aria-label="보이기"></span>
+<span style="width: 26px; height: 26px; border-radius: 3px; background: {{l.thumb}}"></span>
+<span style="flex: 1">{{l.name}}</span><span class="lb">{{l.kind}}</span>
+</div>
+</sc-for>
+</div>
+</aside>
+</div>
+
+<footer style="height: 26px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 12px; background: #1E2023; border-top: 1px solid #2F3338; font-size: 11px; color: #9EA3AB">
+<span style="flex: 1">레이어를 끌어 옮겨요. Shift: 가로·세로로만, Alt: 복제하며 옮기기</span>
+<span>832 × 1216</span><span>62%</span><span style="color: #E0A83A">고친 뒤 저장 안 함 · Ctrl S</span><span>이번 달 API 1,240원</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const T = [
+      ['옮기기 (V)', 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3', 0, 1],
+      ['자르기 (C)', 'M7 3v14h14M3 7h14v14', 0],
+      ['네모·둥글게 고르기 (M)', 'M4 4h16v16H4z', 1],
+      ['올가미 (L)', 'M12 5c5 0 8 2 8 5s-3 5-8 5-8-2-8-5 3-5 8-5zM8 15c-1 2 0 4 2 5', 0],
+      ['마법 고르기 (W)', 'M5 19L16 8M14 4v3M19 9h-3M18 5l-1.500 1.500', 0],
+      ['붓 (B)', 'M4 20c3 0 4-1 4-3l9-11 3 3-11 9c-2 0-3 0-5 2z', 1],
+      ['지우개 (E)', 'M4 16l9-9 6 6-6 6H8zM10 19h10', 0],
+      ['가리기 붓: 흰칠·모자이크·흐리게 (H)', 'M4 6h16v12H4zM4 10h16M4 14h16M9 6v12M14 6v12', 0],
+      ['고치기 붓 (J)', 'M6 14l8-8 4 4-8 8zM9 11l4 4', 0],
+      ['글자 (T)', 'M5 6V4h14v2M12 4v16M9 20h6', 1],
+      ['스포이트 (I)', 'M14 6l4 4M12 8l4 4-8 8H4v-4z', 0],
+      ['손 (Space)', 'M8 12V6a1.500 1.500 0 013 0v5V5a1.500 1.500 0 013 0v6V7a1.500 1.500 0 013 0v8c0 3-2 6-6 6s-5-2-7-6l-1-2a1.500 1.500 0 012.500-1.500z', 1],
+      ['돋보기 (Z)', 'M10.500 17a6.500 6.500 0 100-13 6.500 6.500 0 000 13zM15.500 15.500L20 20', 0],
+    ];
+    const tools = T.map(([name, d, sep, on]) => ({ name, d, gap: sep ? '8px' : '0', bg: on ? '#E0A83A' : 'transparent', fg: on ? '#17181A' : '#C9CBD0' }));
+    const thumbs = [
+      ['표지_01.png', '#34414E', '#E0A83A', '열림', '#E0A83A'], ['표지_02.png', '#4A3F4E', 'transparent', 'NAI 정보', '#B4B8BF'],
+      ['본편_01.png', '#3F4A3E', 'transparent', 'NAI 정보', '#B4B8BF'], ['본편_02.png', '#4E463A', 'transparent', '투명', '#B4B8BF'],
+      ['본편_03.png', '#3A464E', 'transparent', '열림', '#E0A83A'], ['본편_04.png', '#463A3A', 'transparent', '열림', '#E0A83A'],
+    ].map(([name, bg, ring, tag, tagColor]) => ({ name, bg, ring, tag, tagColor }));
+    const layers = [
+      ['대사 1', '말풍선', '#E6E4DF', 0], ['인물', '그림', '#C9A27A', 1], ['색 보정', '보정', '#6F7C8A', 0], ['▾ 배경 묶음', '묶음', '#34414E', 0], ['하늘', '그림', '#4C6A86', 0, 1],
+    ].map(([name, kind, thumb, on, sub]) => ({ name, kind, thumb, bg: on ? '#2B2A24' : 'transparent', pad: sub ? '30px' : '12px' }));
+    return { tools, thumbs, layers };
+  }
+}
+</script>
+</body>
+</html>

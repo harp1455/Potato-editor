@@ -287,12 +287,12 @@ with sync_playwright() as pw:
     # 7. 예전에 저장한 패널 배치에도 더빙 탭을 한 번만 넣어 줘요 (영상·컷 작업실). 그 뒤로 빼면 다시 넣지 않아요
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
     old = lambda: {'left': {'tabs': ['media'], 'active': 'media', 'size': 232}, 'right': {'tabs': ['history', 'jobs'], 'active': 'history', 'size': 272}, 'bottom': {'tabs': [], 'active': None, 'size': 180}, 'known': ['media', 'sfx', 'layers', 'props', 'history', 'nai', 'dub', 'jobs']}
-    page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('potato2.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('potato2.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
+    page.add_init_script("if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); const s = JSON.parse(localStorage.getItem('pote.settings') || '{}'); s.layouts = %s; s.askedAdult = true; localStorage.setItem('pote.settings', JSON.stringify(s)); }" % json.dumps({'room:video': old(), 'room:cut': old()}))
     page.goto(PAGE); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+2'); page.wait_for_selector('.zone-tab[data-panel="dub"]')
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_selector('.zone-tab[data-panel="dub"]'); page.click('.mb-item >> text=보기'); page.click('.menu-more >> text=패널'); page.click('.menu-sub >> text=더빙 패널')
-    page.wait_for_function("!document.querySelector('.zone-tab[data-panel=\"dub\"]') && JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].late.includes('dub')")
-    assert 'dub' not in P(page, "JSON.parse(localStorage.getItem('potato2.settings')).layouts['room:video'].right.tabs")   # 뺀 배치가 저장돼요
+    page.wait_for_function("!document.querySelector('.zone-tab[data-panel=\"dub\"]') && JSON.parse(localStorage.getItem('pote.settings')).layouts['room:video'].late.includes('dub')")
+    assert 'dub' not in P(page, "JSON.parse(localStorage.getItem('pote.settings')).layouts['room:video'].right.tabs")   # 뺀 배치가 저장돼요
     # 저장된 배치로 다시 그려도 뺀 것은 다시 넣지 않아요 (새로 고침 대신 작업실을 오가요: 테스트 브라우저의 file:// 저장소는 새로 고침에서 가끔 비어요)
     page.keyboard.press('Alt+2'); page.wait_for_selector('[data-room="cut"]'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room .vid-strip'); page.wait_for_timeout(300)
     assert page.locator('.zone-tab[data-panel="dub"]').count() == 0

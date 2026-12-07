@@ -1,6 +1,7 @@
 // 제미나이로 가는 요청은 전부 이 파일 하나를 지나요.
 // 여기서 (1) 안전 설정 5가지를 끄고 (2) 성인 창작 안내문을 다른 지시보다 앞에 붙여요.
 // 번역·더빙·영상 같은 기능은 이 통로만 부르면 되고, 따로 챙길 필요가 없어요.
+import { NS } from '../core/brand.js';
 import { noteDetail } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 
@@ -53,7 +54,7 @@ export function preamble(kind = 'write') {
 }
 
 // 사용 기록: 요청마다 언제·무엇을·얼마나(토큰) 썼는지 이 컴퓨터에 남겨요 (가장 새것 500개)
-const USE = 'potato2.usage';
+const USE = NS + '.usage';
 export function usageLog() { try { return JSON.parse(localStorage.getItem(USE) || '[]'); } catch (_) { return []; } }
 export function logUse(kind, model, usage, extra) {
   const u = usage || {}, row = { t: Date.now(), kind, model, in: u.promptTokenCount ?? u.total_input_tokens ?? u.input_tokens ?? 0, out: u.candidatesTokenCount ?? u.total_output_tokens ?? u.output_tokens ?? 0, th: u.thoughtsTokenCount ?? u.total_thought_tokens ?? u.total_reasoning_tokens ?? 0, ...(extra || {}) };

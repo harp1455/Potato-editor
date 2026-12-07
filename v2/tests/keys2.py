@@ -224,12 +224,14 @@ with sync_playwright() as pw:
     page.click('.dlg-foot >> text=사용법의 새로 바뀐 것'); page.wait_for_selector('.help-sec[data-sec="새로 바뀐 것"]'); page.keyboard.press('Escape'); page.wait_for_timeout(100)
     assert not errs, errs
 
-    # ---- K5: 새 시험이 기본 시험 목록(package.json, 내보내기 일)에 들어 있어요 ----
+    # ---- K5: 새 시험이 기본 시험 목록(package.json)에 들어 있고, 포테 내보내기 일은 그 목록을 그대로 돌려요 ----
     pk = json.load(open(os.path.join(HERE, '..', 'package.json'), encoding='utf-8'))['scripts']['test']
-    wf = open(os.path.join(HERE, '..', '..', '.github', 'workflows', 'release-v2.yml'), encoding='utf-8').read()
-    for t in ['cut10', 'video2', 'shell2', 'image2', 'ai3', 'keys2']:
-        assert 'tests/%s.py' % t in pk and 'tests/%s.py' % t in wf, t
-    in_pk = re.findall(r'tests/(\w+)\.py', pk); in_wf = re.findall(r'tests/(\w+)\.py', wf); assert sorted(in_pk) == sorted(in_wf), (in_pk, in_wf)
+    wf = open(os.path.join(HERE, '..', '..', '.github', 'workflows', 'release-pote.yml'), encoding='utf-8').read()
+    for t in ['pote', 'cut10', 'video2', 'shell2', 'image2', 'ai3', 'keys2']:
+        assert 'tests/%s.py' % t in pk, t
+    assert 'npm --prefix v2 test' in wf and not re.findall(r'tests/(\w+)\.py', wf)
+    on_disk = sorted(f[:-3] for f in os.listdir(HERE) if f.endswith('.py'))
+    print('목록에 없는 시험 (팩·서버가 있어야 도는 것):', sorted(set(on_disk) - set(re.findall(r'tests/(\w+)\.py', pk))))
 
     # ---- K6: 되돌리기를 쉬게 하는 일은 이름이 있고, 상태 줄에 보여요 ----
     P(page, "window.F1 = __potato.store.hold(); 1"); page.wait_for_selector('.st-hold >> text=되돌리기 쉬는 중')

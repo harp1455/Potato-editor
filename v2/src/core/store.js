@@ -2,10 +2,11 @@
 // 8.x처럼 '컷 작업 / 이미지 작업 / 영상 작업'으로 미리 가르지 않아요.
 // 되돌리기도 여기 하나뿐이라, 어느 작업실에서 고쳤든 같은 기록에 쌓여요.
 
+import { NS } from './brand.js';
 import { stealthIn } from './files.js';
 import { settings } from './settings.js';
 
-const DB = 'potato2';
+const DB = NS;
 let dbp = null;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
@@ -321,7 +322,7 @@ function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 600);
 export async function saveNow() {
   clearTimeout(saveT);
   const p = state.project; p.at = Date.now();
-  try { await idb.put('projects', p.id, clone(p)); state.saved = true; state.saveErr = ''; try { localStorage.setItem('potato2.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ } }
+  try { await idb.put('projects', p.id, clone(p)); state.saved = true; state.saveErr = ''; try { localStorage.setItem(NS + '.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ } }
   catch (e) { console.error(e); state.saved = false; const first = !state.saveErr; state.saveErr = (e && e.message) || '알 수 없는 까닭'; if (first) onSaveErr(state.saveErr); }
   if (state.saved) say({ type: 'saved', id: p.id });
   emit(); return state.saved;
@@ -331,7 +332,7 @@ const TAB = Math.random().toString(36).slice(2); let chan = null, onOther = () =
 export const setOtherTabHandler = f => { onOther = f; };
 function say(m) { try { if (chan) chan.postMessage({ ...m, tab: TAB }); } catch (_) { /* 알리지 못해도 저장은 됐어요 */ } }
 try {
-  chan = new BroadcastChannel('potato2');
+  chan = new BroadcastChannel(NS);
   chan.onmessage = async e => {
     const m = e.data || {}; if (m.tab === TAB || !state.project) return;
     if (m.type === 'gc?') { say({ type: 'gc!', q: m.q, ids: [...liveIds()] }); return; }   // 저장 공간 정리 전에 다른 탭이 묻는 것: 이 탭에서 아직 쓰는(되돌리기 포함) 조각들
@@ -408,7 +409,7 @@ function takeHist(p) {
 export const isBlank = (p = state.project) => !(p.media || []).length && !(p.canvases || []).length && !(p.pages || []).some(g => (g.els || []).length) && !(p.sequences || []).some(q => Object.values(q).some(v => Array.isArray(v) && v.length)) && !(p.characters || []).length && !(p.videos || []).length && !(p.fonts || []).length;
 const plainName = n => /^새 작업( \d+)?$/.test(n || '');
 // 최근에 연 차례 (Ctrl+Tab, 파일 메뉴의 최근 작업)
-const RK = 'potato2.recent';
+const RK = NS + '.recent';
 export const recentIds = () => { try { return JSON.parse(localStorage.getItem(RK) || '[]'); } catch (_) { return []; } };
 export function setRecentOrder(ids) { try { localStorage.setItem(RK, JSON.stringify([...ids, ...recentIds().filter(x => !ids.includes(x))].slice(0, 40))); } catch (_) { /* 차례만 못 기억해요 */ } }
 function touchRecent(id, drop = false) { try { const r = recentIds().filter(x => x !== id); if (!drop) r.unshift(id); localStorage.setItem(RK, JSON.stringify(r.slice(0, 40))); } catch (_) { /* 차례만 못 기억해요 */ } }
@@ -444,7 +445,7 @@ async function openNow(id, quiet) {
   for (const k of ['media', 'folders', 'canvases']) if (!Array.isArray(p[k])) p[k] = [];   // 옛 판이나 깨진 기록에 빠진 칸은 비워서 열어요
   if (state.project.id !== id) await leave();
   await loadBitmaps(p); if (!takeHist(p)) reset(p, '작업 열기');
-  try { localStorage.setItem('potato2.last', id); } catch (_) { /* 기억만 못 해요 */ }
+  try { localStorage.setItem(NS + '.last', id); } catch (_) { /* 기억만 못 해요 */ }
   touchRecent(id);
   if (!quiet) say({ type: 'opened', id });
   return true;
@@ -556,7 +557,7 @@ export function gcBlobs(now = [], age = 120000) {
 }
 export async function boot() {
   // 마지막 작업을 못 열어도 프로그램은 켜져야 해요: 빈 작업으로 시작하고 까닭을 돌려줘요
-  let last = null; try { last = localStorage.getItem('potato2.last'); } catch (_) { /* 저장 공간이 막힌 환경 */ }
+  let last = null; try { last = localStorage.getItem(NS + '.last'); } catch (_) { /* 저장 공간이 막힌 환경 */ }
   try { if (last && await openProject(last)) return null; } catch (e) { console.error(e); reset(blank(), '새 작업'); return (e && e.message) || '알 수 없는 까닭'; }
   reset(blank(), '새 작업'); return null;
 }

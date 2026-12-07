@@ -697,7 +697,7 @@ export function iopHelp() {
   const redo = () => { py.textContent = `python.org에서 Python 3.11을 받아 설치해요. 첫 화면에서 "Add python.exe to PATH"를 꼭 체크하고, "Customize installation" → 다음 → 설치 폴더(Customize install location)를 ${toolBase()}\\Python311로 바꿔 주세요.`; boxes.forEach(b => b.redo()); };
   redo();
   dialog({ title: 'IOPaint 켜는 법', wide: true, body: H('div.form.iop-help', null,
-    H('p', null, 'IOPaint는 무료 그림 채우기 프로그램이에요. 이 PC에서 켜 두면 감자 편집기의 AI > 고른 곳을 IOPaint로 그려 넣기가 그림을 거기로 보내요. 처음 한 번만 설치하면 돼요.'),
+    H('p', null, 'IOPaint는 무료 그림 채우기 프로그램이에요. 이 PC에서 켜 두면 포테 스튜디오의 AI > 고른 곳을 IOPaint로 그려 넣기가 그림을 거기로 보내요. 처음 한 번만 설치하면 돼요.'),
     diskChooser(redo),
     H('b', null, '1. 파이썬 설치'), py,
     H('b', null, '2. IOPaint 설치'),

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>오른쪽 칸 네 가지</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.col{width:300px;display:flex;flex-direction:column;gap:10px}
+.pn{flex:1;background:#1E2023;border:1px solid #2F3338;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:12px;font-size:12px}
+.lb{font-size:12px;color:#9EA3AB}
+.sec{font-size:12px;font-weight:600;color:#E6E4DF}
+.in{height:26px;border-radius:5px;background:#17181A;border:1px solid #33373D;color:#E6E4DF;font-size:12px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;box-sizing:border-box}
+.sl{display:flex;align-items:center;gap:8px}
+.sl i{flex:1;height:4px;border-radius:2px;background:#33373D;position:relative}
+.sl i b{position:absolute;left:50%;top:-4px;width:12px;height:12px;border-radius:6px;background:#E0A83A;margin-left:-6px}
+.act{height:32px;border-radius:6px;background:#26292D;border:1px solid #33373D;display:flex;align-items:center;justify-content:space-between;padding:0 10px;color:#E6E4DF;font-size:12px;width:100%;box-sizing:border-box}
+.cap{font-size:12px;line-height:1.5;color:#B4B8BF}
+</style>
+</helmet>
+<div style="width: 1320px; height: 900px; box-sizing: border-box; padding: 26px 30px; display: flex; gap: 20px; background: #111214; color: #E6E4DF; font-family: 'IBM Plex Sans KR', system-ui, sans-serif">
+
+<div class="col">
+<h2 style="margin: 0; font-size: 16px; font-weight: 600">속성</h2>
+<p class="cap" style="margin: 0">고른 것에 따라 내용이 바뀌어요. 여기는 글자를 골랐을 때.</p>
+<div class="pn">
+<div class="sec">▾ 글자</div>
+<div class="in">나눔스퀘어 네오 <span>▾</span></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+<div class="in">굵게 <span>▾</span></div><div class="in">28 px</div>
+<div class="in">줄 간격 130%</div><div class="in">자간 0</div>
+</div>
+<div style="display: flex; gap: 6px"><div class="in" style="flex: 1; justify-content: center">가로쓰기</div><div class="in" style="flex: 1; justify-content: center; color: #9EA3AB">세로쓰기</div></div>
+<div class="sl"><span class="lb" style="width: 44px">색</span><span style="width: 22px; height: 22px; border-radius: 4px; background: #fff"></span><span class="lb">#FFFFFF</span></div>
+<div class="sec" style="margin-top: 4px">▾ 꾸밈</div>
+<div class="sl"><span class="lb" style="width: 44px">외곽선</span><span style="width: 22px; height: 22px; border-radius: 4px; background: #111214; border: 1px solid #555"></span><div class="in" style="flex: 1">4 px</div></div>
+<div class="sl"><span class="lb" style="width: 44px">그림자</span><div class="in" style="flex: 1; color: #9EA3AB">없음</div></div>
+<div class="sec" style="margin-top: 4px">▾ 내 글자 스타일</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+<div class="in" style="justify-content: center; height: 40px; font-weight: 600">대사</div><div class="in" style="justify-content: center; height: 40px; font-weight: 600; color: #E0A83A">외침</div><div class="in" style="justify-content: center; height: 40px; color: #9EA3AB">+ 저장</div>
+</div>
+<div class="sec" style="color: #B4B8BF; margin-top: 4px">▸ 위치와 크기</div>
+<div class="sec" style="color: #B4B8BF">▸ 보이기</div>
+<div style="flex: 1"></div>
+<button class="act"><span>이 글자 번역·다듬기</span><span class="lb">AI 칸으로 →</span></button>
+</div>
+</div>
+
+<div class="col">
+<h2 style="margin: 0; font-size: 16px; font-weight: 600">보정</h2>
+<p class="cap" style="margin: 0">따로 뺐어요. 자주 쓰는 것만 펼치고, 나머지는 접혀 있어요.</p>
+<div class="pn">
+<div style="display: flex; gap: 6px"><button class="act" style="justify-content: center">자동 보정</button><button class="act" style="justify-content: center">누르고 원본 보기</button></div>
+<div class="sec">▾ 기본</div>
+<div class="sl"><span class="lb" style="width: 44px">밝기</span><i><b></b></i><span class="lb">0</span></div>
+<div class="sl"><span class="lb" style="width: 44px">대비</span><i><b style="left: 62%"></b></i><span class="lb">+12</span></div>
+<div class="sl"><span class="lb" style="width: 44px">채도</span><i><b style="left: 58%"></b></i><span class="lb">+8</span></div>
+<div class="sl"><span class="lb" style="width: 44px">색온도</span><i><b></b></i><span class="lb">0</span></div>
+<div class="sl"><span class="lb" style="width: 44px">선명하게</span><i><b style="left: 10%"></b></i><span class="lb">0</span></div>
+<div class="sec" style="margin-top: 4px">▾ 프리셋</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px">
+<div style="height: 44px; border-radius: 4px; background: #C9A27A; border: 2px solid #E0A83A"></div><div style="height: 44px; border-radius: 4px; background: #A9B7C4"></div><div style="height: 44px; border-radius: 4px; background: #D9C7A0"></div><div style="height: 44px; border-radius: 4px; background: #77706A"></div>
+</div>
+<div class="lb">선명한 애니 · 차갑게 · 필름 · 흑백 · 내 프리셋 6개 더 보기</div>
+<div class="sec" style="color: #B4B8BF; margin-top: 4px">▸ 밝은 곳 · 어두운 곳</div>
+<div class="sec" style="color: #B4B8BF">▸ 곡선 · 레벨</div>
+<div class="sec" style="color: #B4B8BF">▸ 색깔별로</div>
+<div class="sec" style="color: #B4B8BF">▸ 필터 (.cube) · 다른 그림 색에 맞추기</div>
+<div class="sec" style="color: #B4B8BF">▸ 흐림 · 잡음 줄이기</div>
+<div style="flex: 1"></div>
+<div style="display: flex; gap: 6px"><button class="act" style="justify-content: center">보정 복사</button><button class="act" style="justify-content: center">다른 그림판에도</button></div>
+<button class="act" style="justify-content: center; color: #B4B8BF">처음으로</button>
+</div>
+</div>
+
+<div class="col">
+<h2 style="margin: 0; font-size: 16px; font-weight: 600">AI</h2>
+<p class="cap" style="margin: 0">AI 기능은 모두 여기. 지금 작업실에서 쓰는 것만 보여요.</p>
+<div class="pn">
+<div class="sec">가리기</div>
+<button class="act"><span>자동 흰칠</span><span class="lb">이 그림판 ▾</span></button>
+<button class="act"><span>수동 흰칠 (가리기 붓)</span><span class="lb">H</span></button>
+<button class="act"><span>흰칠 검토하기</span><span style="color: #E0A83A">3곳 확인 필요</span></button>
+<div class="sec" style="margin-top: 2px">지우기 · 나누기</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+<button class="act" style="justify-content: center">배경 지우기</button><button class="act" style="justify-content: center">AI 지우개</button>
+<button class="act" style="justify-content: center">인물만 고르기</button><button class="act" style="justify-content: center">인물·배경 나누기</button>
+</div>
+<div class="sec" style="margin-top: 2px">화질 · 선</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+<button class="act" style="justify-content: center">화질 키우기</button><button class="act" style="justify-content: center">선화 추출</button>
+</div>
+<div class="sec" style="margin-top: 2px">번역 <span class="lb" style="font-weight: 400">제미나이</span></div>
+<button class="act" style="border-color: #E0A83A"><span>이 그림 속 글자 번역</span><span class="lb">약 18원</span></button>
+<button class="act"><span>고른 글자 번역·다듬기</span><span class="lb">후보 3개</span></button>
+<div class="in"><span class="lb">모델</span><span>Gemini 4 Argon ▾</span></div>
+<div style="flex: 1"></div>
+<div style="padding: 10px; border-radius: 6px; background: #17181A; border: 1px solid #2F3338; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between"><span>화질 키우기 · 본편_03</span><span class="lb">64%</span></div>
+<div style="height: 4px; border-radius: 2px; background: #33373D"><div style="width: 64%; height: 4px; border-radius: 2px; background: #E0A83A"></div></div>
+<div class="lb">기다리는 일 2개 · 멈추기</div>
+</div>
+<div class="lb">실험실 기능(AI 영상·더빙·자막 번역·캐릭터 움직이기)은 설정에서 켜면 이 아래에 생겨요.</div>
+</div>
+</div>
+
+<div class="col">
+<h2 style="margin: 0; font-size: 16px; font-weight: 600">기록</h2>
+<p class="cap" style="margin: 0">그림판마다 따로 되돌려요. 눌러서 그때로 돌아가요.</p>
+<div class="pn" style="gap: 0; padding: 6px">
+<sc-for list="{{hist}}" as="x" hint-placeholder-count="9">
+<div style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; border-radius: 5px; background: {{x.bg}}; color: {{x.fg}}"><span>{{x.t}}</span><span style="font-size: 11px; color: #9EA3AB">{{x.at}}</span></div>
+</sc-for>
+<div style="flex: 1"></div>
+<div style="padding: 10px; border-top: 1px solid #2F3338; display: flex; flex-direction: column; gap: 8px">
+<div class="sec">그림 정보</div>
+<div class="lb" style="line-height: 1.5">NAI 프롬프트·씨앗이 들어 있어요.</div>
+<div style="display: flex; gap: 6px"><button class="act" style="justify-content: center">정보 보기</button><button class="act" style="justify-content: center">정보 지우기</button></div>
+<div class="lb" style="line-height: 1.5">내보낼 때 정보 지우기: <span style="color: #E0A83A">늘 지움</span></div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1320,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const H = [['그림 열기', '14:02'], ['레이어로 올리기: 인물', '14:03'], ['배경 지우기 (AI)', '14:03'], ['옮기기', '14:05'], ['보정: 대비 +12', '14:06'], ['말풍선 넣기', '14:08'], ['글자 고치기', '14:09'], ['자동 흰칠', '14:11'], ['가리기 붓', '14:12']];
+    const hist = H.map(([t, at], i) => ({ t, at, bg: i === 6 ? '#2B2A24' : 'transparent', fg: i > 6 ? '#8E939B' : '#E6E4DF' }));
+    return { hist };
+  }
+}
+</script>
+</body>
+</html>

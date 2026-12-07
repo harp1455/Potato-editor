@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="포테 스튜디오">
+<rect width="64" height="64" rx="14.5" fill="#17181A"/>
+<defs><clipPath id="p"><path d="M18.2 45.6C10.4 38.2 11.6 25.6 21 17.9 30 10.5 43.6 10.4 50.4 18.2 56.4 25.1 55 36.6 46.600 44.6 38.2 52.6 25.4 52.4 18.2 45.6Z"/></clipPath></defs>
+<g transform="translate(1.6 0)"><g clip-path="url(#p)"><rect x="-8" y="0" width="80" height="23.9" fill="#F4CF7A" transform="rotate(-9 32 32)"/></g></g>
+<g transform="translate(0 0)"><g clip-path="url(#p)"><rect x="-8" y="28.1" width="80" height="7.8" fill="#E0A83A" transform="rotate(-9 32 32)"/></g></g>
+<g transform="translate(-1.6 0)"><g clip-path="url(#p)"><rect x="-8" y="40.1" width="80" height="30" fill="#B6781F" transform="rotate(-9 32 32)"/></g></g>
+</svg>

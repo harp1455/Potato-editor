@@ -231,7 +231,7 @@ function mediaEl(m, siblings) {
         '-',
         { label: 'NAI 정보 지우기', disabled: !mayMeta(list), run: () => stripAsk(list, '고른') },
         { label: '그림 정보 (NAI 프롬프트)…', disabled: many, run: () => run('nai.info', m.id) },
-        { label: many ? '고른 그림 저장…' : '파일로 저장…', run: () => saveDialog(list, { title: '그림 저장', zipName: '감자 편집기 그림.zip' }) },
+        { label: many ? '고른 그림 저장…' : '파일로 저장…', run: () => saveDialog(list, { title: '그림 저장', zipName: '포테 스튜디오 그림.zip' }) },
         { label: many ? `고른 ${ids.length}장 일괄 처리…` : '이 그림 일괄 처리…', run: () => batchOn('picked') },
         '-',
         { label: '보관함에서 빼기', keys: 'Delete', run: () => removeAsk(ids, true) },

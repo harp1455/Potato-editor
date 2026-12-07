@@ -1,5 +1,6 @@
 // 설정: 이 컴퓨터에만 남는 값 (화면 방식, 패널 배치, 단축키, API 키, 성인 확인)
-const KEY = 'potato2.settings';
+import { NS } from './brand.js';
+const KEY = NS + '.settings';
 const DEFAULTS = {
   layoutMode: 'rooms',      // rooms = 작업실 나누기, single = 한 화면에 모두
   room: 'image',

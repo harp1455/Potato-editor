@@ -336,7 +336,7 @@ with sync_playwright() as pw:
     P(page, """(() => { const pg = %s; pg.els = [{ id: 'p1', type: 'panel', x: 0, y: 0, w: 800, h: 1000, mediaId: null, ix: 0, iy: 0, is: 1, bw: 0 },
       { id: 'b1', type: 'bubble', shape: 'ellipse', x: 300, y: 200, w: 240, h: 150, text: '안녕? 오늘 날씨 좋다', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 },
       { id: 'b2', type: 'bubble', shape: 'ellipse', x: 300, y: 500, w: 240, h: 150, text: '산책 갈까?', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 }]; __potato.store.commit('시험: 대사'); __potato.cut.pick(null);
-      localStorage.removeItem('potato2.costCal'); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.settings.set('textModel', 'gemini-2.5-flash'); window.__gf = window.fetch;
+      localStorage.removeItem('pote.costCal'); __potato.settings.set('apiKey', 'k'); __potato.settings.set('krw', 1000); __potato.settings.set('textModel', 'gemini-2.5-flash'); window.__gf = window.fetch;
       window.fetch = async (u, o) => { if (!String(u).includes('generativelanguage')) return __gf(u, o); const b = JSON.parse(o.body), im = b.contents[0].parts.find(p => p.inlineData), sys = b.systemInstruction.parts.map(p => p.text).join(' ');
         const text = im ? (/speech bubble listed/.test(sys) ? JSON.stringify(['가', '나']) : JSON.stringify([{ box: [100, 100, 200, 400], text: 'こんにちは', translation: '안녕하세요' }])) : /Give 3 different/.test(sys) ? JSON.stringify({ options: ['짧1', '짧2', '짧3'] }) : JSON.stringify(JSON.parse(b.contents[0].parts.at(-1).text.split('\\nOther lines')[0]).map(t => 'T:' + t));
         await new Promise(r => setTimeout(r, 20));
@@ -349,15 +349,15 @@ with sync_playwright() as pw:
     page.click('.dlg-foot >> text=번역하기'); page.wait_for_selector('.toast >> text=대사 2줄을 번역했어요')
     t = [x for x in toasts(page) if '대사 2줄을 번역했어요' in x][-1]; assert '방금 쓴 금액 약 ' in t, t
     assert won(t.split('방금 쓴 금액')[1]) == 13, t   # 3,000·900토큰 보내고 2,300토큰씩 받으면 (100만 토큰에 0.3·2.5달러, 1달러 1,000원) 약 13원
-    cal = P(page, "JSON.parse(localStorage.getItem('potato2.costCal'))"); assert sorted(r['job'] for r in cal) == ['tr', 'trImg'] and all(r['est'] > 0 and r['usd'] > 0 for r in cal), cal
+    cal = P(page, "JSON.parse(localStorage.getItem('pote.costCal'))"); assert sorted(r['job'] for r in cal) == ['tr', 'trImg'] and all(r['est'] > 0 and r['usd'] > 0 for r in cal), cal
     page.click('.vid-side >> text=대사 번역…'); page.wait_for_selector(EST); assert '보정' not in page.locator(EST).inner_text(); page.click('.dlg-foot >> text=번역하기'); page.wait_for_timeout(600)
     page.click('.vid-side >> text=대사 번역…'); page.wait_for_selector(EST); e2 = page.locator(EST).inner_text(); assert '(지난 2번 기록으로 보정)' in e2, e2
     page.click('.dlg-foot >> text=취소')
     # 보정은 0.3~4배 사이로: 지난 기록이 10배여도 4배까지만
-    P(page, "localStorage.setItem('potato2.costCal', JSON.stringify([1, 2, 3].map(i => ({ t: i, job: 'tx', model: 'gemini-2.5-flash', est: 0.001, usd: 0.01 }))))")
+    P(page, "localStorage.setItem('pote.costCal', JSON.stringify([1, 2, 3].map(i => ({ t: i, job: 'tx', model: 'gemini-2.5-flash', est: 0.001, usd: 0.01 }))))")
     P(page, "__potato.cut.pick('b1')"); page.wait_for_timeout(100); page.click('.vid-side >> text=AI로 번역·다듬기…'); page.wait_for_selector(EST)
     e3 = page.locator(EST).inner_text(); assert '(지난 3번 기록으로 보정)' in e3 and '한 번 누를 때마다' in e3, e3
-    P(page, "localStorage.removeItem('potato2.costCal')"); page.click('.dlg button:has-text("더 짧게")'); page.wait_for_selector('.dlg .tx-opt')
+    P(page, "localStorage.removeItem('pote.costCal')"); page.click('.dlg button:has-text("더 짧게")'); page.wait_for_selector('.dlg .tx-opt')
     raw = page.locator(EST).inner_text(); assert '(방금 쓴 금액 약 ' in page.locator('.dlg .tx-out').inner_text() and '보정' not in raw and abs(won(e3) - 4 * won(raw)) <= 3, (e3, raw)
     page.click('.dlg .tx-opt >> nth=0'); assert P(page, ELS + ".find(e => e.id === 'b1').text") == '짧1'
     # 대사 초안도 예상 금액을 보여 주고, 끝나면 쓴 금액을 알려요
@@ -371,13 +371,13 @@ with sync_playwright() as pw:
     LN = '오늘은 정말 날씨가 좋네요. ' * 12; usd = lambda t: float(re.search(r'\(\$([\d.]+)\)', t).group(1))
     page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
     dm = page.input_value('.zone-body select[aria-label="모델"]'); d0 = page.locator('.zone-body .api-est').inner_text(); assert '예상 금액 약' in d0 and '보정' not in d0, d0
-    CAL = "(([job, model, n]) => { localStorage.setItem('potato2.costCal', JSON.stringify(Array.from({ length: n }, (_, i) => ({ t: i, job, model, est: 0.001, usd: 0.002 })))); })"
+    CAL = "(([job, model, n]) => { localStorage.setItem('pote.costCal', JSON.stringify(Array.from({ length: n }, (_, i) => ({ t: i, job, model, est: 0.001, usd: 0.002 })))); })"
     page.evaluate(CAL, ['dub', dm, 1]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN + '!'); page.wait_for_timeout(150); assert '보정' not in page.locator('.zone-body .api-est').inner_text()
     page.evaluate(CAL, ['dub', dm, 3]); page.fill('.zone-body textarea[aria-label="1번 대사"]', LN); page.wait_for_timeout(150)
     d1 = page.locator('.zone-body .api-est').inner_text(); assert '(지난 3번 기록으로 보정)' in d1 and abs(usd(d1) - 2 * usd(d0)) <= 0.0003, (d0, d1)
     page.evaluate(CAL, ['video', 'gemini-omni-1.2-flash', 2]); P(page, "__potato.settings.set('vid', { ...(__potato.settings.get('vid') || {}), model: 'gemini-omni-1.2-flash' })")
     P(page, "__potato.run('ai.video')"); page.wait_for_selector('.dlg[aria-label="AI 영상"]'); v1 = page.locator('.dlg .api-est').inner_text(); assert '(지난 2번 기록으로 보정)' in v1 and '8초 기준' in v1, v1
-    page.keyboard.press('Escape'); P(page, "localStorage.removeItem('potato2.costCal')")
+    page.keyboard.press('Escape'); P(page, "localStorage.removeItem('pote.costCal')")
 
     # ---- 17) 검수: 찾는 동안에는 내보내지 않고, 멈추면 찾지 못한 그림판이 '!'로 남아 내보낼 때 물어요 ----
     RUNID = "__potato.ai.jobs.find(j => j.key === 'czTabs' && j.state === 'run').id"

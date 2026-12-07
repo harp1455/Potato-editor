@@ -1,4 +1,5 @@
 // 상태 줄의 이번 달 API 금액 칸과 한 달 예산 창 (제미나이 요금표로 어림한 금액)
+import { NS } from '../core/brand.js';
 import { h } from './dom.js';
 import { emit } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
@@ -13,7 +14,7 @@ import { monthOf, budget, krw } from '../core/cost.js';
 // 상태 줄은 마우스를 움직일 때마다 다시 그려서, 기록은 바뀌었을 때만 다시 세요 (새 줄은 맨 앞에 붙어요. 달이 바뀌면 다시)
 let memo = { k: '', M: null };
 const won = usd => Math.round(usd * krw()).toLocaleString('ko-KR') + '원';
-function monthNow() { let raw = ''; try { raw = localStorage.getItem('potato2.usage') || ''; } catch (_) { /* 저장 공간이 막혀 있음 */ } const k = raw.length + '|' + raw.slice(0, 48) + '|' + new Date().getMonth(); if (memo.k !== k) memo = { k, M: monthOf(usageLog()) }; return memo.M; }
+function monthNow() { let raw = ''; try { raw = localStorage.getItem(NS + '.usage') || ''; } catch (_) { /* 저장 공간이 막혀 있음 */ } const k = raw.length + '|' + raw.slice(0, 48) + '|' + new Date().getMonth(); if (memo.k !== k) memo = { k, M: monthOf(usageLog()) }; return memo.M; }
 function costChip() {
   const gem = !!String(settings.get('apiKey') || '').trim(), M = monthNow(), b = budget(), over = b > 0 && M.usd * krw() > b;
   if (!gem && !M.usd && !b) return null;   // 제미나이 키가 없고 이번 달에 쓴 것도 없으면 숨겨요

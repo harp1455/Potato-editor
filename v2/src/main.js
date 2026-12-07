@@ -1,3 +1,4 @@
+import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
 import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom } from './core/cmd.js';
@@ -57,6 +58,7 @@ function registerCmds() {
   addCmd({ id: 'file.backup', title: '이 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 작업 파일', run: () => backup([state.project.id]) });
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
   addCmd({ id: 'file.restore', title: '백업 들여오기…', menu: '파일', group: 'import', words: '불러오기 열기 zip 옮기기 되살리기 복원', run: () => pickJobs('.zip,application/zip') });
+  addCmd({ id: 'file.importAlpha', title: '알파 작업 가져오기…', menu: '파일', group: 'import', words: '감자 편집기 2 알파 옮기기 예전 작업', run: () => importAlphaFlow() });
   addCmd({ id: 'file.import8', title: '8.x 작업 파일 가져오기…', menu: '파일', group: 'import', words: '예전 작업 옮기기 json 열기', run: () => pickJobs('.json,application/json') });
   // 작업(보관함·그림판·페이지·장면)을 이 컴퓨터에 저장해요. 이미지 작업실에서 그림판이 있으면 Ctrl+S는 '고친 그림판 모두 저장'(그림 파일)이 먼저라 메뉴에 키를 적지 않아요
   addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
@@ -121,7 +123,7 @@ function build() {
   // 작업 바꾸기: 이름 옆 단추로 최근 작업을 바로 (8.x의 작업 탭처럼 두 번 누르면 바뀌어요)
   const pb = h('button.icon-btn.proj-btn', { title: `다른 작업으로 바꾸기 (최근 작업, ${fmtKeys(keysOf('file.nextProject'))})`, 'aria-label': '최근 작업', 'aria-haspopup': 'menu', onclick: async () => { await loadRecent(); const r = pb.getBoundingClientRect(), it = recentItems(9); showMenu([...(it.length ? it : [{ head: '최근 작업' }, { label: '아직 다른 작업이 없어요', disabled: true, run: () => {} }]), '-', cmdItem(cmd('file.new')), cmdItem(cmd('file.projects'))], r.left, r.bottom + 2, pb); } }, icon('chevron', 12));
   const top = h('header.top', null,
-    h('div.brand', { title: '감자 편집기 ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' }), h('span.brand-name', null, '감자 편집기')),
+    h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' }), h('span.brand-name', null, APP_NAME)),
     els.menubar, els.name, pb, els.switch, h('span.grow'),
     els.pal = h('button.top-btn', { onclick: () => run('view.palette') }, icon('search'), h('span', null, '명령 찾기'), els.palKbd = h('kbd')),
     els.mode = h('button.icon-btn', { onclick: () => settings.set('layoutMode', settings.get('layoutMode') === 'rooms' ? 'single' : 'rooms') }),
@@ -210,7 +212,7 @@ function holdChip() {
 
 function refresh() {
   if (document.activeElement !== els.name) els.name.value = state.project.name;
-  document.title = state.project.name + ' - 감자 편집기';
+  document.title = state.project.name + ' - ' + APP_NAME;
   if (live && live.update) live.update();
   updatePanels(); renderStatus();
 }
@@ -490,7 +492,7 @@ function helpDialog() {
 // 오류 기록: 생긴 오류와 거절을 모아 보고, 파일로 저장하거나 복사해요
 function errDialog() {
   const L = errLog();
-  const d = dialog({ title: '오류 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { errClear(); } }, { label: '복사', run: () => { navigator.clipboard.writeText(errText()).then(() => toast('오류 기록을 복사했어요.'), () => toast('복사하지 못했어요. 파일로 저장해 주세요.')); return false; } }, { label: '파일로 저장', primary: true, run: () => { download(new Blob([errText()], { type: 'text/plain' }), `감자편집기2 오류 기록 ${new Date().toISOString().slice(0, 10)}.txt`); return false; } }],
+  const d = dialog({ title: '오류 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { errClear(); } }, { label: '복사', run: () => { navigator.clipboard.writeText(errText()).then(() => toast('오류 기록을 복사했어요.'), () => toast('복사하지 못했어요. 파일로 저장해 주세요.')); return false; } }, { label: '파일로 저장', primary: true, run: () => { download(new Blob([errText()], { type: 'text/plain' }), `${APP_NAME} 오류 기록 ${new Date().toISOString().slice(0, 10)}.txt`); return false; } }],
     body: L.length ? h('div.vid-form', null, h('p.dlg-text', null, `오류와 거절 ${L.length}건이 남아 있어요. 파일로 저장하거나 복사해서 보내 주시면 원인을 찾기 쉬워요. API 키나 토큰은 기록하지 않아요.`),
       h('div.err-list', null, L.slice(0, 200).map(r => h('div.err-row', null, h('span.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'medium' }) + (r.where ? ' · ' + r.where : '')), h('b', null, r.msg), r.detail ? h('code', null, r.detail) : null))))
       : h('p.dlg-text', null, '기록된 오류가 없어요.') });
@@ -519,7 +521,7 @@ const uniqName = (base, names) => { const S = new Set(names); if (!S.has(base)) 
 const plain = n => /^새 작업( \d+)?$/.test(n || '');
 const eul = n => { const c = String(n).trim().slice(-1).charCodeAt(0); return c >= 0xac00 && c <= 0xd7a3 ? ((c - 0xac00) % 28 ? '을' : '를') : '을(를)'; };   // 이름 뒤 을/를
 // 작업마다 마지막에 쓰던 작업실: 작업을 바꾸면 그 작업실로 열어요 (컷 작업은 컷 작업실로)
-const ROOMS_KEY = 'potato2.rooms', roomMap = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '{}'); } catch (_) { return {}; } };
+const ROOMS_KEY = NS + '.rooms', roomMap = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '{}'); } catch (_) { return {}; } };
 const keepRoom = () => { try { const m = roomMap(); m[state.project.id] = settings.get('room'); const ks = Object.keys(m); if (ks.length > 60) delete m[ks[0]]; localStorage.setItem(ROOMS_KEY, JSON.stringify(m)); } catch (_) { /* 기억만 못 해요 */ } };
 // 최근에 연 차례 (지금 작업이 맨 앞). 손대지 않은 빈 작업은 떠나면 지워지니 넣지 않아요
 async function mru() {
@@ -619,7 +621,7 @@ async function backup(ids, name) {
   try {
     const { backupZip } = await import('./core/backup.js'), r = await backupZip(ids, (a, n, k) => b.set(k === 'zip' ? `파일을 묶는 중이에요. ${a} / ${n}` : `백업 파일을 만드는 중이에요. 작업 ${a} / ${n}`));
     b.set('저장하는 중이에요.');
-    const ok = await download(r.blob, `감자편집기2 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
+    const ok = await download(r.blob, `${APP_NAME} 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
     b.done(ok ? `작업 ${r.count}개를 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.` : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
@@ -642,9 +644,9 @@ const askHow = (dup, fresh) => new Promise(res => dialog({ title: '백업 들여
     h('p.dlg-text', null, '사본으로 들여오면 이미 있는 작업은 그대로 두고 백업을 새 작업으로 하나 더 넣어요. 덮어쓰면 이미 있는 작업이 백업 때 모습으로 돌아가요(덮어쓴 것은 되돌릴 수 없어요). 건너뛰면 이미 있는 작업은 그대로 둬요.')),
   buttons: [{ label: '취소' }, { label: '건너뛰기', value: 'skip' }, { label: '덮어쓰기', danger: true, value: 'over' }, { label: '사본으로', primary: true, value: 'copy' }] }));
 // 백업 들여오기. 같은 작업이 이미 있으면 사본으로·덮어쓰기·건너뛰기를 물어요. 작업 하나만 들여왔으면 바로 열어요 (stay = 작업 목록 창에서는 열지 않고 목록만 새로)
-async function restoreFlow(file, { stay = false } = {}) {
+async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   const { readBackup, restoreBackup } = await import('./core/backup.js');
-  let info; try { info = await readBackup(file); } catch (e) {
+  let info = given; if (!info) try { info = await readBackup(file); } catch (e) {
     const items = await expandItems([{ file, dir: '' }]).catch(() => []);   // 백업이 아니라 그림이 든 ZIP이면 보관함으로
     if (items.length) { toast(`'${file.name}'은 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
     toast(e.message || '들여오지 못했어요.', 'err'); return;
@@ -662,6 +664,20 @@ async function restoreFlow(file, { stay = false } = {}) {
     else if (!stay && r.ids.length === 1) await switchTo(r.ids[0]);
     loadRecent();
   } catch (e) { b.done('백업을 들여오다가 멈췄어요. ' + (e.message || ''), 'err'); }
+  finally { if (info.close) info.close(); }
+}
+// 알파(감자 편집기 2) 작업 가져오기: 같은 브라우저에 알파 작업이 남아 있으면 바로, 없으면 알파에서 만든 백업 파일로 옮겨요
+async function importAlphaFlow() {
+  const { readAlphaDb } = await import('./core/backup.js');
+  let info = null; try { info = await readAlphaDb(); } catch (e) { logErr('알파 작업 가져오기', e.message || String(e)); }
+  if (info && info.projects.length) { await restoreFlow(null, { info }); return; }
+  if (info && info.close) info.close();
+  const v = await new Promise(res => dialog({ title: '알파 작업 가져오기', onClose: v => res(v || null),
+    body: h('div', null,
+      h('p.dlg-text', null, '포테 스튜디오는 알파(감자 편집기 2)와 작업을 따로 보관해요. 이 컴퓨터에서 바로 읽을 수 있는 알파 작업이 없어요.'),
+      h('p.dlg-text', null, "알파를 열고 파일 메뉴의 '모든 작업 백업…'으로 ZIP 파일을 만든 뒤, 그 파일을 여기로 가져오면 작업이 그대로 옮겨져요.")),
+    buttons: [{ label: '닫기' }, { label: '백업 파일 고르기…', primary: true, value: 'pick' }] }));
+  if (v === 'pick') pickJobs('.zip,application/zip');
 }
 // 8.x 작업 파일인지 머리만 보고, 작품 이름을 읽어요 (8.x는 앞쪽에 app, doc.name을 적어요)
 async function head8(f) {
@@ -751,7 +767,7 @@ function planDialog() {
     ['단축키', `HTML판에서 브라우저가 먼저 가져가는 키(창을 닫는 Ctrl+Shift+W, 탭을 넘기는 Ctrl+Tab)를 피했어요. 자동 흰칠은 ${fmtKeys(keysOf('ai.censor')) || '단축키 없음'}, 작업 바꾸기는 ${fmtKeys(keysOf('file.nextProject')) || '작업 이름 옆 단추'}예요. 한글 자판으로 둔 채 눌러도 단축키가 들어요. 8.x와 다른 키는 사용법의 '8.x와 다른 키'에 모아 뒀어요`, '지금'],
   ];
   dialog({ title: '2.0에서 달라지는 것', wide: true, buttons: [{ label: '사용법의 새로 바뀐 것', run: () => { helpDialog(); } }, { label: '닫기', primary: true }],
-    body: h('div', null, h('p.dlg-text', null, '감자 편집기 2.0은 새 틀 위에 8.x의 기능을 하나씩 옮겨 담는 중이에요. 아직 옮기지 않은 기능은 8.x에서 그대로 쓸 수 있어요.'),
+    body: h('div', null, h('p.dlg-text', null, APP_NAME + '는 새 틀 위에 8.x의 기능을 하나씩 옮겨 담는 중이에요. 아직 옮기지 않은 기능은 8.x에서 그대로 쓸 수 있어요.'),
       h('table.plan', null, h('tbody', null, rows.map(r => h('tr' + (r[2] === '지금' ? '.now' : ''), null, h('th', { scope: 'row' }, r[0]), h('td', null, r[1]), h('td.plan-when', null, r[2])))))) });
 }
 
@@ -769,7 +785,7 @@ function usageDialog() {
       h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, r.model || ''), h('td.plan-when', null, `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, money(costOf(r))))))))
       : h('p.dlg-text', null, '아직 기록이 없어요. 제미나이를 쓰면 여기에 남고, 금액도 어림해 보여 줘요.') });
 }
-// 새 판 확인: 깃허브에 올라온 2.0 판 중 가장 새것과 견줘요
+// 새 판 확인: 깃허브에 올라온 포테 스튜디오 판(태그 pote-v…) 중 가장 새것과 견줘요. 알파(v2.0.0-alpha.…)는 보지 않아요
 const verNum = v => { const m = /(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.(\d+))?/.exec(v) || []; return [+m[1] || 0, +m[2] || 0, +m[3] || 0, m[4] ? ({ alpha: 0, beta: 1, rc: 2 }[m[4]] ?? 0) : 9, +m[5] || 0]; };
 const newer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 5; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 // 설치판: 새 판을 스스로 받아 설치하고 다시 켜요. 안 되면 아래의 '받는 곳 열기' 안내로 넘어가요
@@ -778,7 +794,7 @@ async function selfUpdate() {
   let up = null; try { up = await T.updater.check(); } catch (_) { return false; }
   if (!up) return false;
   const msg = h('p.dlg-text', { role: 'status' }, '\u00a0'), bar = h('div.job-bar', null, h('span', { style: 'width:0%' }));
-  const d = dialog({ title: '새 판이 나왔어요', body: h('div.vid-form', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${up.version}이에요. 받아서 설치한 뒤 감자 편집기가 잠깐 닫혔다가 새 판으로 다시 열려요. 작업은 그대로 남아요.`), bar, msg),
+  const d = dialog({ title: '새 판이 나왔어요', body: h('div.vid-form', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${up.version}이에요. 받아서 설치한 뒤 ${APP_NAME}가 잠깐 닫혔다가 새 판으로 다시 열려요. 작업은 그대로 남아요.`), bar, msg),
     buttons: [{ label: '나중에' }, { label: '지금 업데이트', primary: true, run: () => { go(); return false; } }] });
   let busyNow = false;
   const go = async () => {
@@ -800,9 +816,9 @@ async function checkUpdate(quiet) {
   if (await selfUpdate()) { settings.set('updSeen', Date.now()); return true; }
   try {
     const res = await fetch('https://api.github.com/repos/harp1455/Potato-editor/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } }); if (!res.ok) throw new Error(String(res.status));
-    const top = (await res.json()).filter(r => /^v2\./.test(r.tag_name) && !r.draft).sort((a, b) => newer(a.tag_name, b.tag_name) ? -1 : 1)[0];
+    const top = (await res.json()).filter(r => /^pote-v2\./.test(r.tag_name) && !r.draft).sort((a, b) => newer(a.tag_name, b.tag_name) ? -1 : 1)[0];
     settings.set('updSeen', Date.now());
-    if (top && newer(top.tag_name, VERSION)) { dialog({ title: '새 판이 나왔어요', body: h('div', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${top.tag_name.slice(1)}이에요. 받는 곳에서 설치 파일이나 HTML 파일을 받아 주세요. 작업은 그대로 남아요.`)), buttons: [{ label: '나중에' }, { label: '받는 곳 열기', primary: true, run: () => { window.open(top.html_url, '_blank', 'noopener'); } }] }); return true; }
+    if (top && newer(top.tag_name.replace(/^pote-v/, ''), VERSION)) { dialog({ title: '새 판이 나왔어요', body: h('div', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${top.tag_name.replace(/^pote-v/, '')}이에요. 받는 곳에서 설치 파일이나 HTML 파일을 받아 주세요. 작업은 그대로 남아요.`)), buttons: [{ label: '나중에' }, { label: '받는 곳 열기', primary: true, run: () => { window.open(top.html_url, '_blank', 'noopener'); } }] }); return true; }
     if (!quiet) toast('지금 쓰는 판이 가장 새 판이에요.');
   } catch (_) { if (!quiet) toast('새 판이 있는지 확인하지 못했어요. 인터넷 연결을 확인해 주세요.', 'err'); }
   return false;
@@ -811,7 +827,7 @@ async function checkUpdate(quiet) {
 function adultDialog(then) {
   dialog({ title: '성인 확인', dismiss: false,
     body: h('div', null,
-      h('p.dlg-text', null, '감자 편집기의 AI 기능(번역, 더빙, 영상 등)은 성인 창작물을 다루도록 맞춰져 있어요. 구글 제미나이에 요청을 보낼 때 안전 설정 5가지를 모두 끄고, "성인인증이 완료된 사용자"라는 안내문을 맨 앞에 붙여 보내요.'),
+      h('p.dlg-text', null, APP_NAME + '의 AI 기능(번역, 더빙, 영상 등)은 성인 창작물을 다루도록 맞춰져 있어요. 구글 제미나이에 요청을 보낼 때 안전 설정 5가지를 모두 끄고, "성인인증이 완료된 사용자"라는 안내문을 맨 앞에 붙여 보내요.'),
       h('p.dlg-text', null, '그래서 AI 기능은 성인만 쓸 수 있어요. 그림을 편집하는 기능은 확인하지 않아도 쓸 수 있고, 이 확인은 설정에서 언제든 다시 할 수 있어요.')),
     buttons: [
       { label: '나중에 하기', run: () => { settings.set('askedAdult', true); } },
@@ -938,7 +954,7 @@ function settingsDialog(tab = 'screen') {
     },
     keys: () => keysPane(),
     about: () => [
-      h('h3', null, '감자 편집기 ' + VERSION),
+      h('h3', null, APP_NAME + ' ' + VERSION),
       h('p.set-note', null, '2.0은 새 틀 위에 8.x의 기능을 옮겨 담는 중인 미리보기판이에요. 작업은 이 컴퓨터의 브라우저 저장 공간에 저장되고, 8.x의 작업과는 따로 보관돼요.'),
       h('div.btn-row', null, h('button.btn', { onclick: () => checkUpdate(false) }, '새 판 확인'), h('button.btn', { onclick: () => { d.close(); run('help.plan'); } }, '2.0에서 달라지는 것 보기')),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('autoUpd') !== false, onchange: e => settings.set('autoUpd', e.target.checked) }), '켤 때 하루에 한 번 새 판이 있는지 확인하기'),

@@ -1,6 +1,6 @@
-// 감자 편집기 2.0 묶기:  node build.mjs
+// 포테 스튜디오 (2.0 정식판) 묶기:  node build.mjs
 //   → ../dist/v2/index.html      (설치판 안에 들어가는 화면)
-//   → ../dist/감자편집기2.html   (파일 하나로 여는 HTML판)
+//   → ../dist/포테스튜디오.html   (파일 하나로 여는 HTML판)
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -31,7 +31,7 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>감자 편집기</title>
+<title>포테 스튜디오</title>
 <style>
 ${css}</style>
 </head>
@@ -49,5 +49,5 @@ ${notice}
 const dist = join(here, '..', 'dist');
 mkdirSync(join(dist, 'v2'), { recursive: true });
 writeFileSync(join(dist, 'v2', 'index.html'), html);
-writeFileSync(join(dist, '감자편집기2.html'), html);
-console.log(`감자 편집기 ${version}: ${(html.length / 1024).toFixed(0)} KB`);
+writeFileSync(join(dist, '포테스튜디오.html'), html);
+console.log(`포테 스튜디오 ${version}: ${(html.length / 1024).toFixed(0)} KB`);

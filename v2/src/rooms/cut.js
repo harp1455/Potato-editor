@@ -1,5 +1,6 @@
 // 컷 작업실 (첫 판): 페이지에 컷을 나누고 그림을 담고, 말풍선과 글자를 얹어요.
 // 요소 = 컷(panel) · 말풍선(bubble) · 글자(text). 모두 페이지 좌표의 x, y, w, h를 가져요.
+import { NS } from '../core/brand.js';
 import { logErr } from '../core/errlog.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
@@ -508,7 +509,7 @@ const hit = (pg, p0) => { for (let i = pg.els.length - 1; i >= 0; i--) { const e
 // ---- 번역: 페이지의 대사를 모아 제미나이에 보내고, 같은 차례로 받아 넣어요 ----
 const LANGS = [['polish', '번역하지 않고 다듬기만'], ['Korean', '한국어'], ['English', '영어'], ['Japanese', '일본어'], ['Simplified Chinese', '중국어 (간체)'], ['Traditional Chinese', '중국어 (번체)'], ['Spanish', '스페인어']];
 // 용어집·말투 메모 (8.x처럼): 대사 번역·다듬기와 그림 속 글자 번역에 모두 들어가요. 처음에는 영상 자막 번역에 적어 둔 것을 가져와요
-const trMemo = () => { let g = settings.get('trGloss'), n = settings.get('trNotes'); if (g == null || n == null) { let vs = {}; try { vs = JSON.parse(localStorage.getItem('potato2VsCfg') || '{}') || {}; } catch (_) { /* 자막 설정이 없으면 빈칸 */ } if (g == null) g = String(vs.gloss || ''); if (n == null) n = String(vs.notes || ''); } return { gloss: String(g), notes: String(n) }; };
+const trMemo = () => { let g = settings.get('trGloss'), n = settings.get('trNotes'); if (g == null || n == null) { let vs = {}; try { vs = JSON.parse(localStorage.getItem(NS + 'VsCfg') || '{}') || {}; } catch (_) { /* 자막 설정이 없으면 빈칸 */ } if (g == null) g = String(vs.gloss || ''); if (n == null) n = String(vs.notes || ''); } return { gloss: String(g), notes: String(n) }; };
 const trRules = () => { const { gloss, notes } = trMemo(), gl = gloss.split('\n').map(t => t.trim()).filter(t => t.includes('=')).slice(0, 200); return (gl.length ? `\nGlossary (always use these translations; names, terms, nicknames):\n${gl.map(t => '- ' + t).join('\n')}` : '') + (notes.trim() ? `\nNotes from the user about characters and tone (follow them):\n${notes.trim().slice(0, 2000)}` : ''); };
 const memoFold = () => { const m = trMemo(), ta = (k, label, ph, rows) => h('label.stack', null, h('span.field-name', null, label), h('textarea.text.area', { rows, 'aria-label': label, spellcheck: false, placeholder: ph, value: m[k], onchange: ev => settings.set(k === 'gloss' ? 'trGloss' : 'trNotes', ev.target.value) }));
   return h('details.sec-fold', { open: !!(m.gloss.trim() || m.notes.trim()) }, h('summary', null, '용어집·말투 메모'), ta('gloss', "용어집 (한 줄에 하나씩 '원문 = 번역')", 'カイ = 카이\n先輩 = 선배', 3), ta('notes', '말투·관계 메모', '예: 둘은 연인, 서로 반말', 2), h('p.panel-note', null, '이름·호칭을 늘 같게 옮기고 말투를 맞춰요. 대사 번역·다듬기와 그림 속 글자 번역에 모두 들어가요.')); };
