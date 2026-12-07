@@ -50,6 +50,10 @@ jobs:
       - name: 검수 시험
         timeout-minutes: 40
         run: cd v2 && python tests/cut10.py && python tests/video2.py && python tests/shell2.py && python tests/image2.py && python tests/ai3.py && python tests/keys2.py && python tests/shell3.py && python tests/ai4.py && python tests/video3.py && python tests/image3.py && python tests/save.py && python tests/czlearn.py && python tests/tsdata.py && python tests/tstudio.py && python tests/tsexport.py && python tests/tslist.py && python tests/tsmodels.py && python tests/tsbench.py && python tests/rigkit.py
+      # 그림판(탭) 720개를 열고 모두 자동 흰칠·검토·학습 자료 내보내기 (풀어 둔 그림이 넘치지 않는지. 몇 분 걸려서 따로)
+      - name: 그림판 많이 열기 시험
+        timeout-minutes: 15
+        run: cd v2 && python tests/manytabs.py
   windows:
     needs: [check, test]
     runs-on: windows-latest

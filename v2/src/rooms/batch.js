@@ -4,8 +4,8 @@
 // 이미지 작업실의 검토 줄에서 볼 수도 있어요. 그때는 다 본 뒤 '일괄 처리 마저 하기'로 나머지 일(배경·크기·형식·이름·받을 곳)을 해요.
 import { logErr } from '../core/errlog.js';
 import { h, clamp, fmtKeys } from '../ui/dom.js';
-import { state, emit, commit, hold, uid, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs, newCanvas, addLayer, patchMedia, onChange } from '../core/store.js';
-import { settings } from '../core/settings.js';
+import { state, emit, commit, hold, uid, trimPics, touchCanvas, PIC_KEEP, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs, newCanvas, addLayer, patchMedia, onChange } from '../core/store.js';
+import { settings, maxTabs } from '../core/settings.js';
 import { addCmd, keyName, keysOf } from '../core/cmd.js';
 import { mediaIn, usedIds } from '../core/library.js';
 import { stripMeta, saveFiles, canvasBlob, hasMeta, pngText, withPngText } from '../core/files.js';
@@ -214,6 +214,7 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
     const base = nameOf(o, m, n); let file = base + '.' + x.ext;
     for (let k = 2; taken.has(dir + '/' + file.toLowerCase()); k++) file = `${base} (${k}).${x.ext}`;   // 같은 이름이면 (2), (3)
     taken.add(dir + '/' + file.toLowerCase());
+    if (pc) await trimPics();   // 검토한 그림판이 수백 개여도 풀어 둔 그림이 쌓이지 않게
     return { dir, name: file, blob: x.blob, found: pc ? pc.layers.some(isAuto) : x.found };
   });
   if (!r) return false;
@@ -231,9 +232,9 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
 const parkGet = () => { const k = state.project.batchPark; return k && Array.isArray(k.items) ? { ...k, pid: state.project.id } : null; };
 function parkSet(v) { patchMedia(null, { batchPark: v ? { o: { ...v.o, snap: null }, name: v.name || '', items: v.items } : undefined }); park(); }
 onChange(() => { if (!!parkGet() !== !!czFinish.run) park(); });   // 작업을 열면 그 작업의 기다리는 일로 검토 줄 단추를 맞춰요
-const MAX_OPEN = 30;   // 이미지 작업실이 한 번에 여는 그림판 수와 같아요 (메모리)
 async function startTabs(o, all, R, name, pid) {
   if (czRunning()) { toast('이미지 작업실에서 열린 그림판 모두 자동 흰칠이 돌고 있어요. 끝난 뒤에 다시 시작해 주세요.', 'err'); return; }   // 그림판만 열리고 흰칠 없이 남지 않게
+  const MAX_OPEN = maxTabs();   // 이미지 작업실이 한 번에 여는 그림판 수와 같아요 (설정 > 화면)
   let list = all;
   if (list.length > MAX_OPEN && !await confirmBox('그림판으로 열어서 검토하기', `그림판은 한 번에 ${MAX_OPEN}개까지 열어요. 앞의 ${MAX_OPEN}장만 열어서 검토할까요? 나머지 ${list.length - MAX_OPEN}장은 다음에 하거나, '확인 창에서'로 한꺼번에 볼 수 있어요.`, `${MAX_OPEN}장 열기`)) return;
   list = list.slice(0, MAX_OPEN);
@@ -242,10 +243,10 @@ async function startTabs(o, all, R, name, pid) {
   for (const m of list) {
     let c;
     if (R) { c = clone(R.c); c.id = uid('c'); c.layers = c.layers.map((l, i) => ({ ...(i ? l : baseOf(R, m)), id: uid('l') })); P.canvases.push(c); }   // 따라 하기: 그 그림판 모양에 이 그림을 맨 아래로
-    else { c = newCanvas('', m.w, m.h); addLayer(c, m); }
+    else { c = newCanvas('', m.w, m.h); addLayer(c, m, made.length < PIC_KEEP.n); }   // 그림은 볼 때·흰칠을 찾을 때 풀어요 (수백 장을 한꺼번에 풀지 않게)
     c.name = base(m.name); c.src = m.id; made.push({ cid: c.id, mid: m.id });
   }
-  P.activeCanvas = made[0].cid; P.sel = null; commit(`일괄 처리: 그림 ${made.length}장을 그림판으로 열기`);
+  P.activeCanvas = made[0].cid; P.sel = null; commit(`일괄 처리: 그림 ${made.length}장을 그림판으로 열기`); touchCanvas(made[0].cid); trimPics();
   parkSet({ o, name, items: made }); settings.set('room', 'image');
   const r = await censorTabs(made.map(x => x.cid), { src: 'view', mask: (c, j, say) => AI.cz(c, j, say), title: `자동 흰칠 (일괄 처리 ${made.length}장)` });
   if (!r) {   // 찾지 못했으면 연 그림판을 '아직 찾지 않음'으로 남겨요: 검토 줄에 나오고, 마저 하기 전에 물어봐요 (흰칠 없이 그냥 저장되지 않게)
@@ -273,7 +274,7 @@ async function finishTabs() {
   if (await confirmBox('검토한 그림판 닫기', `저장을 마쳤어요. 검토에 쓴 그림판 ${ids.size}개를 닫을까요? 보관함의 원래 그림은 그대로예요. 되돌리기로 다시 열 수 있어요.`, '닫기')) {
     const P = state.project, keep = P.canvases.filter(c => !ids.has(c.id)), gone = P.canvases.filter(c => ids.has(c.id)); P.canvases = keep; if (!keep.some(c => c.id === P.activeCanvas)) { P.activeCanvas = (keep[0] || {}).id || null; P.sel = null; }
     if (!keep.some(c => c.czr)) RV.on = false; commit(`검토한 그림판 ${ids.size}개 닫기`);
-    (await import('./image.js')).freePics(gone);   // 닫은 그림판의 그림(바탕·흰칠)도 메모리에서 내려요 (다른 그림판 모두 지우기처럼. 30장씩 검토해도 판마다 쌓이지 않게)
+    (await import('./image.js')).freePics(gone);   // 닫은 그림판의 그림(바탕·흰칠)도 메모리에서 내려요 (다른 그림판 모두 지우기처럼. 여러 번 나눠 검토해도 판마다 쌓이지 않게)
   }
 }
 // 결과를 내보내요: 파일로(ZIP·폴더) / 보관함의 새 폴더에(원래 폴더 모양 그대로) / 둘 다
@@ -525,7 +526,7 @@ export const batchRoom = {
             B.src === 'snap' && B.snap && h('button.btn.small', { title: '이미지 작업실에서 열어 보고 고쳐요', onclick: openSnap }, '열어 보기')),
           chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 메뉴의 자동 흰칠 설정을 따라요. 원래 그림에서 찾고, 배경·선화·화질·크기를 다 한 뒤 맨 끝에 얹어요.'),
           B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', B.revIn === 'tabs' ? '그림마다 그림판(탭)을 열고 흰칠을 얹어요. 이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 가리기 붓·지우개로 고친 뒤 저장해요. 끄면 바로 저장해요.' : '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 바로 저장해요.'),
-          B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${MAX_OPEN}장까지 열려요. 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·선화·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
+          B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${maxTabs()}장까지 열려요(설정 > 화면). 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·선화·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
           chk('bg', '배경 지우기', 'AI가 인물만 남기고 배경을 투명하게 해요. JPG는 PNG로 바뀌어요.'),
           row('선화', B.line ? (LINES.find(x => x[0] === B.line) || ['', '', ''])[2] : 'AI가 그림에서 선만 따요. 선화 창처럼 선 종류와 진하기를 골라요.', pick('line', [['', '안 함'], ...LINES.map(([v, t]) => [v, t])]),
             h('button.btn.small', { disabled: !n || !!RUN, title: '첫 그림으로 선화 창을 열어 선 종류·진하기·저장할 그림을 미리 보며 정해요', onclick: linePreview }, '미리 보기…')),

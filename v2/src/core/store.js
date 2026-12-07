@@ -31,6 +31,8 @@ export const idb = {
   del: (s, k) => tx(s, 'readwrite', o => o.delete(k)),
   keys: s => tx(s, 'readonly', o => o.getAllKeys()),
   all: s => tx(s, 'readonly', o => o.getAll()),
+  // 저장돼 있는 키만 골라요 (값은 읽지 않아요. 한 번에)
+  have: async (s, keys) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(s, 'readonly'), o = t.objectStore(s), out = new Set(); for (const k of keys) { const r = o.getKey(k); r.onsuccess = () => { if (r.result !== undefined) out.add(k); }; } t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
 };
 
 export const uid = (p = 'x') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -80,10 +82,14 @@ export const stamp = () => ++seq;   // 고른 곳 바꾸기와 기록 가운데 
 const cvStr = it => it.cs || (it.cs = Object.fromEntries(it.snap.canvases.map(c => [c.id, JSON.stringify(c)])));
 // 보관함 목록이 앞 기록과 같으면 그 목록을 같이 써요 (그림이 수천 장이어도 되돌리기 한 칸마다 목록을 통째로 복사하지 않게). 기록 속 목록은 고치지 않고 바꿔 끼우기만 해요
 const mediaText = ms => JSON.stringify((ms || []).map(m => (m && m.prompt ? { ...m, prompt: m.prompt.length } : m)));
+// 목록이 바뀌었어도 그대로인 그림 칸은 앞 기록의 것을 같이 써요 (자동 흰칠이 그림판 수백 개에 흰칠 그림을 하나씩 더해도 기록마다 목록 전체가 새로 쌓이지 않게)
+const sameM = (a, b) => a.prompt === b.prompt && JSON.stringify({ ...a, prompt: 0 }) === JSON.stringify({ ...b, prompt: 0 });
 function snapOf(p, prev) {
   const ms = mediaText(p.media);
   if (prev && prev.ms === ms && Array.isArray(prev.snap.media)) { const c = JSON.parse(JSON.stringify({ ...p, media: [] })); c.media = prev.snap.media; return [c, prev.ms]; }
-  return [clone(p), ms];
+  const c = clone(p);
+  if (prev && Array.isArray(prev.snap.media) && Array.isArray(c.media)) { const old = new Map(prev.snap.media.map(m => [m && m.id, m])); c.media = c.media.map(m => { const o = m && old.get(m.id); return o && sameM(o, m) ? o : m; }); }
+  return [c, ms];
 }
 export function commit(label, mark) {
   const prev = hist.items[hist.at];
@@ -91,6 +97,7 @@ export function commit(label, mark) {
   const [snap, ms] = snapOf(state.project, prev), it = { label, snap, ms, t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
   it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
   for (const id in now) if (now[id] === old[id]) now[id] = old[id];   // 안 바뀐 그림판은 앞 기록의 글을 같이 써요 (그림판이 많아도 기록이 메모리를 덜 먹게)
+  if (prev) { const pc = new Map(prev.snap.canvases.map(c => [c.id, c])); snap.canvases = snap.canvases.map(c => (now[c.id] === old[c.id] && pc.get(c.id)) || c); }   // 그림판 자체도 (기록 속 모양은 고치지 않고 읽기만 해요)
   hist.items.push(it);
   if (hist.items.length > MAX) hist.items.shift();
   hist.at = hist.items.length - 1;
@@ -350,7 +357,7 @@ export const setSaveErrHandler = f => { onSaveErr = f; };
 async function loadThumbs(p) {
   state.bitmaps.forEach(b => b.close && b.close());
   state.thumbs.forEach(u => URL.revokeObjectURL(u));
-  state.bitmaps.clear(); state.thumbs.clear(); loading.clear();
+  state.bitmaps.clear(); state.thumbs.clear(); loading.clear(); usedAt.clear();
   await Promise.all(p.media.map(async m => {
     const t = await idb.get('blobs', 't:' + m.id) || await idb.get('blobs', m.id);
     if (t) state.thumbs.set(m.id, URL.createObjectURL(t));
@@ -368,13 +375,59 @@ const oldPics = [];
 const oldPx = () => oldPics.reduce((a, k) => { const b = state.bitmaps.get(k); return a + (b ? b.width * b.height : 0); }, 0);
 export function dropBitmap(id) {
   if (!oldPics.includes(id)) oldPics.push(id);
+  let used = null;   // 작업이 가리키는 그림들 (한 번만 글로 바꿔요: 그림판이 수백 개여도 가볍게)
   while (oldPics.length > 6 || (oldPics.length > 1 && oldPx() > 6e7)) {
     const k = oldPics.shift(), b = state.bitmaps.get(k); if (!b) continue;
-    if (JSON.stringify({ ...state.project, media: [] }).includes('"' + k + '"')) continue;
+    if ((used || (used = quoted(JSON.stringify({ ...state.project, media: [] })))).has(k)) continue;
     if (b.close) b.close(); state.bitmaps.delete(k);
   }
 }
 export const ensureBitmap = id => loadBitmap(id, true);
+// ---- 그림판이 수백 개일 때: 풀어 둔 그림은 몇 장만 ----
+// 탭을 한 번에 수백 개 열고 모두 자동 흰칠·검토·내보내기를 해도 메모리가 쌓이지 않게, 지금 보는 그림판과 최근에 쓴 그림판 몇 개(PIC_KEEP.n개,
+// 모두 합쳐 PIC_KEEP.px 화소까지)의 그림만 풀어 두고 나머지는 메모리에서 내려요. 내린 그림은 저장 공간에 있어서 다시 볼 때 읽어 와요 (잠깐 늦을 수 있어요).
+// 저장 공간에 없는 것(아직 쓰는 중인 붓 그림 등), 지금 그리는 중인 것(usePics), 컷·영상·캐릭터가 쓰는 것, 되돌리기용으로 들고 있는 것은 내리지 않아요.
+// 그림판이 PIC_KEEP.n개 이하이고 풀어 둔 그림도 PIC_KEEP.px 화소 이하면 아무것도 안 해요 (보통 쓸 때는 예전과 같아요)
+export const PIC_KEEP = { n: 8, px: 1.5e8 };
+const usedAt = new Map();   // 최근에 쓴 그림판 id (뒤가 최근)
+export function touchCanvas(id) { if (!id) return; usedAt.delete(id); usedAt.set(id, 1); if (usedAt.size > 64) usedAt.delete(usedAt.keys().next().value); }
+const inUse = new Map();   // 그리는 중인 그림 id → 몇 곳에서
+export function usePics(ids) {
+  ids = ids.filter(Boolean); for (const id of ids) inUse.set(id, (inUse.get(id) || 0) + 1);
+  return () => { for (const id of ids) { const n = (inUse.get(id) || 1) - 1; if (n > 0) inUse.set(id, n); else inUse.delete(id); } };
+}
+const isBmp = b => !!b && typeof ImageBitmap !== 'undefined' && b instanceof ImageBitmap;
+const pxOf = id => { const b = state.bitmaps.get(id); return b ? b.width * b.height : 0; };
+function keepPics() {
+  const p = state.project, out = quoted(JSON.stringify({ ...p, canvases: [], media: [], batchPark: 0, fileSig: 0 }));   // 컷·영상·캐릭터 등 그림판 밖에서 쓰는 것
+  for (const id of oldPics) out.add(id); for (const id of inUse.keys()) out.add(id);
+  const seen = new Set(); let n = 0, px = 0;
+  for (const cid of [p.activeCanvas, ...[...usedAt.keys()].reverse()]) {
+    if (!cid || seen.has(cid)) continue; seen.add(cid);
+    const c = p.canvases.find(x => x.id === cid); if (!c) continue;
+    const ids = [...quoted(JSON.stringify(c))], add = ids.reduce((a, id) => a + (out.has(id) ? 0 : pxOf(id)), 0);
+    if (n && (n >= PIC_KEEP.n || px + add > PIC_KEEP.px)) break;   // 지금 그림판은 늘 남겨요
+    ids.forEach(id => out.add(id)); n++; px += add;
+  }
+  return out;
+}
+let trimRun = null, trimMore = false;
+// 넘친 그림을 내려요. 여러 번 불러도 한 번에 하나씩 돌아요
+export function trimPics() {
+  if (trimRun) { trimMore = true; return trimRun; }
+  trimRun = (async () => { try { do { trimMore = false; await trim1(); } while (trimMore); } catch (_) { /* 다음에 다시 해요 */ } finally { trimRun = null; } })();
+  return trimRun;
+}
+async function trim1() {
+  const all = [...state.bitmaps].filter(([, b]) => isBmp(b));
+  if (state.project.canvases.length <= PIC_KEEP.n && all.reduce((a, [, b]) => a + b.width * b.height, 0) <= PIC_KEEP.px) return;
+  let keep = keepPics(); const cand = all.map(([id]) => id).filter(id => !keep.has(id)); if (!cand.length) return;
+  const have = await idb.have('blobs', cand);   // 저장 공간에 있는 것만 (다시 읽을 수 있는 것)
+  keep = keepPics();   // 기다리는 사이에 탭을 바꿨을 수 있어서 다시 봐요
+  for (const id of cand) { const b = state.bitmaps.get(id); if (have.has(id) && !keep.has(id) && !inUse.has(id) && isBmp(b)) state.bitmaps.delete(id); }   // close()는 안 해요: 그 그림을 아직 손에 든 AI 일이 있을 수 있어요 (아무도 안 쓰면 저절로 치워져요)
+}
+let lastCv = null;
+onChange(() => { const a = state.project.activeCanvas; if (a !== lastCv) { lastCv = a; touchCanvas(a); trimPics(); } });   // 탭을 바꾸면
 // 조용히 풀기: 다 풀려도 화면 전체를 다시 그리라고 알리지 않아요 (영상 작업실이 재생하며 장면 그림을 하나씩 풀 때, 시간 막대까지 매번 다시 그리지 않게).
 // 같은 그림을 다른 곳이 알리며 풀어 달라고 했으면 알려요
 export const ensureBitmapQuiet = id => loadBitmap(id, false);
@@ -613,9 +666,9 @@ export function newCanvas(name, w, h) {
   state.project.canvases.push(c); state.project.activeCanvas = c.id; state.project.sel = null;
   return c;
 }
-export function addLayer(c, m) {
+export function addLayer(c, m, load = true) {   // load = false: 그림은 볼 때 풀어요 (그림판을 수백 개 열 때)
   const s = Math.min(1, c.w / m.w, c.h / m.h);
   const l = { id: uid('l'), name: m.name.replace(/\.[a-z0-9]+$/i, ''), mediaId: m.id, x: Math.round((c.w - m.w * s) / 2), y: Math.round((c.h - m.h * s) / 2), scale: s, rot: 0, opacity: 1, visible: true, locked: false };
-  c.layers.push(l); state.project.sel = l.id; ensureBitmap(m.id);
+  c.layers.push(l); state.project.sel = l.id; if (load) ensureBitmap(m.id);
   return l;
 }

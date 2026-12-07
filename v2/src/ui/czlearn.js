@@ -4,7 +4,7 @@
 //   2) 내 검열 모델 (설정 > AI 팩): 가르쳐 만든 .onnx를 넣으면 기본 모델 대신 써요. 넣을 때 한 번 돌려 보고 모양이 맞는지 봐요. 기본/내 모델은 언제든 바꿔요.
 //   3) 기본 모델과 비교하기: 지금 그림판을 다른 쪽 모델로 한 번 더 찾아 나란히 보여 줘요.
 import { h } from './dom.js';
-import { state, canvasOf, idb } from '../core/store.js';
+import { state, canvasOf, idb, trimPics } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
 import { runJob, jobs, aiReset, aiProbe, aiErrText } from '../core/ai.js';
@@ -114,6 +114,7 @@ export async function learnFiles(list, o, say = () => {}, job = null) {
     let base = fileBase(c); const n = (used.get(base) || 0) + 1; used.set(base, n); if (n > 1) base += '-' + n;   // 같은 파일에서 연 그림판이 둘이면
     const r = await sample(c, o), type = o.fmt === 'png' ? 'image/png' : 'image/jpeg';
     rows.push({ base, ext: o.fmt === 'png' ? 'png' : 'jpg', blob: await canvasBlob(r.pic, type, 0.95, false), objs: r.objs, name: c.name });   // NAI 정보(글자 칸·숨은 끝 비트)는 새로 구운 그림이라 남지 않아요
+    await trimPics();   // 그림판이 수백 개여도 풀어 둔 그림이 쌓이지 않게
   }
   const sp = splitOf(rows.map(r => r.base)), files = [], count = { images: rows.length, empty: 0, train: 0, val: 0, parts: {} };
   rows.forEach((r, i) => {

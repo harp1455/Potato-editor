@@ -2,7 +2,7 @@
 // 내보내기(Ctrl+E)는 다른 곳에 따로 만드는 사본이고, 저장은 '고친 그림판'을 기억해 두었다가 Ctrl+S 한 번에 그 폴더로 반영해요.
 // 고친 그림판: 그림판 내용(크기·바탕·레이어 값)의 짧은 서명이 마지막으로 저장한 때(저장한 적 없으면 연 때)와 다른 그림판. 서명은 작업에 남아서 다시 켜도 이어져요
 import { h, fmtKeys } from '../ui/dom.js';
-import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath } from '../core/store.js';
+import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath, trimPics } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
 import { appApi, writeInto, download, saveFiles } from '../core/files.js';
@@ -138,6 +138,7 @@ async function write(list, O, quiet) {
       if (to) { const got = await writeInto(to, rel, r.blob, O.clash !== 'num'); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob }); used.add(got.toLowerCase()); }
       else files.push({ name: rel, blob: r.blob });
       done[c.id] = s; if (b) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
+      await trimPics();   // 수백 장을 저장해도 풀어 둔 그림이 쌓이지 않게
     }
   } catch (e) { err = e; }
   if (b) b.done('');

@@ -3,7 +3,7 @@
 // 그림판의 검토 상태는 c.czr = { ok: 확인 끝, hit: 마지막으로 찾았을 때 가릴 곳이 있었는지 }로 작업에 같이 저장돼요 (다시 열어도 이어서 봐요).
 // 일괄 처리의 '그림판으로 열어서 검토하기'도 이 흐름을 써요 (찾는 법과 설정은 자동 흰칠 하나와 같아요).
 import { h, icon } from './dom.js';
-import { state, commit, emit, onChange, canvasOf, folderById, folderDesc, recording, history } from '../core/store.js';
+import { state, commit, emit, onChange, canvasOf, folderById, folderDesc, recording, history, trimPics } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { runJob, check, jobs } from '../core/ai.js';
@@ -134,6 +134,7 @@ export async function censorTabs(ids, o = {}) {
         check(j); if (!P0.canvases.includes(c) || (l && !c.layers.includes(l))) continue;
         if (f.found) { if (handEdited(c)) eds.push(c.name); await putCz(c, l, f); hit.push(c.name); } else { (autoIn(c).length ? kept : miss).push(c.name); }
         c.czr = { ok: false, hit: !!f.found }; czWait.delete(id); commit('자동 흰칠 · ' + c.name);
+        await trimPics();   // 다 한 그림판의 그림은 메모리에서 내려요 (그림판이 수백 개여도 쌓이지 않게. 다시 볼 때 읽어 와요)
       }
     }, { key: RUNKEY, ai: true });
   } catch (e) { err = e; } finally { ids.forEach(id => czWait.delete(id)); }

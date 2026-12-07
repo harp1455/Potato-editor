@@ -3,8 +3,8 @@ import { PAINT_TOOLS, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paint
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
-import { settings } from '../core/settings.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, PIC_KEEP, touchCanvas, usePics, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
+import { settings, maxTabs } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
@@ -290,9 +290,13 @@ const maskFromSel = rec(async invert => {
 });
 // 그림판을 한 장으로 합친 캔버스 (only = 그 레이어만)
 export async function flatten(c, only, k = 1) {   // k = 배율 (작게 보려고 할 때)
-  await Promise.all([...c.layers.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]), ...[c, ...c.layers].flatMap(t => (t.adj && t.adj.lut ? [t.adj.lut] : []))].map(ensureBitmap));   // 가림막 그림과 필터 파일도 (안 본 탭을 내보낼 때 빠지지 않게)
-  const t = document.createElement('canvas'); t.width = Math.max(1, Math.round(c.w * k)); t.height = Math.max(1, Math.round(c.h * k));
-  const g = t.getContext('2d'); if (k !== 1) g.scale(t.width / c.w, t.height / c.h); paint(g, c, only); return t;
+  const ids = [...c.layers.flatMap(l => l.maskId ? [l.mediaId, l.maskId] : [l.mediaId]), ...[c, ...c.layers].flatMap(t => (t.adj && t.adj.lut ? [t.adj.lut] : []))].filter(Boolean);   // 가림막 그림과 필터 파일도 (안 본 탭을 내보낼 때 빠지지 않게)
+  const free = usePics(ids); if (c.id) touchCanvas(c.id);   // 그리는 동안은 메모리에서 내리지 않아요 (그림판이 수백 개일 때)
+  try {
+    await Promise.all(ids.map(ensureBitmap));
+    const t = document.createElement('canvas'); t.width = Math.max(1, Math.round(c.w * k)); t.height = Math.max(1, Math.round(c.h * k));
+    const g = t.getContext('2d'); if (k !== 1) g.scale(t.width / c.w, t.height / c.h); paint(g, c, only); return t;
+  } finally { free(); }
 }
 // 안내선: 그림판에 세로(v)·가로(h) 선을 두고, 레이어를 옮길 때 가까우면 달라붙어요. 내보낼 때는 안 나와요
 function drawLines(g) {
@@ -408,7 +412,8 @@ function setCursor() {
 // ---- 파일 ----
 // 그림 넣기: asNew = 그림마다 새 그림판(탭), toCanvas = 지금 그림판의 레이어로, lib = 보관함에만.
 // 그림판이 하나도 없으면 그림마다 탭이 열려요 (8.x처럼 여러 장을 열어 PageUp·PageDown으로 넘기며 고치게)
-export const MAX_TABS = 30;   // 한 번에 여는 그림판 수 (메모리를 지키려고). 나머지는 보관함에 남아요
+// 한 번에 여는 그림판 수 (설정 > 화면 '한 번에 여는 그림판 수': 30·100·300·1000, 처음에는 1000). 나머지는 보관함에 남아요.
+// 그림판이 많아도 풀어 둔 그림은 지금 것과 최근 몇 개만 들고 있어요 (store.js의 trimPics). 그래서 오래 안 본 탭으로 가면 그림을 잠깐 다시 읽어요
 const byName = fs => [...fs].filter(isImage).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 export async function importFiles(files, o) { return importList(byName(files).map(file => ({ file, dir: '' })), o); }
 // 넣는 사이에 누른 Ctrl+Z는 다 넣고 기록한 뒤에 해요 (넣던 그림이 보관함에 들어간 채 기록 전이라, 먼저 되돌리면 그 그림들을 잃어요)
@@ -432,12 +437,14 @@ const baseName = n => n.replace(/\.[a-z0-9]+$/i, '');
 // 그림마다 새 그림판(탭)으로 열고 첫 그림판을 보여요. c.src = 그 그림판을 연 그림 (내보낼 때 이름·폴더·원래 형식을 따라요)
 function openTabs(ms, label) {
   keepRedo(state.project.activeCanvas); ms = ms.map(m => mediaById(m.id) || m);   // 보던 그림판의 다시 하기는 남겨요 (작업 모양이 바뀌었을 수 있어서 다시 읽어요)
-  const p = state.project, list = ms.slice(0, MAX_TABS); let first = null;
-  for (const m of list) { const c = newCanvas(baseName(m.name), m.w, m.h); c.src = m.id; addLayer(c, m); first = first || c; }
+  const p = state.project, MAX = maxTabs(), list = ms.slice(0, MAX); let first = null;
+  // 앞의 몇 장만 바로 풀어요 (수백 장을 한꺼번에 풀면 메모리가 모자라요. 나머지는 그 탭을 볼 때 풀어요)
+  list.forEach((m, i) => { const c = newCanvas(baseName(m.name), m.w, m.h); c.src = m.id; addLayer(c, m, i < PIC_KEEP.n); if (i < PIC_KEEP.n) touchCanvas(c.id); first = first || c; });
   if (!first) return;
   p.activeCanvas = first.id; p.sel = first.layers[0].id; commit(label);
-  if (ms.length > list.length) toast(`그림판은 한 번에 ${MAX_TABS}개까지 열어요. 나머지 ${ms.length - list.length}장은 보관함에 있어요. 보관함에서 골라 오른쪽 단추 → '새 그림판으로 열기'로 열어요.`);
-  else if (list.length > 1) toast(`그림판 ${list.length}개를 열었어요. PageUp·PageDown으로 앞뒤 그림판을 넘겨요.`);
+  const many = list.length > 100 ? ' 그림판이 많아서 오래 안 본 탭으로 가면 그림을 잠깐 다시 읽어요.' : '';
+  if (ms.length > list.length) toast(`그림판은 한 번에 ${MAX}개까지 열어요(설정 > 화면에서 바꿔요). 나머지 ${ms.length - list.length}장은 보관함에 있어요. 보관함에서 골라 오른쪽 단추 → '새 그림판으로 열기'로 열어요.${many}`);
+  else if (list.length > 1) toast(`그림판 ${list.length}개를 열었어요. PageUp·PageDown으로 앞뒤 그림판을 넘겨요.${many}`);
 }
 // 지금 그림판에 레이어로 (한 번에 12장까지)
 function putLayers(ms, label) {
@@ -1043,7 +1050,7 @@ export const imageRoom = {
     const tools = h('div.tools', { role: 'toolbar', 'aria-label': '도구' });
     // 탭 줄: 탭이 많으면 옆으로 넘겨 보고(휠로도), 오른쪽 끝에 '‹ 3 / 12 ›'와 새 탭 단추가 늘 보여요
     const tabs = h('div.doc-tabs'), strip = h('div.doc-strip', { role: 'tablist', style: 'display:flex;flex:1 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin' }), tabNav = h('div.doc-nav', { style: 'display:flex;align-items:center;gap:2px;flex:none;padding:0 4px;border-left:1px solid var(--line)' });
-    tabs.append(strip, tabNav); let shownTab = null;
+    tabs.append(strip, tabNav); let shownTab = null; shownStrip = null;
     strip.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
     const optbar = h('div.optbar');
     cv = h('canvas.viewport', { tabindex: '0', 'aria-label': '그림판' }); ctx = cv.getContext('2d'); checker = null;
@@ -1188,10 +1195,12 @@ export const imageRoom = {
       const p = state.project, c = canvasOf(), t = toolOf(); mc = null;   // 무엇이 바뀌었을지 모르니 끄는 동안 그려 둔 레이어는 버려요
       tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && !!t.sel !== !!TOOLS[i - 1].sel ? h('span.tool-sep') : null, h('button.tool' + (view.tool === t.id ? '.on' : ''), { title: `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-label': t.title, 'aria-pressed': String(view.tool === t.id), onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean));
       const at = p.canvases.findIndex(d => d.id === p.activeCanvas), nTab = p.canvases.length;
-      strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
+      // 탭 줄은 바뀐 것이 있을 때만 다시 만들어요 (탭이 수백 개여도 다시 그릴 때마다 멈칫하지 않게)
+      const stripKey = p.canvases.map(d => d.id + '\u0001' + d.name + '\u0001' + (d.czr ? (d.czr.ok ? 'o' : d.czr.hit ? 'h' : d.czr.none ? 'n' : 'm') : '') + (d.from ? 'f' : '') + (isChanged(d) ? '*' : '')).join('\u0002') + '|' + p.activeCanvas;
+      if (stripKey !== shownStrip) { shownStrip = stripKey; strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
         h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 저장·복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.czr ? h('span.tab-cz', { style: 'margin-right:4px;font-weight:700;color:' + (d.czr.ok ? 'var(--potato)' : '#e8862a'), title: d.czr.ok ? '자동 흰칠 확인 끝' : d.czr.hit ? '자동 흰칠 확인 전' : d.czr.none ? '자동 흰칠: 아직 찾지 않았어요. 꼭 직접 봐 주세요' : '자동 흰칠: 가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요' }, d.czr.ok ? '✓' : d.czr.hit ? '•' : '!') : null, d.name),   // 자동 흰칠 검토 표시
         isChanged(d) ? h('span.doc-tab-dirty', { title: `고친 뒤 아직 저장하지 않았어요 (${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 저장)`, 'aria-label': '저장 안 함' }, '●') : null,   // 고친 그림판
-        h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12)))));
+        h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12))))); }
       tabNav.replaceChildren(...[unsavedChip(), nTab > 1 && h('button.doc-step', { style: STEP + (at <= 0 ? ';opacity:.35;cursor:default' : ''), title: `앞 그림판 (${fmtKeys(keysOf('canvas.prev'))})`, 'aria-label': '앞 그림판', disabled: at <= 0, onclick: () => run('canvas.prev') }, h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12))),
         nTab > 1 && h('button.doc-count', { style: STEP + ';width:auto;min-width:44px;padding:0 4px;font-size:12px;font-variant-numeric:tabular-nums', title: '그림판 목록 (눌러서 바로 가기)', 'aria-label': `그림판 ${nTab}개 가운데 ${at + 1}번째. 눌러서 목록 보기`,
           onclick: e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `그림판 ${nTab}개` }, ...p.canvases.map((d, i) => ({ label: `${i + 1}. ${d.name}`, checked: d.id === p.activeCanvas, run: () => showCanvas(d.id) }))], r.left, r.bottom + 2); } }, `${at + 1} / ${nTab}`),
@@ -1258,11 +1267,11 @@ export const imageRoom = {
 
 export let samPick = null;   // 'AI로 고르기'로 찍은 점들과 상자
 const STEP = 'height:22px;width:22px;border:0;background:none;color:var(--dim);border-radius:3px;cursor:pointer;display:inline-grid;place-items:center';   // 탭 줄의 ‹ › 단추
-let tabClick = { id: null, t: 0 };   // 탭 이름 두 번 누르기 (누를 때마다 탭 줄을 다시 그려서 시간으로 재요)
+let tabClick = { id: null, t: 0 }, shownStrip = null;   // 탭 이름 두 번 누르기 (누를 때마다 탭 줄을 다시 그려서 시간으로 재요)
 let menuItem = id => ({ label: id, run() {} });
 export const setMenuItem = f => { menuItem = f; };
 
-// 보관함 그림을 새 그림판(탭)으로 열어요. 여러 장이면 그림마다 탭 하나씩 (한 번에 MAX_TABS개까지)
+// 보관함 그림을 새 그림판(탭)으로 열어요. 여러 장이면 그림마다 탭 하나씩 (한 번에 maxTabs()개까지)
 export function openMedias(ids) {
   const ms = ids.map(mediaById).filter(Boolean); if (!ms.length) return;
   openTabs(ms, ms.length > 1 ? `그림 ${ms.length}장을 새 그림판으로 열기` : '새 그림판으로 열기');

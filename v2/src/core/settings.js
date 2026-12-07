@@ -38,3 +38,6 @@ export const settings = {
   on(f) { subs.add(f); return () => subs.delete(f); },
   defaults: DEFAULTS,
 };
+// 이미지 작업실이 한 번에 여는 그림판 수 (설정 > 화면). 일괄 처리의 '그림판으로 열어서 검토하기'도 같아요
+export const TAB_CHOICES = [30, 100, 300, 1000];
+export const maxTabs = () => { const v = +data.maxTabs; return TAB_CHOICES.includes(v) ? v : 1000; };
