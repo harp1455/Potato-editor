@@ -20,7 +20,7 @@ export const LAB = [
   { id: 'editByText', title: '말로 그림 고치기 (제미나이)', about: '바꾸고 싶은 것을 글로 적으면 그림을 고쳐 줘요.', ids: ['ai.editByText'] },
 ];
 const LAB_OF = new Map(LAB.flatMap(l => l.ids.map(id => [id, l.id])));
-export const labOn = k => !!(settings.get('lab') || {})[k];
+export const labOn = k => !!((settings.get('lab') || {})[k] || (globalThis.__poteLab || {})[k]);   // __poteLab: 시험이 저장 공간을 건드리지 않고 실험실을 켤 때
 export const labOfCmd = id => LAB_OF.get(id) || null;
 const hidden = c => { const k = LAB_OF.get(c.id) || c.lab; return !!k && !labOn(k); };
 

@@ -115,7 +115,7 @@ with sync_playwright() as pw:
     edit(page, '가'); clear_toasts(page); key(page, 'Alt+s'); wait_toast(page, "그림 1장('다.png')"); assert dots(page) == ['가']   # 다른 그림판의 ●는 그대로
 
     # 5) 저장하면 표시가 사라지고 다시 켜도 이어져요 (저장 안 한 '가'만 ●)
-    P(page, "__potato.store.saveNow()"); page.reload(); page.wait_for_function("__potato.image && __potato.store && __potato.state.project.canvases.length === 3"); page.wait_for_timeout(500)
+    P(page, "__potato.store.saveNow()"); page.reload(); page.wait_for_function("window.__potato && __potato.image && __potato.store && __potato.state.project.canvases.length === 3"); page.wait_for_timeout(500)
     assert dots(page) == ['가'] and '저장 안 한 그림판 1' in chip(page), (dots(page), chip(page))
     # 다시 켜면 브라우저 폴더 허락은 다시 받아요 (가짜 폴더는 메모리에만 있어서 다시 골라요)
     P(page, FAKE); clear_toasts(page); key(page, 'Control+s'); wait_toast(page, "'내 그림'에 저장했어요")

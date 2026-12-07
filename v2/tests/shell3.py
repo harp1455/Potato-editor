@@ -60,7 +60,7 @@ meta = lambda page: {m['name']: m.get('meta') for m in P(page, "__potato.state.p
 MID = lambda page, n: P(page, "__potato.state.project.media.find(m => m.name === '%s').id" % n)
 STORED = "(async n => { const m = __potato.state.project.media.find(m => m.name === n), b = await __potato.store.mediaBlob(m.id); return [!!(await __potato.nai.naiMeta(b)), await __potato.files.hasStealth(b)]; })"
 
-LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
+LAB_ON = "window.__poteLab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }"   # 저장 공간은 건드리지 않아요 (다시 열 때 설정을 덮어쓰지 않게)
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)

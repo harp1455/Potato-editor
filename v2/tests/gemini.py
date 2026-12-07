@@ -20,7 +20,7 @@ MOCK = """(() => { window.__sent = []; let polls = 0; __potato.settings.set('api
     return ++polls < 2 ? ok({ id: 'v1', status: 'in_progress' }) : ok({ id: 'v1', status: 'completed', steps: [{ content: [{ type: 'video', data: btoa('fakevideo'), mime_type: 'video/mp4' }] }] });
   }; })()"""
 
-LAB_ON = "(() => { const k = 'pote.settings', s = JSON.parse(localStorage.getItem(k) || '{}'); s.lab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }; localStorage.setItem(k, JSON.stringify(s)); })()"   # 실험실 기능을 켠 채로 시험해요
+LAB_ON = "window.__poteLab = { omni: true, dub: true, vsub: true, character: true, draft: true, editByText: true }"   # 저장 공간은 건드리지 않아요 (다시 열 때 설정을 덮어쓰지 않게)
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.add_init_script(LAB_ON)
