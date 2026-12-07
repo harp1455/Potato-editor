@@ -1,6 +1,6 @@
 // 그리는 도구: 붓, 지우개, 도형, 글자. 그린 것은 '그리기' 레이어에 들어가서 원래 그림은 그대로예요.
 import { state, commit, emit, layerOf, addMedia, addLayer, ensureBitmap, tidyMedia, dropBitmap, pendRec } from '../core/store.js';
-import { LOOK_KEYS, textLayout, fontStr, drawLettering } from '../core/lettering.js';
+import { LOOK_KEYS, textLayout, fontStr, drawLettering, glyphPieces } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 import { renderEl } from './cut.js';
 
@@ -210,6 +210,20 @@ async function addText0(c, e, x, y) {
   const { m, k } = await bakeText(e); if (!state.project.canvases.includes(c)) return null;
   const l = addLayer(c, m); l.scale = 1 / k; l.x = Math.round(x - m.w / k / 2); l.y = Math.round(y - m.h / k / 2); l.name = textName(e.text); l.text = e;
   commit('글자 넣기'); return l;
+}
+// 한 글자씩 나누기 (8.x): 글자마다 따로 레이어로. 보이는 자리·크기·기울기 그대로
+export const splitText = (c, l) => pendRec(splitText0(c, l));
+async function splitText0(c, l) {
+  const ps = isText(l) ? glyphPieces(l.text) : [], m0 = state.project.media.find(m => m.id === l.mediaId); if (!ps.length || !m0) return null;
+  const f = textScale(l), w = m0.w * l.scale, h = m0.h * l.scale, cx = l.x + w / 2, cy = l.y + h / 2, a = (l.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a), out = [];
+  for (const p of ps) {
+    const { m, k } = await bakeText(p.e); if (!state.project.canvases.includes(c) || !c.layers.includes(l)) return null;
+    const n = addLayer(c, m); n.scale = f / k; n.rot = (l.rot || 0) + p.rot; n.opacity = l.opacity; n.name = p.e.text; n.text = p.e; if (l.group) n.group = l.group;
+    const x = cx + f * (p.x * co - p.y * si), y = cy + f * (p.x * si + p.y * co); n.x = x - m.w * n.scale / 2; n.y = y - m.h * n.scale / 2; out.push(n);
+  }
+  for (const n of out) c.layers.splice(c.layers.indexOf(n), 1);
+  c.layers.splice(c.layers.indexOf(l), 1, ...out); state.project.sel = out[0].id;
+  commit('한 글자씩 나누기'); tidyMedia(); return out;
 }
 // 글자 레이어를 새 값으로 다시 구워요. 가운데 자리·돌리기·보이는 배율은 그대로예요.
 // fold = 모서리로 키운 배율을 글자 크기에 넣어서 또렷하게 다시 구워요. 차례로 하나씩 (빨리 여러 번 바꿔도 앞의 것이 지워지지 않게)

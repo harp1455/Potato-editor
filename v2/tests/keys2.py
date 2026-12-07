@@ -224,7 +224,7 @@ with sync_playwright() as pw:
     # ---- K5: 새 시험이 기본 시험 목록(package.json)에 들어 있고, 포테 내보내기 일은 그 목록을 그대로 돌려요 ----
     pk = json.load(open(os.path.join(HERE, '..', 'package.json'), encoding='utf-8'))['scripts']['test']
     wf = open(os.path.join(HERE, '..', '..', '.github', 'workflows', 'release-pote.yml'), encoding='utf-8').read()
-    for t in ['pote', 'cut10', 'video2', 'shell2', 'image2', 'ai3', 'keys2']:
+    for t in ['pote', 'pote2', 'cut10', 'video2', 'shell2', 'image2', 'ai3', 'keys2']:
         assert 'tests/%s.py' % t in pk, t
     assert 'npm --prefix v2 test' in wf and not re.findall(r'tests/(\w+)\.py', wf)
     on_disk = sorted(f[:-3] for f in os.listdir(HERE) if f.endswith('.py'))
@@ -364,12 +364,13 @@ with sync_playwright() as pw:
     page.click('.mb-item >> text=요소'); kids = P(page, "[...document.querySelector('.menu').children].map(e => e.classList.contains('menu-sep') ? '-' : e.textContent)"); page.keyboard.press('Escape')
     i0, i1 = kids.index(next(t for t in kids if t.startswith('모두 고르기'))), kids.index(next(t for t in kids if t.startswith('요소 지우기')))
     assert '-' not in kids[i0:i1 + 1], kids
-    # 이미지 작업실: 고른 곳이 없으면 8.x처럼 Ctrl+D가 레이어 복제, 고른 곳이 있으면 고르기 풀기. 글자 칸의 Ctrl+D는 아무 일도 안 해요
+    # 이미지 작업실: Ctrl+D는 고르기 풀기만 (포토샵처럼, 고른 곳이 없으면 아무 일도 안 해요). 복제는 Ctrl+J. 글자 칸의 Ctrl+D도 아무 일도 안 해요
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); page.locator('.viewport').focus()
-    page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2
+    page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 1
+    page.keyboard.press('Control+j'); page.wait_for_timeout(150); assert LAYERS() == 2
     page.keyboard.press('Control+a'); page.wait_for_timeout(100); page.keyboard.press('Control+d'); page.wait_for_timeout(150); assert LAYERS() == 2 and not P(page, "__potato.sel.sel.any")
     page.click('input[aria-label="보관함에서 찾기"]'); page.keyboard.press('Control+d'); page.wait_for_timeout(100); assert LAYERS() == 2; P(page, "document.activeElement.blur()")
-    assert P(page, "__potato.cmds().find(c => c.id === 'layer.dupD').of") == 'layer.dup'
+    assert P(page, "__potato.cmds().some(c => c.id === 'layer.dupD')") is False
     # 작업실마다 되돌리기: 영상에 장면·글자 → 이미지 작업실에서 뒤집기 → 영상 작업실 Ctrl+Z는 글자를 빼고 그림판은 그대로
     page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, "(id => { __potato.picked.clear(); __potato.picked.add(id); __potato.run('video.addPicked'); })('%s')" % MID); page.wait_for_timeout(200)
     P(page, "__potato.run('video.addText')"); page.wait_for_timeout(200); page.keyboard.press('Escape')

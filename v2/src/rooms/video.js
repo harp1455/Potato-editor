@@ -12,7 +12,7 @@ import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/
 import { download, canvasBlob, byName } from '../core/files.js';
 import { importItems } from '../core/library.js';
 import { picked } from '../ui/bin.js';
-import { dialog, toast, busy, showMenu, confirmBox, askText } from '../ui/overlay.js';
+import { dialog, toast, busy, showMenu, confirmBox, askText, cmdItem } from '../ui/overlay.js';
 import { settings } from '../core/settings.js';
 import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
 import { srtOf, srtParse } from '../ui/vsub.js';
@@ -580,6 +580,9 @@ const overDefs = o => ({ x: 50, y: 50, [o.text != null ? 'fs' : 'size']: o.text 
 // 장면 그림의 지금 모습 (움직임 점이 있으면 lt초의 값, 없으면 정해 둔 자리)
 function poseOf(x, lt) { const B = sceneBase(x), K = keysOf(x); return K.length ? { zoom: valAt(B.zoom, K, lt, 'zoom'), x: valAt(B.x, K, lt, 'x'), y: valAt(B.y, K, lt, 'y'), rot: valAt(B.rot, K, lt, 'rot') } : B; }
 // 돌리기: Shift를 누르면 15°씩, 아니면 0·90·180° 가까이에서 붙어요
+// 시간 막대 자석 (8.x처럼 S로 켜고 끄기). 끄면 장면·글자·소리 끝이 재생 막대와 다른 끝에 달라붙지 않아요. Alt를 누르고 끌어도 잠깐 꺼져요
+const snapOn = () => settings.get('vidSnap') !== false;
+const cmdItemOf = id => { const c = cmd(id); return c ? cmdItem(c) : null; };
 const snapAng = (a, e) => { a = ((a + 180) % 360 + 360) % 360 - 180; if (e.shiftKey) return Math.round(a / 15) * 15; const r9 = Math.round(a / 90) * 90; return Math.abs(a - r9) < 4 ? r9 : Math.round(a * 10) / 10; };
 
 // ---- 둘째 줄(자막·얹는 것·효과·소리 막대) ----
@@ -1086,7 +1089,7 @@ export const videoRoom = {
         const i = ti, x = s.scenes[i], a = startsOf(s)[i], d0 = x.dur, max = maxDur(x);
         if (!V.sel.has(x.id) || V.focus) { if (!V.sel.has(x.id)) V.sel = new Set([x.id]); V.focus = null; emit(); }
         strip.classList.add('trim');
-        drag(e, ev => { let d = clamp(d0 + (ev.clientX - e.clientX) / V.pps, 0.02, max); const snap = !ev.altKey && Math.abs(a + d - V.t) * V.pps < 8 && V.t - a >= 0.02 && V.t - a <= max; if (snap) d = V.t - a; x.dur = +d.toFixed(d < 1 ? 3 : 2); relayout(); paintTime(); tip(ev, `${i + 1}번 장면 ${x.dur.toFixed(2)}초${snap ? ' · 재생 막대에 붙음' : ''}`); nudge(ev); },
+        drag(e, ev => { let d = clamp(d0 + (ev.clientX - e.clientX) / V.pps, 0.02, max); const snap = !ev.altKey && snapOn() && Math.abs(a + d - V.t) * V.pps < 8 && V.t - a >= 0.02 && V.t - a <= max; if (snap) d = V.t - a; x.dur = +d.toFixed(d < 1 ? 3 : 2); relayout(); paintTime(); tip(ev, `${i + 1}번 장면 ${x.dur.toFixed(2)}초${snap ? ' · 재생 막대에 붙음' : ''}`); nudge(ev); },
           () => { strip.classList.remove('trim'); tip(); if (x.dur !== d0) commit('장면 길이'); else emit(); });
         return;
       }
@@ -1119,7 +1122,7 @@ export const videoRoom = {
       const o = itemOf(s, k, id); if (!o) return;
       const T = total(s), [a0, b0] = spanItem(s, k, o), len = b0 - a0, A = AUD.get(o.id), file = A && A.len ? A.len : 0, from0 = o.from || 0, dur0 = o.dur, span0 = o.span;
       const pts = [V.t, 0, T, ...startsOf(s), ...laneRows(s)[0].filter(it => it.o !== o).flatMap(it => [it.a, it.b])];
-      const snap = (t, ev) => { if (ev.altKey) return null; let best = null, d = 8 / V.pps; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; };
+      const snap = (t, ev) => { if (ev.altKey || !snapOn()) return null; let best = null, d = 8 / V.pps; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; };
       const r2 = v => Math.round(v * 100) / 100; let moved = false;
       drag(e, ev => {
         const dx = ev.clientX - e.clientX; if (!moved && Math.abs(dx) < 3) return; moved = true;
@@ -1148,7 +1151,8 @@ export const videoRoom = {
         if (twice && (k === 'cap' || o.text != null)) { wantFocus = o.id; tap = {}; } focusItem(k, id, !twice); });
     });
     lane.addEventListener('pointermove', e => { if (e.buttons) return; const c = e.target.closest && e.target.closest('.vid-chip'); if (c) c.style.cursor = chipMode(c, e) === 'm' ? 'grab' : 'ew-resize'; });
-    lane.addEventListener('contextmenu', e => { const c = e.target.closest('.vid-chip'), s = seqOf(); if (!c || !s) return; e.preventDefault(); focusItem(c.dataset.k, c.dataset.id, false); const o = itemOf(s, c.dataset.k, c.dataset.id); if (o) showMenu(itemMenu(c.dataset.k, o), e.clientX, e.clientY); });
+    lane.addEventListener('contextmenu', e => { const c = e.target.closest('.vid-chip'), s = seqOf(); if (!c && s) { e.preventDefault(); const t = Math.max(0, tAt(e)); showMenu([{ label: '재생 막대를 여기로', run: () => seekTo(t) }, { label: '여기에 글자 얹기', run: () => { seekTo(t); run('video.addText'); } }, '-', cmdItemOf('video.open'), cmdItemOf('video.snap')].filter(Boolean), e.clientX, e.clientY); return; }   // 빈 곳: 이 시각에서 할 일
+      if (!c || !s) return; e.preventDefault(); focusItem(c.dataset.k, c.dataset.id, false); const o = itemOf(s, c.dataset.k, c.dataset.id); if (o) showMenu(itemMenu(c.dataset.k, o), e.clientX, e.clientY); });
 
     // ---- 미리보기에서 바로 고치기: 글자·그림을 끌어 옮기고, 모서리로 크기, 위 동그라미로 돌려요 (Shift = 15°씩). 빈 곳을 끌면 장면 그림을 옮겨요 ----
     const viewAt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, cv.width / Math.max(1, r.width)]; };
@@ -2041,6 +2045,8 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.left', title: '장면을 앞으로', menu: '영상', group: 'order', sub: '장면 더', enabled: has, run: () => shift(-1) });
   addCmd({ id: 'video.right', title: '장면을 뒤로', menu: '영상', group: 'order', sub: '장면 더', enabled: has, run: () => shift(1) });
   addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', group: 'out', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
+  addCmd({ id: 'video.exportM', title: '', room: 'video', keys: 'Ctrl+M', of: 'video.export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => run('video.export') });   // 8.x의 Ctrl+M도 같이
+  addCmd({ id: 'video.snap', title: '시간 막대 자석', menu: '영상', group: 'play', keys: 'S', words: '자석 달라붙기 스냅 snap', checked: snapOn, run: () => { settings.set('vidSnap', !snapOn()); toast(snapOn() ? '자석을 켰어요. 끌면 재생 막대와 다른 끝에 달라붙어요.' : '자석을 껐어요. 끌어도 달라붙지 않아요 (S로 다시 켜요).'); } });
   addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; await loadAt(s, V.t); GRAB++; try { await clipPrep(s, V.t); renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); } finally { GRAB--; draw(); } const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
   addCmd({ id: 'video.sendCut', title: '영상 작업실로 보내기… (페이지·컷을 장면으로)', menu: '컷', group: 'send', words: '영상 장면 움짤 쇼츠 홍보', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.sendImage', title: '그림판을 영상 작업실 장면으로 보내기', menu: '레이어', group: 'send', words: '영상 장면 움짤', enabled: () => !!canvasOf(), run: sendImage });

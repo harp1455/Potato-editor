@@ -12,7 +12,7 @@ import { generate } from '../api/gemini.js';
 import { estTx, estTrImg, estDraft, estText, estMix, costRun, spentText } from '../core/cost.js';
 import { dialog, toast, busy, showMenu, askText, confirmBox } from '../ui/overlay.js';
 import { SHAPES, LINES, TAILS, PRESETS, drawBubbles, inBubble, insetOf } from '../core/bubble.js';
-import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering } from '../core/lettering.js';
+import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering, glyphPieces, textLayout } from '../core/lettering.js';
 import { FX, FX_KEYS, MOODS, hasFx, imageFilter, drawPanelFx } from '../core/panelfx.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, whiteToAlpha, pickSfxFiles } from '../ui/sfxpanel.js';
 
@@ -381,9 +381,15 @@ function shapePath(g, e) {
     default: g.rect(x, y, w, hh);
   }
 }
+// 그라디언트 화면(8.x처럼): 칠 색에서 끝 색(없으면 투명)으로. gdir = 물드는 쪽 (아래로·위로·오른쪽으로·왼쪽으로)
+export const GDIRS = [['down', '위 → 아래'], ['up', '아래 → 위'], ['right', '왼쪽 → 오른쪽'], ['left', '오른쪽 → 왼쪽']];
+function gradOf(g, e) {
+  const d = e.gdir || 'down', { x, y, w, h: hh } = e;
+  return d === 'up' ? g.createLinearGradient(0, y + hh, 0, y) : d === 'right' ? g.createLinearGradient(x, 0, x + w, 0) : d === 'left' ? g.createLinearGradient(x + w, 0, x, 0) : g.createLinearGradient(0, y, 0, y + hh);
+}
 function drawShape(g, e) {
   g.save(); g.globalAlpha *= e.op ?? 1; g.lineJoin = 'round'; shapePath(g, e);
-  if (e.fill) { if (e.fill2) { const gr = g.createLinearGradient(0, e.y, 0, e.y + e.h); gr.addColorStop(0, e.fill); gr.addColorStop(1, e.fill2); g.fillStyle = gr; } else g.fillStyle = e.fill; g.fill(); }
+  if (e.fill) { if (e.fill2 || e.grad) { const gr = gradOf(g, e); gr.addColorStop(0, e.fill); gr.addColorStop(1, e.fill2 || e.fill + '00'); g.fillStyle = gr; } else g.fillStyle = e.fill; g.fill(); }
   if (e.bw) { g.lineWidth = e.bw; g.strokeStyle = e.bc || '#111111'; g.stroke(); } g.restore();
 }
 // 카메라 틀: 뷰파인더·녹화·영화 띠·비디오테이프·필름. 상자 크기에 맞춰 그려요
@@ -398,6 +404,24 @@ function drawFrame(g, e) {
   else if (e.kind === 'cctv') {   // CCTV: 얇은 모서리, 위에 카메라 이름과 날짜·시각, 아래에 녹화 점 (8.x 카메라 템플릿처럼)
     const m = u * 5, L = u * 9; g.lineWidth = Math.max(1, u * 0.45); for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const px = x + (sx ? w - m : m), py = y + (sy ? hh - m : m); g.beginPath(); g.moveTo(px + (sx ? -L : L), py); g.lineTo(px, py); g.lineTo(px, py + (sy ? -L : L)); g.stroke(); }
     txt(e.text || 'CAM 01  2026-01-01  23:41:07', x + u * 9, y + u * 9.5, u * 4.2); rec(x + u * 10, y + hh - u * 10);
+  }
+  else if (e.kind === 'phone') {   // 폰 촬영 (8.x처럼): 위아래 반투명 띠, 아래 가운데 찍기 단추, 왼쪽 사진 칸, 오른쪽 카메라 바꾸기, 위에 시각과 배율
+    const bh = Math.max(u * 14, hh * 0.13), th = Math.max(u * 9, hh * 0.07);
+    g.save(); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(x, y, w, th); g.fillRect(x, y + hh - bh, w, bh); g.restore();
+    g.save(); g.globalAlpha *= 0.35; g.lineWidth = Math.max(1, u * 0.3); g.beginPath(); for (const f of [1 / 3, 2 / 3]) { g.moveTo(x + w * f, y + th); g.lineTo(x + w * f, y + hh - bh); g.moveTo(x, y + th + (hh - th - bh) * f); g.lineTo(x + w, y + th + (hh - th - bh) * f); } g.stroke(); g.restore();   // 3등분 선
+    const cy = y + hh - bh / 2, R = Math.min(bh * 0.34, w * 0.09);
+    g.beginPath(); g.arc(x + w / 2, cy, R, 0, Math.PI * 2); g.lineWidth = Math.max(1, R * 0.16); g.stroke(); g.beginPath(); g.arc(x + w / 2, cy, R * 0.78, 0, Math.PI * 2); g.fill();
+    const sq = R * 1.3; g.save(); g.globalAlpha *= 0.85; g.fillRect(x + w * 0.18 - sq / 2, cy - sq / 2, sq, sq); g.restore();
+    g.beginPath(); g.arc(x + w * 0.82, cy, R * 0.62, 0, Math.PI * 2); g.lineWidth = Math.max(1, R * 0.1); g.stroke(); g.beginPath(); g.arc(x + w * 0.82, cy, R * 0.62, -0.4, 1.2); g.stroke();
+    txt(e.text || '00:12', x + w / 2, y + th / 2, th * 0.5, 'center');
+    g.save(); g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(x + w / 2 - th * 1.15, y + th / 2, th * 0.14, 0, Math.PI * 2); g.fill(); g.restore();
+    const pz = y + hh - bh - u * 8; g.save(); g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.arc(x + w / 2, pz, u * 4.2, 0, Math.PI * 2); g.fill(); g.restore(); txt('1×', x + w / 2, pz, u * 3.6, 'center');
+  }
+  else if (e.kind === 'polaroid') {   // 폴라로이드: 두꺼운 종이 테두리(아래가 넓어요), 아래 칸에 손글씨처럼 한 줄
+    const side = Math.min(w, hh) * 0.06, bot = Math.min(w, hh) * 0.22, paper = e.color2 || '#f7f4ec';
+    g.save(); g.fillStyle = paper; g.beginPath(); g.rect(x, y, w, hh); g.rect(x + side, y + side, w - side * 2, hh - side - bot); g.fill('evenodd');
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = Math.max(1, side * 0.06); g.strokeRect(x + side, y + side, w - side * 2, hh - side - bot); g.restore();
+    if (e.text !== '') { g.save(); g.fillStyle = e.color && e.color !== '#ffffff' ? e.color : '#33302b'; g.font = `${Math.round(bot * 0.3)}px "Nanum Pen Script", "Gaegu", "Comic Sans MS", cursive`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e.text || '2026. 1. 1', x + w / 2, y + hh - bot / 2); g.restore(); }
   }
   else {   // 뷰파인더
     const m = u * 5, L = u * 12; for (const [sx, sy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const px = x + (sx ? w - m : m), py = y + (sy ? hh - m : m); g.beginPath(); g.moveTo(px + (sx ? -L : L), py); g.lineTo(px, py); g.lineTo(px, py + (sy ? -L : L)); g.stroke(); }
@@ -967,12 +991,12 @@ export function aiTextDialog(src) {
 const TYPE_NAME = { panel: '컷', bubble: '말풍선', text: '글자', lines: '집중선', pic: '스티커', cover: '가리기', draw: '손그림', shape: '도형', frame: '카메라 틀' };
 const nameOf = e => e.name || (e.cz ? '자동 흰칠' : e.type === 'bubble' || e.type === 'text' ? (String(e.text || '').split('\n')[0].slice(0, 12) || TYPE_NAME[e.type]) : e.type === 'panel' ? (e.mediaId ? ((mediaOf(e.mediaId) || {}).name || '컷').replace(/\.[a-z0-9]+$/i, '').slice(0, 14) : '빈 컷') : TYPE_NAME[e.type]);
 const SHAPE_KINDS = [['rect', '네모'], ['round', '둥근 네모'], ['ellipse', '동그라미'], ['tri', '세모'], ['diamond', '마름모'], ['star', '별'], ['burst', '폭발'], ['heart', '하트'], ['arrow', '화살표']];
-const FRAME_KINDS = [['viewfinder', '뷰파인더'], ['rec', '녹화 중 (REC)'], ['cctv', 'CCTV (감시 카메라)'], ['letterbox', '영화 띠 (위아래 검은 띠)'], ['vhs', '비디오테이프'], ['film', '필름']];
+const FRAME_KINDS = [['viewfinder', '뷰파인더'], ['rec', '녹화 중 (REC)'], ['phone', '폰 촬영'], ['cctv', 'CCTV (감시 카메라)'], ['letterbox', '영화 띠 (위아래 검은 띠)'], ['vhs', '비디오테이프'], ['film', '필름'], ['polaroid', '폴라로이드']];
 function addShape(kind) {
   const pg = pageOf(); if (!pg) return; const c = viewCenter(), sel0 = elOf(); let n;
-  if (kind === 'screen') { const b = sel0 && sel0.type === 'panel' ? sel0 : { x: 0, y: 0, w: pg.w, h: pg.h }; n = { id: uid('e'), type: 'shape', kind: 'rect', x: b.x, y: b.y, w: b.w, h: b.h, fill: '#000000', op: 0.5, bw: 0, screen: true }; }
+  if (kind === 'screen' || kind === 'grad') { const b = sel0 && sel0.type === 'panel' ? sel0 : { x: 0, y: 0, w: pg.w, h: pg.h }; n = { id: uid('e'), type: 'shape', kind: 'rect', x: b.x, y: b.y, w: b.w, h: b.h, fill: '#000000', op: kind === 'grad' ? 0.8 : 0.5, bw: 0, screen: true, ...(kind === 'grad' ? { grad: true, gdir: 'up' } : {}) }; }
   else { const w = Math.round(pg.w * 0.25), hh = kind === 'arrow' ? Math.round(w * 0.55) : w; n = { id: uid('e'), type: 'shape', kind, x: Math.round(c.x - w / 2), y: Math.round(c.y - hh / 2), w, h: hh, fill: '#ffffff', bc: '#111111', bw: Math.max(2, Math.round(pg.w / 200)) }; }
-  pg.els.push(n); V.sel = n.id; V.more = null; V.tool = 'pick'; commit(kind === 'screen' ? '색 화면 넣기' : '도형 넣기');
+  pg.els.push(n); V.sel = n.id; V.more = null; V.tool = 'pick'; commit(kind === 'grad' ? '그라디언트 화면 넣기' : kind === 'screen' ? '색 화면 넣기' : '도형 넣기');
 }
 // 카메라 틀은 고른 컷(없으면 페이지 전체) 위에 꼭 맞게 얹어요
 function addFrame(kind) {
@@ -1066,6 +1090,14 @@ function applyLook(props) {
   if (!bs.length) { emit(); return; }
   for (const o of bs) { Object.assign(o, un); syncLook(o); autoFit(o); }
   commit('말풍선 종류');
+}
+// 한 글자씩 나누기 (8.x): 글자 요소 하나를 글자마다 따로. 보이는 자리·크기·기울기는 그대로, 나눈 것끼리 묶어 둬요
+function splitTextEl() {
+  const pg = pageOf(), e = elOf(), ps = glyphPieces(e); if (ps.length < 2) return;
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2, a = (e.rot || 0) * Math.PI / 180, co = Math.cos(a), si = Math.sin(a), f = e.fx ? -1 : 1, gid = uid('g');
+  const { id, name, ...look } = e, ns = ps.map(p => { const L = textLayout(p.e), x = cx + f * p.x * co - p.y * si, y = cy + f * p.x * si + p.y * co;
+    return { ...look, ...p.e, id: uid('e'), gid, rot: Math.round(((e.rot || 0) + f * p.rot) * 10) / 10, w: L.w, h: L.h, x: x - L.w / 2, y: y - L.h / 2 }; });
+  pg.els.splice(pg.els.indexOf(e), 1, ...ns); setSel(ns.map(n => n.id)); commit('한 글자씩 나누기'); toast(`글자 ${ns.length}개로 나눴어요. 묶음을 풀면(Ctrl+Shift+G) 하나씩 옮길 수 있어요.`);
 }
 // 글자에 맞추기: 대사가 넉넉히 들어가게 말풍선 크기를 바꿔요 (가운데는 그대로)
 let fitG = null;
@@ -1250,7 +1282,7 @@ export const cutRoom = {
     });
     cv.addEventListener('contextmenu', e => { e.preventDefault(); const pg = pageOf(); if (!pg) return; const r = cv.getBoundingClientRect(), p = toPage(e.clientX - r.left, e.clientY - r.top), t = hit(pg, p);
       if (t && !group().includes(t)) { V.sel = t.id; V.more = null; V.pan = null; emit(); } else if (!t && elOf()) { V.sel = null; V.more = null; emit(); }   // 누른 요소의 메뉴가 떠요. 빈 곳이면 페이지 메뉴
-      if (!t) { showMenu([{ label: '여기에 붙여넣기', keys: 'Ctrl+V', disabled: !clip.length, run: () => run('cut.paste', p) }, '-', { label: '여기에 말풍선 넣기', run: () => addAt('bubble', p) }, { label: '여기에 글자 넣기', run: () => addAt('text', p) }, { label: '여기에 컷 넣기', run: () => addAt('panel', p) }, { label: '그림 파일 열어 여기에 놓기…', run: () => run('cut.open', p) }, { label: '영상 장면으로 보내기…', run: () => run('video.sendCut') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', run: () => run('cut.selectAll') }, { label: V.fitHow === 'width' ? '페이지 전체 보기' : '화면에 맞추기', keys: 'Ctrl+0', run: refit }], e.clientX, e.clientY); return; } const e0 = elOf(), txt = e0.type === 'bubble' || e0.type === 'text'; showMenu([...(txt ? [{ label: '대사 고치기', run: () => editInPlace() }, { label: 'AI로 번역·다듬기…', run: () => run('cut.aiText') }] : []), ...(isB(e0) ? [{ label: '글자에 맞추기', run: () => run('cut.fitText') }, { label: '이어 붙이기', disabled: group().filter(isB).length < 2, run: () => run('cut.join') }, { label: '떼어 내기', disabled: !e0.join, run: () => run('cut.unjoin') }, '-'] : []), { label: '맨 앞으로', run: () => run('cut.front') }, { label: '앞으로', run: () => run('cut.forward') }, { label: '뒤로', run: () => run('cut.backward') }, { label: '맨 뒤로', run: () => run('cut.back') }, '-', ...(group().filter(o => !o.cz).length > 1 || e0.gid ? [{ label: '묶기', keys: 'Ctrl+G', disabled: !(group().filter(o => !o.cz).length > 1) || (new Set(group().map(o => o.gid)).size === 1 && !!e0.gid), run: () => run('cut.group') }, { label: '묶음 풀기', keys: 'Ctrl+Shift+G', disabled: !group().some(o => o.gid), run: () => run('cut.ungroup') }, ...(group().filter(o => !o.cz).length > 1 ? [{ label: '한 덩어리로 페이지 가운데로', run: () => run('cut.centerX') }] : []), '-'] : []), { label: '이름 바꾸기…', keys: 'F2', run: () => renameEl(e0) }, { label: '숨기기', run: () => { group().forEach(o => { o.hide = true; }); V.sel = null; commit('숨기기'); } }, { label: '잠그기', run: () => { group().forEach(o => { o.lock = true; }); V.sel = null; commit('잠그기'); } }, '-', { label: '잘라내기', run: () => run('cut.cutEl') }, { label: '복사', run: () => run('cut.copy') }, { label: '복제', run: () => run('cut.dup') }, '-', { label: '영상 장면으로 보내기…', run: () => run('video.sendCut') }, { label: '지우기', run: () => run('cut.delete') }], e.clientX, e.clientY); });
+      if (!t) { showMenu([{ label: '여기에 붙여넣기', keys: 'Ctrl+V', disabled: !clip.length, run: () => run('cut.paste', p) }, '-', { label: '여기에 말풍선 넣기', run: () => addAt('bubble', p) }, { label: '여기에 글자 넣기', run: () => addAt('text', p) }, { label: '여기에 컷 넣기', run: () => addAt('panel', p) }, { label: '그림 파일 열어 여기에 놓기…', run: () => run('cut.open', p) }, { label: '영상 장면으로 보내기…', run: () => run('video.sendCut') }, '-', { label: '모두 고르기', keys: 'Ctrl+A', run: () => run('cut.selectAll') }, { label: V.fitHow === 'width' ? '페이지 전체 보기' : '화면에 맞추기', keys: 'Ctrl+0', run: refit }], e.clientX, e.clientY); return; } const e0 = elOf(), txt = e0.type === 'bubble' || e0.type === 'text'; showMenu([...(txt ? [{ label: '대사 고치기', run: () => editInPlace() }, ...(e0.type === 'text' ? [{ label: '한 글자씩 나누기', disabled: glyphPieces(e0).length < 2, run: () => run('cut.splitText') }] : []), { label: 'AI로 번역·다듬기…', run: () => run('cut.aiText') }] : []), ...(isB(e0) ? [{ label: '글자에 맞추기', run: () => run('cut.fitText') }, { label: '이어 붙이기', disabled: group().filter(isB).length < 2, run: () => run('cut.join') }, { label: '떼어 내기', disabled: !e0.join, run: () => run('cut.unjoin') }, '-'] : []), { label: '맨 앞으로', run: () => run('cut.front') }, { label: '앞으로', run: () => run('cut.forward') }, { label: '뒤로', run: () => run('cut.backward') }, { label: '맨 뒤로', run: () => run('cut.back') }, '-', ...(group().filter(o => !o.cz).length > 1 || e0.gid ? [{ label: '묶기', keys: 'Ctrl+G', disabled: !(group().filter(o => !o.cz).length > 1) || (new Set(group().map(o => o.gid)).size === 1 && !!e0.gid), run: () => run('cut.group') }, { label: '묶음 풀기', keys: 'Ctrl+Shift+G', disabled: !group().some(o => o.gid), run: () => run('cut.ungroup') }, ...(group().filter(o => !o.cz).length > 1 ? [{ label: '한 덩어리로 페이지 가운데로', run: () => run('cut.centerX') }] : []), '-'] : []), { label: '이름 바꾸기…', keys: 'F2', run: () => renameEl(e0) }, { label: '숨기기', run: () => { group().forEach(o => { o.hide = true; }); V.sel = null; commit('숨기기'); } }, { label: '잠그기', run: () => { group().forEach(o => { o.lock = true; }); V.sel = null; commit('잠그기'); } }, '-', { label: '잘라내기', run: () => run('cut.cutEl') }, { label: '복사', run: () => run('cut.copy') }, { label: '복제', run: () => run('cut.dup') }, '-', { label: '영상 장면으로 보내기…', run: () => run('video.sendCut') }, { label: '지우기', run: () => run('cut.delete') }], e.clientX, e.clientY); });
     wrap.addEventListener('dragover', e => e.preventDefault());
     wrap.addEventListener('drop', async e => {
       e.preventDefault(); const pg = pageOf(); if (!pg) return; const r = cv.getBoundingClientRect(), p = toPage(e.clientX - r.left, e.clientY - r.top);
@@ -1279,7 +1311,7 @@ export const cutRoom = {
         tb('말풍선', '화면 가운데에 말풍선을 넣고 바로 대사를 적어요. 종류는 오른쪽 견본에서 골라요.', () => addAtCenter('bubble'), 'bubble'),
         tb('글자', '화면 가운데에 글자를 넣고 바로 적어요.', () => addAtCenter('text'), 'text'),
         tb('효과음', '효과음 글자를 견본에서 골라 넣어요. 그림으로 된 효과음은 왼쪽 효과음 탭에 있어요.', ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14)),
-        tb('도형·틀', '도형, 집중선, 카메라 틀을 넣어요.', ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14), 'shape'),
+        tb('도형·틀', '도형, 집중선, 카메라 틀을 넣어요.', ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '그라디언트 화면 (한쪽에서 서서히)', run: () => addShape('grad') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14), 'shape'),
         tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: aiPics(true) ? '' : keysOf('cut.censor'), run: () => censorPanels(false) }, { label: '고른 컷만', keys: aiPics(true) ? keysOf('cut.censor') : '', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
         h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
@@ -1456,11 +1488,12 @@ export const cutRoom = {
           h('div.field-row', null, h('label.check', null, h('input', { type: 'checkbox', checked: !!e.fill, 'aria-label': '칠하기', onchange: ev => { setAll('fill', ev.target.checked ? '#ffffff' : ''); commit('칠하기'); } }), e.fill ? h('input', { type: 'color', value: e.fill, 'aria-label': '칠 색', onchange: ev => { setAll('fill', ev.target.value); commit('칠 색'); } }) : '칠하기'), e.fill ? h('label.check', { title: '아래로 갈수록 다른 색으로' }, h('input', { type: 'checkbox', checked: !!e.fill2, 'aria-label': '아래쪽 색 쓰기', onchange: ev => { setAll('fill2', ev.target.checked ? '#000000' : ''); commit('아래쪽 색'); } }), e.fill2 ? h('input', { type: 'color', value: e.fill2, 'aria-label': '아래쪽 색', onchange: ev => { setAll('fill2', ev.target.value); commit('아래쪽 색'); } }) : '아래쪽 색') : h('span')),
           h('div.field-row', null, num('테두리', 'bw', e, 1, { min: 0, max: 80 }), col('테두리색', 'bc', '#111111')),
           h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((e.op ?? 1) * 100), 'aria-label': '진하기', onchange: ev => { setAll('op', clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1)); commit('진하기'); } })),
+          e.grad ? h('label.field', null, h('span.field-name.w', null, '물드는 쪽'), h('select.text', { 'aria-label': '물드는 쪽', onchange: ev => { setAll('gdir', ev.target.value); commit('물드는 쪽'); } }, GDIRS.map(([v, t]) => h('option', { value: v, selected: (e.gdir || 'down') === v }, t)))) : null,
           e.screen ? h('p.panel-note', null, '색 화면 밑에 있는 컷이나 말풍선을 누르려면, 요소 목록에서 이 화면을 잠가 주세요.') : null] : []),
         ...(e.type === 'frame' ? [h('label.field', null, h('span.field-name.w', null, '틀'), h('select.text', { 'aria-label': '틀 종류', onchange: ev => { setAll('kind', ev.target.value); commit('틀 종류'); } }, FRAME_KINDS.map(([v, t]) => h('option', { value: v, selected: e.kind === v }, t)))),
-          h('div.field-row', null, col('색', 'color', '#ffffff'), e.kind === 'letterbox' || e.kind === 'film' ? col('띠 색', 'color2', '#000000') : h('span')),
+          h('div.field-row', null, col('색', 'color', '#ffffff'), e.kind === 'letterbox' || e.kind === 'film' ? col('띠 색', 'color2', '#000000') : e.kind === 'polaroid' ? col('종이 색', 'color2', '#f7f4ec') : h('span')),
           e.kind === 'letterbox' ? num('띠 높이 %', 'bar', e, 1, { min: 2, max: 40, def: 12 }) : null,
-          ['viewfinder', 'rec', 'vhs', 'cctv'].includes(e.kind) ? h('label.field', null, h('span.field-name.w', null, '적힌 글'), h('input.text', { type: 'text', value: e.text || '', placeholder: e.kind === 'vhs' ? 'AM 12:00  JAN. 01 2026' : e.kind === 'cctv' ? 'CAM 01  2026-01-01  23:41:07' : '00:00:12:05', 'aria-label': '틀에 적힌 글', onchange: ev => { e.text = ev.target.value; commit('틀 글'); } })) : null,
+          ['viewfinder', 'rec', 'vhs', 'cctv', 'phone', 'polaroid'].includes(e.kind) ? h('label.field', null, h('span.field-name.w', null, '적힌 글'), h('input.text', { type: 'text', value: e.text || '', placeholder: e.kind === 'vhs' ? 'AM 12:00  JAN. 01 2026' : e.kind === 'cctv' ? 'CAM 01  2026-01-01  23:41:07' : '00:00:12:05', 'aria-label': '틀에 적힌 글', onchange: ev => { e.text = ev.target.value; commit('틀 글'); } })) : null,
           h('label.field', null, h('span.field-name.w', null, '진하기 %'), h('input.num', { type: 'number', min: 0, max: 100, step: 5, value: Math.round((e.op ?? 1) * 100), 'aria-label': '진하기', onchange: ev => { setAll('op', clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1)); commit('진하기'); } }))] : []),
         ...(e.type === 'draw' ? [h('div.field-row', null, h('label.field', null, h('span.field-name.w', null, '색'), h('input', { type: 'color', value: e.color || '#111111', 'aria-label': '펜 색', onchange: ev => { setAll('color', ev.target.value); settings.set('cutPen', { ...(settings.get('cutPen') || {}), color: e.color }); commit('펜 색'); } })), h('label.field', null, h('span.field-name.w', null, '굵기'), h('input.num', { type: 'number', min: 1, max: 200, value: e.size || 6, 'aria-label': '펜 굵기', onchange: ev => { setAll('size', clamp(parseFloat(ev.target.value) || 6, 1, 200)); settings.set('cutPen', { ...(settings.get('cutPen') || {}), size: e.size }); commit('펜 굵기'); } }))),
           h('div.field-row', null, num('테두리', 'ol', e, 1, { min: 0, max: 60 }), col('테두리색', 'olc', '#ffffff')),
@@ -1681,6 +1714,7 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(fitText); commit('글자에 맞추기'); } });
   addCmd({ id: 'cut.reseed', title: '말풍선 다르게 그리기', menu: '컷', group: 'bubble', words: '다시 모양 seed', enabled: () => selB().length > 0, run: () => { selB().forEach(b => { b.seed = 1 + Math.floor(Math.random() * 99999); }); commit('다르게 그리기'); } });
   addCmd({ id: 'cut.editText', title: '대사 그 자리에서 고치기', menu: '컷', group: 'bubble', enabled: () => has() && (elOf().type === 'bubble' || elOf().type === 'text'), run: editInPlace });
+  addCmd({ id: 'cut.splitText', title: '한 글자씩 나누기', menu: '컷', group: 'bubble', words: '글자 쪼개기 낱자 따로', enabled: () => has() && elOf().type === 'text' && glyphPieces(elOf()).length > 1, run: splitTextEl });
   addCmd({ id: 'cut.dup', title: '요소 복제', menu: '컷', group: 'el', keys: 'Ctrl+D', enabled: has, run: () => { const pg = pageOf(), src = [...group(), ...movable().filter(o => !group().includes(o))], ns = renumber(src.map(e => JSON.parse(JSON.stringify(e)))); ns.forEach(n => shift(n, 24, 24)); pg.els.push(...ns); setSel(ns.filter(n => !n.lock).map(n => n.id)); commit(ns.length > 1 ? `요소 ${ns.length}개 복제` : '요소 복제'); } });
   // 지우기: 잠근 것은 남겨요. 지운 컷에 붙어 있던 자동 흰칠은 함께 지워요
   addCmd({ id: 'cut.delete', title: '요소 지우기', menu: '컷', group: 'el', keys: 'Delete', enabled: has, run: () => { const pg = pageOf(), g = new Set(movable().map(e => e.id)); if (!g.size) { toast('잠근 요소는 지우지 않아요. 지우려면 요소 목록에서 자물쇠를 풀어 주세요.'); return; } pg.els = pg.els.filter(e => !g.has(e.id)); V.sel = null; V.more = null; commit(g.size > 1 ? `요소 ${g.size}개 지우기` : '요소 지우기'); } });

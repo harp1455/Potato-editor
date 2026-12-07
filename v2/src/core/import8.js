@@ -1,5 +1,5 @@
 // 8.x 작업 가져오기: 8.x의 '작업 파일 저장'으로 만든 .json을 읽어 2.0 작업에 넣어요.
-// 그림은 보관함으로(폴더 그대로), 페이지는 컷 작업실로. 손그림·가리기·도형도 2.0의 같은 요소로 옮겨요. 2.0에 아직 없는 요소(선, 도장·잡티 붓 같은 붓 효과, 틀 등)는 건너뛰고 몇 개인지 알려 줘요.
+// 그림은 보관함으로(폴더 그대로), 페이지는 컷 작업실로. 손그림·가리기·도형도 2.0의 같은 요소로 옮겨요. 2.0에 아직 없는 요소(도장·잡티 붓 같은 붓 효과, 틀 등)는 건너뛰고 몇 개인지 알려 줘요.
 import { state, commit, addMedia, folders, uid } from './store.js';
 import { hasMeta } from './files.js';
 
@@ -45,17 +45,23 @@ function coverOf(e, base) {
   // 가장 가까운 것으로, 요소 상자 전체를 덮는 네모 가리기로 옮겨요. 가리려던 곳이 드러나면 안 되니까, 모자라게보다 넉넉하게 가리는 쪽을 골랐어요
   return { ...base, type: 'cover', shape: 'rect', ...look, ...(ers.length ? { size, bw0: base.w, bh0: base.h, strokes: strokesOf(e, ers, size) } : {}) };
 }
-// 도형: 같은 모양이 있는 것만 옮겨요 ('선'은 2.0에 없어서 건너뛰어요). 둥근 모서리 크기, 별의 꼭짓점 수·안쪽 깊이는 2.0에서 정해진 모양이라 옮기지 않아요
+// 8.x의 '선' 도형: 상자 가운데를 가로지르는 한 줄(상자째 돌려요) → 2.0의 손그림(펜) 한 획으로. 굵기·색·진하기 그대로
+function lineOf(e, base) {
+  const w = Math.max(4, base.w), hh = Math.max(4, base.h), size = Math.max(1, +e.sw || 4);
+  return { ...base, w, h: hh, type: 'draw', bw0: w, bh0: hh, strokes: [[[0, r1(hh / 2), 1], [r1(w), r1(hh / 2), 1]]], color: e.stroke || '#000000', size, ol: 0, olc: '#ffffff', ...((e.op ?? 100) < 100 ? { op: Math.max(0.05, e.op / 100) } : {}) };
+}
+// 도형: 같은 모양이 있는 것만 옮겨요 ('선'은 위의 손그림 한 획으로). 둥근 모서리 크기, 별의 꼭짓점 수·안쪽 깊이는 2.0에서 정해진 모양이라 옮기지 않아요
 const SHAPE8 = { rect: 'rect', round: 'round', ellipse: 'ellipse', tri: 'tri', star: 'star', burst: 'burst', heart: 'heart', arrow: 'arrow' };
 const hexA = (c, a) => { const m = /^#([0-9a-f]{6})$/i.exec(c || ''); return m && a < 100 ? '#' + m[1] + Math.round(Math.max(0, a) * 2.55).toString(16).padStart(2, '0') : c; };   // 반투명한 색은 #rrggbbaa로
 function shapeOf(e, base) {
+  if (e.kind === 'line') return lineOf(e, base);
   const kind = SHAPE8[e.kind]; if (!kind) return null;
   const op = (e.op ?? 100) < 100 ? { op: Math.max(0.05, e.op / 100) } : {};
   // 8.x의 화살표는 선 색(stroke)으로 그린 선 화살표예요. 2.0의 화살표는 속을 칠하는 도형이라, 선 색으로 칠하고 테두리는 없애요
   if (kind === 'arrow') return { ...base, type: 'shape', kind, fill: e.stroke || '#000000', fill2: '', bc: e.stroke || '#000000', bw: 0, ...op };
-  // 그라데이션은 2.0에 '위 → 아래'만 있어요: 다른 방향이던 것도 위아래로 바뀌어요. 투명도(fillA·fill2A)는 색에 담아요
+  // 그라데이션 방향: 8.x의 가로(h)는 왼쪽 → 오른쪽, 나머지(세로·대각선·둥글게)는 위 → 아래로. 투명도(fillA·fill2A)는 색에 담아요
   const on = e.fillOn !== false, grad = on && !!e.gradOn;
-  return { ...base, type: 'shape', kind, fill: on ? (grad ? hexA(e.fill || '#ffffff', e.fillA ?? 100) : e.fill || '#ffffff') : '', fill2: grad ? hexA(e.fill2 || '#000000', e.fill2A ?? 100) : '', bc: e.stroke || '#000000', bw: Math.max(0, +e.sw || 0), ...op };
+  return { ...base, type: 'shape', kind, fill: on ? (grad ? hexA(e.fill || '#ffffff', e.fillA ?? 100) : e.fill || '#ffffff') : '', fill2: grad ? hexA(e.fill2 || '#000000', e.fill2A ?? 100) : '', bc: e.stroke || '#000000', bw: Math.max(0, +e.sw || 0), ...(grad && e.gradDir === 'h' ? { gdir: 'right' } : {}), ...op };
 }
 
 // 컷: 바탕 그림과 겹친 그림(8.x의 레이어)을 함께 옮겨요. 자리·확대·돌리기·뒤집기·진하기는 같은 셈이에요(컷 가운데 기준, 컷을 빈틈없이 채우는 배율 × 확대).

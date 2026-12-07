@@ -9,7 +9,7 @@ import { keysOf } from '../core/cmd.js';
 import { toast, showMenu, askText } from '../ui/overlay.js';
 import { PRESETS, SHAPES as BUB_SHAPES, LINES, TAILS } from '../core/bubble.js';
 import { SFX_PRESETS, textLayout } from '../core/lettering.js';
-import { renderEl, fitText, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, lastOf, defLook, styles, aiTextDialog } from './cut.js';
+import { renderEl, fitText, loadProjectFonts, SHAPE_KINDS, FRAME_KINDS, GDIRS, lastOf, defLook, styles, aiTextDialog } from './cut.js';
 import { view, draw, drawSoon, moveStart, moveEnd, viewCenter, viewWrap, textEditor, fontSel, flatten, bgOn, exportGuard, picked } from './image.js';
 import { addText, textLook, presetPatch, isText, textScale, moveMask, retext } from './paint.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, showSfxTab } from '../ui/sfxpanel.js';
@@ -24,7 +24,7 @@ const r3 = v => Math.round(v * 1000) / 1000, rd = v => Math.round(v * 100) / 100
 const clone = o => JSON.parse(JSON.stringify(o));
 const mid = e => ({ x: e.x + e.w / 2, y: e.y + e.h / 2 });
 const shift = (e, dx, dy) => { e.x += dx; e.y += dy; if (typeof e.tx === 'number') { e.tx += dx; e.ty += dy; } };
-export const FRAME_TEXT = ['viewfinder', 'rec', 'vhs', 'cctv'];   // 글이 적히는 카메라 틀
+export const FRAME_TEXT = ['viewfinder', 'rec', 'vhs', 'cctv', 'phone', 'polaroid'];   // 글이 적히는 카메라 틀
 const hasText = e => e.type === 'bubble' || (e.type === 'frame' && FRAME_TEXT.includes(e.kind));
 export const elHasText = l => isEl(l) && hasText(l.el);   // 그 자리에서 고칠 글이 있는 요소 (말풍선·글이 적힌 틀)
 // 붓·지우개·뒤틀기로 그림을 바꾸면 요소 레이어는 보통 그림이 돼요 (다시 구우면 바꾼 것이 사라지니까요). 바꿨으면 true
@@ -35,7 +35,7 @@ export const EL_ICON = { bubble: 'bubble', shape: 'shape', frame: 'video', pic: 
 export const EL_NAME = { bubble: '말풍선', shape: '도형', frame: '카메라 틀', pic: '효과음', lines: '집중선' };
 export function elName(e) {
   if (e.type === 'bubble') return (String(e.text || '').split('\n').find(x => x.trim()) || '말풍선').trim().slice(0, 20);
-  if (e.type === 'shape') return e.screen ? '색 화면' : kindName(SHAPE_KINDS, e.kind) || '도형';
+  if (e.type === 'shape') return e.screen ? (e.grad ? '그라디언트 화면' : '색 화면') : kindName(SHAPE_KINDS, e.kind) || '도형';
   if (e.type === 'frame') return (kindName(FRAME_KINDS, e.kind) || '카메라 틀').replace(/ \(.*\)$/, '');
   if (e.type === 'pic') return e.word ? '효과음 ' + e.word : '효과음';
   return EL_NAME[e.type] || '요소';
@@ -220,6 +220,8 @@ export function addShape(kind, at, box, look = {}) {
   return addEl(c, e, '도형 넣기', op != null ? { opacity: op } : {});
 }
 export function addScreen() { const c = canvasOf(); if (!c) return null; return addEl(c, { type: 'shape', kind: 'rect', x: 0, y: 0, w: c.w, h: c.h, fill: '#000000', bw: 0, screen: true }, '색 화면 넣기', { opacity: 0.5 }); }
+// 그라디언트 화면: 아래쪽부터 검게 서서히 (물드는 쪽·끝 색은 속성 칸에서)
+export function addGradScreen() { const c = canvasOf(); if (!c) return null; return addEl(c, { type: 'shape', kind: 'rect', x: 0, y: 0, w: c.w, h: c.h, fill: '#000000', bw: 0, screen: true, grad: true, gdir: 'up' }, '그라디언트 화면 넣기', { opacity: 0.8 }); }
 export function addFrame(kind) { const c = canvasOf(); if (!c) return null; return addEl(c, { type: 'frame', kind, x: 0, y: 0, w: c.w, h: c.h, color: '#ffffff' }, '카메라 틀 넣기'); }
 export function addLines() { const c = canvasOf(); if (!c) return null; return addEl(c, { type: 'lines', x: 0, y: 0, w: c.w, h: c.h, color: '#111111', count: 90, hole: 45, thick: 1, seed: 1 + Math.floor(Math.random() * 99999) }, '집중선 넣기'); }
 // 글자로 만드는 효과음: 글자 레이어로 (글자 도구로 넣은 것과 같아요)
@@ -242,7 +244,7 @@ export function bubbleMenu(x, y, at) {
 }
 export function sfxMenu(x, y, at) { showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i, at) })), '-', { label: '그림 효과음 고르기 (효과음 탭)', run: openSfxTab }], x, y); }
 export function shapeMenu(x, y, at) {
-  showMenu([{ head: '도형 (나중에 고칠 수 있어요)' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k, at) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: addScreen }, { label: '집중선', run: addLines }], x, y);
+  showMenu([{ head: '도형 (나중에 고칠 수 있어요)' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k, at) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: addScreen }, { label: '그라디언트 화면 (한쪽에서 서서히)', run: addGradScreen }, { label: '집중선', run: addLines }], x, y);
 }
 // 우클릭 '여기에 효과음·도형 넣기': 누른 자리에
 export function insertMenu(x, y, at) {
@@ -284,7 +286,7 @@ export function elSec(c, l) {
   const fill2 = (def, label = '아래쪽 색') => h('label.check', { title: '아래로 갈수록 다른 색으로 물들어요' }, h('input', { type: 'checkbox', checked: !!e.fill2, 'aria-label': label + ' 쓰기', onchange: ev => set({ fill2: ev.target.checked ? def : '' }, label) }), e.fill2 ? h('input', { type: 'color', value: e.fill2, 'aria-label': label, onchange: ev => set({ fill2: ev.target.value }, label) }) : label);
   const boxWH = () => { const put = k => (x, v) => { const m = mid(x); x[k] = v; if (k === 'w') x.x = m.x - v / 2; else x.y = m.y - v / 2; delete x.auto; }; return h('div.field-row', null, num('가로', 'w', 1, { min: 16, max: 20000, put: put('w') }), num('세로', 'h', 1, { min: 16, max: 20000, put: put('h') })); };
   const fitCanvas = () => btn('그림판에 꼭 맞추기', '그림판 전체를 덮게 자리와 크기를 맞춰요', () => fitToCanvas(c, l));
-  const n = peers().length, out = [h('h3.sec', null, e.screen ? '색 화면' : EL_NAME[T] || '요소'), n ? h('p.panel-note', null, `아래 설정은 고른 ${EL_NAME[T] || '요소'} ${n + 1}개에 함께 들어가요${T === 'bubble' ? ' (대사는 이 말풍선만)' : ''}.`) : null];
+  const n = peers().length, out = [h('h3.sec', null, e.screen ? (e.grad ? '그라디언트 화면' : '색 화면') : EL_NAME[T] || '요소'), n ? h('p.panel-note', null, `아래 설정은 고른 ${EL_NAME[T] || '요소'} ${n + 1}개에 함께 들어가요${T === 'bubble' ? ' (대사는 이 말풍선만)' : ''}.`) : null];
   if (T === 'bubble') {
     const ta = h('textarea.text.area', { rows: 3, 'aria-label': '대사', value: e.text || '', oninput: () => live({ text: ta.value }), onchange: () => set({ text: ta.value }, '대사 고치기'), onblur: () => { if (ta.value === (e.text || '') && view.live && view.live.id === l.id) { view.live = null; draw(); } } });
     const mine = styles().filter(s => s.type === 'bubble');
@@ -313,13 +315,14 @@ export function elSec(c, l) {
   } else if (T === 'shape') {
     out.push(e.screen ? null : sel('모양', 'kind', SHAPE_KINDS, 'rect'),
       h('div.field-row', null, h('label.check', null, h('input', { type: 'checkbox', checked: !!e.fill, 'aria-label': '칠하기', onchange: ev => set({ fill: ev.target.checked ? '#ffffff' : '' }, '칠하기') }), '칠하기'), e.fill ? h('input', { type: 'color', value: e.fill, 'aria-label': '칠 색', oninput: ev => live({ fill: ev.target.value }), onchange: ev => set({ fill: ev.target.value }, '칠 색') }) : h('span')),
-      e.fill ? h('div.field-row', null, fill2('#000000'), h('span')) : null,
+      e.grad ? sel('물드는 쪽', 'gdir', GDIRS, 'down') : null,
+      e.fill ? h('div.field-row', null, fill2(e.grad ? '#ffffff' : '#000000', e.grad ? '끝 색 (안 쓰면 투명)' : undefined), h('span')) : null,
       h('div.field-row', null, num('테두리', 'bw', 1, { min: 0, max: 200 }), col('테두리색', 'bc', '#111111')),
       boxWH(), e.screen ? h('div.btn-row', null, fitCanvas()) : null,
       h('p.panel-note', null, e.screen ? '그림 전체를 덮는 색이에요. 레이어 칸의 불투명도와 섞는 법(곱하기·스크린 등)으로 분위기를 바꿔요.' : '모서리를 끌면 통째로 커지고(테두리 굵기도 함께), 위 동그라미로 돌려요. 가로·세로 칸으로 비율을 바꿔요.'));
   } else if (T === 'frame') {
     out.push(sel('틀', 'kind', FRAME_KINDS, 'viewfinder'),
-      h('div.field-row', null, col('색', 'color', '#ffffff'), e.kind === 'letterbox' || e.kind === 'film' ? col('띠 색', 'color2', '#000000') : h('span')),
+      h('div.field-row', null, col('색', 'color', '#ffffff'), e.kind === 'letterbox' || e.kind === 'film' ? col('띠 색', 'color2', '#000000') : e.kind === 'polaroid' ? col('종이 색', 'color2', '#f7f4ec') : h('span')),
       e.kind === 'letterbox' ? num('띠 높이 %', 'bar', 1, { min: 2, max: 40, def: 12 }) : null,
       FRAME_TEXT.includes(e.kind) ? h('label.field', null, h('span.field-name.w', null, '적힌 글'), h('input.text', { type: 'text', value: e.text || '', placeholder: { vhs: 'AM 12:00  JAN. 01 2026', cctv: 'CAM 01  2026-01-01  23:41:07', viewfinder: '01:21/18:05' }[e.kind] || '00:00:12:05', 'aria-label': '틀에 적힌 글', onchange: ev => set({ text: ev.target.value }, '틀 글 고치기') })) : null,
       h('div.btn-row', null, fitCanvas()),

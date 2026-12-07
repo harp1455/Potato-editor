@@ -5,6 +5,7 @@
 import { h, clamp, drag } from './dom.js';
 import { settings } from '../core/settings.js';
 import { PANELS } from './panels.js';
+import { showMenu } from './overlay.js';
 
 const ZONES = ['left', 'right'];
 // 작업실마다 자리: tabs = 탭으로 바꿔 보는 패널, pin = 탭 아래 늘 보이는 패널
@@ -73,7 +74,7 @@ export function renderDock(work, center) {
     el.style.setProperty('--size', S[z].size + 'px');
     const bar = h('div.zone-tabs', { role: 'tablist' });
     const line = h('span.tab-line', { 'aria-hidden': 'true' });
-    tabs.forEach(id => bar.append(h('button.zone-tab' + (id === act ? '.on' : ''), {
+    tabs.forEach(id => bar.append(h('button.zone-tab' + (id === act ? '.on' : ''), { oncontextmenu: e => { e.preventDefault(); showMenu([{ label: `'${PANELS[id].title}' 탭 보기`, run: () => showPanel(id) }, { label: (NAME[z] || '') + ' 자리 접기', run: () => foldZone(z, true) }, '-', { label: '패널 모두 숨기기 (그림만 크게)', run: () => toggleFocus() }], e.clientX, e.clientY); },
       role: 'tab', 'aria-selected': String(id === act), 'data-panel': id,
       onclick: () => { if (S[z].active === id) return; S[z].active = id; save(S); },
     }, PANELS[id].title)));

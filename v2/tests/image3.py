@@ -567,7 +567,10 @@ with sync_playwright() as pw:
     # 레이어 메뉴(항목이 60개쯤이라 길어요): 말풍선·효과음·도형·카메라 틀 넣기는 맨 위에 (스크롤하지 않아도 보이게)
     page.click('.mb-item >> text=레이어'); page.wait_for_selector('.menu .menu-item')
     head = P(page, "[...document.querySelectorAll('.menu .menu-item')].slice(0, 5).map(b => b.textContent)")
-    assert head[0].startswith('말풍선 넣기') and head[2].startswith('효과음 넣기') and head[4].startswith('카메라 틀 넣기'), head
+    assert head[0].startswith('넣기'), head   # 새 화면: 넣을 것들은 맨 위 '넣기' 묶음 안에
+    page.hover('.menu .menu-item >> nth=0'); page.wait_for_timeout(250)
+    sub = P(page, "[...document.querySelectorAll('.menu')].at(-1).textContent")
+    assert '말풍선' in sub and '효과음' in sub and '카메라 틀' in sub, sub
     page.keyboard.press('Escape'); page.wait_for_timeout(100)
     # 그림이 하나뿐인 그림판: 색 맞추기 고르기 창에 '지금 그림판 전체'가 없어요 (제 색에 다시 맞추면 보정이 겹쳐요)
     P(page, "__potato.image.pickLayer(%s.layers[0].id)" % AC); page.locator('.viewport').focus(); key('Control+Alt+m'); page.wait_for_selector('.dlg button.bub-pre')

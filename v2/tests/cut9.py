@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     P(page, "(() => { window.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] }, finishReason: 'STOP' }] }), { status: 200 }); })()")
     page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.dlg button:has-text("일본어로")'); page.wait_for_selector('.dlg >> text=후보가 비어 있어요'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == '안녕?'; page.click('.dlg-foot >> text=닫기')
     P(page, "(() => { window.fetch = window.__f0; })()"); assert not errs, errs
-    # 8.x 작업 가져오기: 손그림·가리기·도형도 2.0의 같은 요소로 들어와요. 2.0에 없는 것(선, 도장 붓, 그림 없는 스티커)만 건너뛰어요
+    # 8.x 작업 가져오기: 손그림·가리기·도형도 2.0의 같은 요소로 들어와요. 2.0에 없는 것(도장 붓, 그림 없는 스티커)만 건너뛰어요. 선은 펜 한 획으로
     pt = lambda u, v, w, *x: [u, v, w, *x]
     old = {'app': 'potato-editor', 'v': 3, 'imageOrder': [], 'images': [], 'fonts': [], 'doc': {'name': '옛 요소', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1280, 'bg': '#ffffff', 'els': [
         {'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'bw': 6, 'bc': '#222222', 'fill': '#88aacc'},
@@ -121,16 +121,17 @@ with sync_playwright() as pw:
     with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
     fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 새 작업으로 열지, 지금 작업에 더할지 물어요
     page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
-    assert [e['type'] for e in es] == ['panel', 'draw', 'cover', 'cover', 'cover', 'shape', 'shape', 'shape', 'shape'], [e['type'] for e in es]
+    assert [e['type'] for e in es] == ['panel', 'draw', 'cover', 'cover', 'cover', 'shape', 'shape', 'shape', 'draw', 'shape'], [e['type'] for e in es]
     d1 = es[1]; assert (d1['x'], d1['y'], d1['w'], d1['h'], d1['bw0'], d1['bh0']) == (100, 600, 200, 100, 200, 100) and d1['strokes'] == [[[0, 0, 0.67], [100, 100, 1], [200, 50, 1.33]], [[50, 25, 1]]] and d1['color'] == '#ff0000' and d1['ol'] == 3 and d1['olc'] == '#ffffff' and abs(d1['op'] - 0.8) < 1e-6, d1
     assert abs(d1['size'] - 6 * (20000 ** 0.5) / 100) < 0.06, d1['size']   # 점 굵기 평균(6) × 지금 크기 ÷ s0
     c1, c2, c3 = es[2:5]; assert c1['kind'] == 'mosaic' and c1['shape'] == 'brush' and c1['str'] == 20 and c1['soft'] == 0 and c1['strokes'] == [[[30, 100, 1], [270, 100, 1]], [[150, 40, 1, 1], [150, 160, 1]]] and (c1['bw0'], c1['bh0']) == (300, 200) and abs(c1['size'] - 60) < 0.1, c1   # 점마다 굵기(필압), 지우개 획도 차례 그대로 (첫 점의 네 번째 값 1)
     assert c2['kind'] == 'white' and c2['shape'] == 'ellipse' and (c2['x'], c2['y'], c2['w'], c2['h']) == (450, 200, 100, 100) and c2['soft'] == 6 and c2['color'] == '#ffeeee', c2
     assert c3['kind'] == 'blur' and c3['shape'] == 'rect' and (c3['x'], c3['y'], c3['w'], c3['h']) == (500, 350, 120, 90) and c3['str'] == 20 and c3['soft'] == 4, c3   # 윤곽 모양은 상자 전체 네모로
-    s1, s2, s3, s5 = es[5:9]; assert s1['kind'] == 'star' and s1['fill'] == '#ffd400' and s1['fill2'] == '' and s1['bc'] == '#222222' and s1['bw'] == 5 and abs(s1['op'] - 0.7) < 1e-6 and s1['rot'] == 15, s1
+    s1, s2, s3, ln, s5 = es[5:10]; assert ln['type'] == 'draw' and ln['color'] == '#000000' and ln['size'] == 6 and ln['strokes'] == [[[0, 12, 1], [200, 12, 1]]], ln   # 8.x의 선 → 펜 한 획 (포테 스튜디오)
+    assert s1['kind'] == 'star' and s1['fill'] == '#ffd400' and s1['fill2'] == '' and s1['bc'] == '#222222' and s1['bw'] == 5 and abs(s1['op'] - 0.7) < 1e-6 and s1['rot'] == 15, s1
     assert s2['kind'] == 'rect' and s2['fill'] == '#00000000' and s2['fill2'] == '#000000d9' and s2['bw'] == 0 and 'op' not in s2, s2
     assert s3['kind'] == 'arrow' and s3['fill'] == '#0044ff' and s3['bw'] == 0 and s3['rot'] == 30 and s5['kind'] == 'ellipse' and s5['fill'] == '' and s5['bc'] == '#00aa00' and s5['bw'] == 4, (s3, s5)
-    page.wait_for_selector('.toast >> text=요소 3개'); page.wait_for_selector('.toast >> text=건너뛰었어요'); page.wait_for_timeout(300)
+    page.wait_for_selector('.toast >> text=요소 2개'); page.wait_for_selector('.toast >> text=건너뛰었어요'); page.wait_for_timeout(300)
     # 화면에 실제로 그려져요: 흰칠 타원 가운데는 그 색(위에 덮인 화면만큼 어둡게), 그라디언트 화면은 위가 비치고 아래가 어두워요, 손그림의 빨간 획
     box = page.locator('.viewport').bounding_box(); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(200)
     w1 = P(page, px % (SX(500), SY(250))); assert all(abs(a - b) <= 4 for a, b in zip(w1, [213, 198, 198])), w1   # 흰칠 색(#ffeeee) 위에 그라디언트 화면이 17%쯤 덮여요

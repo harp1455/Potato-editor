@@ -17,12 +17,31 @@ import { dubPanel } from './geminitools.js';
 import { sfxPanel } from './sfxpanel.js';
 import { advBox, adjBusy } from './adjpanel.js';
 import { aiPanel } from './aipanel.js';
+import { showPanel } from './dock.js';
 let propsN = 0;
 
 const num = (label, value, step, on, unit) => {
   const i = h('input.num', { type: 'number', value, step, 'aria-label': label, onchange: () => { const v = parseFloat(i.value); if (!isNaN(v)) on(v); } });
   return h('label.field', null, h('span.field-name', null, label), i, unit && h('span.field-unit', null, unit));
 };
+
+// 레이어 효과 (8.x처럼): 그림 모양을 따라 외곽선·그림자·빛. 켜면 알맞은 처음 값으로 시작해요
+const FX_DEF = { line: { w: 6, c: '#ffffff' }, shadow: { d: 10, a: 45, b: 10, c: '#000000', o: 0.6 }, glow: { r: 18, c: '#ffe08a', o: 0.9 } };
+const FX_NAME = { line: '외곽선', shadow: '그림자', glow: '빛' };
+function fxSec(l) {
+  const F = l.fx || {}, ps = picked().filter(x => !isText(x)), all = ps.length ? ps : [l];
+  const setFx = (k, v, label) => { all.forEach(x => { const f = { ...(x.fx || {}) }; if (v) f[k] = v; else delete f[k]; if (Object.keys(f).length) x.fx = f; else delete x.fx; }); commit(label); };
+  const part = (k, fields) => { const on = !!F[k], v = F[k] || FX_DEF[k];
+    const row = h('label.check', null, h('input', { type: 'checkbox', checked: on, 'aria-label': FX_NAME[k], onchange: e => setFx(k, e.target.checked ? { ...FX_DEF[k] } : null, FX_NAME[k] + (e.target.checked ? ' 켜기' : ' 끄기')) }), FX_NAME[k]);
+    return [row, ...(on ? fields(v, (key, val) => setFx(k, { ...v, [key]: val }, FX_NAME[k])) : [])]; };
+  const n = (label, v, key, set, unit, lim = [0, 200]) => num(label, v[key], 1, x => set(key, Math.max(lim[0], Math.min(lim[1], x))), unit);
+  const c = (label, v, key, set) => h('label.field', null, h('span.field-name', null, label), h('input', { type: 'color', value: v[key], 'aria-label': label, onchange: e => set(key, e.target.value) }));
+  return [h('h3.sec', null, '레이어 효과'),
+    ...part('line', (v, set) => [h('div.field-row', null, n('굵기', v, 'w', set, 'px', [1, 120]), c('외곽선 색', v, 'c', set))]),
+    ...part('shadow', (v, set) => [h('div.field-row', null, n('거리', v, 'd', set, 'px'), n('방향', v, 'a', set, '°', [-360, 360])), h('div.field-row', null, n('흐림', v, 'b', set, 'px'), c('그림자 색', v, 'c', set))]),
+    ...part('glow', (v, set) => [h('div.field-row', null, n('크기', v, 'r', set, 'px', [1, 200]), c('빛 색', v, 'c', set))]),
+    h('p.panel-note', null, '그림 모양을 따라 둘러요. 원본 그림은 그대로예요.')];
+}
 
 let lastClick = { id: null, t: 0 };
 // 끌고 있는 레이어 줄 (목록 밖에 둬요: 끄는 사이 저장 등으로 목록을 다시 그려도 놓을 때 잊지 않게)
@@ -69,7 +88,7 @@ export const PANELS = {
           ...dnd(() => row, () => (ps.includes(l) ? ps : [l]).map(x => x.id), l.id, null),
         },
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
-          h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '', draggable: 'false' }),
+          l.adjLayer ? h('span.layer-thumb.adj-thumb', { title: '보정 레이어: 아래 레이어 전체에 보정을 입혀요' }, '◐') : h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '', draggable: 'false' }),
           isText(l) ? h('span', { title: '글자 레이어 (두 번 누르면 고쳐요)', style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon('text', 12)) : null,
           isEl(l) ? h('span', { title: `${EL_NAME[l.el.type] || '요소'} 레이어 (속성에서 모양을 고쳐요)`, style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon(EL_ICON[l.el.type] || 'shape', 12)) : null,
           h('span.layer-name', { title: isText(l) ? '두 번 눌러 글자 고치기' : isEl(l) && l.el.type === 'bubble' ? '두 번 눌러 대사 고치기' : '두 번 눌러 이름 바꾸기' }, l.name),
@@ -138,6 +157,7 @@ export const PANELS = {
             bgOn(c) ? h('input', { type: 'color', value: c.bg, 'aria-label': '바탕색', onchange: e => { c.bg = e.target.value; settings.set('padColor', e.target.value); commit('바탕색'); } }) : h('span.field-unit', null, '투명')),
           h('p.panel-note', null, '그림 전체 보정은 보정 탭에 있어요.'));
       }
+      if (l.adjLayer) el.append(h('h3.sec', null, '보정 레이어'), h('p.panel-note', null, '이 레이어 아래에 있는 레이어 전체에 보정을 입혀요. 값은 보정 탭에서 바꾸고, 불투명도로 진하기를 정해요. 묶음 안에 두면 그 묶음에만 입혀요.'), h('div.btn-row', null, h('button.btn.small', { onclick: () => showPanel('adjust') }, '보정 탭 열기')));
       if (isText(l)) el.append(...textSec(c, l).filter(Boolean));   // 빈 칸(null)이 글자로 찍히지 않게
       else if (isEl(l)) el.append(...elSec(c, l));   // 말풍선·도형·카메라 틀·효과음: 컷 작업실의 요소 칸과 같은 값들
       else if (l.text) el.append(h('p.panel-note', null, '예전 판에서 넣은 글자라 그림으로 되어 있어요. 고치려면 지우고 글자 도구(T)로 새로 넣어 주세요.'));
@@ -153,6 +173,7 @@ export const PANELS = {
           return [h('label.field', { title: '묶음을 한 장처럼 흐리게 해요. 묶음 속 레이어 각각의 불투명도는 그대로예요.' }, h('span.field-name', null, '묶음 불투명도'), h('input.range', { type: 'range', min: 0, max: 100, value: Math.round((G.op != null ? G.op : 1) * 100), 'aria-label': '묶음 불투명도',
             oninput: e => { G.op = e.target.value / 100; gv.textContent = e.target.value + '%'; draw(); }, onchange: () => { if (G.op >= 1) delete G.op; commit('묶음 불투명도'); } }), gv)]; })(),
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))));
+      if (!isText(l) && !l.adjLayer) el.append(...fxSec(l));   // 레이어 효과 (외곽선·그림자·빛)
     },
   },
   adjust: {
@@ -188,7 +209,8 @@ export const PANELS = {
     render(el) {
       // 그림판이 여럿이면 다른 그림판에서 한 일에 그 그림판 이름을 흐리게 붙여요 (이미지 작업실의 Ctrl+Z는 지금 그림판 것만 되돌려요)
       const cs = state.project.canvases, where = it => { const id = cs.length > 1 && it.cv && it.cv.length === 1 && it.cv[0] !== state.project.activeCanvas ? it.cv[0] : null, c = id && cs.find(c => c.id === id); return c ? h('span', { style: 'color:var(--faint)' }, ' · ' + c.name) : null; };
-      el.append(h('div.hist-list', { role: 'listbox', 'aria-label': '작업 기록' }, history.items.map((it, i) => h('button.hist' + (i === history.at ? '.on' : '') + (i > history.at ? '.future' : ''), { role: 'option', 'aria-selected': String(i === history.at), onclick: () => jump(i) }, it.label, where(it)))));
+      el.append(h('div.hist-list', { role: 'listbox', 'aria-label': '작업 기록' }, history.items.map((it, i) => h('button.hist' + (i === history.at ? '.on' : '') + (i > history.at ? '.future' : ''), { role: 'option', 'aria-selected': String(i === history.at), onclick: () => jump(i),
+        oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '여기로 돌아가기', disabled: i === history.at, run: () => jump(i) }, '-', cmdItem(cmd('edit.undo')), cmdItem(cmd('edit.redo'))].filter(Boolean), e.clientX, e.clientY); } }, it.label, where(it)))));
       const on = el.querySelector('.hist.on'); if (on) on.scrollIntoView({ block: 'nearest' });
     },
   },

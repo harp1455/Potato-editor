@@ -328,13 +328,14 @@ with sync_playwright() as pw:
     drop('.zone.right .zone-body', [['옆에 놓음.png', b64(pa), 'image/png']]); page.wait_for_function("__potato.state.project.media.some(m => m.name === '옆에 놓음.png')")
     assert page.url.endswith('index.html')
     # 8.x 작업 파일을 컷 작업실에 놓으면: 지금 작업에 그림이 있으니 물어보고 새 작업으로 (이름은 8.x 작품 이름)
-    old = {'app': 'potato-editor', 'v': 3, 'doc': {'name': '옛 작품', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1200, 'bg': '#ffffff', 'els': [{'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'img': 'i1'}]}]},
+    old = {'app': 'potato-editor', 'v': 3, 'doc': {'name': '옛 작품', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1200, 'bg': '#ffffff', 'els': [{'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'img': 'i1'}, {'id': 'b', 'type': 'shape', 'kind': 'line', 'x': 100, 'y': 600, 'w': 300, 'h': 20, 'stroke': '#ff0000', 'sw': 6}]}]},
            'imageOrder': ['i1'], 'images': [{'id': 'i1', 'name': '옛그림.png', 'src': 'data:image/png;base64,' + b64(pa), 'w': 60, 'h': 40}], 'fonts': []}
     j8 = os.path.join(D, '파일이름.json'); open(j8, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
     page.keyboard.press('Alt+2'); here = P(page, "__potato.state.project.id")
     drop('.viewport-wrap', [['파일이름.json', b64(j8), 'application/json']]); page.wait_for_selector('.dlg >> text=새 작업으로 열기'); shot(page, '313-ask8')
     page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_function("__potato.state.project.id !== '%s' && __potato.state.project.media.length === 1" % here)
     assert P(page, "__potato.state.project.name") == '옛 작품' and len(P(page, "__potato.state.project.pages")) == 1 and P(page, HL) == ['새 작업', '8.x 작업 가져오기 (옛 작품)']
+    ln = P(page, "__potato.state.project.pages[0].els.find(e => e.type === 'draw')"); assert ln and ln['color'] == '#ff0000' and ln['size'] == 6 and len(ln['strokes']) == 1, ln   # 8.x의 선 → 펜 한 획
     id8a = P(page, "__potato.state.project.id")
     # 여러 파일을 고르면 하나씩 새 작업으로. 지금 작업이 비어 있으면 첫째는 그 자리에
     j9 = os.path.join(D, '둘째.json'); old['doc']['name'] = '둘째 작품'; open(j9, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))

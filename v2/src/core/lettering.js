@@ -127,3 +127,11 @@ export function drawLettering(g, e, cx, cy) {
   else { const t = g.getTransform(), rs = Math.hypot(t.a, t.b) || 1, q = Math.pow(2, Math.round(Math.log2(Math.max(0.05, rs)) * 2) / 2), s = Math.min(q, 2600 / L.w, 2600 / L.h); g.drawImage(roughText(e, L, s), -L.w / 2, -L.h / 2, L.w, L.h); }
   g.restore(); return { w: L.w, h: L.h };
 }
+// 한 글자씩 나누기 (8.x): 보이는 자리·크기·기울기 그대로, 글자마다 따로 놓을 조각으로 (x, y = 원래 가운데에서 떨어진 거리, rot = 도)
+export function glyphPieces(e) {
+  const L = textLayout(e), gs = L.glyphs.filter(g => g.ch.trim()); if (gs.length < 2) return [];
+  return gs.map((g, i) => {
+    const one = { ...e, text: g.ch, size: Math.max(4, Math.round((e.size || 32) * g.sc)), jit: 0, grow: 0, arc: 0, vert: false, id: (e.id || 't') + '-' + i }, L1 = textLayout(one);
+    return { e: one, x: L.ox + g.x - L.tk * g.y - L1.ox, y: L.oy + g.y - L1.oy, rot: g.rot * 180 / Math.PI };
+  });
+}

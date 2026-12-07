@@ -25,7 +25,7 @@ import { registerApiCost } from './ui/apicost.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
 import { costOf, money, won, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
-import { preamble, check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear } from './api/gemini.js';
+import { preamble, check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear, setUseTag } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -93,8 +93,7 @@ function registerCmds() {
     const to = () => { const v = by[settings.get('room')]; return cmd(typeof v === 'function' ? v() : v) || null; };
     addCmd({ id: 'edit.' + k, get title() { const c = to(); return c ? c.title : t; }, menu: '편집', group: 'clip', nopal: true, enabled: () => { const c = to(); return !!c && canRun(c); }, run: () => { const c = to(); if (c) run(c.id); }, showKeys: () => { const c = to(); return c ? keysOf(c.id) : ''; } });
   });
-  // 8.x 버릇: 이미지 작업실에서 고른 곳이 없을 때 Ctrl+D는 레이어 복제 (고른 곳이 있으면 위의 '고르기 풀기'가 먼저예요)
-  addCmd({ id: 'layer.dupD', title: '', room: 'image', keys: 'Ctrl+D', of: 'layer.dup', enabled: () => !hasSel() && !!cmd('layer.dup') && canRun(cmd('layer.dup')), run: () => run('layer.dup') });
+  // 포테 스튜디오: 이미지 작업실의 Ctrl+D는 고르기 풀기만 (포토샵처럼, 비교표 확정). 레이어 복제는 Ctrl+J
   // 긴 메뉴는 같은 갈래를 옆으로 펼치는 작은 메뉴(▸)로 접어요 (720px 화면에서도 메뉴가 거의 다 보이게). 작업실이 이미 접어 둔 것은 그대로
   const FOLD = { '레이어': { adj: '보정', grp: '묶음', mask: '가림막', place: '자리 맞추기', canvas: '그림판 크기·돌리기·수평', merge: '합치기' }, AI: { sr: '화질 키우기', gemini: '제미나이', naiinfo: 'NAI 정보', rig: '캐릭터 움직이기' },
     '컷': { split: '컷 나누기', bubble: '말풍선', view: '화면·자석' }, '보기': { guide: '안내선·자', panel: '패널' }, '파일': { binSort: '보관함 차례 바꾸기', import: '백업·가져오기' } };
@@ -102,7 +101,7 @@ function registerCmds() {
     'ai.people': '레이어로 나누기', 'ai.peopleAuto': '레이어로 나누기', 'ai.bgSplit': '레이어로 나누기', 'ai.parts': '레이어로 나누기', 'cut.forward': '순서 바꾸기', 'cut.backward': '순서 바꾸기', 'cut.front': '순서 바꾸기', 'cut.back': '순서 바꾸기',
     'layer.flipX': '뒤집기·돌리기', 'layer.flipY': '뒤집기·돌리기', 'layer.rot90': '뒤집기·돌리기', 'layer.toAll': '다른 그림판에도 넣기', 'layer.toFolder': '다른 그림판에도 넣기',
     'cut.cutEl': '요소 복사·붙여넣기', 'cut.copy': '요소 복사·붙여넣기', 'cut.paste': '요소 복사·붙여넣기', 'cut.dup': '요소 복사·붙여넣기', 'cut.newPage': '페이지', 'cut.dupPage': '페이지', 'cut.deletePage': '페이지', 'cut.overview': '페이지',
-    'layer.rename': '레이어 정리', 'layer.hide': '레이어 정리', 'layer.lock': '레이어 정리', 'layer.showAll': '레이어 정리', 'layer.editText': '글자·대사 고치기', 'layer.editEl': '글자·대사 고치기', 'canvas.toCut': '컷·영상 작업실로 보내기', 'video.sendImage': '컷·영상 작업실로 보내기',
+    'layer.rename': '레이어 정리', 'layer.hide': '레이어 정리', 'layer.lock': '레이어 정리', 'layer.showAll': '레이어 정리', 'layer.editText': '글자·대사 고치기', 'layer.splitText': '글자·대사 고치기', 'layer.editEl': '글자·대사 고치기', 'canvas.toCut': '컷·영상 작업실로 보내기', 'video.sendImage': '컷·영상 작업실로 보내기',
     'cut.group': '묶기·가운데', 'cut.ungroup': '묶기·가운데', 'cut.centerX': '묶기·가운데', 'cut.addPic': '스티커·효과음', 'cut.sfxPack': '스티커·효과음', 'cut.sfx': '스티커·효과음', 'cut.export': '바로 저장', 'cut.exportAll': '바로 저장' };   // 레이어·컷 메뉴도 720px 화면에 들어가게 (레이어 메뉴 맨 위의 말풍선·효과음·도형·카메라 틀 넣기는 그대로)
   for (const c of cmds()) { const f = FOLD_ID[c.id] || (FOLD[c.menu] || {})[c.group]; if (f && !c.sub && c.title) c.sub = f; }
   // 사용법이나 8.x에서 쓰던 다른 이름으로도 명령 찾기(Ctrl+K)에서 찾게
@@ -772,12 +771,23 @@ function newDialog() {
 const KIND = { write: '글쓰기', translate: '번역', dub: '더빙', video: 'AI 영상', edit: '그림 고치기' };
 // 예전 판의 NovelAI 기록(kind 'nai …')은 빼고 보여요
 const gemLog = () => usageLog().filter(r => !String(r.kind).startsWith('nai'));
+// API 기록을 표 계산 프로그램(엑셀 등)에서 여는 CSV로: 시각·작업·종류·모델·토큰·어림 금액
+function usageCsv(L) {
+  const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const rows = [['시각', '작업', '종류', '모델', '입력 토큰', '출력 토큰', '생각 토큰', '어림 금액(달러)', '어림 금액(원)'],
+    ...L.map(r => { const usd = costOf(r) || 0; return [new Date(r.t).toLocaleString('sv-SE').replace('T', ' '), r.proj || '', KIND[r.kind] || r.kind, r.model || '', r.in || 0, r.out || 0, r.th || 0, usd.toFixed(6), Math.round(usd * krw())]; })];
+  const csv = '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n');   // 맨 앞 BOM: 엑셀에서 한글이 깨지지 않게
+  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${APP_NAME} API 기록 ${new Date().toISOString().slice(0, 10)}.csv`);
+}
 function usageDialog() {
   const L = gemLog(), T = totals(L);
   const rate = h('input.num', { type: 'number', min: 500, max: 3000, step: 10, value: krw(), 'aria-label': '1달러가 몇 원인지', style: 'width:80px', onchange: e => { settings.set('krw', Math.min(3000, Math.max(500, +e.target.value || 1340))); d.close(); usageDialog(); } });
-  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { usageClear(); } }, { label: '닫기', primary: true }],
+  const byProj = new Map(); for (const r of L) byProj.set(r.proj || '(이름 모름)', (byProj.get(r.proj || '(이름 모름)') || 0) + (costOf(r) || 0));
+  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { usageClear(); } }, ...(L.length ? [{ label: 'CSV로 저장', run: () => { usageCsv(L); return false; } }] : []), { label: '닫기', primary: true }],
     body: L.length ? h('div.vid-form', null,
       h('table.plan', null, h('tbody', null, [['오늘', T.day], ['이번 달', T.month], ['전체', T.all]].map(([t, v]) => h('tr', null, h('th', { scope: 'row' }, t), h('td', null, money(v)))))),
+      h('h3.dlg-sub', null, '작업별 합계'),
+      h('table.plan.use-proj', null, h('tbody', null, [...byProj].sort((a, b) => b[1] - a[1]).map(([n, v]) => h('tr', null, h('th', { scope: 'row' }, n), h('td', null, money(v)))))),
       h('p.dlg-text', null, '금액은 제미나이 요금표로 어림한 값이에요. 실제 청구액은 구글이 정해요.'),
       h('label.field', null, h('span.field-name', null, '1달러 ='), rate, h('span.field-unit', null, '원')),
       h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, r.model || ''), h('td.plan-when', null, `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, money(costOf(r))))))))
@@ -975,6 +985,7 @@ function settingsDialog(tab = 'screen') {
 // ---------- 시작 ----------
 async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+  setUseTag(() => state.project && state.project.name);   // API 기록에 작업 이름을 붙여요
   applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
   swatchList();
   setErrHandler(e => { console.error(e); noteDetail(e.code || 'error', e.message || '', (e.detail ? e.detail + ' / ' : '') + String(e.stack || '').split('\n').slice(0, 4).join(' | ')); toast(e.message || '문제가 생겼어요.', 'err'); });
