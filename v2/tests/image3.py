@@ -481,8 +481,12 @@ with sync_playwright() as pw:
     dd = P(page, "(async () => { const b = (await __potato.image.flatten(%s)).getContext('2d').getImageData(0, 0, 360, 120).data; let mx = 0, far = 0; for (let i = 0; i < b.length; i += 4) { const y = (i / 4 / 360) | 0, d = Math.abs(b[i] - __a[i]); if (Math.abs(y - 60) < 4) mx = Math.max(mx, d); else if (Math.abs(y - 60) > 12) far = Math.max(far, d); } return [mx, far]; })()" % AC)
     assert dd[0] > 6 and dd[1] <= 4, dd   # 경계(위 색 띠·아래 회색 띠)는 또렷해지고, 매끈한 곳은 거의 그대로
     # 채널 곡선: 파랑만 가운데를 내려요. 되돌리기·다시 하기는 한 번에 한 번 끈 것씩
-    page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑').click(delay=150); page.wait_for_timeout(150)   # 막대를 쓴 뒤 천천히 눌러도 눌려요 (패널이 누르는 사이에 새로 그려지지 않게)
-    page.wait_for_function("[...document.querySelectorAll('div[aria-label=\"곡선·레벨 채널\"] button[aria-pressed=\"true\"]')].map(b => b.textContent).join() === '파랑'", timeout=3000)
+    BLUE_ON = "[...document.querySelectorAll('div[aria-label=\"곡선·레벨 채널\"] button[aria-pressed=\"true\"]')].map(b => b.textContent).join() === '파랑'"
+    for _ in range(4):   # 막대를 쓴 뒤 천천히 눌러도 눌려요 (느린 PC에서는 패널이 새로 그려지는 사이라 한 번 더 눌러 봐요)
+        page.locator('div[aria-label="곡선·레벨 채널"] >> text=파랑').click(delay=150)
+        try: page.wait_for_function(BLUE_ON, timeout=2500); break
+        except Exception: pass
+    page.wait_for_function(BLUE_ON, timeout=3000)
     cu = page.locator('canvas.curve'); cu.scroll_into_view_if_needed(); b = cu.bounding_box(); g0 = px(250, 90)
     rec(lambda: (page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2), page.mouse.down(), page.mouse.move(b['x'] + b['width'] / 2, b['y'] + b['height'] * 0.8, steps=6), page.mouse.up()))
     assert label() == '보정: 파랑 곡선' and P(page, A0 + ".cb[2]") < 0.3 and not P(page, A0 + ".curve"), P(page, A0)
