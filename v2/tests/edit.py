@@ -99,7 +99,11 @@ with sync_playwright() as pw:
     P(page, "(() => { const l = __potato.state.project.canvases[0].layers[0]; l.adj = { bright: -60, black: 80, temp: 60 }; __potato.emit(); })()")
     # 곡선: 가운데 점을 위로 끌면 중간 밝기가 밝아져요. 두 번 누르면 처음으로
     page.click('summary >> text=더 많은 보정'); page.wait_for_function("document.querySelector('canvas.curve') && document.querySelector('canvas.curve').getBoundingClientRect().height > 0"); page.wait_for_timeout(200)   # 곡선은 '더 많은 보정' 안에 있어요
-    page.locator('canvas.curve').scroll_into_view_if_needed(); cb = page.locator('canvas.curve').bounding_box(); pxa = P(page, FLAT)   # 보정 프리셋이 위에 생겨서 곡선이 조금 아래에 있어요
+    cb = None
+    for _ in range(20):   # 보정 칸이 다시 그려지는 사이에는 곡선이 잠깐 없을 수 있어요 (느린 PC에서 흔들림)
+        P(page, "(() => { const c = document.querySelector('canvas.curve'); if (c) c.scrollIntoView({ block: 'center' }); })()"); page.wait_for_timeout(100); cb = page.locator('canvas.curve').first.bounding_box()
+        if cb and cb['height'] > 0: break
+    pxa = P(page, FLAT)   # 보정 프리셋이 위에 생겨서 곡선이 조금 아래에 있어요
     page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] / 2); page.mouse.down(); page.mouse.move(cb['x'] + cb['width'] / 2, cb['y'] + cb['height'] * 0.2, steps=3); page.mouse.up()
     cu = P(page, "__potato.state.project.canvases[0].layers[0].adj.curve"); pxb = P(page, FLAT); assert len(cu) == 5 and cu[2] > 0.7 and cu[0] == 0 and pxb[:3] != pxa[:3], (cu, pxa, pxb)
     shot(page, '32b-curve'); page.dblclick('canvas.curve'); assert P(page, "__potato.state.project.canvases[0].layers[0].adj.curve") is None
