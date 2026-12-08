@@ -1,5 +1,5 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC } from './paint.js';
+import { PAINT_TOOLS, FILL_COVERS, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
@@ -14,6 +14,8 @@ import { lutLoad, matchMenu, matchAll, matchOff, refitCm, glNote } from './adjmo
 export * as els from './imgels.js';   // 시험용: __potato.image.els
 export * as adv from './adjfx.js';   // 시험용: __potato.image.adv
 export * as save from './imgsave.js';   // 시험용: __potato.image.save
+export * as fill from '../core/fillmask.js';   // 시험용: __potato.image.fill (흰칠 채우기의 셈)
+export { fillAt } from './paint.js';   // 시험용
 import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSaves } from './imgsave.js';
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
@@ -1213,7 +1215,7 @@ export const imageRoom = {
       // 글자 도구는 고른 글자 레이어의 모양도 열쇠에 넣어요 (다른 글자를 고르거나 모양을 바꾸면 칸 값이 따라오게). optRev = [ ]·스포이트로 값이 바뀌었을 때
       const tl = t.id === 'text' && isText(layerOf()) ? layerOf() : null;
       if (t.id !== 'crop') { crop = null; cropIns = null; lvOn = false; lvLine = null; }   // 자르기를 그만두면 남길 곳도 잊어요 (다시 C를 누르면 그림판 전체에서)
-      const key = !c ? '' : t.id + '|' + sel.any + '|' + view.optRev + (t.id === 'crop' ? '|' + c.id + ':' + c.w + 'x' + c.h + ':' + p.canvases.length + (lvOn ? '|lv' + lvNow(c) + lvOpt().fill : '') : '') + (t.id === 'cover' ? '|' + paintOpt().cover + '/' + paintOpt().cshape : '') + (t.id === 'shape' ? '|' + paintOpt().shape : '') + (t.id === 'text' ? '|' + (tl ? tl.id + JSON.stringify(tl.text) : JSON.stringify(textLook(c))) : '');   // 그림판이 있으면 늘 보여요 (도구를 바꿀 때 그림이 위아래로 밀리지 않게)
+      const key = !c ? '' : t.id + '|' + sel.any + '|' + view.optRev + (t.id === 'crop' ? '|' + c.id + ':' + c.w + 'x' + c.h + ':' + p.canvases.length + (lvOn ? '|lv' + lvNow(c) + lvOpt().fill : '') : '') + (t.id === 'cover' ? '|' + paintOpt().cover + '/' + paintOpt().cshape : '') + (t.id === 'fill' ? '|' + paintOpt().cover + '/' + paintOpt().fmode : '') + (t.id === 'shape' ? '|' + paintOpt().shape : '') + (t.id === 'text' ? '|' + (tl ? tl.id + JSON.stringify(tl.text) : JSON.stringify(textLook(c))) : '');   // 그림판이 있으면 늘 보여요 (도구를 바꿀 때 그림이 위아래로 밀리지 않게)
       if (key !== optKey) {
         optKey = key;
         optbar.replaceChildren(...(!key ? [] : [
@@ -1232,7 +1234,15 @@ export const imageRoom = {
               h('button.btn.small', { title: '가린 곳을 다시 지워요 (X). 자동 흰칠로 가린 곳도 지워져요.', onclick: () => run('tool.eraser') }, '가린 곳 지우개'),
               h('button.btn.small', { title: `AI가 가릴 곳을 찾아 모양대로 가려요 (${fmtKeys(keysOf('ai.censor')) || '단축키 없음'})`, onclick: () => run('ai.censor') }, '자동 흰칠'),
               COVER_HINT[o.cover] && h('span.opt-hint', null, COVER_HINT[o.cover])]; })() : []),
-          ...(PAINT_TOOLS.some(x => x.id === t.id) && t.id !== 'text' && t.id !== 'cover' ? (() => { const o = paintOpt(), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
+          ...(t.id === 'fill' ? (() => { const o = paintOpt(), kind = FILL_COVERS.includes(o.cover) ? o.cover : 'white', rg = (label, k, min, max, unit, title) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', { title }, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
+            return [h('select.text', { 'aria-label': '가리는 방식', title: '가리기 붓과 같은 값이에요', style: 'width:auto;flex:none', onchange: e => { setPaint('cover', e.target.value); emit(); } }, COVERS.filter(([v]) => FILL_COVERS.includes(v)).map(([v, tt]) => h('option', { value: v, selected: kind === v }, tt))),
+              kind === 'white' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.ccolor, 'aria-label': '흰칠 색', onchange: e => setPaint('ccolor', e.target.value) })),
+              h('label.opt', { title: '흰칠 테두리만: 가리기 붓·자동 흰칠로 칠한 곳만 테두리로 봐요. 그림 선까지: 그림의 선과 색이 바뀌는 곳도 테두리로 봐요' }, h('span', null, '경계로 볼 것'), h('select.text', { 'aria-label': '경계로 볼 것', style: 'width:auto;flex:none', onchange: e => { setPaint('fmode', e.target.value); emit(); } }, [['white', '흰칠 테두리만'], ['pic', '그림 선까지']].map(([v, tt]) => h('option', { value: v, selected: o.fmode === v }, tt)))),
+              o.fmode !== 'white' && rg('허용 범위', 'ftol', 1, 100, '', '누른 곳과 색이 이만큼 다르면 테두리로 봐요. 크면 더 넓게 번져요'),
+              rg('틈 메우기', 'fgap', 0, 12, 'px', '테두리에 이만큼 작은 틈은 막힌 것으로 봐요. 바깥까지 번지면 올려요'),
+              rg('경계 넘치기', 'fgrow', 0, 8, 'px', '메운 곳을 테두리 밑으로 이만큼 더 덮어서 가장자리에 틈이 남지 않게 해요. 테두리 너머로는 번지지 않아요'),
+              h('span.opt-hint', null, '테두리 안을 눌러요. 한 번에 Ctrl+Z 한 번이에요.')]; })() : []),
+          ...(PAINT_TOOLS.some(x => x.id === t.id) && t.id !== 'text' && t.id !== 'cover' && t.id !== 'fill' ? (() => { const o = paintOpt(), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
             return [t.id === 'shape' && h('select.text', { 'aria-label': '도형 모양', style: 'width:auto;flex:none', onchange: e => { setPaint('shape', e.target.value); emit(); } }, SHAPES.map(([v, tt]) => h('option', { value: v, selected: o.shape === v }, tt))),
               t.id !== 'eraser' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '그리는 색', onchange: e => setPaint('color', e.target.value) })), t.id !== 'eraser' && eyeBtn(t.id),
               rg('굵기', 'size', 1, 200, 'px'), t.id !== 'eraser' && rg('진하기', 'alpha', 5, 100, '%'),

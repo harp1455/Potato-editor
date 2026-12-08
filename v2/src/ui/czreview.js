@@ -219,6 +219,11 @@ function paintMore() {
   const c = canvasOf(); if (!c) return; const a = autoIn(c)[0], b = basePic(c);
   state.project.sel = a ? a.id : b ? b.id : null; setPaint('cover', 'white'); run('tool.cover'); emit();
 }
+// 채우기(G): 흰칠 채우기 도구로, 테두리 안을 눌러 한 번에 메워요 (칠하기처럼 자동 흰칠 레이어에 더해요)
+function fillMore() {
+  const c = canvasOf(); if (!c) return; const a = autoIn(c)[0], b = basePic(c);
+  state.project.sel = a ? a.id : b ? b.id : null; setPaint('cover', 'white'); run('tool.fill'); emit();
+}
 // 지우기(E): 잘못 칠한 흰칠을 지워요. 그리기 레이어를 골라 두었으면 그것을, 아니면 자동 흰칠 레이어를
 function eraseMore() {
   const c = canvasOf(); if (!c) return; const cur = c.layers.find(l => l.id === state.project.sel), a = cur && cur.paint ? cur : autoIn(c)[0];
@@ -241,7 +246,7 @@ function reviewToggle(on = !RV.on) {
   if (settings.get('room') !== 'image') settings.set('room', 'image');
   if (!revTabs().length) { for (const c of P.canvases) c.czr = { ok: false, hit: autoIn(c).length > 0 }; commit('자동 흰칠 검토 시작'); }   // 아직 자동 흰칠을 안 했으면 열린 그림판을 모두 검토해요
   RV.on = true; const c = canvasOf(); if (!c || !c.czr) goTo(revTabs().find(x => !x.czr.ok) || revTabs()[0]); else emit();
-  toast('검토 줄을 띄웠어요. ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 보여요. B로 더 칠하고 E로 지운 뒤 Enter로 확인 끝을 눌러요.');
+  toast('검토 줄을 띄웠어요. ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 보여요. B로 더 칠하고, G로 테두리 안을 한 번에 메우고, E로 지운 뒤 Enter로 확인 끝을 눌러요.');
 }
 function clearMarks() { const L = revTabs(); if (!L.length) return; L.forEach(c => { delete c.czr; }); RV.on = false; peek(false); commit('자동 흰칠 검토 표시 지우기'); toast(`그림판 ${L.length}개의 검토 표시를 지웠어요.`); }
 // 내보낼 때: 확인하지 않은 그림판이 있으면 물어요. true면 내보내요 (go = 그래도 할 때의 단추 이름: 컷 페이지로 열기 등)
@@ -287,6 +292,7 @@ function renderBar(force) {
     job0 ? h('span', { style: `font-size:12px;color:var(--dim);${BTN}` }, `찾는 중 ${Math.round(job0.p * 100)}%`) : null,
     h('span.tool-vsep'),
     b('칠하기', '흰칠을 더 칠해요: 가리기 붓의 흰칠 (B)', paintMore, { off: !cur, on: view.tool === 'cover' }),
+    b('채우기', '테두리 안을 누르면 한 번에 흰칠로 메워요: 흰칠 채우기 (G)', fillMore, { off: !cur, on: view.tool === 'fill' }),
     b('지우기', '잘못 칠한 흰칠을 지워요: 지우개 (E)', eraseMore, { off: !cur, on: view.tool === 'eraser' }),
     b('원래 그림', '누르고 있는 동안 흰칠 없이 원래 그림을 봐요 (V를 누르고 있기)', null, { off: !cur, on: RV.peek, ev: { onpointerdown: e => { e.preventDefault(); peek(true); }, onpointerup: () => peek(false), onpointerleave: () => peek(false) } }),
     h('span.tool-vsep'),
@@ -311,18 +317,19 @@ export function registerCzCmds() {
   addCmd({ id: 'ai.czNext', title: '자동 흰칠 검토: 다음 그림판 (→)', menu: null, room: 'image', words: '흰칠 넘기기', enabled: () => RV.on && inImg() && revTabs().length > 0, run: () => step(1) });
   addCmd({ id: 'ai.czPrev', title: '자동 흰칠 검토: 앞 그림판 (←)', menu: null, room: 'image', words: '흰칠 넘기기', enabled: () => RV.on && inImg() && revTabs().length > 0, run: () => step(-1) });
   addCmd({ id: 'ai.czPaint', title: '자동 흰칠 검토: 흰칠 더 칠하기 (B)', menu: null, room: 'image', words: '흰칠 가리기 붓', enabled: here, run: paintMore });
+  addCmd({ id: 'ai.czFill', title: '자동 흰칠 검토: 테두리 안 흰칠 채우기 (G)', menu: null, room: 'image', words: '흰칠 채우기 페인트 메우기', enabled: here, run: fillMore });
   addCmd({ id: 'ai.czErase', title: '자동 흰칠 검토: 흰칠 지우기 (E)', menu: null, room: 'image', words: '흰칠 지우개', enabled: here, run: eraseMore });
   addCmd({ id: 'ai.czPeek', title: '자동 흰칠 검토: 원래 그림 잠깐 보기 (V를 누르고 있기)', menu: null, room: 'image', words: '흰칠 원본 비교', enabled: here, run: () => { peek(true); setTimeout(() => peek(false), 1500); } });
   addCmd({ id: 'ai.czDone', title: '자동 흰칠 검토: 모두 확인했어요 → 내보내기', menu: null, room: 'image', words: '흰칠 저장 내보내기', enabled: () => inImg() && revTabs().length > 0, run: finish });
   addCmd({ id: 'ai.czClear', title: '자동 흰칠 검토 표시 지우기', menu: 'AI', group: 'cz', room: 'image', words: '흰칠 확인 끝 표시 없애기', enabled: () => revTabs().length > 0, run: clearMarks });
   exportGuard.ask = askExport;
-  // 검토 줄의 키: 이미지 작업실에서 검토 줄이 떠 있을 때만, 다른 단축키보다 먼저 받아요 (8.x 흰칠 화면처럼 ←/→·V·B·E·Enter)
+  // 검토 줄의 키: 이미지 작업실에서 검토 줄이 떠 있을 때만, 다른 단축키보다 먼저 받아요 (8.x 흰칠 화면처럼 ←/→·V·B·E·Enter, 그리고 채우기 G)
   addEventListener('keydown', e => {
     if (!RV.on || !inImg() || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || document.querySelector('.dlg-back, .menu') || !revTabs().length) return;
     if (e.target.closest && e.target.closest('.zone-body')) return;   // 옆 패널(레이어·보관함·속성 등)에 초점이 있으면 그 패널의 ←/→·Enter예요
     const k = e.key, onC = !!(canvasOf() && canvasOf().czr), btn = e.target.closest && e.target.closest('button') && !e.target.closest('.czr-strip, .doc-tabs');
     const act = k === 'ArrowLeft' && !e.shiftKey ? () => step(-1) : k === 'ArrowRight' && !e.shiftKey ? () => step(1) : !onC ? null
-      : e.code === 'KeyV' && !e.shiftKey ? () => { if (!e.repeat) peek(true); } : e.code === 'KeyB' && !e.shiftKey ? paintMore : e.code === 'KeyE' && !e.shiftKey ? eraseMore
+      : e.code === 'KeyV' && !e.shiftKey ? () => { if (!e.repeat) peek(true); } : e.code === 'KeyB' && !e.shiftKey ? paintMore : e.code === 'KeyG' && !e.shiftKey ? fillMore : e.code === 'KeyE' && !e.shiftKey ? eraseMore
       : k === 'Enter' && !e.shiftKey && !btn && view.tool !== 'crop' ? okHere : null;   // 글쇠 자리로 봐요 (한글 입력 상태에서도). 자르기 도구의 Enter는 자르기예요
     if (!act) return; e.preventDefault(); e.stopImmediatePropagation(); act();
   }, true);
