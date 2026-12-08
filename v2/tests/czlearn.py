@@ -97,14 +97,14 @@ with sync_playwright() as pw:
     assert re.match(r'흰칠학습자료-\d{8}-\d{6}\.zip$', zname), zname
     wait_toast(page, '학습 자료를 ZIP으로 만들었어요: 그림 2장')
     z = zipfile.ZipFile(zpath); names = z.namelist()
-    assert all(n.startswith('감자흰칠학습/') for n in names), names
-    data = sorted({n.split('/')[1] for n in names if n.split('/')[1].startswith('data-')}); assert len(data) == 1 and re.match(r'data-\d{8}-\d{6}$', data[0]); R = '감자흰칠학습/' + data[0] + '/'
+    assert all(n.startswith('포테흰칠학습/') for n in names), names
+    data = sorted({n.split('/')[1] for n in names if n.split('/')[1].startswith('data-')}); assert len(data) == 1 and re.match(r'data-\d{8}-\d{6}$', data[0]); R = '포테흰칠학습/' + data[0] + '/'
     rd = lambda n: z.read(n)
     # 학습 도구: .bat은 CRLF·BOM 없음, 읽어보기는 BOM, 코랩 노트는 JSON, train.py는 그대로
-    bat = rd('감자흰칠학습/학습하기.bat'); assert bat.startswith(b'@echo off\r\n') and b'\r\n' in bat and re.search(rb'[^\r]\n', bat) is None and b'chcp 65001' in bat and b'.venv' in bat and b'train.py' in bat
-    assert rd('감자흰칠학습/읽어보기.txt').startswith(b'\xef\xbb\xbf') and '학습하기.bat' in rd('감자흰칠학습/읽어보기.txt').decode('utf-8-sig')
-    nb = json.loads(rd('감자흰칠학습/코랩에서-학습하기.ipynb')); assert nb['nbformat'] == 4 and any('train.py' in ''.join(c['source']) for c in nb['cells'])
-    tp = rd('감자흰칠학습/train.py').decode(); assert 'def export(' in tp and "opset=T['opset']" in tp and 'ultralytics==' in tp
+    bat = rd('포테흰칠학습/학습하기.bat'); assert bat.startswith(b'@echo off\r\n') and b'\r\n' in bat and re.search(rb'[^\r]\n', bat) is None and b'chcp 65001' in bat and b'.venv' in bat and b'train.py' in bat
+    assert rd('포테흰칠학습/읽어보기.txt').startswith(b'\xef\xbb\xbf') and '학습하기.bat' in rd('포테흰칠학습/읽어보기.txt').decode('utf-8-sig')
+    nb = json.loads(rd('포테흰칠학습/코랩에서-학습하기.ipynb')); assert nb['nbformat'] == 4 and any('train.py' in ''.join(c['source']) for c in nb['cells'])
+    tp = rd('포테흰칠학습/train.py').decode(); assert 'def export(' in tp and "opset=T['opset']" in tp and 'ultralytics==' in tp
     # data.yaml: 부위 차례는 원래 모델과 똑같이
     dy, sy = rd(R + 'detect/data.yaml').decode(), rd(R + 'segment/data.yaml').decode()
     assert "names: ['nipple_f', 'penis', 'pussy']" in dy and 'nc: 3' in dy and 'train: images/train' in dy and 'val: images/val' in dy

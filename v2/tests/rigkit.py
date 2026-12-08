@@ -1,4 +1,4 @@
-# 리깅 학습 도구(감자리깅학습) 시험: 진짜 앱으로 내보낸 ZIP → 학습 도구가 자료를 합쳐 종류마다 Ultralytics 폴더로 이어 붙이는지 (가르치지는 않아요)
+# 리깅 학습 도구(포테리깅학습) 시험: 진짜 앱으로 내보낸 ZIP → 학습 도구가 자료를 합쳐 종류마다 Ultralytics 폴더로 이어 붙이는지 (가르치지는 않아요)
 #   - ZIP 맨 위에 학습 도구 파일(.bat CRLF, 읽어보기 BOM, 코랩 노트), 내보낸 파일 = 저장소 파일 그대로
 #   - 합치기: data- 폴더 여러 개, 같은 샘플은 판(revision)이 높은 것, 시험용(test)은 절대 안 넣음, 정답 글이 없는 그림(눈 상자 안 봄)은 그 종류에서 빼기
 #   - YOLO 폴더: 그림은 images/ 한 곳 → 작업/자료-<종류>에 링크(또는 복사), Ultralytics check_det_dataset·verify_image_label 통과
@@ -28,7 +28,7 @@ def unzip(path):
         for info in z.infolist(): z.extract(info, KIT)
     return z.namelist()
 def run(*args, ok=0):
-    r = subprocess.run([sys.executable, 'train.py', *args], cwd=os.path.join(KIT, '감자리깅학습'), capture_output=True, text=True, encoding='utf-8', timeout=600)
+    r = subprocess.run([sys.executable, 'train.py', *args], cwd=os.path.join(KIT, '포테리깅학습'), capture_output=True, text=True, encoding='utf-8', timeout=600)
     assert r.returncode == ok, (args, r.returncode, r.stdout[-2000:], r.stderr[-2000:])
     return r.stdout
 EXPORT = "(async () => { const T = __potato.ts; return T.list.runExport(await T.data.list(), {}, 'zip'); })()"
@@ -52,13 +52,13 @@ with sync_playwright() as pw:
     rev = P(page, "id => __potato.ts.data.get(id)", NOEYE)['revision']
 
     # ---- 2) 학습 도구 파일 ----
-    root = os.path.join(KIT, '감자리깅학습')
+    root = os.path.join(KIT, '포테리깅학습')
     for n in ['train.py', 'potato_pose.py', 'export_onnx.py', 'bench.py']: assert open(os.path.join(root, n), 'rb').read() == open(os.path.join(KITSRC, n), 'rb').read(), n
     bat = open(os.path.join(root, '학습하기.bat'), 'rb').read(); assert bat.count(b'\r\n') == bat.count(b'\n') and b'chcp 65001' in bat and b'.venv' in bat and b'pause' in bat
     assert open(os.path.join(root, '읽어보기-학습도구.txt'), 'rb').read().startswith(b'\xef\xbb\xbf')
     nb = json.load(open(os.path.join(root, '코랩에서-학습하기.ipynb'), encoding='utf-8')); first = ''.join(nb['cells'][1]['source']) + ''.join(nb['cells'][2]['source'])
     assert '올려도 되는지' in first and 'UPLOAD_OK' in first and 'assert UPLOAD_OK' in ''.join(nb['cells'][6]['source'])   # 그림을 올리기 전에 한 번 더 물어요
-    for nm in names1 + names2: assert not nm.startswith('감자리깅학습/data-') or '/yolo-' not in nm or '/images/' not in nm, nm   # 기본: YOLO 폴더에 그림 사본 없음
+    for nm in names1 + names2: assert not nm.startswith('포테리깅학습/data-') or '/yolo-' not in nm or '/images/' not in nm, nm   # 기본: YOLO 폴더에 그림 사본 없음
     datas = sorted(d for d in os.listdir(root) if d.startswith('data-')); assert len(datas) == 2, datas
 
     # ---- 3) 자료 합치기 (가르치지 않고) ----

@@ -84,11 +84,11 @@ with sync_playwright() as pw:
     wait_toast(page, '학습 자료를 ZIP으로 만들었어요: 그림 1장')
     z = zipfile.ZipFile(dl.value.path()); names = z.namelist(); stamp = name[len('리깅학습자료-'):-4]
     KIT = ['학습하기.bat', 'train.py', 'potato_pose.py', 'export_onnx.py', 'bench.py', '코랩에서-학습하기.ipynb', '읽어보기-학습도구.txt']   # 학습 도구도 맨 위 폴더에
-    assert sorted(n for n in names if not n.startswith(f'감자리깅학습/data-{stamp}/')) == sorted('감자리깅학습/' + k for k in KIT), names[:10]
-    bat = z.read('감자리깅학습/학습하기.bat'); assert b'\r\n' in bat and b'\n' not in bat.replace(b'\r\n', b'') and not bat.startswith(b'\xef\xbb\xbf') and b'chcp 65001' in bat
-    assert z.read('감자리깅학습/읽어보기-학습도구.txt').startswith(b'\xef\xbb\xbf') and json.loads(z.read('감자리깅학습/코랩에서-학습하기.ipynb'))['nbformat'] == 4
-    names = [n for n in names if n.startswith(f'감자리깅학습/data-{stamp}/')]
-    pre = f'감자리깅학습/data-{stamp}/'; assert all(n.startswith(pre) for n in names), names[:3]
+    assert sorted(n for n in names if not n.startswith(f'포테리깅학습/data-{stamp}/')) == sorted('포테리깅학습/' + k for k in KIT), names[:10]
+    bat = z.read('포테리깅학습/학습하기.bat'); assert b'\r\n' in bat and b'\n' not in bat.replace(b'\r\n', b'') and not bat.startswith(b'\xef\xbb\xbf') and b'chcp 65001' in bat
+    assert z.read('포테리깅학습/읽어보기-학습도구.txt').startswith(b'\xef\xbb\xbf') and json.loads(z.read('포테리깅학습/코랩에서-학습하기.ipynb'))['nbformat'] == 4
+    names = [n for n in names if n.startswith(f'포테리깅학습/data-{stamp}/')]
+    pre = f'포테리깅학습/data-{stamp}/'; assert all(n.startswith(pre) for n in names), names[:3]
     rel = {n[len(pre):] for n in names}
     for f in [f'images/{sp2}/{S2}.png', 'coco/instances_train.json', 'coco/instances_val.json', 'coco/instances_test.json', 'coco/parts_train.json', 'coco/person_keypoints_val.json', 'coco/coco_wholebody_test.json',
               f'yolo-seg/person/labels/{sp2}/{S2}.txt', 'yolo-seg/parts/data.yaml', 'yolo-det/eye/data.yaml', 'kp133.json', 'parts-v1.json', 'info.json', 'engine-issues.json', '읽어보기.txt']:

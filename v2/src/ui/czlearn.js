@@ -95,7 +95,7 @@ export function splitOf(names) {
 }
 const yaml = (what, names) => `# 포테 스튜디오 흰칠 학습 자료 (${what}). 부위 차례는 원래 모델과 같아요\ntrain: images/train\nval: images/val\nnc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`;
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
-export const ROOT = '감자흰칠학습';
+export const ROOT = '포테흰칠학습';
 const crlf = s => s.replace(/\r?\n/g, '\r\n');
 // 학습 도구: 윈도우에서 두 번 눌러 켜는 .bat은 CRLF, 메모장용 읽어보기는 BOM을 붙여요 (.bat에 BOM이 붙으면 첫 줄이 깨져요)
 export const kitFiles = () => [

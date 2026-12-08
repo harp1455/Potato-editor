@@ -16,7 +16,7 @@ import KIT_NB from '../../tools/rigkit/colab.ipynb';
 import KIT_README from '../../tools/rigkit/readme.txt';
 
 export const FORMAT = 'potato-ts-export/1';
-export const ROOT = '감자리깅학습';
+export const ROOT = '포테리깅학습';
 export const SPLITS = ['train', 'val', 'test'];
 export const SPLIT_KO = { train: '학습용', val: '검증용', test: '시험용' };
 const APP = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';

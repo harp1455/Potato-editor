@@ -1,8 +1,9 @@
-# 포테 스튜디오(감자 편집기 2.0 정식판) 베타 내기: pote 가지에서 v2/package.json의 version을 2.0.0-beta.N(또는 rc.N)으로 올려 올리면,
-# 그 버전의 릴리스(태그 pote-v2.0.0-beta.N)가 아직 없을 때 윈도우 설치 파일과 HTML판을 만들어 '사전 릴리스'로 올려요.
+# 포테 스튜디오 내기: pote 가지에서 v2/package.json의 version을 2.0.0-beta.N(또는 rc.N, 정식은 2.0.0)으로 올려 올리면,
+# 그 버전의 릴리스(태그 pote-v…)가 아직 없을 때 윈도우 설치 파일과 HTML판을 만들어요. 베타·rc는 '사전 릴리스'로 올려요.
 # - 알파(v2 가지, 태그 v2.0.0-alpha.N, 업데이트 안내 v2-update)와 태그·업데이트 안내(pote-update)·앱 식별자가 모두 달라서 섞이지 않아요.
 # - 버전이 2.0.0-dev.N처럼 베타·rc가 아니면 아무것도 만들지 않아요 (작업 중에 올려도 빌드를 쓰지 않게).
-# - 정식판(2.0.0)은 아직 만들지 않아요: 정식 릴리스는 8.x 자동 업데이트(releases/latest)가 보는 자리라, 그때 따로 정해요.
+# - 정식판(2.0.0 같은 x.y.z)은 보통 릴리스로 올리되 '최신(latest)'으로는 두지 않아요. releases/latest는 8.x 자동 업데이트가 보는 자리라
+#   8.x는 그대로 두기 위해서예요. 그래서 처음에는 사전 릴리스로 만들고, 다 만든 뒤 '사전 릴리스 아님 + 최신 아님'으로 바꿔요.
 name: release-pote
 on:
   push:
@@ -26,7 +27,7 @@ jobs:
         run: |
           version="$(python3 -c "import json; print(json.load(open('v2/package.json'))['version'])")"
           echo "version=$version" >> "$GITHUB_OUTPUT"; echo "tag=pote-v$version" >> "$GITHUB_OUTPUT"
-          if ! echo "$version" | grep -Eq '^2\.[0-9]+\.[0-9]+-(beta|rc)\.[0-9]+$'; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "$version 은 베타·rc가 아니라 만들지 않아요"; exit 0; fi
+          if ! echo "$version" | grep -Eq '^2\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$'; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "$version 은 베타·rc·정식이 아니라 만들지 않아요"; exit 0; fi
           if gh release view "pote-v$version" -R "${{ github.repository }}" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "pote-v$version 릴리스가 이미 있어요"; fi
   test:
     needs: check
@@ -84,8 +85,8 @@ jobs:
           releaseCommitish: ${{ github.sha }}
           releaseName: 포테 스튜디오 ${{ needs.check.outputs.version }}
           releaseBody: |
-            포테 스튜디오(감자 편집기 2.0 정식판)의 베타예요. 8.x, 알파(감자 편집기 2)와 따로 설치되고, 작업도 따로 보관돼요.
-            알파에서 하던 작업은 파일 메뉴의 '알파 작업 가져오기…'로 옮겨요.
+            포테 스튜디오 ${{ needs.check.outputs.version }}
+            설치 파일(PoteStudio_…_setup.exe) 또는 설치 없이 여는 HTML판(PoteStudio_…_html.html)을 받으세요.
           releaseDraft: false
           prerelease: true
           assetNamePattern: PoteStudio_[version]_[arch][setup][ext]
@@ -100,6 +101,13 @@ jobs:
           gh release download "${{ needs.check.outputs.tag }}" -p latest.json -R "${{ github.repository }}" || { echo "::warning::latest.json이 없어요 (서명 키 없음)"; exit 0; }
           gh release view pote-update -R "${{ github.repository }}" >/dev/null 2>&1 || gh release create pote-update -R "${{ github.repository }}" --prerelease --target "${{ github.sha }}" --title "포테 스튜디오 업데이트 안내 (손대지 마세요)" --notes "설치판이 새 판을 찾을 때 보는 파일이에요. 받을 것은 없어요."
           gh release upload pote-update latest.json --clobber -R "${{ github.repository }}"
+      # 정식판: 다 만든 뒤 사전 릴리스를 풀되, 8.x가 보는 '최신'으로는 두지 않아요
+      - name: 정식판이면 사전 릴리스 풀기 (최신으로는 두지 않음)
+        if: ${{ !contains(needs.check.outputs.version, '-') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ needs.check.outputs.tag }}" --prerelease=false --latest=false -R "${{ github.repository }}"
   html:
     needs: [check, windows]
     runs-on: ubuntu-latest
