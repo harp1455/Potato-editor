@@ -79,7 +79,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.image && __potato.files && __potato.store")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.image && __potato.files && __potato.store")
     P(page, FAKE)
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([GA, NA, DA]); page.wait_for_function("__potato.state.project.canvases.length === 3 && __potato.state.bitmaps.size === 3"); page.wait_for_timeout(400)
@@ -186,7 +186,7 @@ with sync_playwright() as pw:
 
     # 15) 폴더를 고를 수 없는 브라우저: 처음 한 번 설정을 묻고 내려받기로 저장해요
     ctx = br.new_context(viewport={'width': 1280, 'height': 800}, accept_downloads=True); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.image && __potato.files"); P(page, "window.showDirectoryPicker = undefined")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.image && __potato.files"); P(page, "window.showDirectoryPicker = undefined")
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([GA]); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
     edit(page, '가'); key(page, 'Control+s'); page.wait_for_selector('.dlg >> text=그림 저장 설정')

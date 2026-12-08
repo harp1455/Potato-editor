@@ -1,7 +1,7 @@
 # 보관함·작업 관리 시험 2: 숫자 차례로 넣기, 보관함의 키는 보관함 것만(레이어·컷·장면을 지우지 않음), 작업실에 맞는 두 번 누르기·우클릭,
 # 고른 차례 번호와 자동 배치의 '어떤 그림을', 쓰는 그림 빼기(보관함에서만 / 쓰는 곳에서도), 백업, 저장 공간 정리, 다시 그리지 않기,
 # 새 작업 창(이름·작업실·페이지 크기·끌어 놓기·빈 작업 다시 쓰기), 작업 바꾸기(Ctrl+`·설치판 Ctrl+Tab, 최근 작업, 되돌리기 이어짐), 작업 목록(미리보기·이름 바꾸기·복제·저장 공간),
-# 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP·8.x 작업 파일 끌어 놓기, 자리 접기·그림만 크게,
+# 백업 메뉴·사본/덮어쓰기·ZIP64, ZIP 끌어 놓기, 자리 접기·그림만 크게,
 # 일괄 처리(NAI 숨은 정보 지우기·남기기, 폭 맞추기·이름 규칙·보관함 새 폴더, 멈추기·처리한 것만 저장, 자동 흰칠 확인 창, 내 방법)  (python3 -I tests/shell2.py)
 import base64, io, json, os, struct, sys, tempfile, zipfile, zlib
 from playwright.sync_api import sync_playwright
@@ -52,7 +52,7 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
     page = ctx.new_page(); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.picked")
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.store && __potato.picked")
 
     # 1) 넣는 차례: 고른 차례(10, 2, 1, 11, 3)가 아니라 이름의 숫자 차례. 폴더째 넣기도 폴더·파일 모두 숫자 차례
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
@@ -202,7 +202,7 @@ with sync_playwright() as pw:
     ctx2 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
     page = ctx2.new_page(); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.files")
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.store && __potato.files")
     HL = "__potato.store.history.items.map(x => x.label)"
     b64 = lambda p: base64.b64encode(open(p, 'rb').read()).decode()
     DROP = """(async ([sel, files, shift]) => { const dt = new DataTransfer(); for (const [name, b, type] of files) { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); dt.items.add(new File([u], name, { type })); }
@@ -327,26 +327,15 @@ with sync_playwright() as pw:
     # 받는 곳이 없는 오른쪽 패널에 그림을 놓아도 보관함으로 (브라우저가 그 파일을 열어 편집기를 떠나지 않아요)
     drop('.zone.right .zone-body', [['옆에 놓음.png', b64(pa), 'image/png']]); page.wait_for_function("__potato.state.project.media.some(m => m.name === '옆에 놓음.png')")
     assert page.url.endswith('index.html')
-    # 8.x 작업 파일을 컷 작업실에 놓으면: 지금 작업에 그림이 있으니 물어보고 새 작업으로 (이름은 8.x 작품 이름)
-    old = {'app': 'potato-editor', 'v': 3, 'doc': {'name': '옛 작품', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1200, 'bg': '#ffffff', 'els': [{'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'img': 'i1'}, {'id': 'b', 'type': 'shape', 'kind': 'line', 'x': 100, 'y': 600, 'w': 300, 'h': 20, 'stroke': '#ff0000', 'sw': 6}]}]},
-           'imageOrder': ['i1'], 'images': [{'id': 'i1', 'name': '옛그림.png', 'src': 'data:image/png;base64,' + b64(pa), 'w': 60, 'h': 40}], 'fonts': []}
-    j8 = os.path.join(D, '파일이름.json'); open(j8, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
-    page.keyboard.press('Alt+2'); here = P(page, "__potato.state.project.id")
-    drop('.viewport-wrap', [['파일이름.json', b64(j8), 'application/json']]); page.wait_for_selector('.dlg >> text=새 작업으로 열기'); shot(page, '313-ask8')
-    page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_function("__potato.state.project.id !== '%s' && __potato.state.project.media.length === 1" % here)
-    assert P(page, "__potato.state.project.name") == '옛 작품' and len(P(page, "__potato.state.project.pages")) == 1 and P(page, HL) == ['새 작업', '8.x 작업 가져오기 (옛 작품)']
-    ln = P(page, "__potato.state.project.pages[0].els.find(e => e.type === 'draw')"); assert ln and ln['color'] == '#ff0000' and ln['size'] == 6 and len(ln['strokes']) == 1, ln   # 8.x의 선 → 펜 한 획
-    id8a = P(page, "__potato.state.project.id")
-    # 여러 파일을 고르면 하나씩 새 작업으로. 지금 작업이 비어 있으면 첫째는 그 자리에
-    j9 = os.path.join(D, '둘째.json'); old['doc']['name'] = '둘째 작품'; open(j9, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False))
-    n1 = len(P(page, "__potato.store.listProjects()"))
-    fv = choose(page, "__potato.run('file.import8')")
-    fv.set_files([j8, j9]); page.click('.dlg-foot >> text=하나씩 새 작업으로'); page.wait_for_function("__potato.state.project.name === '둘째 작품' && __potato.state.project.media.length === 1")
-    assert len(P(page, "__potato.store.listProjects()")) == n1 + 2
-    # 8.x 파일이 아닌 .json은 새 작업을 만들지 않고 알려 줘요
+    # 작업 셋 만들기 (최근 작업 넘기기 시험용): 새 작업마다 그림 하나씩 넣어 빈 작업이 아니게
+    def mkproj(nm):
+        page.keyboard.press('Control+Alt+n'); page.wait_for_selector('.dlg >> text=시작할 작업실'); page.fill('.dlg input[aria-label="작업 이름"]', nm); page.click('.dlg-foot >> text=만들기')
+        page.wait_for_function("__potato.state.project.name === '%s' && __potato.state.project.media.length === 0" % nm)
+        drop('.zone.right .zone-body', [['그림.png', b64(pa), 'image/png']]); page.wait_for_function("__potato.state.project.media.length === 1"); return P(page, "__potato.state.project.id")
+    id8a = mkproj('옛 작품'); mkproj('옛 작품'); mkproj('둘째 작품')
+    # 작업 파일이 아닌 .json을 놓으면 새 작업을 만들지 않고 알려 줘요
     n2 = len(P(page, "__potato.store.listProjects()")); bad = os.path.join(D, '설정.json'); open(bad, 'w').write('{"a": 1}')
-    fv = choose(page, "__potato.run('file.import8')")
-    fv.set_files(bad); page.click('.dlg-foot >> text=새 작업으로 열기'); page.wait_for_selector('.toast.err >> text=8.x의 작업 파일이 아니에요')
+    drop('.viewport-wrap', [['설정.json', b64(bad), 'application/json']]); page.wait_for_selector('.toast.err >> text=열 수 없는 파일')
     assert len(P(page, "__potato.store.listProjects()")) == n2 and P(page, "__potato.state.project.name") == '둘째 작품'
     # 백업 ZIP을 창에 놓으면 들여오기
     drop('.viewport-wrap', [['backup1.zip', b64(bz), 'application/zip']]); page.wait_for_selector('.dlg >> text=이미 있어요'); page.click('.dlg-foot >> text=취소')
@@ -381,7 +370,7 @@ with sync_playwright() as pw:
     ctx3 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
     page = ctx3.new_page(); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.batch && __potato.image")
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.store && __potato.batch && __potato.image")
     P(page, "window.showDirectoryPicker = undefined")   # 저장은 ZIP 내려받기로
     toasts = lambda: P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent)")
     ALPHA = "(async d => { const bmp = await createImageBitmap(new Blob([new Uint8Array(d)])), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return [bmp.width, bmp.height, [...new Set(g.getImageData(0, 0, bmp.width, bmp.height).data.filter((v, i) => i % 4 === 3))].sort((a, b) => a - b)]; })"
@@ -505,7 +494,7 @@ with sync_playwright() as pw:
     ctx4 = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
     page = ctx4.new_page(); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.cut && __potato.picked")
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.cut && __potato.picked")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(picks); page.wait_for_function("__potato.state.project.media.length === 5")
 

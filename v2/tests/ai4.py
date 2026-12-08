@@ -60,7 +60,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     page.wait_for_function("__potato.ai && __potato.ai.aiHooks.czr && __potato.packs && __potato.store && __potato.image && __potato.batch && __potato.cut")
     P(page, PUT % "['czWasm', 'czM_deep', 'czM_deepn', 'czM_segN', 'czM_samE', 'czM_samD', 'czM_sr4', 'czM_sr6', 'czM_isnet', 'czM_lineF', 'czM_lineC']"); P(page, CZ); P(page, FAKE)
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
@@ -465,7 +465,7 @@ with sync_playwright() as pw:
     # ---- 최종 검수: AI 일꾼은 쉬면(1분 반) 또는 작업을 바꾸면 모델을 내려놓아요, 'AI 메모리 비우기', 더빙의 설정 문제는 대사 줄 탓이 아니에요,
     #      그림판에서 검토하던 일괄 처리는 작업에 저장돼서 다시 열어도 '마저 하기'가 이어져요 ----
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.clock.install(); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
+    page.clock.install(); page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
     P(page, FAKE); FREE = "__potato.cmds().find(c => c.id === 'ai.free')"
     P(page, "__potato.ai.aiLoad('isnet')"); page.wait_for_function("__potato.ai.aiHeld()")
     assert P(page, FREE + ".enabled()") is True
@@ -481,7 +481,7 @@ with sync_playwright() as pw:
     # 더빙: API 키가 없으면 그것만 알려요 (대사 줄을 빨갛게 하지 않고, AI 작업에도 '끝났어요'가 아니라 실패로)
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
     page.add_init_script("(() => { const of = window.fetch; window.fetch = (u, o) => /generativelanguage|googleapis/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ error: { message: 'mock' } }), { status: 400 })) : of(u, o); })()")   # 진짜 API로는 보내지 않아요
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.ai && __potato.store && __potato.video")
     P(page, "__potato.settings.set('apiKey', '')"); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
     page.keyboard.press('Alt+3'); page.wait_for_timeout(150); page.click('.zone-tab >> text=더빙'); page.wait_for_selector('.zone-body .dub'); page.fill('.zone-body textarea[aria-label="1번 대사"]', '안녕')
     page.click('.zone-body [data-dub="go"]'); page.wait_for_function("__potato.ai.jobs.some(j => j.title === '더빙' && j.state !== 'run')"); page.wait_for_timeout(200)
@@ -492,7 +492,7 @@ with sync_playwright() as pw:
     ctx.close()
     # 일괄 처리의 그림판 검토: 기다리는 일이 작업에 저장돼서, 다시 켜도 '일괄 처리 마저 하기'와 일괄 처리 작업실의 줄이 이어져요. '그만두기'로 지워요
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.image && __potato.batch")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.image && __potato.batch")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(FILES[:1]); page.wait_for_function("__potato.state.project.media.length === 1")
     P(page, "__potato.image.openMedias([__potato.state.project.media[0].id])"); page.wait_for_function(CVS + ".length === 1")

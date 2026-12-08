@@ -15,7 +15,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(files); page.wait_for_function("__potato.state.project.media.length === 3")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); shot(page, '70-video-empty')

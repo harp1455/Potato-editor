@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
     with page.expect_file_chooser() as fc: page.click('.doc-tab-add')
@@ -196,7 +196,7 @@ with sync_playwright() as pw:
     open(os.path.join(root, '배경', '3.png'), 'wb').write(png_bytes(200, 200, lambda x, y: (20, 200, 60, 255)))
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     CV = "__potato.state.project.canvases"
     tabs = lambda: P(page, CV + ".map(c => c.name)")
     act = lambda: P(page, AC + ".name")
@@ -343,7 +343,7 @@ with sync_playwright() as pw:
 
     # ==== 글자 레이어 (8.x처럼 그 자리에서 적고 고치기), 레이어 패널 (여러 개·끌어서 순서·합치기·맞추기), 붓 크기 원·[ ]·스포이트 ====
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(200)
     box = page.locator('.viewport').bounding_box()
@@ -459,7 +459,7 @@ with sync_playwright() as pw:
 
     # ==== 자르기 도구 (8.x처럼 비율·손잡이·Enter), 그림판 크기, 보정 도우미 (프리셋·원본 보기·복사·자동), 뒤틀기 (한 번 되돌리기·원래 그림·돌리기) ====
     page = br.new_context(viewport={'width': 1280, 'height': 800}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([A, B, D4]); page.wait_for_function("__potato.state.project.canvases.length === 3 && __potato.state.bitmaps.size === 3"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box(); page.locator('.viewport').focus()
@@ -595,7 +595,7 @@ with sync_playwright() as pw:
     # ======== 3부 (검수에서 고친 것): 손을 떼자마자 누른 Ctrl+Z, 자르기 첫 끌기, 끄는 사이 다시 그려진 레이어 목록, 탭 지우기 뒤 옆 탭, 잠긴 레이어 합치기 ========
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([A, B, C2]); page.wait_for_function("__potato.state.project.canvases.length === 3"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box(); CV = "__potato.state.project.canvases"
@@ -670,7 +670,7 @@ with sync_playwright() as pw:
     # 자르기를 되돌리면 화면에 다시 맞추기, 글자 일부를 지우면 그림으로 ========
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files([A, B]); page.wait_for_function("__potato.state.project.canvases.length === 2"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box(); ncv = lambda: P(page, CV + ".length")

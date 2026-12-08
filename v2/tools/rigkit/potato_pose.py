@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# 감자 편집기 리깅 학습 도구: 온몸 뼈대 찾기 모델(DWPose-l 384×288, RTMPose 구조)을 MMPose 없이 PyTorch만으로 만들어요.
+# 포테 스튜디오 리깅 학습 도구: 온몸 뼈대 찾기 모델(DWPose-l 384×288, RTMPose 구조)을 MMPose 없이 PyTorch만으로 만들어요.
 #   - 원래 가중치(yzd-v/DWPose의 dw-ll_ucoco_384.pth, Apache-2.0)를 그대로 읽어요 (키 이름이 MMPose와 같아요)
 #   - 구조: CSPNeXt-P5(깊이 1.0, 너비 1.0, 채널 주의) + RTMCC 머리(GAU), 출력 simcc_x [N,133,576], simcc_y [N,133,768]
 #   - MMPose 1.3.2의 cspnext.py, csp_layer.py, rtmcc_block.py, rtmcc_head.py, KLDiscretLoss, SimCCLabel과 같은 계산이에요 (Apache-2.0)
@@ -168,7 +168,7 @@ class RTMCCHead(nn.Module):
 
 
 class DWPose(nn.Module):
-    """입력 'input' [N,3,384,288] (ImageNet 평균·표준편차로 고른 RGB) → (simcc_x [N,133,576], simcc_y [N,133,768]). 감자 편집기의 rgPoseRun과 같은 약속"""
+    """입력 'input' [N,3,384,288] (ImageNet 평균·표준편차로 고른 RGB) → (simcc_x [N,133,576], simcc_y [N,133,768]). 포테 스튜디오의 rgPoseRun과 같은 약속"""
 
     def __init__(self):
         super().__init__()
@@ -248,7 +248,7 @@ def kl_loss(px, py, tx, ty, w, beta=10.0, label_beta=10.0):
 
 
 def decode(sx, sy):
-    """→ (점 [N,K,2] 입력 그림 px, 점수 [N,K]) — 감자 편집기와 같아요 (칸 / 2, 점수 = 두 최댓값 중 작은 것)"""
+    """→ (점 [N,K,2] 입력 그림 px, 점수 [N,K]) — 포테 스튜디오와 같아요 (칸 / 2, 점수 = 두 최댓값 중 작은 것)"""
     vx, ix = sx.max(-1)
     vy, iy = sy.max(-1)
     return torch.stack([ix.float() / SPLIT, iy.float() / SPLIT], -1), torch.minimum(vx, vy)

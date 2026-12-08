@@ -6,9 +6,9 @@ cd /d "%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 set "PIP_DISABLE_PIP_VERSION_CHECK=1"
-title 감자 편집기 - 흰칠 모델 가르치기
+title 포테 스튜디오 - 흰칠 모델 가르치기
 echo.
-echo  ===== 감자 편집기: 흰칠 모델 가르치기 =====
+echo  ===== 포테 스튜디오: 흰칠 모델 가르치기 =====
 echo.
 if exist ".venv\Scripts\python.exe" goto run
 

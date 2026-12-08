@@ -93,7 +93,7 @@ export function splitOf(names) {
   if (names.length > 1 && !sp.includes('train')) sp[sc.indexOf(Math.max(...sc))] = 'train';
   return sp;
 }
-const yaml = (what, names) => `# 감자 편집기 흰칠 학습 자료 (${what}). 부위 차례는 원래 모델과 같아요\ntrain: images/train\nval: images/val\nnc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`;
+const yaml = (what, names) => `# 포테 스튜디오 흰칠 학습 자료 (${what}). 부위 차례는 원래 모델과 같아요\ntrain: images/train\nval: images/val\nnc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`;
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 export const ROOT = '감자흰칠학습';
 const crlf = s => s.replace(/\r?\n/g, '\r\n');
@@ -129,7 +129,7 @@ export async function learnFiles(list, o, say = () => {}, job = null) {
     }
   });
   files.push({ name: `${dir}/detect/data.yaml`, blob: new Blob([yaml('찾기 모델: 상자', DET_NAMES)]) }, { name: `${dir}/segment/data.yaml`, blob: new Blob([yaml('모양 모델: 윤곽', SEG_NAMES)]) });
-  const info = { app: '감자 편집기 ' + (typeof __VERSION__ === 'string' ? __VERSION__ : ''), made: new Date().toISOString(), scope: o.scope, defaultPart: o.cls, paint: !!o.paint, format: o.fmt, ...count,
+  const info = { app: '포테 스튜디오 ' + (typeof __VERSION__ === 'string' ? __VERSION__ : ''), made: new Date().toISOString(), scope: o.scope, defaultPart: o.cls, paint: !!o.paint, format: o.fmt, ...count,
     files: rows.map((r, i) => ({ file: r.base + '.' + r.ext, split: rows.length === 1 ? 'train+val' : sp[i], parts: r.objs.map(ob => ob.c) })) };
   files.push({ name: `${dir}/info.json`, blob: new Blob([JSON.stringify(info, null, 1)], { type: 'application/json' }) });
   return { dir, files, count };
@@ -223,7 +223,7 @@ export function onnxMeta(u8) {
 }
 const namesOf = s => { const out = []; for (const m of String(s || '').matchAll(/(\d+)\s*:\s*['"]([^'"]*)['"]/g)) out[+m[1]] = m[2]; return out; };
 // 넣은 모델을 한 번 돌려 보고 어느 자리 모델인지 정해요. 맞지 않으면 알아듣기 쉬운 말로 오류
-const PROBE = [1, 3, 320, 416], ANCH = 40 * 52 + 20 * 26 + 10 * 13;   // 길쭉한 크기로: 크기가 고정된 모델이면 여기서 걸려요 (감자 편집기는 그림 비율대로 넣어요)
+const PROBE = [1, 3, 320, 416], ANCH = 40 * 52 + 20 * 26 + 10 * 13;   // 길쭉한 크기로: 크기가 고정된 모델이면 여기서 걸려요 (포테 스튜디오는 그림 비율대로 넣어요)
 export async function judge(u8) {
   const meta = onnxMeta(u8); if (!meta) throw new Error('ONNX 모델 파일(.onnx)이 아니에요. 학습 도구가 결과 폴더에 만든 .onnx 파일을 넣어 주세요.');
   let r;
@@ -231,7 +231,7 @@ export async function judge(u8) {
   catch (e) { const m = String((e && e.message) || e); throw new Error(/height|width|dimension|shape|Got invalid dimensions|index: 2|index: 3/i.test(m) ? '그림 크기가 고정된 모델이에요. 학습 도구로 다시 내보내 주세요 (dynamic=True). (' + m.slice(0, 80) + ')' : '이 모델을 열거나 돌리지 못했어요. (' + m.slice(0, 120) + ')'); }
   const outs = r.runs[0], o0 = outs.find(o => o.name === 'output0') || outs[0], o1 = outs.find(o => o.name === 'output1'), names = namesOf(meta.names);
   if (o0.dims.length !== 3 || o0.dims[2] !== ANCH) throw new Error('결과 모양이 달라요. NMS를 넣었거나(end2end) 다른 방식으로 내보낸 모델이에요. 학습 도구로 내보낸 .onnx를 넣어 주세요. (' + o0.dims.join('×') + ')');
-  const want = (list, what) => { if (names.length && names.join('|') !== list.join('|')) throw new Error(`${what}의 부위 차례가 기본 모델과 달라요 (${names.join(', ')}). 감자 편집기가 내보낸 학습 자료로 가르친 모델만 써요.`); };
+  const want = (list, what) => { if (names.length && names.join('|') !== list.join('|')) throw new Error(`${what}의 부위 차례가 기본 모델과 달라요 (${names.join(', ')}). 포테 스튜디오가 내보낸 학습 자료로 가르친 모델만 써요.`); };
   if (!o1) {
     if (o0.dims[1] !== 4 + DET_NAMES.length) throw new Error(`찾기 모델은 부위가 ${DET_NAMES.length}가지(${DET_NAMES.join(', ')})여야 해요. 이 모델은 ${o0.dims[1] - 4}가지예요.`);
     want(DET_NAMES, '찾기 모델'); return { slot: 'det', meta };

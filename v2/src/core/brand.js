@@ -3,5 +3,3 @@
 export const APP_NAME = '포테 스튜디오';
 export const APP_NAME_EN = 'Pote Studio';
 export const NS = 'pote';
-// 알파가 쓰던 저장 공간 이름 (알파 작업 가져오기에서만 읽어요)
-export const ALPHA_NS = 'potato2';

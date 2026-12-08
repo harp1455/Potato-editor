@@ -55,7 +55,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS); page.wait_for_function("__potato.state.project.media.length === 3")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
@@ -185,7 +185,7 @@ with sync_playwright() as pw:
         assert P(page, "__potato.state.project.media.slice(-2).map(m => m.folder || null)") == [None, None]
     # ---- 2부: 미리보기에서 바로 고치기, 고른 것만 보이는 오른쪽 칸, 글자 크기·꾸미기·자막, 소리 되풀이 ----
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS); page.wait_for_function("__potato.state.project.media.length === 3")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
@@ -305,7 +305,7 @@ with sync_playwright() as pw:
 
     # ---- 3부 ----
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS[:2]); page.wait_for_function("__potato.state.project.media.length === 2")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
@@ -415,7 +415,7 @@ with sync_playwright() as pw:
 
     # ---- 4부 ----
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.add_init_script(LAB_ON); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_timeout(300)
+    page.goto(PAGE); page.click('text="아니요"'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room'); page.wait_for_timeout(300)
     VW = lambda: P(page, "__potato.video.view()"); toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
     # 26. Ctrl+O: 컴퓨터의 그림·소리 파일을 바로 장면·소리 줄로 (8.x처럼). 새 장면은 서서히 0.4초로 넘어오고, 맨 앞 장면은 넘김이 없어요
     with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')

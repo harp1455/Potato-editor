@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     downs = []; page.on('download', lambda d: downs.append(d.suggested_filename))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3")
     mids = ids(page, [A, B, C])
@@ -198,7 +198,7 @@ with sync_playwright() as pw:
 
     # ======== 둘째 묶음: 새 창에서 ========
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     MK = png('흰칠.png', 400, 200, lambda x, y: (255, 0, 0, 255) if 180 <= x < 220 and 80 <= y < 120 else (0, 0, 0, 0))
     DOT = png('점.png', 100, 100, lambda x, y: (40, 90, 220, 255) if (x - 50) ** 2 + (y - 50) ** 2 < 1600 else (0, 0, 0, 0))
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
@@ -347,26 +347,10 @@ with sync_playwright() as pw:
     P(page, "__potato.cut.pick('q3')"); page.keyboard.down('Shift'); page.mouse.click(SX(570), SY(850)); page.keyboard.up('Shift'); page.select_option('.vid-side select[aria-label="분위기"]', index=2)
     assert P(page, "%s.bright === %s.bright && JSON.stringify(%s) !== JSON.stringify(%s)" % (EL('q3'), EL('q4'), EL('q3'), "{}")) and page.locator('.vid-side h3.sec >> nth=1').inner_text() == '컷 2개'
     assert not errs, errs
-    # ---- 8.x 작업 가져오기: 컷에 겹친 그림(8.x 레이어)도 옮겨요. 바탕 없이 겹친 그림만 있던 컷은 첫 그림이 바탕이 되고, 투명한 그림이면 뒤를 비워요 ----
-    import base64
-    url = lambda f: 'data:image/png;base64,' + base64.b64encode(open(f, 'rb').read()).decode()
-    old = {'app': 'potato-editor', 'v': 3, 'imageOrder': [], 'fonts': [], 'images': [{'id': 'i1', 'name': '바탕.png', 'src': url(A)}, {'id': 'i2', 'name': '누끼.png', 'src': url(DOT)}], 'doc': {'name': '겹친 그림', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1280, 'bg': '#ffffff', 'els': [
-        {'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 400, 'h': 300, 'bw': 4, 'bc': '#111111', 'img': 'i1', 'iz': 1.2, 'ox': 10, 'oy': -5, 'lrot': 15, 'lop': 80, 'layers': [{'id': 'l1', 'img': 'i2', 'iz': 0.5, 'ox': 30, 'oy': 20, 'flip': True, 'lrot': 0, 'lop': 60, 'hidden': True}, {'id': 'l2', 'img': 'nope', 'iz': 1}]},
-        {'id': 'b', 'type': 'panel', 'x': 40, 'y': 500, 'w': 300, 'h': 300, 'bw': 0, 'bc': '#111111', 'img': None, 'layers': [{'id': 'l3', 'img': 'i2', 'iz': 0.9, 'ox': 5, 'oy': 6, 'lrot': 0, 'lop': 100}]},
-        {'id': 'c', 'type': 'bubble', 'x': 400, 'y': 80, 'w': 240, 'h': 150, 'shape': 'round', 'text': '옛 대사', 'fs': 30, 'color': '#111111', 'fill': '#ffffff', 'stroke': '#111111', 'sw': 3, 'tail': True, 'tx': 470, 'ty': 300, 'auto': True}]}]}}
-    oldf = os.path.join(D, '겹친 그림.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 지금 작업에 그림이 있으면 새 작업으로 열지, 여기에 더할지 물어요
-    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els"); mm = P(page, "Object.fromEntries(__potato.state.project.media.slice(-2).map(m => [m.name, m.id]))")
-    a, b, bb = es; L = a['layers'][0]; assert bb['auto'] is True   # 8.x 말풍선의 글자에 맞춰 크기 자동 조절도 그대로
-    assert a['mediaId'] == mm['바탕.png'] and (a['ix'], a['iy'], a['is'], a['ir'], a['io']) == (10, -5, 1.2, 15, 0.8) and 'bgc' not in a and len(a['layers']) == 1, a
-    assert L['mediaId'] == mm['누끼.png'] and (L['ix'], L['iy'], L['is'], L['ifx'], L['io'], L['hide']) == (30, 20, 0.5, True, 0.6, True), L
-    assert b['mediaId'] == mm['누끼.png'] and (b['ix'], b['iy'], b['is']) == (5, 6, 0.9) and b['bgc'] == 'none' and 'layers' not in b and 'hide' not in b, b
-    shot(page, '123-import8-layers'); assert not errs, errs
 
     # ======== 셋째 묶음: 내보내기(조각마다 그리기·가린 판/원본 판), 그림 속 글자 번역·대사 다듬기, 효과음 팩, 펜 굵기·지우개, 요소 목록 ========
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A, B, C]); page.wait_for_function("__potato.state.project.media.length === 3"); mids = ids(page, [A, B, C])
     page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
@@ -476,17 +460,6 @@ with sync_playwright() as pw:
     P(page, "__potato.cut.pick('tx')"); page.wait_for_timeout(80); page.select_option('.vid-side select[aria-label="섞는 법"]', 'multiply'); assert P(page, EL('tx') + ".blend") == 'multiply'
     assert page.locator('.vid-side select[aria-label="섞는 법"]').count() == 1 and P(page, RP % "[[300, 1100]]")[0] == [255, 51, 102]   # 흰 바탕 위 곱하기는 제 색 그대로
     P(page, "__potato.cut.pick(%s.find(e => e.type === 'cover').id)" % ELS); page.wait_for_timeout(80); assert page.locator('.vid-side select[aria-label="섞는 법"]').count() == 0   # 가리기는 진하기·섞는 법이 없어요 (가린 곳이 비치지 않게)
-    # 8.x 레이어 탭의 이름·진하기·섞는 법·숨기기·잠그기도 가져와요
-    old = {'app': 'potato-editor', 'v': 3, 'imageOrder': [], 'images': [], 'fonts': [], 'doc': {'name': '옛 레이어', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1280, 'bg': '#ffffff', 'els': [
-        {'id': 's1', 'type': 'shape', 'kind': 'rect', 'x': 10, 'y': 10, 'w': 100, 'h': 100, 'fillOn': True, 'fill': '#ff0000', 'stroke': '#000000', 'sw': 0, 'op': 80, 'name': '빨간 상자', 'eop': 50, 'eblend': 'multiply', 'hidden': True},
-        {'id': 't1', 'type': 'text', 'x': 10, 'y': 200, 'w': 100, 'h': 40, 'text': '쾅', 'fs': 40, 'op': 80, 'eop': 50, 'ulock': True},
-        {'id': 'f1', 'type': 'fx', 'kind': 'mosaic', 'str': 20, 'x': 0, 'y': 300, 'w': 100, 'h': 100, 's0': 100, 'strokes': [], 'shapes': [[0.5, 0.5, 0.5, 0.5]], 'eop': 30, 'eblend': 'screen'}]}]}}
-    oldf = os.path.join(D, '옛 레이어.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 새 작업으로 열지, 지금 작업에 더할지 물어요
-    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
-    assert es[0]['name'] == '빨간 상자' and abs(es[0]['op'] - 0.4) < 1e-6 and es[0]['blend'] == 'multiply' and es[0]['hide'] is True, es[0]
-    assert es[1]['op'] == 40 and es[1]['lock'] is True and es[2]['type'] == 'cover' and 'blend' not in es[2] and 'op' not in es[2], es[1:]
     assert not errs, errs
     # ---- CUT-15: 효과음 팩은 효과음 탭에 남아 모든 작업에서 써요. index.json의 세 모양, 흰 배경 지우기, 놓은 효과음의 모양 바꾸기 ----
     ink = pngb(60, 30, lambda x, y: (20, 20, 20, 255) if 10 < x < 50 and 8 < y < 22 else (0, 0, 0, 0)); outl = pngb(70, 40, lambda x, y: (20, 20, 20, 255) if 15 < x < 55 and 13 < y < 27 else (255, 255, 255, 255) if 10 < x < 60 and 8 < y < 32 else (0, 0, 0, 0))
@@ -512,7 +485,7 @@ with sync_playwright() as pw:
 
     # ======== 검수 묶음: 새 창에서 ========
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
+    page.goto(PAGE); page.click('text="예"'); page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
     box = page.locator('.viewport').bounding_box()
     # 여럿을 둘레 상자로 키울 때 꼬리 끝이 없던 말풍선도 망가지지 않아요 (예전엔 tx·ty가 NaN → null)
     P(page, """(() => { const p = %s; p.els = [{ id: 'n1', type: 'bubble', shape: 'ellipse', x: 100, y: 100, w: 200, h: 120, text: '꼬리 없음', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 },

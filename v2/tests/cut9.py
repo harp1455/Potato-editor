@@ -16,7 +16,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A, B]); page.wait_for_function("__potato.state.project.media.length === 2")
     page.keyboard.press('Alt+2'); page.click('.empty-room >> text=한 컷'); page.wait_for_timeout(200)
@@ -102,44 +102,6 @@ with sync_playwright() as pw:
     P(page, "(() => { window.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '[]' }] }, finishReason: 'STOP' }] }), { status: 200 }); })()")
     page.click('.vid-side >> text=AI로 번역·다듬기…'); page.click('.dlg button:has-text("일본어로")'); page.wait_for_selector('.dlg >> text=후보가 비어 있어요'); assert P(page, PG + ".els.find(e => e.id === 'tb1').text") == '안녕?'; page.click('.dlg-foot >> text=닫기')
     P(page, "(() => { window.fetch = window.__f0; })()"); assert not errs, errs
-    # 8.x 작업 가져오기: 손그림·가리기·도형도 2.0의 같은 요소로 들어와요. 2.0에 없는 것(도장 붓, 그림 없는 스티커)만 건너뛰어요. 선은 펜 한 획으로
-    pt = lambda u, v, w, *x: [u, v, w, *x]
-    old = {'app': 'potato-editor', 'v': 3, 'imageOrder': [], 'images': [], 'fonts': [], 'doc': {'name': '옛 요소', 'mode': 'cut', 'cur': 0, 'folders': [], 'pages': [{'id': 'p1', 'name': '페이지 1', 'w': 800, 'h': 1280, 'bg': '#ffffff', 'els': [
-        {'id': 'a', 'type': 'panel', 'x': 40, 'y': 40, 'w': 720, 'h': 500, 'bw': 6, 'bc': '#222222', 'fill': '#88aacc'},
-        {'id': 'd1', 'type': 'draw', 'x': 100, 'y': 600, 'w': 200, 'h': 100, 'rot': 0, 's0': 100, 'color': '#ff0000', 'ow': 3, 'oc': '#ffffff', 'op': 80, 'strokes': [[pt(0, 0, 4), pt(0.5, 1, 6), pt(1, 0.5, 8)], [pt(0.25, 0.25, 6)]]},
-        {'id': 'f1', 'type': 'fx', 'kind': 'mosaic', 'str': 20, 'color': '#ffffff', 'soft': 4, 'x': 100, 'y': 100, 'w': 300, 'h': 200, 'rot': 0, 's0': 122.474487, 'strokes': [[pt(0.1, 0.5, 30), pt(0.9, 0.5, 30)], [pt(0.5, 0.2, 30, 1), pt(0.5, 0.8, 30)]], 'shapes': []},
-        {'id': 'f2', 'type': 'fx', 'kind': 'paint', 'str': 14, 'color': '#ffeeee', 'soft': 6, 'x': 400, 'y': 200, 'w': 200, 'h': 100, 'rot': 0, 's0': 141.42, 'strokes': [], 'shapes': [[0.5, 0.5, 0.25, 0.5]], 'auto': True, 'inPanel': 'a'},
-        {'id': 'f3', 'type': 'fx', 'kind': 'blur', 'str': 12, 'color': '#ffffff', 'soft': 4, 'pad': 2, 'x': 500, 'y': 350, 'w': 120, 'h': 90, 'rot': 0, 's0': 103.9, 'strokes': [], 'shapes': [], 'polys': [[[0, 0], [1, 0.2], [0.5, 1]]]},
-        {'id': 'f4', 'type': 'fx', 'kind': 'clone', 'str': 14, 'soft': 4, 'x': 0, 'y': 0, 'w': 50, 'h': 50, 's0': 50, 'strokes': [[pt(0.5, 0.5, 20)]], 'shapes': []},
-        {'id': 's1', 'type': 'shape', 'x': 100, 'y': 800, 'w': 150, 'h': 150, 'rot': 15, 'kind': 'star', 'fillOn': True, 'fill': '#ffd400', 'stroke': '#222222', 'sw': 5, 'radius': 24, 'pts': 5, 'inner': 45, 'gradOn': False, 'fill2': '#000000', 'gradDir': 'v', 'op': 70},
-        {'id': 's2', 'type': 'shape', 'kind': 'rect', 'x': 0, 'y': 0, 'w': 800, 'h': 1280, 'rot': 0, 'pass': True, 'name': '그라디언트 화면', 'fillOn': True, 'fill': '#000000', 'fillA': 0, 'fill2': '#000000', 'fill2A': 85, 'gradOn': True, 'gradDir': 'v', 'stroke': '#000000', 'sw': 0, 'op': 100},
-        {'id': 's3', 'type': 'shape', 'x': 300, 'y': 900, 'w': 200, 'h': 24, 'rot': 30, 'kind': 'arrow', 'fillOn': False, 'fill': '#ffffff', 'stroke': '#0044ff', 'sw': 6, 'op': 100},
-        {'id': 's4', 'type': 'shape', 'x': 300, 'y': 1000, 'w': 200, 'h': 24, 'rot': 0, 'kind': 'line', 'fillOn': False, 'stroke': '#000000', 'sw': 6, 'op': 100},
-        {'id': 's5', 'type': 'shape', 'x': 550, 'y': 800, 'w': 100, 'h': 100, 'rot': 0, 'kind': 'ellipse', 'fillOn': False, 'fill': '#ffffff', 'stroke': '#00aa00', 'sw': 4, 'op': 100},
-        {'id': 'st', 'type': 'stamp', 'x': 0, 'y': 0, 'w': 50, 'h': 50}]}]}}
-    oldf = os.path.join(D, '옛 요소.json'); open(oldf, 'w', encoding='utf-8').write(json.dumps(old, ensure_ascii=False)); np = P(page, "__potato.state.project.pages.length")
-    with page.expect_file_chooser() as fc: P(page, "__potato.run('file.import8')")
-    fc.value.set_files(oldf); page.click('.dlg-foot >> text=지금 작업에 더하기')   # 새 작업으로 열지, 지금 작업에 더할지 물어요
-    page.wait_for_function("__potato.state.project.pages.length === %d" % (np + 1)); es = P(page, "__potato.state.project.pages.at(-1).els")
-    assert [e['type'] for e in es] == ['panel', 'draw', 'cover', 'cover', 'cover', 'shape', 'shape', 'shape', 'draw', 'shape'], [e['type'] for e in es]
-    d1 = es[1]; assert (d1['x'], d1['y'], d1['w'], d1['h'], d1['bw0'], d1['bh0']) == (100, 600, 200, 100, 200, 100) and d1['strokes'] == [[[0, 0, 0.67], [100, 100, 1], [200, 50, 1.33]], [[50, 25, 1]]] and d1['color'] == '#ff0000' and d1['ol'] == 3 and d1['olc'] == '#ffffff' and abs(d1['op'] - 0.8) < 1e-6, d1
-    assert abs(d1['size'] - 6 * (20000 ** 0.5) / 100) < 0.06, d1['size']   # 점 굵기 평균(6) × 지금 크기 ÷ s0
-    c1, c2, c3 = es[2:5]; assert c1['kind'] == 'mosaic' and c1['shape'] == 'brush' and c1['str'] == 20 and c1['soft'] == 0 and c1['strokes'] == [[[30, 100, 1], [270, 100, 1]], [[150, 40, 1, 1], [150, 160, 1]]] and (c1['bw0'], c1['bh0']) == (300, 200) and abs(c1['size'] - 60) < 0.1, c1   # 점마다 굵기(필압), 지우개 획도 차례 그대로 (첫 점의 네 번째 값 1)
-    assert c2['kind'] == 'white' and c2['shape'] == 'ellipse' and (c2['x'], c2['y'], c2['w'], c2['h']) == (450, 200, 100, 100) and c2['soft'] == 6 and c2['color'] == '#ffeeee', c2
-    assert c3['kind'] == 'blur' and c3['shape'] == 'rect' and (c3['x'], c3['y'], c3['w'], c3['h']) == (500, 350, 120, 90) and c3['str'] == 20 and c3['soft'] == 4, c3   # 윤곽 모양은 상자 전체 네모로
-    s1, s2, s3, ln, s5 = es[5:10]; assert ln['type'] == 'draw' and ln['color'] == '#000000' and ln['size'] == 6 and ln['strokes'] == [[[0, 12, 1], [200, 12, 1]]], ln   # 8.x의 선 → 펜 한 획 (포테 스튜디오)
-    assert s1['kind'] == 'star' and s1['fill'] == '#ffd400' and s1['fill2'] == '' and s1['bc'] == '#222222' and s1['bw'] == 5 and abs(s1['op'] - 0.7) < 1e-6 and s1['rot'] == 15, s1
-    assert s2['kind'] == 'rect' and s2['fill'] == '#00000000' and s2['fill2'] == '#000000d9' and s2['bw'] == 0 and 'op' not in s2, s2
-    assert s3['kind'] == 'arrow' and s3['fill'] == '#0044ff' and s3['bw'] == 0 and s3['rot'] == 30 and s5['kind'] == 'ellipse' and s5['fill'] == '' and s5['bc'] == '#00aa00' and s5['bw'] == 4, (s3, s5)
-    page.wait_for_selector('.toast >> text=요소 2개'); page.wait_for_selector('.toast >> text=건너뛰었어요'); page.wait_for_timeout(300)
-    # 화면에 실제로 그려져요: 흰칠 타원 가운데는 그 색(위에 덮인 화면만큼 어둡게), 그라디언트 화면은 위가 비치고 아래가 어두워요, 손그림의 빨간 획
-    box = page.locator('.viewport').bounding_box(); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(200)
-    w1 = P(page, px % (SX(500), SY(250))); assert all(abs(a - b) <= 4 for a, b in zip(w1, [213, 198, 198])), w1   # 흰칠 색(#ffeeee) 위에 그라디언트 화면이 17%쯤 덮여요
-    top = P(page, px % (SX(20), SY(10))); bot = P(page, px % (SX(20), SY(1270))); assert min(top) > 245 and max(bot) < 60, (top, bot)
-    r = P(page, px % (SX(100), SY(600))); assert r[0] > r[1] + 60 and r[0] > r[2] + 60, r   # 획이 시작하는 점은 빨강
-    for e in es[1:]: P(page, "__potato.cut.pick('%s')" % e['id']); page.wait_for_timeout(60)   # 하나씩 골라도 설정이 오류 없이 그려져요
-    shot(page, '107-import8-more'); assert not errs, errs
-    P(page, "(() => { const p = __potato.state.project; p.pages.pop(); p.activePage = p.pages[0].id; __potato.emit(); })()"); page.wait_for_timeout(300)
     # 글꼴 파일 넣기: 글꼴 목록의 '글꼴 파일 넣기…'로 TTF를 고르면 작업에 저장되고 그 말풍선에 쓰여요. 다시 열어도 글꼴이 올라와 있어요
     FONT = os.path.join(D, '감자시험글꼴.ttf'); shutil.copy('/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf', FONT)
     FOK = "(() => [...document.fonts].some(f => f.family.replace(/\"/g, '') === '감자시험글꼴' && f.status === 'loaded') && document.fonts.check('28px \"감자시험글꼴\"'))()"

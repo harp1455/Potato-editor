@@ -66,7 +66,7 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True)
     page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.picked && __potato.ai && __potato.batch")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.picked && __potato.ai && __potato.batch")
     P(page, "window.showDirectoryPicker = undefined")   # 저장은 ZIP 내려받기로
 
     # ======== 1부: 투명도 끝 비트에만 숨은 NAI 정보 ========
@@ -204,7 +204,7 @@ with sync_playwright() as pw:
     # ======== 6부: 보관함 찾기(이름·폴더·프롬프트)와 거르기, Ctrl+F ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.picked && __potato.video && __potato.cut")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.picked && __potato.video && __potato.cut")
     F_CH = os.path.join(D, 'nai_인물.png'); open(F_CH, 'wb').write(nai_png(64, 64, 'masterpiece, 0.7::artist:potato::, {smile}', chars=['long_hair girl, red eyes', 'blue eyes boy']))
     EP = [os.path.join(D, n) for n in ('ep10.png', 'ep2.png', 'ep1.png')]
     for i, f in enumerate(EP): open(f, 'wb').write(png_bytes(40, 30 + i, lambda x, y: (10, 200, 90, 255)))
@@ -300,7 +300,7 @@ with sync_playwright() as pw:
     # ======== 7부: 예전 판의 NAIS3·NovelAI 흔적(새로 온 그림 표시, 토큰·잇기 설정)이 남아 있어도 그대로 열리고, 표시·설정은 쓰지 않아요 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.picked")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([F_PLAIN]); page.wait_for_function("__potato.state.project.media.length === 1")
     P(page, """(async () => { __potato.state.project.media[0].fresh = true; __potato.store.commit('예전 표시'); await __potato.store.saveNow();
@@ -315,7 +315,7 @@ with sync_playwright() as pw:
     # ======== 8부: 보관함에서 빼기 — 그림을 쓰는 곳을 모두 세어 물어요 (그림판·컷·스티커·영상 장면·움직임 장면·얹은 그림·움직임의 원본·일괄 처리 방법) ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked && __potato.tidy")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked && __potato.tidy")
     os.makedirs(os.path.join(D, 'use'), exist_ok=True); U = [os.path.join(D, 'use', 'u%d.png' % i) for i in range(1, 11)]
     for i, f in enumerate(U): open(f, 'wb').write(png_bytes(40, 30, lambda x, y: (20 * i, 120, 200 - 15 * i, 255)))
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
@@ -377,7 +377,7 @@ with sync_playwright() as pw:
     # ======== 9부: 어디로 넣든 이름의 숫자 차례로 (보관함·그림판·컷 페이지·영상 줄에 끌어 놓기). 아무것도 안 고른 '세로로 자동 배치'는 보관함 차례로 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked")
     DROP = """(async ([sel, names]) => { const dt = new DataTransfer(); for (const [i, n] of names.entries()) { const c = document.createElement('canvas'); c.width = 30 + i; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20); dt.items.add(new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' })); }
       const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })"""
     drop = lambda sel, ns: page.evaluate(DROP, [sel, ns])
@@ -401,7 +401,7 @@ with sync_playwright() as pw:
     #   일이 도는 동안 바꾸기 창의 이름·벌써 끝났을 때, 적는 사이 작업을 바꾸면 찾기 칸도 비워요, 파일 메뉴 차례 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.ai && __potato.image")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.ai && __potato.image")
     os.makedirs(os.path.join(D, 'old'), exist_ok=True)
     OLD = [os.path.join(D, 'old', 'h%02d.png' % i) for i in range(1, 13)] + [os.path.join(D, 'old', 'q%d.png' % i) for i in (1, 2)]
     for i, f in enumerate(OLD): open(f, 'wb').write(nai_png(64, 80, 'hidden %d' % i, text=False, stealth=True, rgb=(10 * i, 90, 160)) if i < 12 else png_bytes(40, 30, lambda x, y: (200, 40 * i % 255, 90, 255)))
@@ -488,7 +488,7 @@ with sync_playwright() as pw:
     #   사진 방향은 남기고, 숨은 정보가 없는 손실 WebP는 그대로, 쓰는 곳에서도 뺀 것은 Ctrl+Z 한 번에, 되돌리기 기록은 같은 보관함 목록을 같이 써요 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.image && __potato.cut && __potato.video && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.files && __potato.nai && __potato.image && __potato.cut && __potato.video && __potato.picked")
     P(page, "window.showDirectoryPicker = undefined")
     open(os.path.join(D, 'k1.png'), 'wb').write(nai_png(64, 80, 'SECRET keep', text=True, stealth=True))
     open(os.path.join(D, 'k2.png'), 'wb').write(png_bytes(48, 40, lambda x, y: (30, 200, 90, 255)))

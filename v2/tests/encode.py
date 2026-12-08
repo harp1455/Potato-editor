@@ -11,7 +11,7 @@ JS = """(async fmt => {
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome'); page = br.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.wait_for_function("window.__potato && __potato.enc")
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.enc")
     gif = page.evaluate(JS + "('gif')"); assert gif[0] == 'image/gif' and gif[2].startswith('GIF89a') and gif[1] > 500 and gif[3] == 1, gif
     webp = page.evaluate(JS + "('webp')"); assert webp[0] == 'image/webp' and webp[2][:4] == 'RIFF' and webp[2][8:12] == 'WEBP' and webp[1] > 500, webp
     if page.evaluate("__potato.enc.canMp4()"):

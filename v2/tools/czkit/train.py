@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-# 감자 편집기 2.0: 흰칠 모델 직접 가르치기 (학습 도구)
+# 포테 스튜디오: 흰칠 모델 직접 가르치기 (학습 도구)
 #
-# 감자 편집기의 '흰칠 모델 가르칠 자료 내보내기'로 만든 자료(data-로 시작하는 폴더)로
+# 포테 스튜디오의 '흰칠 모델 가르칠 자료 내보내기'로 만든 자료(data-로 시작하는 폴더)로
 # 자동 흰칠이 쓰는 두 모델을 내 그림에 맞게 더 가르쳐요.
 #   1) 찾기 모델  (deepghs/anime_censor_detection의 censor_detect_v1.0_s, 640)
 #   2) 모양 모델 빠르게  (01miku/anime-nsfw-segm-yolo26의 nano, 640)
 #   3) 모양 모델 정밀하게 (같은 곳의 medium, 1280. 그래픽카드 메모리가 넉넉할 때나 코랩에서)
-# 다 가르치면 '결과' 폴더에 감자 편집기에 바로 넣을 수 있는 .onnx 파일을 만들어요.
+# 다 가르치면 '결과' 폴더에 포테 스튜디오에 바로 넣을 수 있는 .onnx 파일을 만들어요.
 #
 # 보통은 '학습하기.bat'을 두 번 눌러 켜요. 직접 켤 때:  python train.py [--task detect|segment|segment-m|all] [--yes]
 # 이 파일은 처음에 파이썬 기본 도구만 써요. 필요한 것(torch, ultralytics 등)은 알아서 설치해요.
@@ -29,7 +29,7 @@ except Exception:
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / '작업'          # 합친 자료와 학습 기록 (지워도 돼요. 다음에 다시 만들어요)
-OUT = HERE / '결과'           # 감자 편집기에 넣을 모델
+OUT = HERE / '결과'           # 포테 스튜디오에 넣을 모델
 ORIG = HERE / '원본모델'      # 처음 받은 원래 모델
 
 # 시험해 본 판으로 맞춰 둬요 (다른 판은 결과 모양이 달라질 수 있어요)
@@ -217,7 +217,7 @@ def build(kind, names, datas):
         shutil.copy2(root / 'labels' / 'train' / (first.stem + '.txt'), root / 'labels' / 'val' / (first.stem + '.txt'))
         n['val'] = 1
     yaml = root / 'data.yaml'
-    yaml.write_text('# 감자 편집기 흰칠 학습 자료 (train.py가 합쳐 만들었어요)\n'
+    yaml.write_text('# 포테 스튜디오 흰칠 학습 자료 (train.py가 합쳐 만들었어요)\n'
                     f'path: {json.dumps(str(root))}\ntrain: images/train\nval: images/val\n'
                     f'nc: {len(names)}\nnames: {json.dumps(names, ensure_ascii=False)}\n', encoding='utf-8')
     sig = hashlib.sha1(json.dumps(sorted((k, v['split'], str(v['img']), v['img'].stat().st_size) for k, v in got.items())).encode()).hexdigest()[:12]
@@ -319,9 +319,9 @@ def score(pt, yaml, T, dev):
 
 
 def export(best, T):
-    """감자 편집기가 원래 모델과 똑같이 읽도록 내보내요: 입력 'images' [1,3,높이,너비](크기 자유), NMS 없이 날것 그대로, 원래와 같은 opset"""
+    """포테 스튜디오가 원래 모델과 똑같이 읽도록 내보내요: 입력 'images' [1,3,높이,너비](크기 자유), NMS 없이 날것 그대로, 원래와 같은 opset"""
     from ultralytics import YOLO
-    say('감자 편집기에 넣을 모델(.onnx)로 내보내요...')
+    say('포테 스튜디오에 넣을 모델(.onnx)로 내보내요...')
     f = YOLO(str(best)).export(format='onnx', imgsz=T['imgsz'], dynamic=True, simplify=True, opset=T['opset'], batch=1, device='cpu')
     OUT.mkdir(parents=True, exist_ok=True)
     dst = OUT / T['out']
@@ -332,7 +332,7 @@ def export(best, T):
 
 
 def check_onnx(path, T):
-    """내보낸 모델을 한 번 돌려서 감자 편집기가 읽는 모양인지 봐요"""
+    """내보낸 모델을 한 번 돌려서 포테 스튜디오가 읽는 모양인지 봐요"""
     import numpy as np
     import onnxruntime as ort
     s = ort.InferenceSession(str(path), providers=['CPUExecutionProvider'])
@@ -344,7 +344,7 @@ def check_onnx(path, T):
         assert len(outs) == 1 and list(outs[0].shape) == [1, 4 + nc, anchors], f'모양이 달라요: {[o.shape for o in outs]}'
     else:
         assert len(outs) == 2 and list(outs[0].shape) == [1, 4 + nc + 32, anchors] and list(outs[1].shape) == [1, 32, 80, 104], f'모양이 달라요: {[o.shape for o in outs]}'
-    say(f'  확인했어요: {path.name} (감자 편집기에서 읽는 모양이 맞아요)')
+    say(f'  확인했어요: {path.name} (포테 스튜디오에서 읽는 모양이 맞아요)')
 
 
 def pct(r, k):
@@ -353,7 +353,7 @@ def pct(r, k):
 
 def summary(done):
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = ['감자 편집기 흰칠 모델 가르치기 결과', time.strftime('만든 때: %Y-%m-%d %H:%M'), '']
+    rows = ['포테 스튜디오 흰칠 모델 가르치기 결과', time.strftime('만든 때: %Y-%m-%d %H:%M'), '']
     for d in done:
         rows += [f"[{d['label']}] → {d['out'].name}",
                  f"  학습용 그림 {d['n']['train']}장, 확인용 그림 {d['n']['val']}장, {d['epochs']}번 반복, 한 번에 {d['batch']}장, {d['device']}",
@@ -362,7 +362,7 @@ def summary(done):
             rows.append(f"  확인용 그림 점수(모양): 가르치기 전 {pct(d['before'], 'mask')} → 가르친 뒤 {pct(d['after'], 'mask')}")
         rows.append('')
     rows += ['점수는 확인용 그림(전체의 15%쯤)에서 잰 거라 그림이 적으면 들쭉날쭉해요. 실제 그림 몇 장에 써 보고 고르는 게 가장 정확해요.',
-             '감자 편집기에 넣기: 설정 > AI 팩 > 내 검열 모델 > 내 모델 넣기에서 위 .onnx 파일을 고르세요.',
+             '포테 스튜디오에 넣기: 설정 > AI 팩 > 내 검열 모델 > 내 모델 넣기에서 위 .onnx 파일을 고르세요.',
              'AI 메뉴 > 자동 흰칠 더 > "기본 모델과 비교하기"로 원래 모델과 견줘 볼 수 있어요.']
     text = '\n'.join(rows)
     (OUT / '결과-요약.txt').write_text('﻿' + text.replace('\n', '\r\n'), encoding='utf-8')
@@ -371,7 +371,7 @@ def summary(done):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='감자 편집기 흰칠 모델 가르치기')
+    ap = argparse.ArgumentParser(description='포테 스튜디오 흰칠 모델 가르치기')
     ap.add_argument('--task', choices=['ask', 'detect', 'segment', 'segment-m', 'all', 'both'], default='ask', help='detect=찾기 모델, segment=모양 모델(빠르게), segment-m=모양 모델(정밀하게), both=찾기+빠르게, all=셋 다')
     ap.add_argument('--epochs', type=int, default=0, help='반복 횟수 (0이면 알아서)')
     ap.add_argument('--batch', type=int, default=0, help='한 번에 볼 그림 수 (0이면 그래픽카드에 맞춰)')
@@ -383,7 +383,7 @@ def main():
     ap.add_argument('--no-setup', action='store_true', help='설치 확인을 건너뛰어요 (코랩 등)')
     args = ap.parse_args()
 
-    say('감자 편집기: 흰칠 모델 가르치기')
+    say('포테 스튜디오: 흰칠 모델 가르치기')
     if not ((3, 10) <= sys.version_info[:2] <= (3, 12)):
         say(f'주의: 파이썬 {sys.version_info[0]}.{sys.version_info[1]}이에요. 3.10~3.12에서 시험했어요. 안 되면 3.12를 설치해 주세요.')
     if not args.no_setup and setup():
@@ -392,7 +392,7 @@ def main():
 
     datas = find_data()
     if not datas:
-        say('\n학습 자료가 없어요. 감자 편집기에서 "흰칠 모델 가르칠 자료 내보내기"로 만든 data-로 시작하는 폴더를 이 폴더 안에 넣어 주세요.')
+        say('\n학습 자료가 없어요. 포테 스튜디오에서 "흰칠 모델 가르칠 자료 내보내기"로 만든 data-로 시작하는 폴더를 이 폴더 안에 넣어 주세요.')
         sys.exit(1)
     line()
     say(f'학습 자료 폴더 {len(datas)}개를 합쳐요: ' + ', '.join(d.name for d in datas))

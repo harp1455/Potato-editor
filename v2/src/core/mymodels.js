@@ -165,7 +165,7 @@ export async function readPack(buf) {
   try { ents = await unzipAll(buf); } catch (_) { throw new Error('모델팩(.potatomodel) 파일이 아니에요. 학습 도구의 결과 폴더에 있는 내-리깅-모델.potatomodel을 골라 주세요.'); }
   const man = ents.find(e => e.name.replace(/^.*\//, '') === 'manifest.json');
   let M; try { M = JSON.parse(new TextDecoder().decode(man.data)); } catch (_) { throw new Error('모델팩 안내(manifest.json)가 없거나 깨졌어요.'); }
-  if (M.format !== 'potato-modelpack/1' || !M.slots || typeof M.slots !== 'object') throw new Error('모델팩 형식을 몰라요 (' + (M.format || '?') + '). 감자 편집기를 새 판으로 바꾸거나 학습 도구로 다시 만들어 주세요.');
+  if (M.format !== 'potato-modelpack/1' || !M.slots || typeof M.slots !== 'object') throw new Error('모델팩 형식을 몰라요 (' + (M.format || '?') + '). 포테 스튜디오를 새 판으로 바꾸거나 학습 도구로 다시 만들어 주세요.');
   const files = {};
   for (const [slot, f] of Object.entries(M.slots)) {
     if (!rigSlot(slot)) throw new Error(`모델팩에 모르는 자리(${slot})가 있어요.`);
@@ -212,6 +212,6 @@ export async function exportPack() {
     if (v.meta.base_sha256) base[R.slot] = v.meta.base_sha256; if (v.meta.license) lic.push(`${R.slot}: ${v.meta.license}`); dh = dh || v.meta.dataset_hash || null;
   }
   if (!files.length) return null;
-  const man = { format: 'potato-modelpack/1', made: new Date().toISOString(), slots, dataset_hash: dh, base, license: '혼자 쓰는 모델이에요. 남에게 나눠 주지 마세요. ' + lic.join(' / '), note: '감자 편집기에서 만든 내 리깅 모델 묶음' };
+  const man = { format: 'potato-modelpack/1', made: new Date().toISOString(), slots, dataset_hash: dh, base, license: '혼자 쓰는 모델이에요. 남에게 나눠 주지 마세요. ' + lic.join(' / '), note: '포테 스튜디오에서 만든 내 리깅 모델 묶음' };
   return makeZip([{ name: 'manifest.json', blob: new Blob([JSON.stringify(man, null, 1)]) }, ...files]);
 }

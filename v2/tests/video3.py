@@ -59,7 +59,7 @@ def hush(page): P(page, "document.querySelectorAll('.toast').forEach(t => t.remo
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome'); errs = []
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files(PICS); page.wait_for_function("__potato.state.project.media.length === 3")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
@@ -305,7 +305,7 @@ with sync_playwright() as pw:
 
     # 8. 다른 작업을 열면 앞 작업의 영상·소리 파일을 놓아줘요. 소리째 푼 클립의 소리 길이는 푼 장면들 길이와 같아요
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    page.goto(PAGE); page.click('text="아니요"'); page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
     P(page, DROP + "(['.vid-view', [['움직임.mp4', 'video/mp4', '%s']], null, null])" % mp4); page.wait_for_function("(%s || { scenes: [] }).scenes.length === 1" % SQ, timeout=20000)
     P(page, "(() => { const x = %s.scenes[0]; x.from = 0.3; x.dur = 0.53; __potato.emit(); })()" % SQ)
     page.keyboard.press('Space'); page.wait_for_timeout(500); page.keyboard.press('Space'); page.wait_for_function("__potato.video.mediaCache().clips === 1 && __potato.video.mediaCache().sounds === 1")
@@ -321,7 +321,7 @@ with sync_playwright() as pw:
     # ---- 최종 검수: 장면 그림은 보일 때 풀어요(수백 장면도 메모리가 차지 않게), 영상 크기는 첫 장면 비율에 긴 쪽 1080, 움직임 장면도 고른 장면 바로 뒤에,
     #      영상 작업실의 되돌리기는 이 작업실 일만 ----
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.picked")
     page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
     ids = P(page, """(async () => { const S = __potato.store, ids = [], c = document.createElement('canvas'); c.width = 240; c.height = 160; const g = c.getContext('2d');
       for (let i = 0; i < 40; i++) { g.fillStyle = `hsl(${i * 9},70%,50%)`; g.fillRect(0, 0, 240, 160); ids.push((await S.addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `작은 ${i}.png`, { type: 'image/png' }))).id); }
@@ -346,7 +346,7 @@ with sync_playwright() as pw:
     # ---- 합친 뒤 검수: 작업실마다 되돌리기·다시 하기. 다른 작업실 일 너머로 되돌려도 이 작업실의 다시 하기가 남고(컷·영상), 다른 작업실의 다시 하기도 지우지 않아요.
     #      어느 차례로 되돌리고 다시 해도 처음 모양으로 돌아와요 ----
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.cut && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.image && __potato.cut && __potato.picked")
     ids = P(page, """(async () => { const S = __potato.store, ids = [], c = document.createElement('canvas'); c.width = 160; c.height = 120; const g = c.getContext('2d');
       for (let i = 0; i < 3; i++) { g.fillStyle = ['#c33', '#3c3', '#33c'][i]; g.fillRect(0, 0, 160, 120); ids.push((await S.addMedia(new File([await new Promise(r => c.toBlob(r, 'image/png'))], `색 ${i}.png`, { type: 'image/png' }))).id); }
       S.commit('그림 넣기'); return ids; })()""")

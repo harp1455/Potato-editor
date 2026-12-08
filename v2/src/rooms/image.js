@@ -1781,7 +1781,7 @@ function escape() {
 
 // ---- 복사·잘라내기·붙여넣기 (8.x처럼): 고른 곳이 있으면 그 조각, 없으면 고른 레이어. 다른 탭(그림판)에 붙이면 같은 자리에 들어가요 ----
 // 시스템 클립보드에는 표시 글만 남겨요: 그 뒤에 다른 곳에서 그림을 복사했으면 Ctrl+V가 그 그림을 넣어요
-const CLIP_MARK = '[감자 편집기 2.0 레이어]';
+const CLIP_MARK = '[포테 스튜디오 레이어]';
 let clip = null, markNext = false;
 function copyNow(cutting) {
   const c = canvasOf(), l = layerOf(); if (!c) return;

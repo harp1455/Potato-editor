@@ -1,6 +1,6 @@
-# 감자 편집기 부위 서버
+# 포테 스튜디오 부위 서버
 # See-through의 부위 나누기 모델(19부위, Apache-2.0, 24yearsold/l2d_sam_iter2)을 이 PC에서 돌려서
-# 감자 편집기의 "AI > 부위별로 레이어 나누기"에 결과를 돌려줘요. 그림은 이 PC 밖으로 나가지 않아요.
+# 포테 스튜디오의 "AI > 부위별로 레이어 나누기"에 결과를 돌려줘요. 그림은 이 PC 밖으로 나가지 않아요.
 #
 # 쓰는 법 (명령 프롬프트):
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121   (IOPaint를 깔았다면 이미 있어요)

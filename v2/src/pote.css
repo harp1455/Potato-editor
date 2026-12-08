@@ -67,6 +67,11 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .pal-chip { width: 190px; color: var(--faint); }
 .pal-chip kbd { background: none; padding: 0; font-size: 11px; color: var(--faint); }
 .top-gear { width: 32px; height: 32px; margin-left: 2px; }
+.win-gap { width: 6px; }
+.win-btn { align-self: stretch; width: 44px; display: grid; place-items: center; color: var(--dim); border-radius: 0; }
+.win-btn:hover { background: var(--hover); color: var(--text); }
+.win-btn.win-close:hover { background: #c42b1c; color: #fff; }
+.top:has(.win-btn) { padding-right: 0; }
 
 /* ---- 패널 ---- */
 .zone { background: var(--panel); }

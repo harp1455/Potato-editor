@@ -52,7 +52,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box()
@@ -261,7 +261,7 @@ with sync_playwright() as pw:
     # ======== 둘째 묶음: 새 작업에서 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(SEA); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box()
@@ -563,7 +563,7 @@ with sync_playwright() as pw:
     # ======== 넷째 묶음 (검수): 레이어 메뉴 맨 위의 넣기, 그림 하나뿐인 그림판의 색 맞추기, 끄는 동안 섞는 법·바탕색, 컷 페이지로 열 때 뒤집기 ========
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(A); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1"); page.wait_for_timeout(300)
     box = page.locator('.viewport').bounding_box()

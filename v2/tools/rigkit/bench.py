@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-# 감자 편집기 리깅 학습 도구: 기본 모델과 내 모델을 같은 시험용(test) 그림으로 견줘요 (앱의 '내 리깅 모델 견주기'와 같은 규칙).
+# 포테 스튜디오 리깅 학습 도구: 기본 모델과 내 모델을 같은 시험용(test) 그림으로 견줘요 (앱의 '내 리깅 모델 견주기'와 같은 규칙).
 #
 #   python bench.py --slot person --mine 결과/내-사람찾기.onnx            (기본 모델은 알아서 받아요)
 #   python bench.py --slot pose --mine 결과/내-관절찾기.onnx --base 원본모델/dw-ll_ucoco_384.onnx
 #   python bench.py --slot person --mine a.onnx --data data-20261207-101500   (자료 폴더를 고를 때. 기본은 가장 최근 것)
 #
-# 숫자가 감자 편집기 안에서 잰 것과 조금 다를 수 있어요(그림 줄이는 방법이 달라요). 다르면 앱이 기준이에요.
+# 숫자가 포테 스튜디오 안에서 잰 것과 조금 다를 수 있어요(그림 줄이는 방법이 달라요). 다르면 앱이 기준이에요.
 # 지표 (앱 tsbench.js와 같은 정의):
 #   상자(person·eye·detP·detH·detN): AP50(점수 차례로 IoU ≥ 0.5 짝짓기, 101점 보간), 문턱 위 재현율·정밀도, 사람 수 맞힌 비율(사람만)
 #   관절(pose, 정답 상자로 잘라서): OKS(COCO-WholeBody 시그마 133개), OKS AP(0.50~0.95 문턱 평균), 묶음별 PCK@0.05(상자 대각선),
@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 ORIG = HERE / '원본모델'
 OUT = HERE / '결과'
 HF = 'https://huggingface.co/'
-# 감자 편집기의 기본 모델과 같은 원래 파일 (앱 팩은 가중치만 16비트로 줄인 것이라 숫자가 아주 조금 달라요)
+# 포테 스튜디오의 기본 모델과 같은 원래 파일 (앱 팩은 가중치만 16비트로 줄인 것이라 숫자가 아주 조금 달라요)
 BASE = {
     'person': ('deepghs/anime_person_detection/resolve/main/person_detect_v1.1_n/model.onnx', 'person_detect_v1.1_n.onnx'),
     'detP': ('deepghs/anime_person_detection/resolve/main/person_detect_v1.3_s/model.onnx', 'person_detect_v1.3_s.onnx'),
@@ -477,7 +477,7 @@ def evaluate(slot, onnx_path, items, say_=say):
             say_(f'  {n + 1}/{len(items)}')
         m, ious = mask_metrics(pairs)
         return m, dict(zip(ids, [round(v, 4) for v in ious]))
-    raise SystemExit(f'{slot} 자리는 파이썬 견주기가 없어요. 감자 편집기 안에서 견줘 주세요.')
+    raise SystemExit(f'{slot} 자리는 파이썬 견주기가 없어요. 포테 스튜디오 안에서 견줘 주세요.')
 
 
 def fetch_base(slot):
@@ -518,7 +518,7 @@ def table(slot, a, b):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='감자 편집기 리깅 모델 견주기 (시험용 그림)')
+    ap = argparse.ArgumentParser(description='포테 스튜디오 리깅 모델 견주기 (시험용 그림)')
     ap.add_argument('--slot', required=True, choices=['person', 'eye', 'detP', 'detH', 'detN', 'pose', 'isnet'])
     ap.add_argument('--mine', required=True, help='내 모델 .onnx')
     ap.add_argument('--base', help='기본 모델 .onnx (없으면 받아요)')
@@ -526,7 +526,7 @@ def main():
     a = ap.parse_args()
     data = Path(a.data) if a.data else newest_data(HERE)
     if not data or not (data / 'coco' / 'coco_wholebody_test.json').exists():
-        say('시험용 자료가 없어요. 감자 편집기에서 내보낸 data- 폴더를 이 폴더에 넣어 주세요.')
+        say('시험용 자료가 없어요. 포테 스튜디오에서 내보낸 data- 폴더를 이 폴더에 넣어 주세요.')
         return 1
     items = load_test(data)
     if not items:

@@ -498,7 +498,7 @@ export async function packsPane(redraw) {
     window.__TAURI__ && window.__TAURI__.dialog && h('div.disk-pick', null,
       h('p.set-note', null, packDirOf() ? h('code.disk-path', null, packDirOf()) : '기본 자리 (C 드라이브의 사용자 폴더 안)', ' 팩은 모두 합치면 1GB가 넘어요. 바꾸면 이미 받은 팩도 새 폴더로 옮겨요.'),
       h('div.btn-row', null,
-        h('button.btn', { onclick: async () => { const T = window.__TAURI__, d = await T.dialog.open({ directory: true, title: 'AI 팩을 둘 폴더' }); if (!d) return; const to = await T.path.join(String(d), '감자편집기 AI 팩'); if (to === packDirOf()) return; await moveTo(to); redraw(); } }, '다른 폴더 고르기'),
+        h('button.btn', { onclick: async () => { const T = window.__TAURI__, d = await T.dialog.open({ directory: true, title: 'AI 팩을 둘 폴더' }); if (!d) return; const to = await T.path.join(String(d), '포테 스튜디오 AI 팩'); if (to === packDirOf()) return; await moveTo(to); redraw(); } }, '다른 폴더 고르기'),
         packDirOf() && h('button.btn', { onclick: async () => { await moveTo(''); redraw(); } }, '기본 자리로'))),
     h('b', null, '처리 장치'),
     h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드(WebGPU)가 되면 그쪽으로 빠르게 해요. 안 되면 CPU로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
@@ -679,7 +679,7 @@ async function drivesHere() {   // 설치판은 실제로 있는 디스크만, H
   const T = window.__TAURI__; if (!(T && T.fs)) return null;
   const out = []; for (const L of LETTERS) { try { if (await T.fs.exists(L + ':\\')) out.push(L); } catch (_) { /* 없음 */ } } return out.length ? out : null;
 }
-const toolBase = () => settings.get('toolDir') || ((settings.get('packDir') || 'C:').slice(0, 2) + '\\PotatoEditor');
+const toolBase = () => settings.get('toolDir') || ((settings.get('packDir') || 'C:').slice(0, 2) + '\\PoteStudio');
 function diskChooser(onChange) {
   const T = window.__TAURI__, set = v => { settings.set('toolDir', v); onChange(v); show.textContent = v; };
   const show = H('code.disk-path', null, toolBase());

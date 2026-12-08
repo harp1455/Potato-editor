@@ -40,7 +40,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     ctx = br.new_context(viewport={'width': 1440, 'height': 900}); ctx.add_init_script(FAKE)
     page = ctx.new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text=나중에 하기')
+    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text="아니요"')
     page.wait_for_function("window.__potato && __potato.packs"); page.evaluate("__potato.packs.packGet(['czM_detH'], () => {})")
     keys = page.evaluate(C); print(keys); assert keys == ['C:\\Users\\u\\AppData\\Roaming\\potato2\\packs\\files\\anime-head-detect.onnx.gz'], keys
     # 설정 > AI 팩: 다른 폴더 고르기 → E 드라이브로 옮겨요
@@ -48,12 +48,12 @@ with sync_playwright() as pw:
     page.wait_for_selector('text=기본 자리 (C 드라이브의 사용자 폴더 안)')
     if SHOTS: page.locator('.dlg').screenshot(path=os.path.join(SHOTS, 'packdir-1.png'))
     page.click('.disk-pick >> text=다른 폴더 고르기'); page.wait_for_selector('.toast >> text=옮겼어요', timeout=60000)
-    keys = page.evaluate(C); print(keys); assert keys == ['E:\\Stuff\\감자편집기 AI 팩\\anime-head-detect.onnx.gz'], keys
-    assert page.evaluate("__potato.settings.get('packDir')") == 'E:\\Stuff\\감자편집기 AI 팩'
+    keys = page.evaluate(C); print(keys); assert keys == ['E:\\Stuff\\포테 스튜디오 AI 팩\\anime-head-detect.onnx.gz'], keys
+    assert page.evaluate("__potato.settings.get('packDir')") == 'E:\\Stuff\\포테 스튜디오 AI 팩'
     page.wait_for_selector('.disk-pick >> text=기본 자리로')
     # 새 자리에서 받은 것으로 알아보고, 새로 받는 팩도 거기로 가요
     assert page.evaluate("__potato.packs.missingFiles(['czM_detH']).then(m => m.length)") == 0
-    page.evaluate("__potato.packs.packGet(['czM_detN'], () => {})"); keys = page.evaluate(C); assert 'E:\\Stuff\\감자편집기 AI 팩\\anime-hand-detect.onnx.gz' in keys and len(keys) == 2, keys
+    page.evaluate("__potato.packs.packGet(['czM_detN'], () => {})"); keys = page.evaluate(C); assert 'E:\\Stuff\\포테 스튜디오 AI 팩\\anime-hand-detect.onnx.gz' in keys and len(keys) == 2, keys
     # 기본 자리로 되돌리기
     page.click('.disk-pick >> text=기본 자리로'); page.wait_for_selector('.toast >> text=기본 자리', timeout=60000)
     keys = page.evaluate(C); print(keys); assert all(k.startswith('C:\\Users\\u\\AppData') for k in keys) and len(keys) == 2, keys
@@ -63,7 +63,7 @@ with sync_playwright() as pw:
     page.evaluate("__potato.run('help.iopaint')"); page.wait_for_function("document.querySelectorAll('.disk-pick option').length === 2")
     assert page.evaluate("[...document.querySelectorAll('.disk-pick option')].map(o => o.value)") == ['C', 'E']
     page.select_option('.disk-pick select', 'E'); t = page.locator('.iop-help').inner_text(); print([l for l in t.split('\n') if 'model-dir' in l or 'Python311' in l])
-    assert '--model-dir="E:\\PotatoEditor\\iopaint-models"' in t and 'E:\\PotatoEditor\\Python311' in t and '--no-cache-dir' in t
+    assert '--model-dir="E:\\PoteStudio\\iopaint-models"' in t and 'E:\\PoteStudio\\Python311' in t and '--no-cache-dir' in t
     page.evaluate("window.__pick = 'E:\\\\AI 도구'"); page.click('.disk-pick >> text=폴더 고르기'); page.wait_for_timeout(200)
     assert '--model-dir="E:\\AI 도구\\iopaint-models"' in page.locator('.iop-help').inner_text()
     if SHOTS: page.locator('.dlg').screenshot(path=os.path.join(SHOTS, 'packdir-2.png'))

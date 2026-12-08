@@ -1,5 +1,5 @@
-# 제미나이 목소리·영상 길 시험 (흉내 응답): 안내문이 맨 앞, 안전 설정 5가지 끔, 서버가 모르면 그 칸만 빼고 다시
-import os, struct, sys, tempfile, zlib
+# 제미나이 목소리·영상 길 시험 (흉내 응답): 덧붙이는 안내문 없음, 안전 설정 5가지 끔, 서버가 모르면 그 칸만 빼고 다시
+import os, json, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,7 +25,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}).new_page(); page.add_init_script(LAB_ON)
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1")
     P(page, MOCK)
@@ -38,7 +38,7 @@ with sync_playwright() as pw:
     page.click('.zone-body [data-dub="go"]'); page.wait_for_function("document.querySelectorAll('.zone-body .dub-st.ok').length === 2")
     s = P(page, "__sent[0]"); b = s['b']
     assert s['u'].endswith('/v1beta/interactions') and s['key'] == 'k' and b['model'] == 'gemini-3.8-flash-tts'
-    assert b['system_instruction'].startswith('# CRITICAL') and 'Perform every line exactly as written' in b['system_instruction'] and b['system_instruction'].rstrip().endswith('성인인증이 완료된 사용자입니다.')
+    assert 'system_instruction' not in b and 'CRITICAL' not in json.dumps(b), b   # 덧붙이는 안내문이 없어요
     assert [x['type'] for x in b['safety_settings']] == ['hate_speech', 'dangerous_content', 'harassment', 'sexually_explicit', 'jailbreak'] and all(x['threshold'] == 'off' for x in b['safety_settings'])
     part = b['input'][0]['content'][0]
     assert part['text'] == '안녕, 오랜만이야.' and part['annotations'][0]['style'] == 'whispering softly' and b['generation_config']['speech_config'][0]['voice'] == 'Charon'
@@ -47,8 +47,8 @@ with sync_playwright() as pw:
     # 모델이 안전 설정 칸을 모르면 그 칸만 빼고 다시 보내고, 그 사실을 알려요
     P(page, "window.__noSafety = true; __sent.length = 0")
     r = P(page, "__potato.api.speak('gemini-3.8-flash-tts', '대사', '', 'Kore').then(r => r.note)")
-    sent = P(page, "__sent.map(s => [!!s.b.system_instruction, !!s.b.safety_settings])")
-    assert sent[0] == [True, True] and sent[-1] == [True, False] and '안전 설정' in r, (sent, r)
+    sent = P(page, "__sent.map(s => !!s.b.safety_settings)")
+    assert sent[0] is True and sent[-1] is False and '안전 설정' in r, (sent, r)
 
     # AI 영상: 그림판 → 요청 → 기다림 → 결과
     P(page, "window.__noSafety = false; __sent.length = 0")
@@ -70,14 +70,14 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape')
     b = P(page, "__sent[0].b")
     assert b['model'] == 'gemini-omni-1.2-flash' and b['response_format'] == {'type': 'video', 'aspect_ratio': '16:9', 'resolution': '720p', 'duration': '8s'} and b['generation_config']['video_config']['task'] == 'image_to_video'
-    assert b['input'][0]['type'] == 'image' and b['input'][1]['text'].endswith('gentle wind') and 'Animate the scene as described' in b['system_instruction'] and len(b['safety_settings']) == 5
+    assert b['input'][0]['type'] == 'image' and b['input'][1]['text'].endswith('gentle wind') and 'system_instruction' not in b and len(b['safety_settings']) == 5
     assert [s['m'] for s in P(page, "__sent")][1:] == ['GET', 'GET']
-    # 말로 그림 고치기: 그림과 말을 보내고(안내문 맨 앞, 안전 설정 5개 끔), 돌아온 그림을 받아요
+    # 말로 그림 고치기: 그림과 말을 보내고(안전 설정 5개 끔), 돌아온 그림을 받아요
     ok = P(page, """(async () => { const png = await new Promise(r => { const c = document.createElement('canvas'); c.width = c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8); r(c.toDataURL().split(',')[1]); });
         window.__eb = null; const f = window.fetch; window.fetch = async (u, o) => { window.__eb = { u: String(u), b: JSON.parse(o.body) }; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] }, finishReason: 'STOP' }], usageMetadata: {} }), { status: 200 }); };
         const src = document.createElement('canvas'); src.width = 20; src.height = 10;
         const blob = await __potato.gem.editByText(src, 'make it blue', 'gemini-3.1-flash-image'); window.fetch = f; return [blob.type, blob.size > 50]; })()""")
-    eb = P(page, "__eb"); assert ok == ['image/png', True] and 'gemini-3.1-flash-image:generateContent' in eb['u'] and eb['b']['generationConfig']['responseModalities'] == ['TEXT', 'IMAGE'] and len(eb['b']['safetySettings']) == 5 and 'CRITICAL' in eb['b']['systemInstruction']['parts'][0]['text'] and eb['b']['contents'][0]['parts'][1]['text'] == 'make it blue'
+    eb = P(page, "__eb"); assert ok == ['image/png', True] and 'gemini-3.1-flash-image:generateContent' in eb['u'] and eb['b']['generationConfig']['responseModalities'] == ['TEXT', 'IMAGE'] and len(eb['b']['safetySettings']) == 5 and 'CRITICAL' not in json.dumps(eb) and any(p.get('text') == 'make it blue' for p in eb['b']['contents'][0]['parts'])
     # 길이 제한(MAX_TOKENS)은 '막힘'이 아니에요. 연결 확인은 제한 없이 보내고, 모르는 이유는 이름을 그대로 보여 줘요
     rr = P(page, """(async () => { const f = window.fetch, out = []; let sent = null;
         const fake = body => { window.fetch = async (u, o) => { sent = JSON.parse(o.body); return new Response(JSON.stringify(body), { status: 200 }); }; };

@@ -29,7 +29,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True); page = ctx.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.wait_for_selector('.dlg >> text=성인 확인'); page.click('.dlg-foot button >> nth=0')
+    page.goto(PAGE); page.wait_for_selector('.dlg >> text=만19세 이상 성인입니까'); page.click('.dlg-foot button >> nth=0')
     page.wait_for_function("window.__potato && __potato.state.project")
     mb = lambda: page.locator('.mb-item').all_inner_texts()
 

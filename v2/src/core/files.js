@@ -31,7 +31,7 @@ function walkEntry(en, dir, out) {
     more();
   });
 }
-// 끌어다 놓은 것(파일·폴더 섞여도 됨) → [{ file, dir }]. 하위 폴더까지 읽어요. ZIP은 풀어서 그 안의 그림을, 작업 파일(백업 ZIP·8.x .json)은 열어 줘요
+// 끌어다 놓은 것(파일·폴더 섞여도 됨) → [{ file, dir }]. 하위 폴더까지 읽어요. ZIP은 풀어서 그 안의 그림을, 작업 파일(백업 ZIP)은 열어 줘요
 // 놓는 순간에만 읽을 수 있어서, drop 이벤트 안에서 기다리지 않고 바로 불러야 해요.
 export function fromDrop(dt) {
   const items = [...(dt.items || [])].filter(i => i.kind === 'file');
@@ -50,7 +50,7 @@ export function fromDrop(dt) {
 
 // ---- ZIP과 작업 파일 ----
 export const isZip = f => /\.zip$/i.test(f.name || '') || /^application\/(x-)?zip/.test(f.type || '');
-export const isJob = f => /\.json$/i.test(f.name || '');   // 8.x 작업 파일
+export const isJob = f => /\.json$/i.test(f.name || '');   // 그림이 아닌 .json: 작업 파일 길로 보내 '열 수 없어요'를 알려요
 // 작업 파일(백업 ZIP, 8.x 작업 파일)을 여는 곳: main.js가 정해요. 그림을 넣는 곳 어디에 놓든 같은 길로 가요
 let opener = null;
 export const setOpener = f => { opener = f; };

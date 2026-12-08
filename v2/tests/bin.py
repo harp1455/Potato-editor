@@ -35,7 +35,7 @@ with sync_playwright() as pw:
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=나중에 하기')
+    page.goto(PAGE); page.click('text="아니요"')
 
     # 폴더째 넣기: 하위 폴더까지 나무 모양 그대로, 그림판은 만들지 않고 큰 그림도 풀어 두지 않아요
     with page.expect_file_chooser() as fc: page.click('[aria-label="폴더째 넣기"]')

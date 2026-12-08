@@ -93,7 +93,7 @@ export function toast(text, kind = '', act = null) {
 // ---- 대화 창 ----
 export function dialog({ title, body, buttons = [], wide = false, onClose, dismiss = true }) {
   const prev = document.activeElement;
-  const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+  const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' });
   const back = h('div.dlg-back', null, box);
   const close = v => { if (!back.isConnected) return; back.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
   const onKey = e => {
@@ -101,7 +101,7 @@ export function dialog({ title, body, buttons = [], wide = false, onClose, dismi
     if (e.key === 'Escape' && dismiss) { e.stopPropagation(); e.preventDefault(); close(); }
     else if (e.key === 'Tab') { const fs = [...box.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(x => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null); if (!fs.length) return; const a = document.activeElement, first = fs[0], last = fs.at(-1); if (!box.contains(a) || (e.shiftKey && a === first) || (!e.shiftKey && a === last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); } }
   };
-  box.append(h('div.dlg-head', null, h('h2', null, title), dismiss && h('button.icon-btn', { title: '닫기', 'aria-label': '닫기', onclick: () => close() }, icon('close'))));
+  if (title || dismiss) box.append(h('div.dlg-head', null, h('h2', null, title || ''), dismiss && h('button.icon-btn', { title: '닫기', 'aria-label': '닫기', onclick: () => close() }, icon('close'))));
   box.append(h('div.dlg-body', null, body));
   if (buttons.length) box.append(h('div.dlg-foot', null, buttons.map(b => h('button.btn' + (b.primary ? '.primary' : '') + (b.danger ? '.danger' : ''), { onclick: () => { if (!b.run || b.run() !== false) close(b.value); } }, b.label))));
   if (dismiss) back.addEventListener('pointerdown', e => { if (e.target === back) close(); });

@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1440, 'height': 860})
     page = ctx.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys && __potato.store && __potato.ai && __potato.cut && __potato.video")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.keys && __potato.store && __potato.ai && __potato.cut && __potato.video")
 
     # ---- K1: HTML판의 기본 키에는 브라우저가 먼저 가져가는 키(Ctrl+W·Ctrl+Shift+W·Ctrl+Tab·Ctrl+PageUp 등)가 없어요 ----
     assert P(page, "__potato.keys.isApp()") is False
@@ -179,17 +179,18 @@ with sync_playwright() as pw:
     while page.locator('.dlg').count(): page.keyboard.press('Escape'); page.wait_for_timeout(100)
     assert not errs, errs
 
-    # ---- K4: 사용법. 새로 바뀐 것이 맨 위, 8.x와 다른 키, 찾기, 내가 바꾼 키로 보여요 ----
+    # ---- K4: 사용법. 알아 두면 좋은 키가 맨 위, 찾기, 내가 바꾼 키로 보여요. 예전 판(알파·8.x) 이야기는 없어요 ----
     page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); shot(page, 'k03-help')
     secs = P(page, "[...document.querySelectorAll('.help-sec')].map(s => s.dataset.sec)")
-    assert secs[:3] == ['새로 바뀐 것', '8.x와 다른 키', '시작하기'], secs
+    assert secs[:2] == ['알아 두면 좋은 키', '시작하기'], secs
     for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '캐릭터 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
     rows = P(page, "[...document.querySelectorAll('.help tr')].map(r => [r.closest('.help-sec').dataset.sec, r.querySelector('th').textContent, r.querySelector('td').textContent])")
-    assert len(rows) > 110, len(rows)
+    assert len(rows) > 80, len(rows)
+    assert not [r for r in rows if any(w in r[0] + r[1] + r[2] for w in ('8.x', '알파', '감자 편집기', '2.0에서'))], [r for r in rows if any(w in r[0] + r[1] + r[2] for w in ('8.x', '알파', '감자 편집기', '2.0에서'))]
     dup = {}
     for s, a, b in rows: dup[(s, a)] = dup.get((s, a), 0) + 1
     assert all(v == 1 for v in dup.values()), [k for k, v in dup.items() if v > 1]   # 같은 칸에 같은 제목이 두 번 나오지 않게 (합쳐졌는지)
-    vexp = next(b for s, a, b in rows if s == '영상 작업실' and a == '내보내기'); assert vexp.startswith('Ctrl + E(8.x처럼 Ctrl+M도') and 'Ctrl+M.' not in vexp, vexp
+    vexp = next(b for s, a, b in rows if s == '영상 작업실' and a == '내보내기'); assert vexp.startswith('Ctrl + E(Ctrl+M도') and 'Ctrl+M.' not in vexp, vexp
     for s, a, b in rows:   # 자동 흰칠을 Ctrl+Shift+W로 안내하는 줄이 없어요 (바뀐 까닭으로만 나와요)
         if 'Ctrl+Shift+W' in b: assert '대신' in b or '바꿨어요' in b or '브라우저' in b, (s, a, b)
     assert any(s == '컷 작업실' and a == '단축키' and 'Alt + W 고른 컷 자동 흰칠(고른 컷이 없으면 이 페이지의 컷)' in b for s, a, b in rows)
@@ -201,7 +202,7 @@ with sync_playwright() as pw:
     assert '선화' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')] and '30장' in R[('일괄 처리 작업실', '그림판으로 열어서 검토하기')]
     assert '기다리기 / 멈추고 바꾸기' in R[('작업', '일이 도는 동안 바꾸기')] and '투명도' in R[('보관함', '저장할 때 NAI 정보')] and '백업 ZIP' in R[('보관함', '저장할 때 NAI 정보')]
     assert '원래 정보를 그대로 남겨요' not in ' '.join(R.values())   # 예전 안내가 남지 않게
-    for k in [('이미지 작업실', '대사 번역·다듬기'), ('이미지 작업실', '컷 페이지로'), ('컷 작업실', '빈 컷 채우기'), ('컷 작업실', '컷으로 돌려보내기'), ('영상 작업실', '메뉴'), ('NAI 정보·제미나이', 'API 금액과 예산'), ('새로 바뀐 것', 'NAI 정보 지키기'), ('새로 바뀐 것', '영상에 넣는 자리')]: assert k in R, k
+    for k in [('이미지 작업실', '대사 번역·다듬기'), ('이미지 작업실', '컷 페이지로'), ('컷 작업실', '빈 컷 채우기'), ('컷 작업실', '컷으로 돌려보내기'), ('영상 작업실', '메뉴'), ('NAI 정보·제미나이', 'API 금액과 예산')]: assert k in R, k
     assert any(s == '이미지 작업실' and a == '되돌리기' and '다른 탭에 다녀와도' in b for s, a, b in rows)   # 이미지 갈래가 고친 줄(옛 줄 대신)
     assert not [r for r in rows if any(w in r[1] + r[2] for w in ('NovelAI', 'NAIS3', 'Anlas'))]   # NovelAI·NAIS3 연동은 뺐어요 (안내도 남지 않게)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '흰칠'); page.wait_for_timeout(80)
@@ -216,7 +217,7 @@ with sync_playwright() as pw:
     # 내가 바꾼 키로 안내해요
     P(page, "__potato.settings.set('keys', { 'view.palette': 'Ctrl+P', 'ai.censor': 'Ctrl+Alt+W' })")
     H = P(page, "__potato.keys.help().flatMap(([s, r]) => r.map(([a, b]) => s + '|' + a + '|' + b))")
-    assert any(x.startswith('시작하기|명령 찾기|Ctrl + P를') for x in H) and any(x.startswith('8.x와 다른 키|자동 흰칠|Ctrl + Alt + W.') for x in H)
+    assert any(x.startswith('시작하기|명령 찾기|Ctrl + P를') for x in H) and any(x.startswith('알아 두면 좋은 키|자동 흰칠|Ctrl + Alt + W.') for x in H)
     P(page, "__potato.settings.set('keys', {})")
     assert P(page, "__potato.cmds().some(c => c.id === 'help.plan')") is False   # 포테 스튜디오: 알파의 '2.0에서 달라지는 것' 창은 뺐어요
     assert not errs, errs
@@ -327,7 +328,7 @@ with sync_playwright() as pw:
 
     # 아주 긴 AI 일: 나아가는 동안은 15분이 지나도 되돌리기를 계속 쉬고, 멈춘 채로 나아가지 않는 일과 그냥 잡은 것은 15분 뒤에 풀려요
     ctx = br.new_context(viewport={'width': 1200, 'height': 800}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.clock.install(); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.store && __potato.ai")
+    page.clock.install(); page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.store && __potato.ai")
     P(page, "(() => { window.F2 = __potato.store.hold(); return 1; })()")
     P(page, "(() => { window.J2 = __potato.ai.runJob('시험 4배', async (job, say) => { let n = 0; while (!window.DONE) { await new Promise(r => setTimeout(r, 60000)); say(`조각 ${++n}`); } return 1; }, { ai: false }); return 1; })()")
     P(page, "(() => { window.J3 = __potato.ai.runJob('시험 멈춘 일', async () => { await new Promise(r => { window.HANG = r; }); return 1; }, { ai: false }); return 1; })()")
@@ -340,7 +341,7 @@ with sync_playwright() as pw:
 
     # ---- 최종 검수: 작업실에 맞는 메뉴·명령 찾기·편집 메뉴, 8.x Ctrl+D, 작업실마다 되돌리기, 사용법 찾기 ----
     ctx = br.new_context(viewport={'width': 1280, 'height': 720}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A]); page.wait_for_function("__potato.state.project.media.length === 1")
     MID = P(page, "__potato.state.project.media[0].id"); P(page, "__potato.image.openMedias(['%s'])" % MID)
@@ -395,7 +396,7 @@ with sync_playwright() as pw:
     # ---- 합친 뒤 검수: 다른 작업실 명령은 어느 작업실에서나 꺼지고(메뉴 끝 '○○ 작업실에서 ▸'·명령 찾기) 그 키도 적지 않아요. 메뉴는 메뉴 줄 바로 아래에 열리고
     #      다시 누르면 닫혀요(720px에 들어가요). 캐릭터 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 몰래 되돌리지 않아요 ----
     ctx = br.new_context(viewport={'width': 1280, 'height': 720}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
+    page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.keys && __potato.store && __potato.image && __potato.cut && __potato.video && __potato.picked")
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
     fc.value.set_files([A]); page.wait_for_function("__potato.state.project.media.length === 1")
     MID = P(page, "__potato.state.project.media[0].id"); P(page, "__potato.image.openMedias(['%s'])" % MID); page.wait_for_function("__potato.state.project.canvases.length === 1")
@@ -445,7 +446,7 @@ with sync_playwright() as pw:
 
     # 설치판: 작업 바꾸기는 8.x처럼 Ctrl+Tab, 브라우저 키도 단축키로 고를 수 있어요
     ctx = br.new_context(viewport={'width': 1200, 'height': 800}); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
-    page.add_init_script("window.__TAURI__ = {};"); page.goto(PAGE); page.click('text=만 19세 이상입니다'); page.wait_for_function("__potato.keys")
+    page.add_init_script("window.__TAURI__ = {};"); page.goto(PAGE); page.click('text="예"'); page.wait_for_function("__potato.keys")
     assert P(page, "__potato.keys.isApp()") is True and KEYS(page, 'file.nextProject') == 'Ctrl+Tab' and KEYS(page, 'file.prevProject') == 'Ctrl+Shift+Tab' and KEYS(page, 'ai.censor') == 'Alt+W'
     assert not P(page, "__potato.keys.browserTakes('Ctrl+W')")
     keyDialog(page); bind(page, 'view.palette', ev={'key': 'w', 'code': 'KeyW', 'ctrlKey': True}); assert KEYS(page, 'view.palette') == 'Ctrl+W'

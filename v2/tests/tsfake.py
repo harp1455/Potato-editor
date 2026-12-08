@@ -72,7 +72,7 @@ def start(pw, files):
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     page.wait_for_function(READY)
     page.evaluate(PUT); page.evaluate(FAKE)
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')

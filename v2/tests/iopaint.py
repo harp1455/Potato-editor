@@ -22,7 +22,7 @@ ALPHA = """(async () => { const c = %s, cv = await __potato.image.flatten(c, c.l
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 900}).new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text=나중에 하기')
+    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1 && __potato.sel")
     assert page.evaluate(ALPHA) == 0

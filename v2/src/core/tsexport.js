@@ -205,7 +205,7 @@ export async function build(all, o = {}, say = () => {}, job = null) {
     for (const [key, lines] of [['segPerson', segP], ['segParts', segQ], ['detPerson', dP], ['detHead', dHd], ['detHand', dHn], ['detEye', dE]]) yolo[key].push({ sp, base: s.id, blob, txt: txt(lines) });
   }
   say('정답 파일 쓰는 중', 0.92);
-  const info0 = { description: '감자 편집기 Training Studio 학습 자료', version: FORMAT, contributor: '감자 편집기 ' + APP };
+  const info0 = { description: '포테 스튜디오 Training Studio 학습 자료', version: FORMAT, contributor: '포테 스튜디오 ' + APP };
   for (const sp of SPLITS) {
     const c = C[sp];
     add(`coco/instances_${sp}.json`, J({ info: info0, images: c.images, annotations: c.inst, categories: cat1 }));
@@ -218,7 +218,7 @@ export async function build(all, o = {}, say = () => {}, job = null) {
   const YO = [['yolo-seg/person', 'segPerson', ['person'], '사람 윤곽'], ['yolo-seg/parts', 'segParts', T.PARTS, '부위 윤곽 (parts-v1)'], ['yolo-det/person', 'detPerson', ['person'], '사람 상자'], ['yolo-det/head', 'detHead', ['head'], '머리 상자'], ['yolo-det/hand', 'detHand', ['hand'], '손 상자'], ['yolo-det/eye', 'detEye', ['eye'], '눈 상자']];
   for (const [path, key, names, what] of YO) {
     for (const r of yolo[key]) { if (r.txt == null) continue; if (o.yoloImages) add(`${path}/images/${r.sp}/${r.base}.${ext}`, r.blob); add(`${path}/labels/${r.sp}/${r.base}.txt`, r.txt, 'text/plain'); }
-    add(`${path}/data.yaml`, `# 감자 편집기 리깅 학습 자료 (${what}). 이름 차례를 바꾸지 마세요\n${o.yoloImages ? '' : '# 그림은 이 폴더에 없어요 (자료 폴더의 images/<나누기>/ 한 곳에 있어요). 학습 도구(train.py)가 가르칠 때 정답 글이 있는 그림만 이 모양으로 이어 붙여요.\n# 직접 쓸 때: python train.py --dry-run 을 켜면 작업/자료-<종류> 폴더에 Ultralytics가 바로 읽는 폴더를 만들어요 (또는 내보낼 때 "YOLO 폴더마다 그림 넣기"를 켜요).\n'}train: images/train\n${count.images.val ? 'val: images/val' : '# 검증용 그림이 없어서 학습용으로 검증해요 (샘플이 늘면 val이 생겨요)\nval: images/train'}\n${count.images.test ? 'test: images/test\n' : ''}nc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`, 'text/yaml');
+    add(`${path}/data.yaml`, `# 포테 스튜디오 리깅 학습 자료 (${what}). 이름 차례를 바꾸지 마세요\n${o.yoloImages ? '' : '# 그림은 이 폴더에 없어요 (자료 폴더의 images/<나누기>/ 한 곳에 있어요). 학습 도구(train.py)가 가르칠 때 정답 글이 있는 그림만 이 모양으로 이어 붙여요.\n# 직접 쓸 때: python train.py --dry-run 을 켜면 작업/자료-<종류> 폴더에 Ultralytics가 바로 읽는 폴더를 만들어요 (또는 내보낼 때 "YOLO 폴더마다 그림 넣기"를 켜요).\n'}train: images/train\n${count.images.val ? 'val: images/val' : '# 검증용 그림이 없어서 학습용으로 검증해요 (샘플이 늘면 val이 생겨요)\nval: images/train'}\n${count.images.test ? 'test: images/test\n' : ''}nc: ${names.length}\nnames: [${names.map(n => `'${n}'`).join(', ')}]\n`, 'text/yaml');
   }
   // 표·설명
   add('kp133.json', J({ order: 'coco-wholebody-133 (DWPose와 같은 차례)', names: K.NAMES, names_ko: K.NAMES_KO, groups: K.GROUPS, flip_pairs: K.FLIP_PAIRS, side: K.SIDE, skeleton: K.SKELETON, sigmas: K.SIGMAS, rig: K.RIG, left_is: '캐릭터의 왼쪽 (COCO 규칙)' }));
@@ -237,7 +237,7 @@ export async function build(all, o = {}, say = () => {}, job = null) {
   const issues = []; for (const s of all.slice().sort((a, b) => (a.id < b.id ? -1 : 1))) { if (s.review.status === 'excluded') continue; for (const e of s.errors || []) if (e.stage === 'rig') issues.push({ id: s.id, name: nameOf(s), status: s.review.status, pid: e.pid, person: ((s.persons.find(p => p.pid === e.pid) || {}).name) || null, code: e.code, text: T.RIG_ERRORS[e.code] || e.code, note: e.note || '' }); }
   add('engine-issues.json', J({ format: 'potato-engine-issues/1', app: APP, note: '학습 자료가 아니라 캐릭터 움직이기 엔진을 고칠 목록이에요.', items: issues }));
   const crlf = t => '﻿' + t.replace(/\r?\n/g, '\r\n');
-  add('읽어보기.txt', crlf(`감자 편집기 Training Studio 학습 자료 (${dir})\n\n확정한 샘플 ${items.length}장 (학습용 ${count.images.train}, 검증용 ${count.images.val}, 시험용 ${count.images.test}), 사람 ${count.persons}명.\n\n` +
+  add('읽어보기.txt', crlf(`포테 스튜디오 Training Studio 학습 자료 (${dir})\n\n확정한 샘플 ${items.length}장 (학습용 ${count.images.train}, 검증용 ${count.images.val}, 시험용 ${count.images.test}), 사람 ${count.persons}명.\n\n` +
     'images/          그림 (NAI 정보 없이 다시 구운 것)\ncoco/            COCO 형식 정답: 사람 윤곽(instances), 부위(parts), 관절 17점(person_keypoints), 관절 133점(coco_wholebody), 가려진 모양(amodal, 있을 때만)\nyolo-seg/        YOLO 윤곽 자료 (사람, 부위 20가지)\nyolo-det/        YOLO 상자 자료 (사람, 머리, 손, 눈)\nkp133.json       관절 점 133개 이름·좌우 짝\nparts-v1.json    부위 20가지 이름\ninfo.json        자료 정보 (개수, 나누기, 만든 모델, 자료 지문)\nengine-issues.json  캐릭터 움직이기 엔진이 틀린 곳 (학습에는 안 써요)\n\n' +
     '정답 없음(0, 0, 0)인 관절 점은 짐작했거나 아직 안 본 점이에요. 학습할 때 빼고 봐요.\n시험용(test) 그림은 학습에 쓰지 마세요. 기본 모델과 내 모델을 견줄 때만 써요.\nYOLO 윤곽은 구멍을 나타내지 못해요(형식 한계). 구멍까지 맞는 정답은 coco/의 RLE 마스크예요.\n\n' + LICENSE + '\n'), 'text/plain');
   return { dir, files, count, problems: P.problems, skipped: P.skipped, info };

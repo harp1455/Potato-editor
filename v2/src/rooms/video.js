@@ -2008,7 +2008,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.zoomIn', title: '시간 막대 크게 보기', menu: null, keys: '=', words: '확대 타임라인', enabled: any, run: () => zoomTo(V.pps * 1.5) });
   addCmd({ id: 'video.zoomOut', title: '시간 막대 작게 보기', menu: null, keys: '-', words: '축소 타임라인', enabled: any, run: () => zoomTo(V.pps / 1.5) });
   addCmd({ id: 'video.zoomFit', title: '시간 막대 전체 보기', menu: null, group: 'view', keys: '\\', words: '맞추기 타임라인', enabled: any, run: () => { zoomTo(fitPps()); if (UI) UI.strip.scrollLeft = 0; } });
-  addCmd({ id: 'video.split', title: '지금 시각에서 장면 나누기', menu: '영상', group: 'scene', keys: 'Ctrl+B', words: '자르기 컷 split 8.x ctrl+k', enabled: () => { const s = seqOf(); return !!s && V.t > 0.05 && V.t < total(s) - 0.05; }, run: () => splitAt(V.t) });
+  addCmd({ id: 'video.split', title: '지금 시각에서 장면 나누기', menu: '영상', group: 'scene', keys: 'Ctrl+B', words: '자르기 컷 split ctrl+k', enabled: () => { const s = seqOf(); return !!s && V.t > 0.05 && V.t < total(s) - 0.05; }, run: () => splitAt(V.t) });
   // 넘김: 고른 장면(없으면 재생 막대가 있는 장면)으로 넘어올 때
   const trIds = () => { const s = seqOf(), L = picks(s); if (L.length) return L.map(x => x.id); const n = sceneNow(s), i = n ? s.scenes.indexOf(n.x) : -1; return i > 0 ? [n.x.id] : s.scenes[1] ? [s.scenes[1].id] : []; };
   addCmd({ id: 'video.trans', title: '장면 넘김 고르기…', menu: '영상', group: 'scene', words: '전환 트랜지션 페이드 서서히 밀기 번쩍 특수 넘기기', enabled: any, run: () => transDialog(trIds()) });

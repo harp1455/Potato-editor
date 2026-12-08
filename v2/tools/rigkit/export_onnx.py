@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-# 감자 편집기 리깅 학습 도구: 가르친 모델을 감자 편집기가 원래 모델과 똑같이 읽는 .onnx로 내보내고, 넣기 전에 앱과 같은 검사를 해요.
+# 포테 스튜디오 리깅 학습 도구: 가르친 모델을 포테 스튜디오가 원래 모델과 똑같이 읽는 .onnx로 내보내고, 넣기 전에 앱과 같은 검사를 해요.
 #
 #   python export_onnx.py --check 결과/내-사람찾기.onnx --slot person     (앱의 '내 리깅 모델 넣기'와 같은 검사)
 #   python export_onnx.py --pose 작업/기록/pose/best.pt --out 결과/내-관절찾기.onnx
 #   python export_onnx.py --yolo 작업/기록/person/weights/best.pt --slot person --out 결과/내-사람찾기.onnx
 #
-# 자리(slot)는 감자 편집기의 모델 자리 이름이에요:
+# 자리(slot)는 포테 스튜디오의 모델 자리 이름이에요:
 #   person = 사람 찾기(캐릭터 움직이기), eye = 눈 찾기, detP / detH / detN = 사람·머리·손 찾기(사람별로 나누기),
 #   pose = 관절 점 133개 찾기, isnet = 인물 윤곽, people = 인물별 나누기, samD = 윤곽 따기 디코더(실험)
 import argparse
@@ -20,9 +20,9 @@ try:
 except Exception:
     pass
 
-PROBE = (1, 3, 320, 416)    # 길쭉한 크기: 크기가 고정된 모델이면 여기서 걸려요 (감자 편집기는 그림 비율대로 넣어요)
+PROBE = (1, 3, 320, 416)    # 길쭉한 크기: 크기가 고정된 모델이면 여기서 걸려요 (포테 스튜디오는 그림 비율대로 넣어요)
 ANCH = 40 * 52 + 20 * 26 + 10 * 13
-MAX_OPSET = 20              # 감자 편집기의 AI 실행 도구(onnxruntime-web 1.31)가 여는 판
+MAX_OPSET = 20              # 포테 스튜디오의 AI 실행 도구(onnxruntime-web 1.31)가 여는 판
 SLOTS = {
     'person': dict(kind='yolo1', names=['person'], label='사람 찾기 (캐릭터 움직이기)'),
     'eye': dict(kind='yolo1', names=['eye'], label='눈 찾기'),
@@ -66,7 +66,7 @@ def meta_of(path):
 
 
 def add_meta(path, extra):
-    """ONNX 머리에 감자 편집기가 읽는 정보(metadata_props)를 더해요: potato_slot, names, imgsz, dataset_hash, base_sha256, trained_at"""
+    """ONNX 머리에 포테 스튜디오가 읽는 정보(metadata_props)를 더해요: potato_slot, names, imgsz, dataset_hash, base_sha256, trained_at"""
     import onnx
     m = onnx.load(str(path))
     have = {p.key: p for p in m.metadata_props}
@@ -82,7 +82,7 @@ def add_meta(path, extra):
 
 
 def check(path, slot):
-    """감자 편집기의 판정과 같은 규칙. 맞으면 {slot, outputs, meta}, 아니면 Bad(우리말 오류)"""
+    """포테 스튜디오의 판정과 같은 규칙. 맞으면 {slot, outputs, meta}, 아니면 Bad(우리말 오류)"""
     import numpy as np
     import onnxruntime as ort
     if slot not in SLOTS:
@@ -90,7 +90,7 @@ def check(path, slot):
     S = SLOTS[slot]
     meta, opset = meta_of(path)
     if opset and opset > MAX_OPSET:
-        raise Bad(f'opset {opset}은 감자 편집기가 열 수 없어요 ({MAX_OPSET} 이하로 내보내 주세요).')
+        raise Bad(f'opset {opset}은 포테 스튜디오가 열 수 없어요 ({MAX_OPSET} 이하로 내보내 주세요).')
     if meta.get('potato_slot') and meta['potato_slot'] != slot:
         raise Bad(f"이 모델은 '{SLOTS.get(meta['potato_slot'], {}).get('label', meta['potato_slot'])}' 자리용이에요.")
     try:
@@ -192,7 +192,7 @@ def export_pose(pt, out, extra=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='감자 편집기 리깅 모델 내보내기·검사')
+    ap = argparse.ArgumentParser(description='포테 스튜디오 리깅 모델 내보내기·검사')
     ap.add_argument('--check', help='검사할 .onnx')
     ap.add_argument('--slot', choices=list(SLOTS), help='모델 자리')
     ap.add_argument('--yolo', help='Ultralytics .pt → .onnx')

@@ -64,7 +64,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
     page = br.new_context(viewport={'width': 1440, 'height': 860}, accept_downloads=True).new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto(PAGE); page.click('text=만 19세 이상입니다')
+    page.goto(PAGE); page.click('text="예"')
     page.wait_for_function("__potato.ai && __potato.ai.aiHooks.czr && __potato.ai.aiHooks.czl && __potato.packs && __potato.store && __potato.image")
     P(page, PUT % "['czWasm', 'czM_deep', 'czM_deepn', 'czM_segN', 'czM_samE', 'czM_samD']"); P(page, CZ); P(page, FAKE)
     P(page, "window.showDirectoryPicker = undefined")

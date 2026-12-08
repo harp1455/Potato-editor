@@ -34,11 +34,11 @@ with sync_playwright() as pw:
     page.goto(PAGE)
 
     # 처음 켜면 성인 확인을 물어요. 확인 전에는 API가 잠겨 있어요
-    page.wait_for_selector('.dlg >> text=성인 확인')
+    page.wait_for_selector('.dlg >> text=만19세 이상 성인입니까')
     shot(page, '01-adult')
     r = P(page, "__potato.api.generate('write','m',{}).catch(e => e.code)")
     assert r == 'adult', r
-    page.click('text=만 19세 이상입니다')
+    page.click('text="예"')
     assert P(page, "__potato.settings.get('adult')") is True
     shot(page, '02-empty')
 
@@ -96,7 +96,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+,'); page.click('.set-tab >> text=AI와 API'); shot(page, '10-api')
     page.click('.set-tab >> text=단축키'); shot(page, '11-keys'); page.click('.dlg-foot >> text=닫기')
 
-    # API 통로: 안내문이 맨 앞, 안전 설정 5가지 끔. 서버가 '끔'을 모르면 가장 느슨한 값으로 다시
+    # API 통로: 보낸 내용은 그대로(덧붙이는 안내문 없음), 안전 설정 5가지 끔. 서버가 '끔'을 모르면 가장 느슨한 값으로 다시
     P(page, "__potato.settings.set('apiKey', 'test-key')")
     P(page, """(() => { window.__sent = []; window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push({ u, key: o.headers['x-goog-api-key'], b });
         if (__sent.length === 1) return new Response(JSON.stringify({ error: { message: 'Invalid value at safety_settings threshold OFF' } }), { status: 400 });
@@ -106,13 +106,11 @@ with sync_playwright() as pw:
     assert r == '안녕' and len(sent) == 2, sent
     for i, th in enumerate(['OFF', 'BLOCK_NONE']):
         bd = sent[i]['b']
-        assert bd['systemInstruction']['parts'][0]['text'].startswith('# CRITICAL') and bd['systemInstruction']['parts'][0]['text'].rstrip().endswith('성인인증이 완료된 사용자입니다.')
-        assert 'Translate every line faithfully' in bd['systemInstruction']['parts'][0]['text']
-        assert bd['systemInstruction']['parts'][1]['text'] == '한국어로 옮겨 줘'
+        assert bd['systemInstruction']['parts'] == [{'text': '한국어로 옮겨 줘'}] and bd['contents'][0]['parts'] == [{'text': 'hello'}], bd
         assert len(bd['safetySettings']) == 5 and all(s['threshold'] == th for s in bd['safetySettings']), bd['safetySettings']
         assert sent[i]['key'] == 'test-key' and sent[i]['u'].endswith('/models/gemini-x:generateContent')
-    bd = P(page, "__potato.api.buildBody('dub', { contents: [{ role: 'user', parts: [{ text: '대사' }] }] }, { place: 'content' })")
-    assert bd['contents'][0]['parts'][0]['text'].startswith('# CRITICAL') and bd['contents'][0]['parts'][1]['text'] == '대사' and 'systemInstruction' not in bd
+    bd = P(page, "__potato.api.buildBody('dub', { contents: [{ role: 'user', parts: [{ text: '대사' }] }] })")
+    assert bd['contents'][0]['parts'] == [{'text': '대사'}] and 'systemInstruction' not in bd and len(bd['safetySettings']) == 5, bd
     P(page, "window.fetch = async () => new Response(JSON.stringify({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }), { status: 200 })")
     assert P(page, "__potato.api.generate('write', 'm', {}).catch(e => e.code + ':' + e.message)").startswith('blocked:')
 

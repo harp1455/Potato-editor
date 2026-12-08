@@ -24,7 +24,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch_persistent_context(tempfile.mkdtemp(), channel='chrome', viewport={'width': 1440, 'height': 860}, args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
     page = br.new_page()
     errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
-    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text=나중에 하기')
+    page.goto('http://127.0.0.1:%d/index.html' % srv.server_address[1]); page.click('text="아니요"')
     with page.expect_file_chooser() as fc: page.click('.empty-room >> text=그림 열기')
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
     page.evaluate("__potato.run('ai.peopleAuto')"); page.wait_for_selector('.dlg >> text=AI 팩 받기'); page.click('.dlg-foot >> text=받기')

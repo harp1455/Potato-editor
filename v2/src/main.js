@@ -25,7 +25,7 @@ import { registerApiCost } from './ui/apicost.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
 import { costOf, money, won, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
-import { preamble, check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear, setUseTag } from './api/gemini.js';
+import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear, setUseTag } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -61,8 +61,6 @@ function registerCmds() {
   addCmd({ id: 'file.backup', title: '이 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 작업 파일', run: () => backup([state.project.id]) });
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
   addCmd({ id: 'file.restore', title: '백업 들여오기…', menu: '파일', group: 'import', words: '불러오기 열기 zip 옮기기 되살리기 복원', run: () => pickJobs('.zip,application/zip') });
-  addCmd({ id: 'file.importAlpha', title: '알파 작업 가져오기…', menu: '파일', group: 'import', words: '감자 편집기 2 알파 옮기기 예전 작업', run: () => importAlphaFlow() });
-  addCmd({ id: 'file.import8', title: '8.x 작업 파일 가져오기…', menu: '파일', group: 'import', words: '예전 작업 옮기기 json 열기', run: () => pickJobs('.json,application/json') });
   // 작업(보관함·그림판·페이지·장면)을 이 컴퓨터에 저장해요. 이미지 작업실에서 그림판이 있으면 Ctrl+S는 '고친 그림판 모두 저장'(그림 파일)이 먼저라 메뉴에 키를 적지 않아요
   addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
   addCmd({ id: 'edit.undo', title: '되돌리기', menu: '편집', keys: 'Ctrl+Z', enabled: canUndo, run: undo });
@@ -124,12 +122,27 @@ function build() {
   els.gear = h('button.icon-btn.top-gear', { 'aria-label': '설정', onclick: () => run('app.settings') }, icon('gear'));
   const top = h('header.top', null,
     h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' })),
-    els.menubar, els.proj, h('span.grow'), els.switch, h('span.grow'), els.pal, els.send, els.out, els.gear);
+    els.menubar, els.proj, h('span.grow'), els.switch, h('span.grow'), els.pal, els.send, els.out, els.gear, ...winButtons());
+  // 설치판: 윈도우 제목 줄이 없어서 이 위 막대가 대신해요. 빈 곳을 끌면 창이 옮겨지고, 두 번 누르면 최대화·되돌리기
+  if (winApi()) { top.dataset.tauriDragRegion = ''; top.querySelectorAll('.grow, .brand').forEach(x => { x.dataset.tauriDragRegion = ''; }); }
   els.work = h('div.work');
   els.center = h('main.center');
   els.status = h('footer.status');
   app.append(top, h('div.body', null, els.work), els.status);
   document.body.append(app);
+}
+// 창 단추 (설치판에서만): 최소화 · 최대화/되돌리기 · 닫기
+const winApi = () => { const T = window.__TAURI__; return T && T.window && T.window.getCurrentWindow ? T.window.getCurrentWindow() : null; };
+function winButtons() {
+  const w = winApi(); if (!w) return [];
+  const max = h('button.win-btn', { 'aria-label': '최대화', title: '최대화', onclick: () => w.toggleMaximize() }, winIcon('max'));
+  const sync = async () => { let on = false; try { on = await w.isMaximized(); } catch (_) { /* 모르면 그대로 */ } max.replaceChildren(winIcon(on ? 'restore' : 'max')); max.title = max.ariaLabel = on ? '이전 크기로' : '최대화'; };
+  sync(); try { w.onResized(sync); } catch (_) { /* 크기 알림을 못 받아도 단추는 돼요 */ }
+  return [h('span.win-gap'), h('button.win-btn', { 'aria-label': '최소화', title: '최소화', onclick: () => w.minimize() }, winIcon('min')), max, h('button.win-btn.win-close', { 'aria-label': '닫기', title: '닫기', onclick: () => w.close() }, winIcon('close'))];
+}
+function winIcon(k) {
+  const d = { min: 'M1 5.5h9', max: 'M1.5 1.5h8v8h-8z', restore: 'M3.5 1.5h6v6 M1.5 3.5h6v6h-6z', close: 'M1.5 1.5l8 8 M9.5 1.5l-8 8' }[k], NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 11 11'); s.setAttribute('width', '11'); s.setAttribute('height', '11'); p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '1'); s.append(p); return s;
 }
 function renderMenubar() {
   els.menubar.replaceChildren(...menusFor(roomOf().id).map((name, i, all) => {
@@ -234,68 +247,44 @@ function applyTheme() { const t = settings.get('theme'); document.documentElemen
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
-// 단축키는 내가 바꾼 키로 보여요 (K). 8.x와 달라진 키는 '8.x와 다른 키'에 모아요
+// 단축키는 내가 바꾼 키로 보여요 (K). 헷갈리기 쉬운 키는 '알아 두면 좋은 키'에 모아요
 function helpSections() {
   const K = id => fmtKeys(keysOf(id)) || '단축키 없음', app = isApp(), redoY = fmtKeys(keysOf('edit.redoY')), redo = [fmtKeys(keysOf('edit.redo')), redoY].filter(Boolean).join('·') || '단축키 없음';   // 다른 키(Ctrl+Y)를 비웠으면 빼고 보여요
   return [
-    ['새로 바뀐 것', [
-      ['AI 영상: 제미나이 Omni 1.2', "AI 영상이 gemini-omni-1.2-flash로 바뀌었어요(구글이 1.1 요청도 1.2로 보내요). 창이 1. 만드는 방식(그림 한 장 움직이기·첫 장면→끝 장면 잇기·참고 그림으로 새로 만들기·글로만 만들기) → 2. 재료 → 3. 움직임·소리(대사·효과음·음악) → 4. 길이(3~15초)·화질 차례로 바뀌었어요. 만든 영상은 오른쪽에서 '말로 고치기', '뒤로 이어 만들기'(30초까지), '고화질로 완성하기'로 다듬고, 다듬은 판은 v2, v3…로 쌓여요. 영상 작업실에서는 장면을 오른쪽 단추로 눌러 '앞뒤 장면 잇기'를 써요. 사용법의 'AI 영상 만들기'에 차례대로 적어 뒀어요."],
-      ['AI 가르치기·내 리깅 모델·견주기', "학습 자료 ZIP에 학습 도구(학습하기.bat, 코랩 노트)가 같이 들어가요. 사람·눈·머리·손 찾기와 관절 점 모델을 내 그림으로 더 가르치고, 설정 > AI 팩 > 내 리깅 모델에서 모델팩 하나로 넣어요(3판까지 기억, 이전 판으로·기본으로). AI 메뉴의 '내 리깅 모델 견주기…'로 시험용 그림에서 기본 모델과 점수를 견줘요. 눈 상자는 '다 봤어요'를 누른 것만 학습 자료에 들어가요."],
-      ['학습 데이터 모음과 내보내기', "캐릭터 작업실의 '학습 데이터 모음…'에서 모은 샘플을 상태·나누기·문제로 걸러 보고, 비슷한 그림을 묶어 보고, 여러 개를 한꺼번에 제외하거나 검수중으로 되돌려요. '내보내기…'를 누르면 확정한 샘플만 COCO(사람 윤곽·부위·관절 17점·133점)와 YOLO(윤곽·상자) 학습 자료로 ZIP이나 폴더에 넣어요. 사용법의 'Training Studio (학습 데이터 만들기)'에 자세히 적어 뒀어요."],
-      ['AI 정답 고치기 (학습 데이터)', "캐릭터 작업실의 레이어 줄에서 '정답 고치기'를 누르면, 캐릭터 움직이기 AI가 찾은 사람·관절·윤곽을 보며 틀린 곳을 고쳐 학습 데이터로 모아요. 그림과 정답은 이 컴퓨터에만 저장돼요. 자세한 것은 사용법의 'Training Studio (학습 데이터 만들기)'를 봐요."],
-      ['흰칠 모델 직접 가르치기', "검토하며 고친 흰칠로 자동 흰칠 모델을 내 그림에 맞게 더 가르쳐요. AI 메뉴의 '흰칠 모델 가르칠 자료 내보내기…'로 학습 자료와 학습 도구(두 번 눌러 켜는 학습하기.bat, 코랩 노트)를 받고, 가르친 모델은 설정 > AI 팩 > 내 검열 모델에 넣어요. 사용법의 '흰칠 모델 직접 가르치기'에 차례대로 적어 뒀어요."],
-      ['그림판 저장', `이미지 작업실에서 고친 그림판은 탭에 ●가 붙고, ${K('file.saveChanged')} 한 번에 고른 폴더로 모두 저장해요(같은 이름은 덮어써서 바로 반영). 지금 그림판만은 ${K('file.saveCur')}, 열린 그림판 모두는 ${K('file.saveAll')}. 형식·크기·NAI 정보·이름·번호·하위 폴더·고칠 때마다 바로 저장은 파일 메뉴의 그림 저장 설정에서 골라요. 내보내기(${K('file.export')})는 다른 곳에 따로 만드는 사본이에요.`],
-      ['이미지 작업실 만화·보정', `그림판에 바로 말풍선(${K('layer.addBubble')})·효과음·도형·카메라 틀을 넣고, 대사는 ${K('layer.aiText')}로 번역·다듬어요. '이 그림판을 컷 페이지로 열기'로 컷 작업실로 넘겨요. 수평 맞추기(${K('canvas.level')}), 레이어 묶기(${K('layer.group')}), 보정의 색조·채도·밝기(HSL)·레벨·채널 곡선·LUT·색 맞추기(다른 그림 색에 맞추기, ${K('layer.colorMatch')})가 들어왔어요.`],
-      ['여러 장 자동 흰칠과 검토', `${K('ai.censorAll')}로 열린 그림판 모두를 흰칠하고, ${K('ai.czReview')}(자동 흰칠 검토)로 위쪽 검토 줄을 띄워 ←/→로 넘기며 확인해요. 일괄 처리에서도 '그림판으로 열어서 검토하기'로 같은 줄에서 보고 '일괄 처리 마저 하기'로 끝내요.`],
-      ['컷 ↔ 이미지', `컷 그림을 이미지 작업실에서 고치고(${K('ai.cutEdit')}), 다 고치면 같은 키(${K('ai.toCut')})의 '컷으로 돌려보내기'로 컷에 다시 넣어요. 고치면서 넣은 말풍선·글자는 컷 위에 따로 놓여서 컷 작업실에서 이어 고쳐요.`],
-      ['빈 컷 채우기', `보관함에서 여러 장을 빈 컷 위에 놓거나 '고른 그림으로 컷 채우기'를 누르면 빈 컷을 읽는 차례대로 채워요. 컷 작업실의 ${K('cut.censor')}는 고른 컷(없으면 이 페이지)을 흰칠하고, ${K('cut.aiText')}는 고른 대사를 번역·다듬어요.`],
-      ['보관함 찾기', `${K('bin.find')}로 이름·폴더·NAI 프롬프트를 찾고, 거르기(깔때기) 단추로 NAI 정보·사용 중·안 쓰는 그림만 봐요.`],
-      ['NAI 정보 지키기', '투명도에 숨은 프롬프트(다른 프로그램을 거친 NAI 그림)까지 알아봐요. 그림판 내보내기·일괄 처리·폴더째 저장은 처음엔 NAI 정보 지우기이고, 숨은 것까지 지워요.'],
-      ['일이 도는 동안 작업 바꾸기', "AI 일이나 내보내기가 도는 동안 다른 작업으로 바꾸려 하면 '기다리기 / 멈추고 바꾸기'를 물어요."],
-      ['영상에 넣는 자리', '보관함 그림·파일·움직임 장면은 고른 장면 바로 뒤에 들어가요(고른 장면이 없으면 재생 막대에 가까운 장면 경계). 영상 크기는 8.x처럼 첫 장면 비율에 긴 쪽 1080이에요.'],
-      ['작업실마다 되돌리기', `컷·영상 작업실의 ${K('edit.undo')}는 그 작업실에서 한 일만 되돌려요(8.x처럼). 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 몰래 되돌아가지 않고, 어디서 되돌리는지 알려 줘요. 캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 되돌리지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 이 작업실의 다시 하기(${redo})는 그대로 남아요.`],
-      ['메뉴', '메뉴가 지금 작업실에 맞게 짧아졌어요. 다른 작업실에서만 하는 명령은 여기서 꺼지고(보이지 않는 컷 페이지·장면·그림판이 몰래 바뀌지 않게) 메뉴 맨 아래 \'○○ 작업실에서 ▸\'에 모여 있어요. 메뉴는 메뉴 줄 바로 아래에 열리고 길면 그 안에서 굴러가요. 편집 메뉴에는 지금 작업실의 잘라내기·복사·붙여넣기·복제·지우기·모두 고르기가 있어요(8.x처럼). 명령 찾기도 지금 작업실 것부터 보여 줘요.'],
-      ['이미지 작업실', '그림판(탭)마다 따로 되돌리기, 여러 장 열고 PageUp·PageDown으로 넘기기, 자르기 도구와 그림 크기·캔버스 크기 창, 글자를 그 자리에서 고치기, 레이어 여러 개 고르기·끌어서 순서·합치기, 붓 크기 원과 스포이트, 보정 프리셋·원본 보기·보정 복사, 다른 그림판에도 넣기, 범위·형식·NAI 정보를 고르는 내보내기가 8.x처럼 돌아왔어요.'],
-      ['컷 작업실', '긴 웹툰 페이지를 폭에 맞춰 보고 스크롤 막대로 넘겨요. 자동 흰칠이 컷 속 그림을 따라가고, 여럿을 골라 함께 키우고 돌리고, 마지막에 쓴 설정을 기억해요. 가린 판·원본 판 내보내기, AI로 번역·다듬기 창, 효과음 팩, 펜 필압과 가리기 지우개, 요소 목록 끌어서 차례 바꾸기가 들어왔어요.'],
-      ['영상 작업실', '시간 막대와 재생 키(J·K·L), 미리보기에서 글자·그림을 끌어 고치기, 글자 꾸미기·자막·SRT, 넘김 고르기 창, 효과 빠른 묶음, 움짤 내보내기(용량 맞추기·예상 용량), 영상을 한 장씩 풀기, AI 중간 장면 2·4·8배, 여러 장면 한꺼번에 바꾸기, 줄마다 목소리를 고르는 AI 더빙이 들어왔어요.'],
-      ['작업과 보관함', '새 작업 창(페이지 크기), 작업 바꾸기와 최근 작업, 미리보기가 있는 작업 목록(이름 바꾸기·복제), 백업 ZIP과 들여오기, 8.x 작업 파일 가져오기, 보관함의 고른 차례 번호, 일괄 처리의 내 방법·자동 흰칠 확인·선화·보관함 폴더로 받기가 들어왔어요.'],
-      ['AI 도구', '아래 상태 줄에서 도는 AI 일을 보고 바로 멈춰요. AI 결과 레이어는 원래 레이어를 따라 움직이고, 선화·거리 흐림 창이 생겼어요. 그림에 든 NAI 정보 보기·프롬프트로 찾기, 이번 달 API 금액과 예산, 제미나이 일의 예상 금액도 있어요. 아주 오래 걸리는 AI 일(큰 그림 4배, 장이 많은 AI 중간 장면)도 끝까지 결과가 들어가요.'],
-      ['화면', `왼쪽·오른쪽·아래 자리를 접고, ${K('view.focus')}로 패널을 모두 숨겨 그림만 크게 봐요.`],
-      ['단축키와 사용법', `HTML판에서 브라우저 창을 닫아 버리던 Ctrl+Shift+W 대신 자동 흰칠은 ${K('ai.censor')}예요. 작업 바꾸기는 ${app ? `${K('file.nextProject')}(HTML판은 Ctrl + \`)` : `${K('file.nextProject')}(설치판은 Ctrl + Tab)`}예요. 한글 자판으로 둔 채 눌러도 V·B·[ ] 같은 단축키가 들어요. 단축키 창은 작업실마다 묶여 있고 찾기 칸이 있어요. 이 사용법도 위쪽 찾기 칸으로 찾아요.`]]],
-    ['8.x와 다른 키', [
+    ['알아 두면 좋은 키', [
       ['자동 흰칠', `${K('ai.censor')}. 컷 작업실에서는 고른 컷을, 고른 컷이 없으면 이 페이지의 컷을 모두 가려요(${K('cut.censor')}). HTML판에서 Ctrl+Shift+W는 브라우저 창 전체를 닫아서 바꿨어요.`],
-      ['작업 바꾸기', app ? `${K('file.nextProject')} (8.x처럼). HTML판에서는 브라우저가 Ctrl+Tab을 먼저 가져가서 Ctrl + \`(숫자 1 왼쪽 글쇠)를 써요.` : `${K('file.nextProject')} (숫자 1 왼쪽 글쇠, Tab 바로 위). 브라우저가 Ctrl+Tab을 먼저 가져가서(브라우저 탭 넘기기) 바꿨어요. 설치판은 8.x처럼 Ctrl+Tab이에요.`],
-      ['명령 찾기', `${K('view.palette')}. 8.x 영상의 나누기(Ctrl+K)는 2.0에서 ${K('video.split')}예요.`],
-      ['영상 내보내기', `${K('video.export')} (8.x처럼 Ctrl+M도 돼요).`],
-      ['다시 하기', `${K('edit.redo')}.${redoY ? ` 8.x처럼 ${redoY}도 돼요.` : ''}`],
-      ['자유 변형', `8.x의 Ctrl+T 대신 옮기기 도구(V)의 손잡이로 바로 크기를 바꾸고 돌려요. 뒤틀기는 ${K('layer.liquify')}예요.`],
-      ['앞뒤 그림판', 'PageUp·PageDown (8.x의 이미지 편집처럼).' + (app ? ' 설치판은 Ctrl+PageUp·PageDown도 되고, 그림판이 여럿이면 이미지 작업실의 Ctrl+Tab도 그림판을 넘겨요.' : '')],
+      ['작업 바꾸기', app ? `${K('file.nextProject')}. HTML판에서는 브라우저가 Ctrl+Tab을 먼저 가져가서 Ctrl + \`(숫자 1 왼쪽 글쇠)를 써요.` : `${K('file.nextProject')} (숫자 1 왼쪽 글쇠, Tab 바로 위). 브라우저가 Ctrl+Tab을 먼저 가져가서(브라우저 탭 넘기기) 바꿨어요. 설치판은 Ctrl+Tab이에요.`],
+      ['명령 찾기', `${K('view.palette')}. 영상 나누기는 ${K('video.split')}예요.`],
+      ['영상 내보내기', `${K('video.export')} (Ctrl+M도 돼요).`],
+      ['다시 하기', `${K('edit.redo')}.${redoY ? ` ${redoY}도 돼요.` : ''}`],
+      ['자유 변형', `옮기기 도구(V)의 손잡이로 바로 크기를 바꾸고 돌려요. 뒤틀기는 ${K('layer.liquify')}예요.`],
+      ['앞뒤 그림판', 'PageUp·PageDown.' + (app ? ' 설치판은 Ctrl+PageUp·PageDown도 되고, 그림판이 여럿이면 이미지 작업실의 Ctrl+Tab도 그림판을 넘겨요.' : '')],
       ['붓 크기', '[ ]. 이미지 작업실의 붓, 컷 작업실의 펜·가리기 붓, 일괄 처리의 흰칠 확인 창, 뒤틀기 창에서 같아요.'],
-      ['레이어 복제', `이미지 작업실은 ${K('layer.dup')}예요. 고른 곳이 없으면 8.x처럼 Ctrl + D도 복제예요(고른 곳이 있으면 Ctrl + D는 고르기 풀기). 컷·영상 작업실의 Ctrl + D는 요소·장면 복제 그대로예요.`],
-      ['모두 고르기', `이미지 작업실의 ${K('sel.all')}는 그림판 전체를 고르는 곳(점선)으로 골라요. 컷 작업실은 8.x처럼 요소를 모두 골라요.`],
+      ['레이어 복제', `이미지 작업실은 ${K('layer.dup')}예요. Ctrl + D는 고르기 풀기예요. 컷·영상 작업실의 Ctrl + D는 요소·장면 복제 그대로예요.`],
+      ['모두 고르기', `이미지 작업실의 ${K('sel.all')}는 그림판 전체를 고르는 곳(점선)으로 골라요. 컷 작업실은 요소를 모두 골라요.`],
       ['HTML판에서 못 쓰는 키', 'Ctrl+W(탭 닫기), Ctrl+Shift+W(창 닫기), Ctrl+Tab·Ctrl+PageUp·PageDown(탭 넘기기), Ctrl+T·Ctrl+N(새 탭·창)은 브라우저가 먼저 가져가요. 단축키 창에서도 이런 키는 고를 수 없어요(설치판은 돼요).']]],
     ['시작하기', [
       ['그림 넣기', '그림이나 폴더를 창에 끌어다 놓거나, 파일 메뉴의 그림 열기·폴더째 넣기를 써요. 넣은 그림은 왼쪽 보관함에 이름의 숫자 차례(1, 2, 10)로 모여요.'],
       ['작업실', '위쪽 단추나 Alt+1~5로 이미지, 컷, 영상, 캐릭터, 일괄 처리를 오가요.'],
       ['명령 찾기', `${K('view.palette')}를 누르고 하고 싶은 일을 적으면 어느 메뉴에 있든 바로 찾아요.`],
-      ['메뉴', `메뉴는 지금 작업실에 맞게 바뀌어요. ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요(마우스를 올리거나 →로 열고, ←나 Esc로 닫아요). 다른 작업실에서만 하는 명령은 메뉴 맨 아래 '○○ 작업실에서 ▸'에 꺼진 채 있어요(그 작업실로 가서 써요. 그 키도 그 작업실에서만 들어요). 메뉴가 길면 그 안에서 굴려요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
+      ['메뉴', `메뉴는 지금 작업실에 맞게 바뀌어요. ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요(마우스를 올리거나 →로 열고, ←나 Esc로 닫아요). 다른 작업실에서만 하는 명령은 메뉴 맨 아래 '○○ 작업실에서 ▸'에 꺼진 채 있어요(그 작업실로 가서 써요. 그 키도 그 작업실에서만 들어요). 메뉴는 메뉴 줄 바로 아래에 열리고, 길면 그 안에서 굴려요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
       ['저장', `작업은 저절로 저장돼요. 이미지 작업실에서 고친 그림은 ${K('file.saveChanged')}로 고른 폴더에 그림 파일로 저장해요(아래 그림판 저장). 작업을 파일로 따로 남기거나 다른 컴퓨터로 옮기려면 파일 메뉴의 이 작업 백업을 써요.`],
       ['단축키', '이 창 아래의 단축키 보기(도움말 메뉴의 단축키 보기·바꾸기)에서 작업실마다 묶어 보고 바꿔요. 같은 키라도 작업실이 다르면 따로 쓰고, 지금 작업실 것이 먼저예요. 한글 자판으로 둔 채 눌러도 단축키가 들어요(글자 칸에 적는 동안은 빼고요).'],
-      ['HTML판과 설치판', app ? '지금은 설치판이에요. 브라우저가 가져가는 키가 없어서 8.x처럼 Ctrl+Tab으로 작업을 바꿔요.' : `지금은 HTML판이에요. 브라우저가 Ctrl+W·Ctrl+Tab 같은 키를 먼저 가져가서 작업 바꾸기는 ${K('file.nextProject')}, 자동 흰칠은 ${K('ai.censor')}예요. 설치판은 작업 바꾸기가 8.x처럼 Ctrl+Tab이에요.`]]],
+      ['HTML판과 설치판', app ? '지금은 설치판이에요. 브라우저가 가져가는 키가 없어서 Ctrl+Tab으로 작업을 바꿔요.' : `지금은 HTML판이에요. 브라우저가 Ctrl+W·Ctrl+Tab 같은 키를 먼저 가져가서 작업 바꾸기는 ${K('file.nextProject')}, 자동 흰칠은 ${K('ai.censor')}예요. 설치판은 작업 바꾸기가 Ctrl+Tab이에요.`]]],
     ['작업', [
       ['새 작업', `${K('file.new')}. 이름, 시작할 작업실, 컷이면 페이지 크기(웹툰, 만화, A4, 정사각, 직접)를 한 번에 정해요. 그 창에 그림·폴더·ZIP을 끌어 놓으면 바로 시작해요. 지금 작업이 비어 있으면 새로 만들지 않고 그 자리를 써요.`],
       ['작업 바꾸기', `작업 이름 옆 단추나 파일 메뉴의 최근 작업에서 골라요. ${K('file.nextProject')}로 바로 전 작업으로 가고, Ctrl을 누른 채 한 번 더 누르면 더 앞의 작업으로 가요(Shift와 함께면 거꾸로). 최근에 오간 작업 셋은 되돌리기 기록이 이어져요. 지금 작업을 저장하지 못하는 때(저장 공간이 꽉 참 등)에는 내용을 잃지 않게 바꾸지 않아요.`],
       ['일이 도는 동안 바꾸기', `AI 일이나 내보내기처럼 하던 일이 도는 동안 다른 작업으로 바꾸려 하면(작업 목록·최근 작업·${K('file.nextProject')}·새 작업·백업 들여오기) '기다리기 / 멈추고 바꾸기'를 물어요. 기다리면 끝났을 때 알려 드려요. 멈추고 바꾸기는 작업 바꾸기를 막는 일만 멈춰요. AI 영상·더빙·AI 팩 받기는 그대로 계속되고, AI 영상은 시작한 작업에 들어가요.`],
+      ['작업실마다 되돌리기', `컷·영상 작업실의 ${K('edit.undo')}는 그 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 몰래 되돌아가지 않고, 어디서 되돌리는지 알려 줘요. 캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 되돌리지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 이 작업실의 다시 하기(${redo})는 그대로 남아요.`],
       ['작업 목록', `${K('file.projects')}. 미리보기, 담긴 것(그림·페이지·장면), 고친 때, 크기를 보고 이름 바꾸기·복제·백업·지우기를 해요. 복제는 번역판·수정판을 만들 때 써요(그림 파일은 함께 써요).`],
       ['백업', '파일 메뉴의 이 작업 백업·모든 작업 백업으로 ZIP 하나에 그림까지 담아요. 백업 들여오기에서 같은 작업이 이미 있으면 사본으로, 덮어쓰기, 건너뛰기 중에 골라요. 아주 큰 백업(4GB 넘게)도 돼요.'],
-      ['파일 끌어 놓기', 'ZIP을 창이나 보관함에 놓으면 풀어서 ZIP 이름 폴더로 넣어요. 윈도우·알집·반디집으로 묶은 ZIP의 한글 폴더 이름도 그대로예요. 백업 ZIP은 들여오고, 8.x 작업 파일(.json)은 새 작업으로 가져와요.'],
-      ['8.x 작업 가져오기', '파일 메뉴의 8.x 작업 파일 가져오기나 창에 끌어 놓기로 8.x처럼 새 작업으로 열어요. 그림은 보관함으로, 페이지는 컷 작업실로 가요. 컷에 겹친 그림(8.x 레이어)도 자리·크기·돌리기·뒤집기·진하기 그대로이고, 레이어 이름·진하기·섞는 법·숨기기·잠그기와 펜의 필압 굵기, 가리기의 지우개 획도 옮겨요.']]],
+      ['파일 끌어 놓기', 'ZIP을 창이나 보관함에 놓으면 풀어서 ZIP 이름 폴더로 넣어요. 윈도우·알집·반디집으로 묶은 ZIP의 한글 폴더 이름도 그대로예요. 백업 ZIP은 들여와요.']]],
     ['보기', [
       ['자리 접기', '보기 메뉴의 왼쪽·오른쪽·아래 자리 접기, 또는 경계를 두 번 눌러요. 탭 이름만 가장자리에 남고, 누르면 그 패널로 펼쳐져요. 작업실마다 따로 기억해요.'],
       ['그림만 크게', `${K('view.focus')}로 패널을 모두 숨기고, 한 번 더 누르면 돌아와요. 전체 화면(${K('view.full')})과 함께 쓰면 그림 칸이 가장 넓어요. 아래 상태 줄도 보기 메뉴에서 끌 수 있어요.`],
       ['확대·축소', `${K('view.in')}·${K('view.out')}로 그림판을 키우고 줄여요. + 글쇠처럼 Shift를 함께 누르거나 숫자판의 +·-를 눌러도 돼요(브라우저 화면이 커지지 않아요). ${K('view.fit')}은 화면에 맞추기, ${K('view.100')}은 실제 크기예요. 컷 작업실도 같고, 영상 작업실의 시간 막대는 -·+예요.`]]],
     ['보관함', [
-      ['놓기', '두 번 누르거나 Enter를 누르면 지금 작업실에 놓여요. 이미지 작업실은 레이어로, 컷 작업실은 컷으로(고른 컷이 있으면 그 컷에, 여러 장이면 빈 컷부터), 영상 작업실은 고른 장면 바로 뒤에(고른 장면이 없으면 재생 막대에 가까운 장면 경계에, 처음 자리면 맨 끝에) 들어가요. 우클릭 메뉴도 작업실에 맞게 바뀌어요. 컷 작업실에서 한 번 눌러 바로 놓으려면(8.x처럼) 설정 > 화면에서 바꿔요.'],
+      ['놓기', '두 번 누르거나 Enter를 누르면 지금 작업실에 놓여요. 이미지 작업실은 레이어로, 컷 작업실은 컷으로(고른 컷이 있으면 그 컷에, 여러 장이면 빈 컷부터), 영상 작업실은 고른 장면 바로 뒤에(고른 장면이 없으면 재생 막대에 가까운 장면 경계에, 처음 자리면 맨 끝에) 들어가요. 우클릭 메뉴도 작업실에 맞게 바뀌어요. 컷 작업실에서 한 번 눌러 바로 놓으려면 설정 > 화면에서 바꿔요.'],
       ['여러 장 고르기', 'Ctrl이나 Shift를 누르고 누르면 여러 장이 골라지고, 고른 차례대로 번호가 붙어요. 세로로 자동 배치와 장면 넣기가 이 번호 차례를 따라요. Esc나 아래쪽 풀기로 풀어요.'],
       ['키', '보관함을 누른 뒤에는 화살표로 옮겨 다니고, Delete는 보관함 그림만 빼요(Shift·Ctrl과 함께 눌러도 레이어·컷·장면은 그대로). F2 이름 바꾸기, Ctrl+A 모두 고르기.'],
       ['찾기와 거르기', `${K('bin.find')}(어느 작업실에서든)나 보관함 위쪽 찾기 칸에 적으면 그림 이름·폴더 이름·그림에 든 NAI 프롬프트에서 찾아요. 여러 낱말을 적으면 모두 들어간 그림만, 태그처럼 찾으려면 쉼표로 나눠요(blue eyes, smile). 밑줄은 띄어쓰기로 봐요. ↓나 Enter는 찾은 첫 그림으로 가고, Esc는 적은 말을 지워요. 옆의 거르기(깔때기) 단추로 NAI 정보 있는 그림·사용 중인 그림·안 쓰는 그림·새로 온 그림(NEW)만 봐요. 찾는 동안 Ctrl+A와 '모두 고르기'는 보이는 그림만 골라요. 예전에 넣은 그림의 프롬프트는 쉬는 틈에 읽어요.`],
@@ -383,7 +372,7 @@ function helpSections() {
       ['파일 넣기', `${K('video.open')}로, 또는 컴퓨터에서 끌어 놓아서 그림·영상·움짤·소리 파일을 바로 넣어요. 장면 줄에 놓으면 놓은 자리에 끼워 넣고, 소리는 놓은 시각의 소리 줄에 들어가요(미리보기에 놓으면 재생 막대 자리에). 메뉴 영상의 맨 위에도 있어요.`],
       ['시간 막대', '장면을 누르면 고르면서 누른 자리로 가요. 장면을 끌면 순서가, 장면 경계를 끌면 길이가 바뀌어요(재생 막대에 붙어요. Alt를 누르면 안 붙어요). 위 눈금을 누르거나 끌면 그 시각으로 가요. Ctrl+휠이나 -·+로 크게·작게, \\로 전체를 봐요.'],
       ['재생', 'Space 재생·멈춤, ←·→ 한 장씩(Shift와 함께면 5장), ↑·↓ 앞뒤 장면 경계, Home·End 처음·끝. J·K·L은 거꾸로·멈춤·빨리 감기예요(또 누르면 더 빨라져요).'],
-      ['장면 다루기', `${K('video.selectAll')} 모두 고르기, Esc 고르기 풀기, ${K('video.dup')} 복제, ${K('video.split')} 재생 막대 자리에서 나누기(8.x의 Ctrl+K는 2.0에서 명령 찾기예요), Delete 지우기, ${K('video.addText')} 글자 얹기. 장면을 오른쪽 단추로 누르면 '누른 자리에서 나누기'도 있어요. 나누거나 복제해도 움직임이 끊기지 않고 따로 고쳐져요.`],
+      ['장면 다루기', `${K('video.selectAll')} 모두 고르기, Esc 고르기 풀기, ${K('video.dup')} 복제, ${K('video.split')} 재생 막대 자리에서 나누기(Ctrl+K는 명령 찾기예요), Delete 지우기, ${K('video.addText')} 글자 얹기. 장면을 오른쪽 단추로 누르면 '누른 자리에서 나누기'도 있어요. 나누거나 복제해도 움직임이 끊기지 않고 따로 고쳐져요.`],
       ['여러 장면 한꺼번에', '장면을 여러 개 고르면 오른쪽 칸에서 빠르기(0.5~3배), 거꾸로, 부메랑, 반으로 솎기, 효과 없이를 한 번에 해요. 움짤·영상에서 나온 장면은 \'같은 움짤 장면 모두 고르기\'로 한꺼번에 골라요.'],
       ['Delete', '장면 줄이나 미리보기에서 고른 것을 지워요. 보관함 그림을 누른 채 Delete를 누르면 보관함에서 빼기예요.'],
       ['미리보기에서 고치기', '글자·그림·자막을 누르면 골라져요. 끌면 옮겨지고(가운데에 붙어요, Alt를 누르면 안 붙어요), 모서리를 끌거나 휠을 굴리면 크기, 위쪽 동그라미를 끌면 돌아가요(Shift를 누르면 15°씩). 글자를 두 번 누르면 바로 고쳐 적어요. 자막은 위아래로 끌면 자리가 바뀌어요.'],
@@ -402,11 +391,11 @@ function helpSections() {
       ['컷·그림판을 장면으로', "메뉴 영상 > 컷 작업실 페이지를 장면으로 넣기(컷 작업실에서는 컷 메뉴의 '영상 작업실로 보내기'나 우클릭의 '영상 장면으로 보내기…'도 같아요)에서 고른 것만·컷마다 장면 하나·지금 페이지·모든 페이지를 골라요. 말풍선·글자까지 보이는 그대로 들어가요. 이미지 작업실 그림판은 우클릭이나 레이어 메뉴의 '컷·영상 작업실로 보내기 ▸ 그림판을 영상 작업실 장면으로 보내기'로 넣어요."],
       ['움짤 불러오기', 'GIF·WebP는 장마다 머무는 시간을 그대로 지켜요. 한 장짜리 그림은 보통 장면 하나로 들어가요.'],
       ['영상을 한 장씩 풀기', '메뉴 영상 > 종류별로 불러오기 > 영상을 한 장씩 장면으로 풀어 불러오기에서 구간(위 영상을 멈추고 \'지금 자리\'), 초당 장 수, 크기를 고르면 몇 장이 되는지 보여요(한 번에 900장까지). 넣은 영상 클립은 오른쪽 단추 > \'이 영상 장면을 한 장씩 풀기\'로 그 구간만 풀어요(소리는 소리 줄로 옮겨요). 풀어 낸 장은 보관함에 쌓이지 않아요.'],
-      ['영상 크기', '처음 넣은 장면의 비율에 긴 쪽 1080으로 정해져요(8.x처럼. 작은 그림이나 움짤이 먼저 들어와도 영상이 작아지지 않고, 큰 영상 클립은 1920까지 그대로). 오른쪽 칸 \'크기\'에서 세로 4:5, 첫 장면 비율(긴 쪽 720~1920), \'직접 넣기…\'도 골라요.'],
+      ['영상 크기', '처음 넣은 장면의 비율에 긴 쪽 1080으로 정해져요(작은 그림이나 움짤이 먼저 들어와도 영상이 작아지지 않고, 큰 영상 클립은 1920까지 그대로). 오른쪽 칸 \'크기\'에서 세로 4:5, 첫 장면 비율(긴 쪽 720~1920), \'직접 넣기…\'도 골라요.'],
       ['AI 중간 장면', '2·4·8배로 사이에 장을 그려 넣어요. \'느리게\'를 고르면 늘어난 만큼 슬로모션이 돼요. 그림이 확 바뀌는 곳은 건너뛰고(켜면 이어요), 영상 클립 장면도 이을 수 있어요. 도는 동안에는 되돌리기를 쉬고(아주 오래 걸려도 끝까지 들어가요), 멈추면 다 그린 사이만 넣어요. 그린 장은 끝에 한꺼번에 들어가서, 도는 동안 글자를 얹었어도 되돌리기 한 번에 중간 장면만 빠져요. 도는 동안 내보내려 하면 먼저 물어봐요.'],
       ['AI 영상으로 바꾸기', '장면을 오른쪽 단추로 누르고 \'AI 영상으로 바꾸기…\'를 고르면, 그 그림을 첫 장면으로 제미나이가 영상을 만들어요. 다 되면 그 장면이 영상으로 바뀌어요.'],
       ['앞뒤 장면 잇기', "그림 장면을 고르고(또는 붙어 있는 두 그림 장면을 고르고) 오른쪽 단추 메뉴의 '앞뒤 장면 잇기… (AI 영상)'을 누르면, 앞 장면 그림에서 시작해 뒤 장면 그림에서 끝나는 영상(10초까지)을 만들어요. 다 되면 두 장면 사이에 넣거나 앞 장면을 바꿔요. 되돌리기로 돌아가요."],
-      ['내보내기', `${K('video.export')}(8.x처럼 Ctrl+M도 돼요). MP4, GIF, WebP로 저장해요. 파일 이름은 작업 이름으로 시작하고, 바꾸면 이 영상에 기억해요.`],
+      ['내보내기', `${K('video.export')}(Ctrl+M도 돼요). MP4, GIF, WebP로 저장해요. 파일 이름은 작업 이름으로 시작하고, 바꾸면 이 영상에 기억해요.`],
       ['움짤 내보내기', 'GIF·WebP는 안 움직이는 곳을 한 장으로 합쳐서 가벼워요. 내보내기 창에서 크기(움짤은 긴 쪽 800 추천), 초당 장 수, 색 수, 색 경계 부드럽게, 화질을 골라요. \'용량 맞추기\'에 MB를 적으면 넘을 때 줄여서 다시 만들고, \'예상 용량 보기\'로 미리 재요. 고른 것은 형식마다 기억해요.'],
       ['메뉴', `영상 메뉴에서 ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요: '종류별로 불러오기'(영상·움짤·한 장씩 풀기·소리 파일), '더 얹기·자막', '재생 막대 옮기기', '장면 더'. 마우스를 올리거나 →로 열고, ←나 Esc로 닫아요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`]]],
     ['캐릭터 작업실', [
@@ -605,8 +594,7 @@ async function projectsDialog() {
   const list = h('div.proj-list'), find = h('input.text', { type: 'search', placeholder: '작업 이름으로 찾기', 'aria-label': '작업 찾기', oninput: () => draw() }), use = h('p.set-note.proj-use'), urls = [];
   const d = dialog({ title: '작업 목록', wide: true, onClose: () => urls.forEach(u => URL.revokeObjectURL(u)), body: h('div.vid-form', null, find, list, use,
     h('div.btn-row', null, h('button.btn.small', { onclick: () => backup([state.project.id]), title: '지금 작업과 그 안의 그림을 ZIP 파일 하나로 저장해요. 다른 컴퓨터로 옮기거나 따로 남겨 둘 때 써요.' }, '이 작업 백업'), h('button.btn.small', { onclick: () => backup(null), title: '모든 작업을 ZIP 파일 하나로 저장해요. 그림이 많으면 파일이 커요.' }, '모든 작업 백업'),
-      h('button.btn.small', { onclick: () => pickJobs('.zip,application/zip', { stay: true, after: draw }), title: '백업 ZIP을 작업 목록에 들여와요. 같은 작업이 이미 있으면 사본으로 넣을지, 덮어쓸지 물어요.' }, '백업 들여오기…'),
-      h('button.btn.small', { onclick: () => pickJobs('.json,application/json', { after: () => d.close() }), title: '8.x의 "작업 파일 저장"으로 만든 .json을 새 작업으로 가져와요. 여러 개를 한 번에 골라도 돼요.' }, '8.x 파일 가져오기…'))),
+      h('button.btn.small', { onclick: () => pickJobs('.zip,application/zip', { stay: true, after: draw }), title: '백업 ZIP을 작업 목록에 들여와요. 같은 작업이 이미 있으면 사본으로 넣을지, 덮어쓸지 물어요.' }, '백업 들여오기…'))),
     buttons: [{ label: '닫기' }, { label: '새 작업…', primary: true, run: () => { newDialog(); } }] });
   const row = p => {
     const now = p.id === state.project.id, img = h('span.proj-thumb', { 'aria-hidden': 'true' });
@@ -638,7 +626,7 @@ async function backup(ids, name) {
     b.done(ok ? `작업 ${r.count}개를 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.` : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
-// 파일 고르기 → 작업 파일 열기 (백업 ZIP, 8.x 작업 파일)
+// 파일 고르기 → 작업 파일 열기 (백업 ZIP)
 function pickJobs(accept, o = {}) {
   const i = h('input', { type: 'file', accept, multiple: true });
   i.onchange = async () => { const fs = [...i.files]; if (!fs.length) return; await openJobs(fs, o); if (o.after) o.after(); };
@@ -649,7 +637,7 @@ async function openJobs(files, o = {}) {
   const pk = async f => isZip(f) || (await f.slice(0, 4).text().catch(() => '')) === 'PK\x03\x04', zips = [], olds = [];   // 이름이 .zip이 아니어도 속을 보고
   for (const f of files) (await pk(f) ? zips : olds).push(f);
   for (const f of zips) await restoreFlow(f, o);
-  if (olds.length) await import8Flow(olds);
+  for (const f of olds) toast(`'${f.name}'은 열 수 없는 파일이에요. ${APP_NAME}의 백업 ZIP이나 그림 파일을 놓아 주세요.`, 'err');
 }
 const askHow = (dup, fresh) => new Promise(res => dialog({ title: '백업 들여오기', onClose: v => res(v || null),
   body: h('div', null,
@@ -679,50 +667,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   } catch (e) { b.done('백업을 들여오다가 멈췄어요. ' + (e.message || ''), 'err'); }
   finally { if (info.close) info.close(); }
 }
-// 알파(감자 편집기 2) 작업 가져오기: 같은 브라우저에 알파 작업이 남아 있으면 바로, 없으면 알파에서 만든 백업 파일로 옮겨요
-async function importAlphaFlow() {
-  const { readAlphaDb } = await import('./core/backup.js');
-  let info = null; try { info = await readAlphaDb(); } catch (e) { logErr('알파 작업 가져오기', e.message || String(e)); }
-  if (info && info.projects.length) { await restoreFlow(null, { info }); return; }
-  if (info && info.close) info.close();
-  const v = await new Promise(res => dialog({ title: '알파 작업 가져오기', onClose: v => res(v || null),
-    body: h('div', null,
-      h('p.dlg-text', null, '포테 스튜디오는 알파(감자 편집기 2)와 작업을 따로 보관해요. 이 컴퓨터에서 바로 읽을 수 있는 알파 작업이 없어요.'),
-      h('p.dlg-text', null, "알파를 열고 파일 메뉴의 '모든 작업 백업…'으로 ZIP 파일을 만든 뒤, 그 파일을 여기로 가져오면 작업이 그대로 옮겨져요.")),
-    buttons: [{ label: '닫기' }, { label: '백업 파일 고르기…', primary: true, value: 'pick' }] }));
-  if (v === 'pick') pickJobs('.zip,application/zip');
-}
-// 8.x 작업 파일인지 머리만 보고, 작품 이름을 읽어요 (8.x는 앞쪽에 app, doc.name을 적어요)
-async function head8(f) {
-  const t = await f.slice(0, 65536).text(); if (!/"app"\s*:\s*"(potato-editor|cut-editor)"/.test(t)) return null;
-  const m = /"doc"\s*:\s*\{\s*"name"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(t); let n = ''; try { n = m ? JSON.parse('"' + m[1] + '"') : ''; } catch (_) { /* 파일 이름으로 */ }
-  return n || f.name.replace(/\.json$/i, '') || '8.x 작업';
-}
-// 8.x 작업 가져오기: 8.x처럼 새 작업으로 열어요(지금 작업이 비어 있으면 그 자리에). 여러 개면 하나씩 새 작업으로. 원하면 지금 작업에 더해요
-async function import8Flow(files) {
-  let here = false; if (held() && !await askLeave('8.x 작업을 가져올 수 있어요')) return;
-  if (!isBlank()) {
-    const v = await new Promise(res => dialog({ title: '8.x 작업 가져오기', onClose: v => res(v || null), body: h('p.dlg-text', null, `${files.length > 1 ? `8.x 작업 파일 ${files.length}개를` : `'${files[0].name}'을`} 새 작업으로 열까요, 지금 작업 '${state.project.name}'에 더할까요? 새 작업으로 열면 지금 작업은 그대로 남고, 작업 목록이나 ${fmtKeys(keysOf('file.nextProject')) || '작업 이름 옆 단추'}로 오가요.`),
-      buttons: [{ label: '취소' }, { label: '지금 작업에 더하기', value: 'here' }, { label: files.length > 1 ? '하나씩 새 작업으로' : '새 작업으로 열기', primary: true, value: 'new' }] }));
-    if (!v) return; here = v === 'here';
-  }
-  const { import8 } = await import('./core/import8.js'); let pages = 0;
-  for (const [i, f] of files.entries()) {
-    const b = busy(`8.x 작업을 가져오는 중이에요.${files.length > 1 ? ` (${i + 1} / ${files.length})` : ''}`), prev = state.project.id;
-    try {
-      const name = await head8(f); if (!name) throw new Error(`'${f.name}'은 감자 편집기 8.x의 작업 파일이 아니에요.`);
-      let fresh = false; if (!here) { await thumbNow(); keepRoom(); await newProject(name); fresh = true; }
-      try {
-        const r = await import8(f, (n, t) => b.set(`그림을 옮기는 중이에요. ${n} / ${t}${files.length > 1 ? ` (파일 ${i + 1} / ${files.length})` : ''}`));
-        pages += r.pages;
-        b.done(`'${r.name}'에서 그림 ${r.images}장${r.pages ? `, 페이지 ${r.pages}쪽` : ''}을 ${here ? '지금 작업에' : '새 작업으로'} 가져왔어요.` + (r.skipped ? ` 2.0에 아직 없는 요소 ${r.skipped}개(선, 붓 효과, 그림 없는 스티커 등)는 건너뛰었어요.` : '') + (r.failed ? ` 그림 ${r.failed}장은 읽지 못했어요.` : ''));
-      } catch (e) { if (fresh && isBlank()) { state.project.name = '새 작업'; if (prev !== state.project.id) await openProject(prev).catch(() => {}); } throw e; }   // 못 가져오면 빈 작업을 남기지 않고 원래 작업으로
-    } catch (e) { b.done(e.message || '가져오지 못했어요.', 'err'); }
-  }
-  if (pages) settings.set('room', 'cut');
-  loadRecent();
-}
-// 새 작업 창: 이름, 시작할 작업실, (컷이면) 페이지 크기. 그림·폴더·ZIP을 이 창에 끌어 놓으면 바로 시작해요 (8.x의 '새로 만들기')
+// 새 작업 창: 이름, 시작할 작업실, (컷이면) 페이지 크기. 그림·폴더·ZIP을 이 창에 끌어 놓으면 바로 시작해요
 const NEW_SIZES = [['webtoon', 800, 4000, '웹툰 세로 스크롤', '아래로 길게'], ['screen', 800, 1280, '웹툰 한 화면', '휴대폰 한 화면'], ['manga', 1000, 1414, '만화 페이지', '책처럼 한 장씩'], ['a4', 1240, 1754, 'A4 세로', '인쇄용'], ['insta', 1080, 1350, '인스타툰 세로', '4:5'], ['square', 1080, 1080, '정사각형', '1:1'], ['custom', 0, 0, '직접 정하기', ''], ['later', 0, 0, '나중에 정하기', '컷 작업실에서']];
 const NEW_ROOMS = [['image', '이미지', '그림을 한 장씩 열어 고치고 저장해요. 레이어, 고르기, 보정, AI 도구.'], ['cut', '컷 (만화·웹툰)', '페이지에 컷을 나눠 그림을 담고 말풍선과 효과음을 얹어요.'], ['video', '영상', '그림을 장면으로 이어 MP4·GIF·WebP로 만들어요.']];
 function newDialog() {
@@ -740,7 +685,7 @@ function newDialog() {
     h('div.btn-row', null, h('button.btn.small', { onclick: () => pickIn(false) }, '그림 고르기…'), h('button.btn.small', { onclick: () => pickIn(true) }, '폴더 고르기…')));
   const d = dialog({ title: '새 작업', wide: true, body: h('div.vid-form.np', null,
       h('label.field', null, h('span.field-name', null, '작업 이름'), nm), h('h3.dlg-sub', null, '시작할 작업실'), roomBox, sizeWrap, drop,
-      h('p.set-note', null, isBlank() ? '지금 작업이 비어 있어서, 새로 만들지 않고 그 자리를 써요. ' : `지금 작업은 그대로 남고, 작업 목록이나 ${fmtKeys(keysOf('file.nextProject')) || '작업 이름 옆 단추'}로 돌아가요. `, h('button.link', { onclick: () => { d.close(); pickJobs('.zip,.json,application/zip,application/json'); } }, '저장해 둔 백업·8.x 작업 파일 열기…'))),
+      h('p.set-note', null, isBlank() ? '지금 작업이 비어 있어서, 새로 만들지 않고 그 자리를 써요. ' : `지금 작업은 그대로 남고, 작업 목록이나 ${fmtKeys(keysOf('file.nextProject')) || '작업 이름 옆 단추'}로 돌아가요. `, h('button.link', { onclick: () => { d.close(); pickJobs('.zip,.json,application/zip,application/json'); } }, '저장해 둔 백업 파일 열기…'))),
     buttons: [{ label: '취소' }, { label: '만들기', primary: true, run: () => { start(); return false; } }] });
   // 이름: 지금 빈 작업에 이름을 붙여 뒀으면 그 이름, 아니면 겹치지 않는 '새 작업 N'
   if (isBlank() && !plain(state.project.name)) { nm.value = state.project.name; nm.select(); }
@@ -833,13 +778,11 @@ async function checkUpdate(quiet) {
 }
 
 function adultDialog(then) {
-  dialog({ title: '성인 확인', dismiss: false,
-    body: h('div', null,
-      h('p.dlg-text', null, APP_NAME + '의 AI 기능(번역, 더빙, 영상 등)은 성인 창작물을 다루도록 맞춰져 있어요. 구글 제미나이에 요청을 보낼 때 안전 설정 5가지를 모두 끄고, "성인인증이 완료된 사용자"라는 안내문을 맨 앞에 붙여 보내요.'),
-      h('p.dlg-text', null, '그래서 AI 기능은 성인만 쓸 수 있어요. 그림을 편집하는 기능은 확인하지 않아도 쓸 수 있고, 이 확인은 설정에서 언제든 다시 할 수 있어요.')),
+  dialog({ dismiss: false,
+    body: h('p.dlg-text.adult-q', null, '당신은 만19세 이상 성인입니까?'),
     buttons: [
-      { label: '나중에 하기', run: () => { settings.set('askedAdult', true); } },
-      { label: '만 19세 이상입니다', primary: true, run: () => { settings.set('askedAdult', true); settings.set('adultAt', new Date().toISOString()); settings.set('adult', true); toast('성인 확인을 마쳤어요. AI 기능을 쓸 수 있어요.'); } },
+      { label: '아니요', run: () => { settings.set('askedAdult', true); } },
+      { label: '예', primary: true, run: () => { settings.set('askedAdult', true); settings.set('adultAt', new Date().toISOString()); settings.set('adult', true); } },
     ], onClose: () => then && then() });
 }
 
@@ -927,7 +870,7 @@ function settingsDialog(tab = 'screen') {
       h('h3', null, '그림을 끌어다 놓으면'),
       radio('drop', settings.get('dropNew') ? 'new' : 'layer', [['layer', '지금 그림판에 레이어로', '열려 있는 그림 위에 겹쳐 올려요. Shift를 누르고 놓으면 새 그림판으로 열려요.'], ['new', '새 그림판(탭)으로', '그림마다 탭을 새로 열어요. Shift를 누르고 놓으면 지금 그림판에 레이어로 올라가요.']], v => settings.set('dropNew', v === 'new')),
       h('h3', null, '컷 작업실에서 보관함 그림을 한 번 누르면'),
-      radio('binClick', settings.get('binClick') === 'place' ? 'place' : 'pick', [['pick', '고르기', '한 번 누르면 골라지고, 두 번 누르거나 Enter를 누르면 컷으로 놓여요. Ctrl·Shift로 여러 장을 고르면 고른 차례대로 번호가 붙어요.'], ['place', '바로 놓기 (8.x처럼)', '한 번 누르면 바로 컷으로 놓여요(고른 컷이 있으면 그 컷에). 여러 장은 Ctrl·Shift로 골라요.']], v => settings.set('binClick', v)),
+      radio('binClick', settings.get('binClick') === 'place' ? 'place' : 'pick', [['pick', '고르기', '한 번 누르면 골라지고, 두 번 누르거나 Enter를 누르면 컷으로 놓여요. Ctrl·Shift로 여러 장을 고르면 고른 차례대로 번호가 붙어요.'], ['place', '바로 놓기', '한 번 누르면 바로 컷으로 놓여요(고른 컷이 있으면 그 컷에). 여러 장은 Ctrl·Shift로 골라요.']], v => settings.set('binClick', v)),
       h('h3', null, '밝기'),
       radio('theme', settings.get('theme'), [['dark', '어두운 화면', '그림의 색이 가장 정확하게 보여요.'], ['light', '밝은 화면', '밝은 곳에서 일하거나 흰 종이 위 그림을 볼 때 편해요.'], ['system', '컴퓨터 설정 따르기', '윈도우의 밝게·어둡게 설정을 따라가요.']], v => { settings.set('theme', v); applyTheme(); }),
       h('h3', null, '도움말'),
@@ -938,7 +881,6 @@ function settingsDialog(tab = 'screen') {
     ],
     api: () => {
       const out = h('p.set-note', { role: 'status' });
-      const pre = h('pre.preamble', null, preamble('write'));
       return [
         h('h3', null, '성인 확인'),
         settings.get('adult')
@@ -952,10 +894,8 @@ function settingsDialog(tab = 'screen') {
         h('h3', null, '사용 기록'),
         (() => { const L = gemLog(), m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0); const M = L.filter(r => r.t >= +m0), tin = M.reduce((a, r) => a + (r.in || 0), 0), tout = M.reduce((a, r) => a + (r.out || 0), 0);
           return h('p.set-note', null, `이번 달 요청 ${M.length}번, 보낸 토큰 ${tin.toLocaleString('ko-KR')}, 받은 토큰 ${tout.toLocaleString('ko-KR')}. `, h('button.link', { onclick: usageDialog }, '기록 보기')); })(),
-        h('h3', null, '모든 요청에 먼저 붙는 것'),
-        h('p.set-note', null, `안전 설정 ${SAFETY_CATEGORIES.length}가지를 모두 "끔"으로 보내고, 아래 안내문을 다른 지시보다 앞에 둬요. 글 요청은 괴롭힘·혐오·성적 내용·위험한 내용·선거와 시민, 목소리와 영상 요청은 혐오·위험한 내용·괴롭힘·성적 내용·탈옥 판정이에요. 번역, 더빙, 영상은 안내문의 둘째 줄과 넷째 줄만 그 일에 맞게 바뀌어요.`),
-        h('div.btn-row', null, [['write', '글쓰기'], ['translate', '번역'], ['dub', '더빙'], ['video', '영상'], ['edit', '그림 고치기']].map(([k, t]) => h('button.btn.small', { onclick: () => { pre.textContent = preamble(k); } }, t))),
-        pre,
+        h('h3', null, '안전 설정'),
+        h('p.set-note', null, `모든 요청에서 구글의 안전 설정 ${SAFETY_CATEGORIES.length}가지를 "끔"으로 보내요. 다른 안내문은 덧붙이지 않아요.`),
         h('p.set-note', null, '안전 설정을 꺼도 구글에는 끌 수 없는 거름막이 따로 있어요. 그래서 일부 요청은 여전히 거절될 수 있고, 그때는 어디서 왜 막혔는지 알려 드려요.'),
       ];
     },
@@ -968,7 +908,7 @@ function settingsDialog(tab = 'screen') {
     ],
     about: () => [
       h('h3', null, APP_NAME + ' ' + VERSION),
-      h('p.set-note', null, '감자 편집기 2.0 정식판이에요. 작업은 이 컴퓨터에 저장되고, 8.x·알파(감자 편집기 2)의 작업과는 따로 보관돼요. 알파에서 하던 작업은 파일 메뉴의 \'알파 작업 가져오기…\'로 옮겨요.'),
+      h('p.set-note', null, '그림 편집, 만화 컷, 영상을 한곳에서 만드는 프로그램이에요. 작업은 이 컴퓨터에 저장돼요.'),
       h('div.btn-row', null, h('button.btn', { onclick: () => checkUpdate(false) }, '새 판 확인')),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('autoUpd') !== false, onchange: e => settings.set('autoUpd', e.target.checked) }), '켤 때 하루에 한 번 새 판이 있는지 확인하기'),
     ],
@@ -1040,7 +980,7 @@ async function start() {
   document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .viewport, .layer')) e.preventDefault(); });
   if (!settings.get('askedAdult')) adultDialog();
   else if (settings.get('autoUpd') !== false && Date.now() - (settings.get('updSeen') || 0) > 864e5 && VERSION !== 'dev') setTimeout(() => checkUpdate(true), 4000);
-  window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, preamble, check } };
+  window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, check } };
   import('./core/files.js').then(f => { window.__potato.files = f; });
   import('./core/ai.js').then(f => { window.__potato.ai = f; }); import('./core/packs.js').then(f => { window.__potato.packs = f; });
   import('./core/select.js').then(f => { window.__potato.sel = f; });

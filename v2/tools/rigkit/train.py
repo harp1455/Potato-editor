@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-# 감자 편집기 2.0: 캐릭터 움직이기 AI 직접 가르치기 (리깅 학습 도구)
+# 포테 스튜디오: 캐릭터 움직이기 AI 직접 가르치기 (리깅 학습 도구)
 #
-# 감자 편집기의 '학습 자료 내보내기'(Training Studio)로 만든 자료(data-로 시작하는 폴더)로
+# 포테 스튜디오의 '학습 자료 내보내기'(Training Studio)로 만든 자료(data-로 시작하는 폴더)로
 # 캐릭터 움직이기가 쓰는 AI를 내 그림에 맞게 더 가르쳐요.
 #   person    사람 찾기 (deepghs anime_person_detection v1.1_n, 캐릭터 움직이기)        → 자리 person
 #   eye       눈 찾기 (deepghs anime_eye_detection v1.0_n)                              → 자리 eye
@@ -9,7 +9,7 @@
 #   hand      손 찾기 (deepghs anime_hand_detection v1.0_s, 사람별로 나누기)             → 자리 detN
 #   person-s  사람 찾기 큰 모델 (deepghs anime_person_detection v1.3_s, 사람별로 나누기) → 자리 detP
 #   pose      관절 점 133개 찾기 (DWPose-l 384×288). 그래픽카드 8GB 이상 또는 코랩 권장 → 자리 pose
-# 다 가르치면 '결과' 폴더에 감자 편집기에 넣을 .onnx와, 한 번에 넣는 모델팩(내-리깅-모델.potatomodel)을 만들어요.
+# 다 가르치면 '결과' 폴더에 포테 스튜디오에 넣을 .onnx와, 한 번에 넣는 모델팩(내-리깅-모델.potatomodel)을 만들어요.
 #
 # 보통은 '학습하기.bat'을 두 번 눌러 켜요. 직접 켤 때:  python train.py [--task person|eye|head|hand|person-s|pose|rig|...] [--yes]
 #   --dry-run : 자료만 합쳐서 학습 폴더를 만들고 끝내요 (가르치지 않아요. 확인·시험용, torch 없이 돼요)
@@ -36,7 +36,7 @@ except Exception:
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 WORK = HERE / '작업'          # 합친 자료와 학습 기록 (지워도 돼요. 다음에 다시 만들어요)
-OUT = HERE / '결과'           # 감자 편집기에 넣을 모델
+OUT = HERE / '결과'           # 포테 스튜디오에 넣을 모델
 ORIG = HERE / '원본모델'      # 처음 받은 원래 모델
 
 # 시험해 본 판으로 맞춰 둬요 (흰칠 학습 도구와 같은 판이라 한 번 받으면 같이 써요)
@@ -268,7 +268,7 @@ def build_yolo(kind, merged):
         n['valFromTrain'] = 1
     yaml = root / 'data.yaml'
     yaml.parent.mkdir(parents=True, exist_ok=True)
-    yaml.write_text('# 감자 편집기 리깅 학습 자료 (train.py가 합쳐 만들었어요)\n'
+    yaml.write_text('# 포테 스튜디오 리깅 학습 자료 (train.py가 합쳐 만들었어요)\n'
                     f'path: {json.dumps(str(root))}\ntrain: images/train\nval: images/val\nnc: 1\nnames: {json.dumps([kind])}\n', encoding='utf-8')
     sig = hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:12]
     return yaml, n, sig
@@ -390,11 +390,11 @@ def train_yolo(key, yaml, n, sig, args, info):
     (run / '끝.txt').write_text(time.strftime('%Y-%m-%d %H:%M'), encoding='utf-8')
     after = score_yolo(best, yaml, dev)
     import export_onnx as EX
-    say('감자 편집기에 넣을 모델(.onnx)로 내보내요...')
+    say('포테 스튜디오에 넣을 모델(.onnx)로 내보내요...')
     dst = OUT / T['out']
     EX.export_yolo(best, T['slot'], dst, extra=dict(dataset_hash=info.get('hash'), base_sha256=sha256(pt), base_model=T['pt'], license=T['license']))
     shutil.copy2(best, OUT / (Path(T['out']).stem + '.pt'))   # 나중에 이어서 가르칠 때 쓰는 원본
-    say(f'  확인했어요: {dst.name} (감자 편집기에서 읽는 모양이 맞아요)')
+    say(f'  확인했어요: {dst.name} (포테 스튜디오에서 읽는 모양이 맞아요)')
     return dict(key=key, label=T['label'], slot=T['slot'], before=before, after=after, out=dst, n=n, epochs=epochs, batch=batch, device=dname, metric='상자 mAP50')
 
 
@@ -600,17 +600,17 @@ def train_pose(sets, sig, args, info):
     model = PP.load(best_p).to(dev)
     after = pose_score(model, val, dev)
     import export_onnx as EX
-    say('감자 편집기에 넣을 모델(.onnx)로 내보내요...')
+    say('포테 스튜디오에 넣을 모델(.onnx)로 내보내요...')
     dst = OUT / T['out']
     EX.export_pose(best_p, dst, extra=dict(dataset_hash=info.get('hash'), base_sha256=sha256(base), base_model=T['pt'], license=T['license'], trained_part=part))
     shutil.copy2(best_p, OUT / (Path(T['out']).stem + '.pt'))
-    say(f'  확인했어요: {dst.name} (감자 편집기에서 읽는 모양이 맞아요)')
+    say(f'  확인했어요: {dst.name} (포테 스튜디오에서 읽는 모양이 맞아요)')
     pct = lambda r: None if not r else r.get('oks_ap')
     return dict(key='pose', label=T['label'], slot='pose', before=pct(before), after=pct(after), out=dst, n={'train': len(sets['train']), 'val': len(sets['val'])},
                 epochs=epochs, batch=batch, device=dname, metric='OKS AP', part=part)
 
 
-# ---- 5) 모델팩: 결과 폴더의 .onnx를 한 파일로 (감자 편집기 설정 > AI 팩 > 내 리깅 모델 > 모델팩 넣기) ----
+# ---- 5) 모델팩: 결과 폴더의 .onnx를 한 파일로 (포테 스튜디오 설정 > AI 팩 > 내 리깅 모델 > 모델팩 넣기) ----
 def make_pack(info):
     import export_onnx as EX
     slots, base, lic = {}, {}, {}
@@ -632,7 +632,7 @@ def make_pack(info):
     dst = OUT / '내-리깅-모델.potatomodel'
     man = dict(format='potato-modelpack/1', made=time.strftime('%Y-%m-%dT%H:%M:%S'), slots={s: f.name for s, f in slots.items()}, dataset_hash=info.get('hash'), base=base,
                license='혼자 쓰는 모델이에요. 남에게 나눠 주지 마세요. ' + ' / '.join(f'{s}: {v}' for s, v in lic.items() if v),
-               note='감자 편집기 설정 > AI 팩 > 내 리깅 모델 > 모델팩 넣기로 한 번에 넣어요.')
+               note='포테 스튜디오 설정 > AI 팩 > 내 리깅 모델 > 모델팩 넣기로 한 번에 넣어요.')
     with zipfile.ZipFile(dst, 'w', zipfile.ZIP_STORED) as z:
         z.writestr('manifest.json', json.dumps(man, ensure_ascii=False, indent=1))
         for s, f in slots.items():
@@ -646,16 +646,16 @@ def pct(v):
 
 def summary(done, pack):
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = ['감자 편집기 캐릭터 움직이기 AI 가르치기 결과', time.strftime('만든 때: %Y-%m-%d %H:%M'), '']
+    rows = ['포테 스튜디오 캐릭터 움직이기 AI 가르치기 결과', time.strftime('만든 때: %Y-%m-%d %H:%M'), '']
     for d in done:
-        rows += [f"[{d['label']}] → {d['out'].name} (감자 편집기 자리: {d['slot']})",
+        rows += [f"[{d['label']}] → {d['out'].name} (포테 스튜디오 자리: {d['slot']})",
                  f"  학습용 {d['n']['train']}, 검증용 {d['n']['val']}, {d['epochs']}번 반복, 한 번에 {d['batch']}, {d['device']}" + (f", 가르친 곳: {'머리 부분만' if d.get('part') == 'head' else '모델 전체'}" if d['key'] == 'pose' else ''),
                  f"  검증용 점수({d['metric']}, 100점 만점): 가르치기 전 {pct(d['before'])} → 가르친 뒤 {pct(d['after'])}", '']
     if pack:
         rows += [f'모델팩: {pack[0].name} (자리 {", ".join(pack[1])}) — 한 번에 넣기', '']
     rows += ['점수는 검증용 그림(전체의 15%쯤)에서 잰 거라 그림이 적으면 들쭉날쭉해요.',
-             '시험용(test) 그림은 학습에 쓰지 않았어요. 감자 편집기의 "내 리깅 모델 견주기"로 기본 모델과 같은 시험용 그림으로 견줘 보세요.',
-             '감자 편집기에 넣기: 설정 > AI 팩 > 내 리깅 모델 > "모델팩 넣기…"에서 내-리깅-모델.potatomodel을 고르거나, 자리마다 "넣기…"로 .onnx를 골라요.',
+             '시험용(test) 그림은 학습에 쓰지 않았어요. 포테 스튜디오의 "내 리깅 모델 견주기"로 기본 모델과 같은 시험용 그림으로 견줘 보세요.',
+             '포테 스튜디오에 넣기: 설정 > AI 팩 > 내 리깅 모델 > "모델팩 넣기…"에서 내-리깅-모델.potatomodel을 고르거나, 자리마다 "넣기…"로 .onnx를 골라요.',
              '마음에 안 들면 같은 곳에서 "이전 판으로" 또는 "기본 모델로"를 눌러요.',
              '라이선스: 이 모델은 혼자 쓰는 용도예요 (Ultralytics AGPL-3.0, deepghs OpenRAIL 사용 제한, DWPose 학습 자료 약관). 남에게 나눠 주지 마세요.']
     text = '\n'.join(rows)
@@ -665,7 +665,7 @@ def summary(done, pack):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='감자 편집기 캐릭터 움직이기 AI 가르치기')
+    ap = argparse.ArgumentParser(description='포테 스튜디오 캐릭터 움직이기 AI 가르치기')
     ap.add_argument('--task', default='ask', choices=['ask'] + list(TASKS) + list(GROUPS) + list(CLOUD_ONLY),
                     help='person, eye, head, hand, person-s, pose, rig(=person+eye), detect(=head+hand+person-s), all-local')
     ap.add_argument('--epochs', type=int, default=0, help='반복 횟수 (0이면 알아서)')
@@ -682,7 +682,7 @@ def main():
     ap.add_argument('--data-root', default=str(HERE), help='data- 폴더를 찾을 곳 (기본: 이 폴더)')
     args = ap.parse_args()
 
-    say('감자 편집기: 캐릭터 움직이기 AI 가르치기')
+    say('포테 스튜디오: 캐릭터 움직이기 AI 가르치기')
     if not ((3, 10) <= sys.version_info[:2] <= (3, 12)) and not args.dry_run:
         say(f'주의: 파이썬 {sys.version_info[0]}.{sys.version_info[1]}이에요. 3.10~3.12에서 시험했어요. 안 되면 3.12를 설치해 주세요.')
     if args.task in CLOUD_ONLY:
@@ -694,7 +694,7 @@ def main():
 
     datas = find_data(Path(args.data_root))
     if not datas:
-        say('\n학습 자료가 없어요. 감자 편집기의 "학습 자료 내보내기"로 만든 data-로 시작하는 폴더를 이 폴더 안에 넣어 주세요.')
+        say('\n학습 자료가 없어요. 포테 스튜디오의 "학습 자료 내보내기"로 만든 data-로 시작하는 폴더를 이 폴더 안에 넣어 주세요.')
         sys.exit(1)
     merged = merge(datas)
     hashes = sorted(f"{k}:{v.get('revision', 1)}" for k, v in merged.items() if v['split'] in ('train', 'val'))
