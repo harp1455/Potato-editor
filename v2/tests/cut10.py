@@ -69,7 +69,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Home'); P(page, "__potato.cut.fitView('page')"); page.wait_for_timeout(50); assert not vb.is_visible(); page.keyboard.press('Control+0')
     # 요소 목록에서 화면 밖의 요소를 누르면 화면이 그쪽으로 가요
     P(page, "(() => { %s.push({ id: 'far', type: 'bubble', shape: 'ellipse', x: 200, y: 15000, w: 300, h: 180, text: '저 아래', size: 30, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3, tail: true, tx: 260, ty: 15240 }); __potato.store.commit('시험: 아래 말풍선'); })()" % ELS)
-    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=저 아래'); page.wait_for_function("__potato.cut.sel() === 'far'"); f = P(page, EL('far'))
+    page.keyboard.press('Escape'); page.click('.cut-els .el-name >> text=저 아래'); page.wait_for_function("__potato.cut.sel() === 'far'"); f = P(page, EL('far'))
     assert 0 <= SY(f['y']) - box['y'] and SY(f['y'] + f['h']) - box['y'] <= box['height'], (SY(f['y']), box)
     # 긴 페이지에 컷 모양을 넣으면 새 컷이 있는 곳으로 화면이 가요
     page.keyboard.press('Escape'); page.keyboard.press('Home'); page.click('.cut-bar >> text=컷 나누기'); page.click('.menu-item >> text=모양 골라서 나누기'); page.click('.tpl-item >> text=4컷'); made = P(page, "__potato.cut.selected()")
@@ -142,7 +142,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Delete'); assert sorted(P(page, ELS + ".map(e => e.id)")) == ['h1', 'p1', 'w1']; page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert P(page, EL('q1') + ".x") == 40
     page.keyboard.press('Escape'); page.mouse.move(SX(10), SY(10)); page.mouse.down(); page.mouse.move(SX(790), SY(900), steps=4); page.mouse.up(); assert sorted(P(page, "__potato.cut.selected()")) == ['q1', 'q2']
     # 요소 목록에서 잠근 것을 골라 Delete를 눌러도 지우지 않고 알려 줘요
-    page.keyboard.press('Escape'); page.click('.vid-side .el-name >> text=워터마크'); page.wait_for_function("__potato.cut.sel() !== null"); page.locator('canvas.viewport').focus(); page.keyboard.press('Delete'); page.wait_for_selector('.toast >> text=잠근 요소는 지우지 않아요'); assert P(page, EL('w1')) is not None
+    page.keyboard.press('Escape'); page.click('.cut-els .el-name >> text=워터마크'); page.wait_for_function("__potato.cut.sel() !== null"); page.locator('canvas.viewport').focus(); page.keyboard.press('Delete'); page.wait_for_selector('.toast >> text=잠근 요소는 지우지 않아요'); assert P(page, EL('w1')) is not None
     # 돌린 요소는 돌린 모양으로 따져요: 상자는 걸치지만 실제 모양은 안 걸치면 안 골라져요
     P(page, "(() => { const p = %s; p.els.push({ id: 'r1', type: 'shape', kind: 'rect', x: 0, y: 1000, w: 600, h: 40, rot: 45, fill: '#000000', bw: 0 }); __potato.store.commit('시험: 돌린 도형'); __potato.cut.pick(null); })()" % PG)
     page.mouse.move(SX(20), SY(1060)); page.mouse.down(); page.mouse.move(SX(70), SY(1100), steps=3); page.mouse.up(); assert 'r1' not in P(page, "__potato.cut.selected()")   # 돌린 상자의 빈 모서리
@@ -167,7 +167,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+v'); es = P(page, ELS); assert len(es) == 3 and [e for e in es if e['type'] == 'pic'][0]['cz'] == [e for e in es if e['type'] == 'panel' and e.get('mediaId')][0]['id']
     page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert P(page, ELS + ".map(e => e.id)") == ['c1', 'z1', 'c2']
     # ---- CUT-M1: 묶인 컷도 두 번 누르면 컷 안의 그림만 옮겨요. 화살표도 그림을, Alt+끌기도 그림을 ----
-    P(page, "__potato.cut.pick('c2')"); P(page, "(() => { const p = %s; p.els[2].mediaId = '%s'; __potato.store.commit('시험'); __potato.cut.pick('c2'); })()" % (PG, mids[1])); page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=뷰파인더')
+    P(page, "__potato.cut.pick('c2')"); P(page, "(() => { const p = %s; p.els[2].mediaId = '%s'; __potato.store.commit('시험'); __potato.cut.pick('c2'); })()" % (PG, mids[1])); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=뷰파인더')
     c2 = P(page, EL('c2')); assert c2['gid']; page.mouse.dblclick(SX(c2['x'] + 100), SY(c2['y'] + 100)); page.wait_for_selector('.vid-side >> text=그림 옮기기 끝내기')
     page.mouse.move(SX(c2['x'] + 100), SY(c2['y'] + 100)); page.mouse.down(); page.mouse.move(SX(c2['x'] + 140), SY(c2['y'] + 130), steps=4); page.mouse.up()
     c2b = P(page, EL('c2')); fr = P(page, ELS + ".find(e => e.type === 'frame')"); assert (c2b['x'], c2b['y']) == (c2['x'], c2['y']) and (fr['x'], fr['y']) == (c2['x'], c2['y']) and abs(c2b['ix'] - 40) < 2 and abs(c2b['iy'] - 30) < 2, (c2b, fr)
@@ -233,7 +233,7 @@ with sync_playwright() as pw:
     P(page, "(() => { const e = %s; e.rot = 90; e.ix = 40; __potato.store.commit('시험'); })()" % EL('c1')); page.wait_for_timeout(100); assert P(page, RP % "[[300, 240]]") == [RED] and P(page, RP % "[[340, 200]]") != [RED]
     P(page, "(() => { const e = %s; e.rot = 0; e.ix = 0; __potato.store.commit('시험'); __potato.cut.pick('c1'); })()" % EL('c1'))
     # 모든 페이지에 자동 흰칠: 명령과 메뉴가 있어요
-    page.click('.cut-bar >> text=자동 흰칠'); assert page.locator('.menu-item >> text=모든 페이지의 컷').count() == 1; page.keyboard.press('Escape')
+    page.click('.zone-tab[data-panel="ai"]'); assert page.locator('.ai-item >> text=자동 흰칠 (모든 페이지의 컷)').count() == 1; page.click('.zone-tab[data-panel="cutProps"]')   # 자동 흰칠은 AI 칸에
     assert any(c['id'] == 'cut.censorAll' for c in P(page, "__potato.cmds().map(c => ({ id: c.id }))"))
     # 자동 흰칠의 가리는 법: 모자이크·흐리게로 바꾸면 흰칠 모양대로 그 밑의 그림을 가려요. 색을 고르면 그 색으로. 다음 자동 흰칠도 그렇게 (8.x 자동 흰칠처럼 고칠 수 있게)
     P(page, "__potato.cut.pick('c1')"); hat = P(page, "__potato.store.history.at"); out0 = P(page, RP % "[[150, 150], [250, 260]]")
@@ -243,7 +243,7 @@ with sync_playwright() as pw:
     page.fill('.vid-side input[aria-label="자동 흰칠 세기"]', '30'); page.keyboard.press('Tab'); assert P(page, ELS + ".find(e => e.cz).str") == 30
     page.select_option('.vid-side select[aria-label="자동 흰칠 가리는 법"]', 'white'); assert P(page, RP % "[[300, 200]]") == [RED]   # 처음 색(자동 흰칠 설정의 색)으로
     P(page, "(() => { const i = document.querySelector('.vid-side input[aria-label=\"자동 흰칠 색\"]'); i.value = '#000000'; i.dispatchEvent(new Event('change', { bubbles: true })); })()"); assert P(page, RP % "[[300, 200]]") == [[0, 0, 0]] and P(page, ELS + ".find(e => e.cz).color") == '#000000'
-    page.click('.cut-bar >> text=자동 흰칠'); assert page.locator('.menu-item >> text=모자이크').count() == 1; page.click('.menu-item >> text=흐리게'); z = P(page, ELS + ".find(e => e.cz)"); assert z['kind'] == 'blur' and 'color' not in z and P(page, "__potato.store.history.items.at(-1).label") == '자동 흰칠을 흐림으로'
+    page.click('.zone-tab[data-panel="ai"]'); page.click('.ai-item >> text=자동 흰칠을 흐림으로 가리기'); page.click('.zone-tab[data-panel="cutProps"]'); z = P(page, ELS + ".find(e => e.cz)"); assert z['kind'] == 'blur' and 'color' not in z and P(page, "__potato.store.history.items.at(-1).label") == '자동 흰칠을 흐림으로'
     assert P(page, RP % "[[300, 200]]")[0] != RED and P(page, "__potato.settings.get('cutCz').kind") == 'blur'
     zid = P(page, "__potato.cut.addCz('c1', '%s')" % mids[1]); assert (P(page, EL(zid) + ".kind"), P(page, EL(zid) + ".str")) == ('blur', 30); P(page, "(() => { const p = %s; p.els = p.els.filter(e => e.id !== '%s'); __potato.emit(); })()" % (PG, zid))   # 새 자동 흰칠도 마지막에 고른 대로
     page.locator('canvas.viewport').focus()
@@ -290,7 +290,7 @@ with sync_playwright() as pw:
     P(page, "(() => { const p = %s; p.els = []; __potato.store.commit('시험'); })()" % PG); page.click('.cut-bar >> text=컷'); pid = SEL()
     page.fill('.vid-side input[aria-label="테두리"]', '10'); page.keyboard.press('Tab'); page.fill('.vid-side input[aria-label="모서리"]', '12'); page.keyboard.press('Tab')
     page.keyboard.press('Escape'); page.click('.cut-bar >> text=컷'); n = P(page, ELS + ".at(-1)"); assert n['id'] != pid and n['bw'] == 10 and n['br'] == 12, n
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); b1 = SEL(); w0 = P(page, EL(b1) + ".w")
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); b1 = SEL(); w0 = P(page, EL(b1) + ".w")
     page.keyboard.type('아주 긴 대사를 적어 봐요. 말풍선이 글자에 맞춰 커져야 해요. 한 줄 더 적어요.'); page.keyboard.press('Escape'); b = P(page, EL(b1)); assert b['auto'] is True and b['w'] > w0, b
     # ---- CUT-M4: 글자 크기·글꼴·굵게·세로쓰기·모양을 바꿔도 다시 맞춰요. 손잡이로 크기를 바꾸면 자동 맞춤이 꺼져요 ----
     page.fill('.vid-side input[aria-label="크기"]', '44'); page.keyboard.press('Tab'); b2 = P(page, EL(b1)); assert b2['size'] == 44 and b2['w'] > b['w'] and b2['h'] > b['h'], (b, b2)
@@ -298,19 +298,19 @@ with sync_playwright() as pw:
     page.click('.vid-side .bub-pre[aria-label="외침 말풍선"]'); b4 = P(page, EL(b1)); assert b4['shape'] == 'shout' and b4['w'] > b3['w'] * 1.2, (b3['w'], b4['w'])   # 뾰족한 모양은 안쪽이 좁아서 커져요
     page.locator('.vid-side label.check:has-text("세로쓰기") input').check(); b5 = P(page, EL(b1)); assert b5['h'] > b5['w'], b5
     page.locator('.vid-side label.check:has-text("세로쓰기") input').uncheck(); page.click('.vid-side .bub-pre[aria-label="대사 말풍선"]')
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); b2id = SEL(); nb = P(page, EL(b2id))
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); b2id = SEL(); nb = P(page, EL(b2id))
     assert nb['size'] == 44 and nb['bold'] and nb['font'] == b3['font'] and nb['shape'] == 'ellipse' and nb['auto'] is True, nb   # 다음 말풍선도 같은 글꼴·크기
     assert abs(P(page, "__potato.settings.get('cutLast').bubble.size") - 44 / 800) < 1e-9   # 크기는 페이지 폭에 대한 비율로 기억해요
     b = P(page, EL(b1)); P(page, "__potato.cut.pick('%s')" % b1); page.mouse.move(SX(b['x'] + b['w']), SY(b['y'] + b['h'])); page.mouse.down(); page.mouse.move(SX(b['x'] + b['w'] + 40), SY(b['y'] + b['h'] + 30), steps=3); page.mouse.up()
     assert not P(page, EL(b1) + ".auto"); page.wait_for_selector('.toast >> text=글자에 맞춰 크기 자동 조절\'을 껐어요')
     # 글자 색도 다음 글자에. 내 모양 ★ 기본이 있으면 그것이 먼저예요
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); t1 = SEL()
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); t1 = SEL()
     P(page, "(() => { const i = document.querySelector('.vid-side input[aria-label=\"글자색\"]'); i.value = '#ff0000'; i.dispatchEvent(new Event('change', { bubbles: true })); })()")
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); assert P(page, EL(SEL()) + ".color") == '#ff0000'
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); assert P(page, EL(SEL()) + ".color") == '#ff0000'
     P(page, "__potato.cut.pick('%s')" % b2id); page.click('.vid-side >> text=지금 모양 저장'); page.fill('.dlg input', '보통 대사'); page.click('.dlg-foot >> text=저장'); page.wait_for_selector('.my-style')
     P(page, "(() => { const e = %s; e.size = 20; __potato.store.commit('시험'); })()" % EL(b2id))
     page.click('.my-style button[aria-label="보통 대사 기본으로"]'); P(page, "__potato.cut.pick('%s')" % b2id); page.fill('.vid-side input[aria-label="크기"]', '60'); page.keyboard.press('Tab')
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); assert P(page, EL(SEL()) + ".size") == 44   # ★ 모양(44)이 마지막 값(60)보다 먼저
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); assert P(page, EL(SEL()) + ".size") == 44   # ★ 모양(44)이 마지막 값(60)보다 먼저
     P(page, "__potato.settings.set('cutDef', {})"); shot(page, '121-last'); assert not errs, errs
     # 손그림 테두리, 가리기 세기·부드럽게도 다음 것에 (8.x처럼 마지막에 쓴 값)
     page.keyboard.press('Escape'); page.keyboard.press('p'); page.mouse.move(SX(100), SY(900)); page.mouse.down(); page.mouse.move(SX(300), SY(950), steps=4); page.mouse.up(); d1 = SEL(); assert P(page, EL(d1) + ".type") == 'draw'
@@ -447,13 +447,13 @@ with sync_playwright() as pw:
     # ---- CUT-M3: 요소 목록을 끌어 앞뒤를 바꾸고(컷의 자동 흰칠은 따라가요), 두 번 눌러 이름을 바꾸고, 진하기·섞는 법 ----
     P(page, "(() => { const pg = %s; pg.els.push({ id: 'tx', type: 'shape', kind: 'rect', x: 100, y: 1060, w: 300, h: 100, fill: '#ff3366', bw: 0 }); __potato.store.commit('시험: 도형'); __potato.cut.pick(null); })()" % PG); page.wait_for_timeout(100)
     order = lambda: [e['id'] if not e.get('cz') else 'cz' for e in P(page, ELS)]; o0 = order()
-    page.locator('.vid-side .el-list.els .el-row[data-id="q1"]').drag_to(page.locator('.vid-side .el-list.els .el-row[data-id="tx"]'), target_position={'x': 60, 'y': 3}); page.wait_for_timeout(150)
+    page.locator('.cut-els .el-list.els .el-row[data-id="q1"]').drag_to(page.locator('.cut-els .el-list.els .el-row[data-id="tx"]'), target_position={'x': 60, 'y': 3}); page.wait_for_timeout(150)
     assert order()[-2:] == ['q1', 'cz'], order()   # 컷을 맨 앞으로 끌면 자동 흰칠도 바로 위에 따라와요
     page.keyboard.press('Control+z'); assert order() == o0
-    page.locator('.vid-side .el-list.els .el-row[data-id="tx"] .el-name').dblclick(); page.wait_for_selector('.dlg >> text=이름 바꾸기'); page.fill('.dlg input[aria-label="요소 이름"]', '분홍 띠'); page.keyboard.press('Enter')
-    assert P(page, EL('tx') + ".name") == '분홍 띠' and page.locator('.vid-side .el-name >> text=분홍 띠').count() == 1 and SEL() is None   # 두 번 누르면 고르지 않고 이름만
-    page.click('.vid-side .el-list.els .el-row[data-id="tx"] .el-name', button='right'); page.click('.menu-item >> text=맨 뒤로'); assert order()[0] == 'tx'; page.keyboard.press('Control+z')
-    page.click('.vid-side .el-name >> text=분홍 띠'); page.wait_for_function("__potato.cut.sel() === 'tx'"); page.locator('canvas.viewport').focus(); page.keyboard.press('F2'); page.wait_for_selector('.dlg >> text=원래 이름으로'); page.click('.dlg-foot >> text=원래 이름으로'); assert P(page, EL('tx') + ".name") is None
+    page.locator('.cut-els .el-list.els .el-row[data-id="tx"] .el-name').dblclick(); page.wait_for_selector('.dlg >> text=이름 바꾸기'); page.fill('.dlg input[aria-label="요소 이름"]', '분홍 띠'); page.keyboard.press('Enter')
+    assert P(page, EL('tx') + ".name") == '분홍 띠' and page.locator('.cut-els .el-name >> text=분홍 띠').count() == 1 and SEL() is None   # 두 번 누르면 고르지 않고 이름만
+    page.click('.cut-els .el-list.els .el-row[data-id="tx"] .el-name', button='right'); page.click('.menu-item >> text=맨 뒤로'); assert order()[0] == 'tx'; page.keyboard.press('Control+z')
+    page.click('.cut-els .el-name >> text=분홍 띠'); page.wait_for_function("__potato.cut.sel() === 'tx'"); page.locator('canvas.viewport').focus(); page.keyboard.press('F2'); page.wait_for_selector('.dlg >> text=원래 이름으로'); page.click('.dlg-foot >> text=원래 이름으로'); assert P(page, EL('tx') + ".name") is None
     P(page, "__potato.cut.pick('q1')"); page.wait_for_timeout(80); px0 = P(page, RP % "[[600, 100]]")[0]
     page.fill('.vid-side input[aria-label="요소 진하기"]', '40'); page.keyboard.press('Tab'); page.wait_for_timeout(700); assert abs(P(page, EL('q1') + ".op") - 0.4) < 1e-6
     px1 = P(page, RP % "[[600, 100]]")[0]; assert all(abs(px1[i] - round(px0[i] * 0.4 + 255 * 0.6)) <= 3 for i in range(3)), (px0, px1)   # 컷 전체가 40%로 (바탕이 비쳐요)

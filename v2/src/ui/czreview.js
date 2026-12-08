@@ -276,7 +276,7 @@ function renderBar(force) {
   const status = !cur ? ['이 그림판은 검토 목록에 없어요', 'var(--dim)'] : cur.ok ? ['확인 끝', 'var(--potato)'] : czWait.has(c.id) ? ['가릴 곳을 찾는 중이에요', 'var(--dim)'] : cur.none ? [bare(c) ? '흰칠이 없어요. 찾기 전에 멈췄어요(되돌렸을 수도 있어요). 다시 찾기를 누르거나 직접 가려 주세요' : '찾기 전에 멈췄어요. 다시 찾기를 누르거나 직접 가려 주세요', '#e8862a'] : !cur.hit ? [autoIn(c).length ? '이번에 못 찾아서 예전 흰칠이에요. 꼭 직접 봐 주세요' : '가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요', '#e8862a'] : ['확인 전', 'var(--text)'];
   const listMenu = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `검토할 그림판 ${n}개 (확인 끝 ${ok}개)` }, ...L.map((x, k) => ({ label: `${k + 1}. ${x.czr.ok ? '✓ ' : x.czr.hit ? '' : '! '}${x.name}`, checked: x === c, run: () => goTo(x) }))], r.left, r.bottom + 2); };
   const nb = h('div.czr-strip', { role: 'toolbar', 'aria-label': '자동 흰칠 검토', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-height:34px;padding:3px 8px 3px 12px;background:var(--sel2);border-bottom:1px solid var(--line);flex:none;min-width:0' },   // 좁은 창에서는 두 줄로
-    h('button.icon-btn.small', { title: '검토 줄 닫기 (확인 표시는 남아요. AI 메뉴의 자동 흰칠 검토로 다시 열어요)', 'aria-label': '검토 줄 닫기', onclick: () => reviewToggle(false) }, icon('close', 12)),
+    h('button.icon-btn.small', { title: '검토 줄 닫기 (확인 표시는 남아요. AI 칸의 자동 흰칠 검토로 다시 열어요)', 'aria-label': '검토 줄 닫기', onclick: () => reviewToggle(false) }, icon('close', 12)),
     h('b', { style: 'font-size:12px;' + BTN }, '자동 흰칠 검토'),
     b(h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12)), '앞 그림판 (←)', () => step(-1), { off: i === 0, ev: { 'aria-label': '앞 그림판' } }),
     b(`${ok} / ${n} 확인`, '검토할 그림판 목록 (눌러서 바로 가기)', listMenu, { ev: { 'aria-label': `그림판 ${n}개 가운데 ${ok}개 확인 끝. 눌러서 목록 보기` } }),

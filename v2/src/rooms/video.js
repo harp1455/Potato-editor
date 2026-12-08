@@ -1,5 +1,6 @@
 // 영상 작업실 (첫 판): 장면을 이어 붙여 영상·움짤로 내보내요.
 // 장면 = 보관함 그림 + 보여 줄 시간. 글자·넘김 효과·소리·AI 중간 장면은 다음에 옮겨 와요.
+import { hosts } from '../ui/hosts.js';
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
 import { h, icon, drag, clamp } from '../ui/dom.js';
@@ -979,12 +980,13 @@ export const videoRoom = {
   mount(el) {
     cv = h('canvas.vid-view', { 'aria-label': '미리보기' });
     wrap = h('div.vid-stage', null, cv);
-    const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side'), lane = h('div.vid-lane', { 'aria-label': '얹는 그림과 자막이 나오는 때' });
+    const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side.docked'), lane = h('div.vid-lane', { 'aria-label': '얹는 그림과 자막이 나오는 때' });
     const ruler = h('canvas.vid-ruler', { 'aria-label': '시간 눈금', title: '누르거나 끌면 그 시각으로 가요. Ctrl+휠로 크게·작게 봐요.' });
     // 시간 막대 크기: 눈금 줄 오른쪽 끝에 (재생 줄이 좁아도 내보내기 단추가 가려지지 않게)
     const zb = (d, label, keys, id) => h('button.icon-btn.small', { title: `${label} (${keys})`, 'aria-label': label, onclick: () => run(id) }, typeof d === 'string' ? vicon(d) : d);
     const zoom = h('div.vid-zoom', { role: 'group', 'aria-label': '시간 막대 크기' }, zb(IC.minus, '시간 막대 작게 보기', '-', 'video.zoomOut'), zb(icon('fit', 14), '영상 전체가 한눈에 보이게', '\\', 'video.zoomFit'), zb(IC.plus, '시간 막대 크게 보기', '+, Ctrl+휠', 'video.zoomIn'));
-    const room = h('div.vid-room', null, h('div.vid-top', null, wrap, side), bar, h('div.vid-rulerbox', null, ruler, zoom), lane, strip);
+    hosts.vidProps = side; hosts.vn = (hosts.vn || 0) + 1;   // 설정은 오른쪽 '속성' 탭에
+    const room = h('div.vid-room', null, h('div.vid-top', null, wrap), bar, h('div.vid-rulerbox', null, ruler, zoom), lane, strip);
     el.append(room);
     strip.addEventListener('scroll', () => { lane.scrollLeft = strip.scrollLeft; drawRuler(); });
     // 창이나 패널 크기가 바뀌면 미리 보기와 눈금을 그 크기에 맞춰 다시 그려요

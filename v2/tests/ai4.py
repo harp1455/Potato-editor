@@ -218,7 +218,7 @@ with sync_playwright() as pw:
     page.wait_for_function(PG + ".els[0].layers && " + PG + ".els[0].layers.length === 1")
     L = P(page, PG + ".els[0].layers[0]"); assert (L['ix'], L['iy'], L['is'], L['ir'], L['ifx']) == (30, -20, 1.3, 10, True), L   # 같은 자리·크기·돌리기·뒤집기
     assert hist() == lay0   # 이미지 작업실 그림판은 그대로
-    page.locator('.vid-side .el-name >> text=바탕').click(); m0 = P(page, PG + ".els[0].mediaId")
+    page.click('.zone-tab[data-panel="cutProps"]'); page.locator('.vid-side .el-name >> text=바탕').click(); m0 = P(page, PG + ".els[0].mediaId")
     page.locator('.vid-side button >> text=화질 2배').click(); page.wait_for_function("%s.els[0].mediaId !== '%s'" % (PG, m0))
     e = P(page, "(() => { const e = %s.els[0], m = __potato.state.project.media.find(x => x.id === e.mediaId); return [e.ix, e.iy, e.is, e.ir, m.w, m.h]; })()" % PG); assert e == [30, -20, 1.3, 10, 480, 360], e   # 보이는 자리 그대로
     page.keyboard.press('Control+z'); page.wait_for_function("%s.els[0].mediaId === '%s'" % (PG, m0))
@@ -449,7 +449,7 @@ with sync_playwright() as pw:
     assert '이 컷의 그림에 해요' in page.locator('.vid-side').inner_text()
     P(page, "__potato.run('ai.bgCut'); __potato.run('ai.bgCut')"); page.wait_for_function(PG + ".els[0].layers && " + PG + ".els[0].layers.length === 1"); page.wait_for_timeout(600)
     assert P(page, PG + ".els[0].layers.length") == 1
-    page.locator('.vid-side .el-name >> text=바탕').click(); ncv = P(page, CVS + ".length"); P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image' && %s.length === %d" % (CVS, ncv + 1))
+    page.click('.zone-tab[data-panel="cutProps"]'); page.locator('.vid-side .el-name >> text=바탕').click(); ncv = P(page, CVS + ".length"); P(page, "__potato.run('ai.cutEdit')"); page.wait_for_function("__potato.settings.get('room') === 'image' && %s.length === %d" % (CVS, ncv + 1))
     page.keyboard.press('Alt+2'); page.wait_for_timeout(200); P(page, "__potato.cut.pick('k2')"); page.wait_for_timeout(100); page.locator('.vid-side .el-name >> text=바탕').click(); m0 = P(page, PG + ".els[0].mediaId")
     page.locator('.vid-side button >> text=화질 2배').click(); page.wait_for_function("%s.els[0].mediaId !== '%s'" % (PG, m0))
     P(page, "__potato.run('ai.cutEdit')"); page.wait_for_selector('.dlg >> text=그 뒤에 컷 속 그림이 바뀌었어요'); page.click('.dlg-foot >> text=지금 그림으로 새로 열기')

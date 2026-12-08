@@ -208,3 +208,16 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .qb-item { height: 26px; padding: 0 10px; border-radius: var(--r); font-size: 12px; color: #D5D7DB; transition: background-color 80ms var(--ease); }
 :root[data-theme="light"] .qb-item { color: var(--text); }
 .qb-item:hover:not(:disabled) { background: var(--hover); }
+
+/* 작업실이 그리는 칸을 오른쪽 자리에 꽂을 때: 자리가 아니라 그 칸이 스크롤해요 */
+.zone-body.host-body { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.vid-side.docked { width: auto; flex: 1; min-height: 0; border-left: 0; background: none; padding: 12px; }
+.cut-els { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-self: stretch; width: 100%; }
+.cut-els > .el-list.els { width: 100%; }
+.cut-els .el-name.on { background: var(--sel, #2B2A24); }
+.cut-els > .el-list.els { max-height: none; border: 0; border-radius: 0; align-content: start; background: none; gap: 0; }
+.cut-els .el-row { grid-template-columns: 32px 1fr 32px; height: 34px; border-bottom: 1px solid var(--raise); }
+.cut-els .el-row .el-name { text-align: left; }
+.cut-els > .empty { padding: 10px 12px; }
+/* 일괄 처리: 시작 단추 줄은 아래에 붙어 있어요 (설정이 길어도 굴리지 않고 바로 시작) */
+.char-room.batch-room { padding-bottom: 0; } .batch-room .batch-go { position: sticky; bottom: 0; flex: none; z-index: 2; margin: 0 -24px; padding: 12px 24px; background: var(--deep); border-top: 1px solid var(--line); }

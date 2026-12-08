@@ -309,10 +309,10 @@ async function makeVideo(J) {
       if (J.bridge) addClip(f, J.bridge.how === 'replace' ? { drop: J.bridge.a, label: '앞뒤 장면 잇기' } : { after: J.bridge.a, label: '앞뒤 장면 잇기' });
       else addClip(f, { drop: J.scene, label: 'AI 영상으로 바꾸기' });
     }
-    if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(방금 쓴 금액 약 ${money(usd)}). AI 메뉴의 AI 영상에서 보고 저장할 수 있어요.`);
+    if (vidPaint) vidPaint(it.id); else toast(`AI 영상이 다 됐어요(방금 쓴 금액 약 ${money(usd)}). AI 칸의 AI 영상에서 보고 저장할 수 있어요.`);
   } catch (e) {
     const used = spentText(cr.end(false)); it.status = 'fail'; it.redo = e.code === 'gone' || e.code === 'nofollow'; it.text = (e.message || '영상을 만들지 못했어요.') + (used ? ` (${used})` : ''); logErr('AI 영상', it.text, (e.code || '') + (e.detail ? ' / ' + e.detail : ''));
-    if (vidPaint) vidPaint(); else toast('AI 영상을 만들지 못했어요. AI 메뉴의 AI 영상에서 이유를 볼 수 있어요.', 'err');
+    if (vidPaint) vidPaint(); else toast('AI 영상을 만들지 못했어요. AI 칸의 AI 영상에서 이유를 볼 수 있어요.', 'err');
   }
 }
 // 이어서 고치기가 안 될 때: 처음 만든 설정과 그림으로 새로 만들어요 (씨앗을 같게 할 수 없어서 움직임은 달라져요)

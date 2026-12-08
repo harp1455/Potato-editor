@@ -36,9 +36,9 @@ with sync_playwright() as pw:
     # 모자이크로 바꾸고 부드럽게: 가장자리가 번져서 섞여요 (오류 없이 그려져요)
     P(page, "(() => { const e = %s.at(-1); e.kind = 'mosaic'; e.soft = 8; __potato.emit(); })()" % ELS); page.wait_for_timeout(200); shot(page, '101-cover-brush'); assert not errs, errs
     # 도형과 카메라 틀: 위쪽 줄에서 넣어요. 틀은 고른 컷에 꼭 맞고 그 컷과 묶여요
-    page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=별'); sh = P(page, ELS + ".at(-1)"); assert sh['type'] == 'shape' and sh['kind'] == 'star'
+    page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=별'); sh = P(page, ELS + ".at(-1)"); assert sh['type'] == 'shape' and sh['kind'] == 'star'
     page.select_option('.vid-side select[aria-label="도형 모양"]', 'heart'); assert P(page, ELS + ".at(-1).kind") == 'heart'
-    P(page, "__potato.cut.pick(%s[0].id)" % ELS); page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=뷰파인더'); pan = P(page, ELS + "[0]"); fr = P(page, ELS + ".find(e => e.type === 'frame')")
+    P(page, "__potato.cut.pick(%s[0].id)" % ELS); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=뷰파인더'); pan = P(page, ELS + "[0]"); fr = P(page, ELS + ".find(e => e.type === 'frame')")
     assert (fr['x'], fr['y'], fr['w'], fr['h']) == (pan['x'], pan['y'], pan['w'], pan['h']) and fr['gid'] == pan['gid'], fr
     for k in ['rec', 'letterbox', 'vhs', 'film']: page.select_option('.vid-side select[aria-label="틀 종류"]', k); page.wait_for_timeout(60)
     page.select_option('.vid-side select[aria-label="틀 종류"]', 'viewfinder'); page.wait_for_timeout(150); shot(page, '102-frame'); assert not errs, errs
@@ -56,9 +56,9 @@ with sync_playwright() as pw:
     page.mouse.up(); ps = P(page, ELS + ".filter(e => e.type === 'panel')"); assert len(ps) == 2 and all(len(e['poly']) > 12 and e['mediaId'] == mids[0] for e in ps), [len(e.get('poly') or []) for e in ps]
     page.wait_for_timeout(200); shot(page, '104-curve'); page.keyboard.press('v'); page.keyboard.press('Control+z'); assert P(page, ELS + ".filter(e => e.type === 'panel').length") == 1
     # 내 모양: 저장하면 미리보기가 보이고, 별표를 켜면 새로 넣는 글자가 그 모양으로 들어가요
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.click('.txt-grid .bub-pre[aria-label="네온 글자 모양"]')
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.click('.txt-grid .bub-pre[aria-label="네온 글자 모양"]')
     page.click('.vid-side >> text=지금 모양 저장'); page.fill('.dlg input', '내 네온'); page.click('.dlg-foot >> text=저장'); page.wait_for_selector('.my-style'); assert page.locator('.my-style canvas').count() == 1
-    page.click('.my-style button[aria-label="내 네온 기본으로"]'); page.keyboard.press('Escape'); page.click('.cut-bar >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')
+    page.click('.my-style button[aria-label="내 네온 기본으로"]'); page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape')
     assert P(page, ELS + ".at(-1).glow") == 45 and P(page, ELS + ".at(-1).sc") == '#ff3fa4'
     page.click('.my-style button[aria-label="내 네온 모양 지우기"]'); assert page.locator('.my-style').count() == 0
     # 대사 한꺼번에 넣기: 줄마다 말풍선이 생기고 좌우로 번갈아 놓여요
@@ -67,24 +67,24 @@ with sync_playwright() as pw:
     page.wait_for_timeout(150); shot(page, '105-script')
     # 카메라 틀은 가장자리만 눌려요: 가운데를 누르면 밑의 컷이 골라지고, 가장자리나 요소 목록으로는 틀이 골라져요
     page.keyboard.press('Escape'); P(page, "(() => { const p = %s; p.els = p.els.filter(e => e.type === 'panel'); delete p.els[0].gid; __potato.cut.pick(p.els[0].id); })()" % PG)
-    page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=뷰파인더'); pid = P(page, ELS + "[0].id"); fid = P(page, ELS + "[1].id"); assert P(page, ELS + "[1].type") == 'frame'
+    page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=뷰파인더'); pid = P(page, ELS + "[0].id"); fid = P(page, ELS + "[1].id"); assert P(page, ELS + "[1].type") == 'frame'
     SEL = lambda: P(page, "__potato.cut.sel()"); none = lambda: (P(page, "__potato.cut.pick(null)"), page.wait_for_timeout(60))
     none(); page.mouse.click(SX(400), SY(325)); assert SEL() == pid, '틀 가운데를 누르면 컷이 골라져야 해요'
     none(); page.mouse.click(SX(112), SY(250)); assert SEL() == fid, '틀 가장자리를 누르면 틀이 골라져야 해요'   # 띠: 450의 8% = 36
     none(); page.mouse.click(SX(100 + 600 - 20), SY(100 + 450 - 20)); assert SEL() == fid   # 모서리 쪽 띠
     none(); page.mouse.click(SX(100 + 60), SY(100 + 60)); assert SEL() == pid   # 띠 바로 안쪽은 컷
-    none(); page.click('.vid-side .el-name >> text=카메라 틀'); page.wait_for_function("__potato.cut.sel() === '%s'" % fid); assert SEL() == fid and page.locator('.vid-side select[aria-label="틀 종류"]').count() == 1
+    none(); page.click('.cut-els .el-name >> text=카메라 틀'); page.wait_for_function("__potato.cut.sel() === '%s'" % fid); assert SEL() == fid and page.locator('.vid-side select[aria-label="틀 종류"]').count() == 1
     # 묶이지 않은 틀(페이지 전체)도 같아요. 틀을 숨기지 않아도 밑의 컷을 끌어 옮길 수 있어요
-    none(); page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=녹화 중'); f2 = P(page, ELS + ".at(-1)"); assert f2['type'] == 'frame' and f2['w'] == P(page, PG + ".w") and 'gid' not in f2
+    none(); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=녹화 중'); f2 = P(page, ELS + ".at(-1)"); assert f2['type'] == 'frame' and f2['w'] == P(page, PG + ".w") and 'gid' not in f2
     none(); page.mouse.click(SX(400), SY(325)); assert SEL() == pid
     none(); page.mouse.click(SX(6), SY(700)); assert SEL() == f2['id']
     none(); page.mouse.move(SX(400), SY(325)); page.mouse.down(); page.mouse.move(SX(440), SY(325), steps=4); page.mouse.up(); assert abs(P(page, ELS + "[0].x") - 140) < 4 and P(page, ELS + ".at(-1).x") == 0; page.keyboard.press('Control+z'); assert P(page, ELS + "[0].x") == 100
     # 색 화면은 꽉 찬 도형이라 그대로 눌려요. 설정에 '요소 목록에서 잠그라'는 안내가 있고, 잠그면 밑의 컷이 눌려요
-    P(page, "(() => { const p = %s; p.els = p.els.filter(e => e.type === 'panel'); delete p.els[0].gid; __potato.cut.pick(p.els[0].id); })()" % PG); page.click('.cut-bar >> text=도형·틀'); page.click('.menu-item >> text=색 화면')
+    P(page, "(() => { const p = %s; p.els = p.els.filter(e => e.type === 'panel'); delete p.els[0].gid; __potato.cut.pick(p.els[0].id); })()" % PG); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); page.click('.menu-item >> text=색 화면')
     scr = P(page, ELS + ".at(-1)"); assert scr['type'] == 'shape' and scr['screen'] and (scr['x'], scr['w']) == (100, 600)
     assert page.locator('.vid-side .panel-note >> text=요소 목록에서 이 화면을 잠가 주세요').count() == 1
     none(); page.mouse.click(SX(400), SY(325)); assert SEL() == scr['id']
-    none(); page.click('.vid-side button[aria-label="도형 잠그기"]'); page.mouse.click(SX(400), SY(325)); assert SEL() == pid
+    none(); page.click('.cut-els button[aria-label="도형 잠그기"]'); page.mouse.click(SX(400), SY(325)); assert SEL() == pid
     P(page, "__potato.cut.pick('%s')" % P(page, "(() => { const p = %s; p.els.push({ id: 'star1', type: 'shape', kind: 'star', x: 0, y: 600, w: 80, h: 80, fill: '#ffffff', bw: 2 }); __potato.emit(); return 'star1'; })()" % PG)); page.wait_for_timeout(80)
     assert page.locator('.vid-side select[aria-label="도형 모양"]').count() == 1 and page.locator('.vid-side .panel-note >> text=이 화면을 잠가').count() == 0   # 보통 도형에는 안내가 없어요
     shot(page, '106-frame-hit'); assert not errs, errs

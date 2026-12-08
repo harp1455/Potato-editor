@@ -11,8 +11,8 @@ const ZONES = ['left', 'right'];
 // 작업실마다 자리: tabs = 탭으로 바꿔 보는 패널, pin = 탭 아래 늘 보이는 패널
 const BASE = {
   image: { left: ['media', 'sfx'], right: ['props', 'adjust', 'ai', 'history'], pin: 'layers' },
-  cut: { left: ['media', 'sfx'], right: ['ai', 'history', 'dub'] },
-  video: { left: ['media'], right: ['ai', 'history', 'dub'] },
+  cut: { left: ['media', 'sfx'], right: ['cutProps', 'ai', 'history', 'dub'], pin: 'cutEls' },
+  video: { left: ['media'], right: ['vidProps', 'ai', 'history', 'dub'] },
   character: { left: ['media'], right: ['history', 'jobs'] },
   batch: { left: ['media'], right: ['history', 'jobs'] },
 };

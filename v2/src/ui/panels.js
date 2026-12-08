@@ -1,4 +1,5 @@
 // 패널들: 어느 작업실에서든 같은 것을 써요. 어디에 붙일지는 dock.js가 정해요.
+import { hosts } from './hosts.js';
 import { h, icon, fmtKeys } from './dom.js';
 import { state, commit, emit, canvasOf, layerOf, history, jump } from '../core/store.js';
 import { run, canRun, keysOf, labOn } from '../core/cmd.js';
@@ -48,6 +49,15 @@ let lastClick = { id: null, t: 0 };
 let dragIds = null; const layerDrag = e => !!dragIds && [...e.dataTransfer.types].includes('application/x-potato-layer');
 
 export const PANELS = {
+  // 컷 작업실: 작업실이 그리는 설정 칸과 요소 목록을 그대로 꽂아요 (key가 같으면 다시 붙이지 않아요)
+  cutProps: { title: '속성', key: () => 'host' + (hosts.n || 0), render(el) { el.classList.add('host-body'); el.append(hosts.cutProps || h('p.empty', null, '컷 작업실을 열면 보여요.')); } },
+  vidProps: { title: '속성', key: () => 'host' + (hosts.vn || 0), render(el) { el.classList.add('host-body'); el.append(hosts.vidProps || h('p.empty', null, '영상 작업실을 열면 보여요.')); } },
+  cutEls: {
+    title: '요소',
+    actions: () => [['앞으로', 'cut.forward', 'up'], ['뒤로', 'cut.backward', 'down'], ['묶기', 'cut.group'], ['지우기', 'cut.delete', 'trash']].map(([t, id, ic]) => ic
+      ? h('button.icon-btn.small', { title: `요소 ${t}`, 'aria-label': `요소 ${t}`, onclick: () => run(id) }, icon(ic))
+      : h('button.pin-act', { title: (cmd(id) || {}).title || t, onclick: () => run(id) }, t)),
+    key: () => 'host' + (hosts.n || 0), render(el) { el.classList.add('host-body'); el.append(hosts.cutEls || h('p.empty', null, '')); } },
   media: binPanel,
   sfx: sfxPanel,
   layers: {

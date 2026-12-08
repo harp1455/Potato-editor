@@ -116,8 +116,10 @@ with sync_playwright() as pw:
     ime(page, 'ㅔ', 'KeyP'); assert cutTool() == '펜', cutTool()
     ime(page, 'ㅍ', 'KeyV'); assert cutTool() == '고르기', cutTool()
     page.keyboard.press('Alt+w'); assert P(page, "HIT")[-1] == 'cut.censor', P(page, "HIT")   # 같은 키라도 컷 작업실에서는 컷 작업실 것이 먼저
-    menu = None; page.click('.cut-top button:has-text("자동 흰칠"), button:has-text("자동 흰칠")'); page.wait_for_selector('.menu'); menu = page.locator('.menu').inner_text(); page.keyboard.press('Escape')
-    assert re.search(r'이 페이지의 모든 컷\s*Alt \+ W', menu), menu
+    page.click('.zone-tab[data-panel="ai"]'); page.wait_for_selector('.ai-item >> text=자동 흰칠 (고른 컷')   # 컷의 자동 흰칠은 오른쪽 AI 칸에 (단축키 이름표와 함께)
+    menu = page.locator('.ai-item:has-text("자동 흰칠 (고른 컷")').first.evaluate("e => e.textContent + ' ' + (e.title || '')")
+    assert 'Alt + W' in menu or 'Alt+W' in menu, menu
+    page.click('.zone-tab[data-panel="cutProps"]')
 
     # 영상 작업실: ㅓ(J)·Process(L)·ㅅ(T)
     page.keyboard.press('Alt+3'); page.wait_for_timeout(200); P(page, "__potato.video.addScenes([__potato.state.project.media[0].id])"); page.wait_for_timeout(300)

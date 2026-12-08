@@ -251,7 +251,7 @@ async function startTabs(o, all, R, name, pid) {
   if (!r) {   // 찾지 못했으면 연 그림판을 '아직 찾지 않음'으로 남겨요: 검토 줄에 나오고, 마저 하기 전에 물어봐요 (흰칠 없이 그냥 저장되지 않게)
     const P1 = state.project, cs = made.map(x => P1.canvases.find(c => c.id === x.cid)).filter(c => c && !c.czr); cs.forEach(c => { c.czr = { ok: false, hit: false, none: true }; });
     if (cs.length && P1 === P) { RV.on = true; commit('일괄 처리: 흰칠을 찾지 않은 그림판 표시'); }
-    toast('흰칠을 찾지 않았어요. 열어 둔 그림판에서 AI 메뉴의 \'열린 그림판 모두 자동 흰칠\'로 다시 하거나, 가리기 붓으로 직접 가린 뒤 \'일괄 처리 마저 하기\'를 눌러요.');
+    toast('흰칠을 찾지 않았어요. 열어 둔 그림판에서 AI 칸의 \'열린 그림판 모두 자동 흰칠\'로 다시 하거나, 가리기 붓으로 직접 가린 뒤 \'일괄 처리 마저 하기\'를 눌러요.');
   }
 }
 // 검토 줄의 마지막 단추를 '일괄 처리 마저 하기'로 (기다리는 일이 없으면 보통 내보내기로 돌아가요)
@@ -488,7 +488,7 @@ function flowText(o) {
   out.push(o.out === 'bin' ? '보관함 새 폴더로' : o.out === 'both' ? '파일·보관함으로' : '파일로');
   return out.join(' → ');
 }
-const progText = () => !RUN ? '' : RUN.phase === 'prep' ? 'AI 팩을 준비하는 중이에요.' : RUN.phase === 'review' ? '자동 흰칠 확인 창에서 보는 중이에요.' : `${RUN.phase === 'find' ? '자동 흰칠을 찾는 중' : '만드는 중'}: ${RUN.at + 1} / ${RUN.of}장. AI 작업 패널에서도 보고 멈출 수 있어요.`;
+const progText = () => !RUN ? '' : RUN.phase === 'prep' ? 'AI 팩을 준비하는 중이에요.' : RUN.phase === 'review' ? '자동 흰칠 확인 창에서 보는 중이에요.' : `${RUN.phase === 'find' ? '자동 흰칠을 찾는 중' : '만드는 중'}: ${RUN.at + 1} / ${RUN.of}장. 오른쪽 AI 작업 칸에서도 보고 멈출 수 있어요.`;
 
 export const batchRoom = {
   id: 'batch', title: '일괄 처리', icon: 'batch',
@@ -523,7 +523,7 @@ export const batchRoom = {
           B.follow && row('따라 할 그림판', B.src === 'snap' && B.snap ? `저장해 둔 그림판이에요: ${snapText(B.snap)}` : live ? `'${live.name}' 그림판: ${(R => (R ? snapText(R) : '맨 아래 레이어가 없어요'))(snapOf(live))}` : '이미지 작업실에 그림판이 없어요.',
             pick('src', [['live', live ? `지금 그림판 '${live.name}'` : '지금 그림판 (없음)'], ...(B.snap ? [['snap', `저장해 둔 그림판 '${B.snap.name || ''}'`]] : [])]),
             B.src === 'snap' && B.snap && h('button.btn.small', { title: '이미지 작업실에서 열어 보고 고쳐요', onclick: openSnap }, '열어 보기')),
-          chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 메뉴의 자동 흰칠 설정을 따라요. 원래 그림에서 찾고, 배경·선화·화질·크기를 다 한 뒤 맨 끝에 얹어요.'),
+          chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 칸의 자동 흰칠 설정을 따라요. 원래 그림에서 찾고, 배경·선화·화질·크기를 다 한 뒤 맨 끝에 얹어요.'),
           B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', B.revIn === 'tabs' ? '그림마다 그림판(탭)을 열고 흰칠을 얹어요. 이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 가리기 붓·지우개로 고친 뒤 저장해요. 끄면 바로 저장해요.' : '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 바로 저장해요.'),
           B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${MAX_OPEN}장까지 열려요. 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·선화·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
           chk('bg', '배경 지우기', 'AI가 인물만 남기고 배경을 투명하게 해요. JPG는 PNG로 바뀌어요.'),
@@ -548,10 +548,10 @@ export const batchRoom = {
             h('input.text.batch-name', { type: 'text', value: B.name, spellcheck: 'false', 'aria-label': '이름 규칙', 'data-k': 'namePattern', oninput: e => { B.name = e.target.value; }, onchange: () => { keep(); update(); } })),
           row('받을 곳', B.out === 'file' ? '보관함은 그대로예요.' : `보관함 맨 위에 '${(label(B) || '일괄 처리')} 결과' 폴더를 새로 만들어 원래 폴더 모양 그대로 넣어요. 되돌리기로 뺄 수 있어요.`, pick('out', OUT)),
           chk('flat', '폴더 나누지 않고 한곳에 모으기', '하위 폴더 없이 한 폴더에 모아요. 이름이 같으면 뒤에 (2)가 붙어요.')),
+        h('p.lead', null, '진행 상황은 AI 작업 칸에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'),
         parkRow() || '',   // 기다리는 일이 없으면 빈 칸 ('null' 글자가 찍히지 않게)
         h('div.btn-row.batch-go', null, RUN ? h('button.btn.danger', { onclick: stopRun, disabled: RUN.phase === 'review' }, '멈추기') : h('button.btn.primary', { disabled: !n, title: `일괄 처리 시작 (${fmtKeys(keysOf('batch.run'))})`, onclick: start }, `${n}장 처리해서 ${doneTo}`),
-          prog = h('span.batch-prog', { role: 'status' }, progText())),
-        h('p.lead', null, '진행 상황은 AI 작업 패널에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'));
+          prog = h('span.batch-prog', { role: 'status' }, progText())),);
     };
     const keyOf = () => JSON.stringify([parkTabs().map(x => [x.c.id, x.c.name, x.c.czr && x.c.czr.ok, czBusy([x.c]).length]), settings.get('batch') || B, targets().length, picked.size, folders(), (state.project.canvases || []).map(c => [c.id, c.name, c.w, c.h, c.layers.length]), state.project.activeCanvas, recipes().map(r => [r.id, r.name]), RUN && RUN.phase, state.project.media.length]);
     const update = () => { const k = keyOf(); if (k !== last) { last = k; render(); } else if (prog) prog.textContent = progText(); };

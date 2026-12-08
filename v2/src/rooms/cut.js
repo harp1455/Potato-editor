@@ -5,8 +5,9 @@ import { logErr } from '../core/errlog.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
 import { picked, sourcePick } from '../ui/bin.js';
+import { hosts } from '../ui/hosts.js';
 import { settings } from '../core/settings.js';
-import { addCmd, run, keysOf, baseKey } from '../core/cmd.js';
+import { addCmd, run, keysOf, baseKey, cmd, canRun } from '../core/cmd.js';
 import { saveFiles, download, canvasBlob } from '../core/files.js';
 import { generate } from '../api/gemini.js';
 import { estTx, estTrImg, estDraft, estText, estMix, costRun, spentText } from '../core/cost.js';
@@ -1166,17 +1167,26 @@ function renameEl(o) {
 // 요소 섞는 법 (이미지 작업실 레이어와 같은 것들)
 const BLENDS = [['', '보통'], ['multiply', '곱하기 (어둡게)'], ['screen', '스크린 (밝게)'], ['overlay', '오버레이'], ['soft-light', '부드러운 빛'], ['hard-light', '강한 빛'], ['darken', '어둡게만'], ['lighten', '밝게만'], ['color-dodge', '색 닷지'], ['color-burn', '색 번'], ['difference', '차이'], ['hue', '색조만'], ['saturation', '채도만'], ['color', '색만'], ['luminosity', '밝기만']];
 
+// 빠른 단추 줄: 고른 요소에 자주 하는 일 4~5개 (이미지 작업실과 같은 자리)
+function quickBar(e) {
+  const q = (label, id, title) => { const c = cmd(id); return c ? h('button.qb-item', { title: title || c.title, disabled: !canRun(c), onclick: () => run(id) }, label) : null; };
+  const list = e.type === 'panel' ? (e.mediaId ? [q('이미지 작업실에서 고치기', 'ai.cutEdit'), q('배경 지우기', 'ai.bgCut'), q('자동 흰칠', 'cut.censor')] : [q('그림 파일 열어 넣기', 'cut.open')])
+    : e.type === 'bubble' ? [q('대사 고치기', 'cut.editText'), q('AI 번역', 'cut.aiText'), q('글자에 맞추기', 'cut.fitText')]
+    : e.type === 'text' ? [q('글자 고치기', 'cut.editText'), q('AI 번역', 'cut.aiText'), q('한 글자씩 나누기', 'cut.splitText')] : [];
+  return h('div.quickbar', { role: 'toolbar', 'aria-label': '빠른 단추', 'data-lid': e.id }, ...list.filter(Boolean), q('복제', 'cut.dup'), q('지우기', 'cut.delete'));
+}
 // ---- 화면 ----
 export const cutRoom = {
   id: 'cut', title: '컷', icon: 'cut',
   mount(el) {
-    const tools = h('div.tools', { role: 'toolbar', 'aria-label': '도구' }), side = h('div.vid-side'), strip = h('div.cut-pages');
+    const tools = h('div.tools', { role: 'toolbar', 'aria-label': '도구' }), side = h('div.vid-side.docked'), els = h('div.cut-els'), strip = h('div.cut-pages');
+    hosts.cutProps = side; hosts.cutEls = els; hosts.n = (hosts.n || 0) + 1;   // 설정은 오른쪽 '속성' 탭에, 요소 목록은 그 아래 늘 보이는 칸에
     cv = h('canvas.viewport', { tabindex: '0', 'aria-label': '페이지' }); ctx = cv.getContext('2d');
     const empty = h('div.empty-room', null, h('h2', null, '페이지를 만들어 시작해요'), h('p', null, '컷을 나눈 페이지를 만들고, 보관함의 그림을 컷 위로 끌어다 놓아요. 그 위에 말풍선과 글자를 얹어요.'),
       h('div.btn-row', null, LAYOUTS.map(([k, t]) => h('button.btn', { onclick: () => { newPage(800, 1280, k); commit('새 페이지'); } }, t))));
     wrap = h('div.viewport-wrap', null, cv, empty, ...makeBars());
     const bar = h('div.optbar.cut-bar', { role: 'toolbar', 'aria-label': '넣기와 보기' });
-    el.append(tools, h('div.vid-room', null, bar, h('div.vid-top', null, wrap, side), strip));
+    el.append(tools, h('div.vid-room', null, bar, h('div.vid-top', null, wrap), strip));
     const ro = new ResizeObserver(() => { if (V.fitted !== (pageOf() || {}).id) fit(); else draw(); }); ro.observe(wrap);
     cv.addEventListener('wheel', e => {
       e.preventDefault(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, pg = pageOf(), p = toPage(sx, sy), t = pg && (e.altKey || V.pan) ? (V.pan ? pg.els.find(x => x.id === V.pan) : hit(pg, p)) : null;
@@ -1308,15 +1318,14 @@ export const cutRoom = {
       bar.hidden = !pg; bar.replaceChildren(
         tb('컷', '화면 가운데에 빈 컷을 넣어요. 보관함 그림을 끌어다 놓으면 그림으로 컷이 생겨요.', () => addAtCenter('panel'), 'cut'),
         tb('컷 나누기', '컷 모양을 골라 이 페이지에 넣거나, 고른 컷을 둘·셋·넷으로 나눠요.', ev => showMenu([{ label: '모양 골라서 나누기… (12가지)', run: templateDialog }, '-', { label: '직선으로 자르기 (비스듬히도)', keys: 'K', run: () => { V.tool = 'slice'; V.curve = false; emit(); } }, { label: '곡선으로 자르기', run: () => { V.tool = 'slice'; V.curve = true; emit(); } }, '-', { head: '고른 컷 나누기' }, ...['cut.splitV', 'cut.splitH', 'cut.split3V', 'cut.split3H', 'cut.split4'].map(id => ({ label: { 'cut.splitV': '좌우 둘로', 'cut.splitH': '위아래 둘로', 'cut.split3V': '좌우 셋으로', 'cut.split3H': '위아래 셋으로', 'cut.split4': '넷으로' }[id], disabled: !(e && e.type === 'panel'), run: () => run(id) }))], ev.clientX, ev.clientY + 14)),
-        tb('말풍선', '화면 가운데에 말풍선을 넣고 바로 대사를 적어요. 종류는 오른쪽 견본에서 골라요.', () => addAtCenter('bubble'), 'bubble'),
-        tb('글자', '화면 가운데에 글자를 넣고 바로 적어요.', () => addAtCenter('text'), 'text'),
-        tb('효과음', '효과음 글자를 견본에서 골라 넣어요. 그림으로 된 효과음은 왼쪽 효과음 탭에 있어요.', ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14)),
-        tb('도형·틀', '도형, 집중선, 카메라 틀을 넣어요.', ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '그라디언트 화면 (한쪽에서 서서히)', run: () => addShape('grad') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14), 'shape'),
-        tb('자동 흰칠', '컷 속 그림에서 가릴 곳을 AI가 찾아 그 모양대로 가려요. 그림은 이 컴퓨터 안에서만 처리해요.', ev => showMenu([{ label: '이 페이지의 모든 컷', keys: aiPics(true) ? '' : keysOf('cut.censor'), run: () => censorPanels(false) }, { label: '고른 컷만', keys: aiPics(true) ? keysOf('cut.censor') : '', disabled: !group().some(o => o.type === 'panel'), run: () => censorPanels(true) }, { label: `모든 페이지의 컷 (${pages().length}쪽)`, run: () => run('cut.censorAll') }, '-', { head: '가리는 법 (고른 컷, 없으면 이 페이지)' }, ...CZ_KINDS.map(([k, t]) => ({ label: t, checked: ((settings.get('cutCz') || {}).kind || 'white') === k, run: () => run('cut.cz.' + k) })), '-', { label: '이 페이지의 자동 흰칠 지우기', run: clearCensor }, { label: '자동 흰칠 설정…', run: () => run('ai.censorCfg') }], ev.clientX, ev.clientY + 14)),
+        h('button.btn.small.insert-btn', { 'aria-haspopup': 'menu', title: '말풍선 · 글자 · 효과음 · 도형 · 카메라 틀 · 그림', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(), at = { clientX: r.left, clientY: r.bottom - 12 };
+          showMenu([{ label: '말풍선', keys: 'B', run: () => addAtCenter('bubble') }, { label: '글자', keys: 'T', run: () => addAtCenter('text') }, { label: '효과음…', run: () => (ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14))(at) }, { label: '도형·집중선·카메라 틀…', run: () => (ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '그라디언트 화면 (한쪽에서 서서히)', run: () => addShape('grad') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14))(at) }, '-', { label: '그림 파일 열어 놓기…', run: () => run('cut.open') }], r.left, r.bottom + 2, ev.currentTarget); } }, icon('plus', 14), '넣기', icon('chev', 12)),
         h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
         h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: V.fitHow === 'width' ? '눌러서 페이지 전체 보기 (Ctrl+0)' : '화면에 맞추기 (Ctrl+0). 긴 페이지는 폭에 맞춰요', onclick: refit }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
         tb('내보내기', 'PNG·JPG·WebP로, 2배로, 긴 페이지는 세로로 잘라서 저장해요.', exportDialog, 'export', '.primary'));
+      const qOld = wrap.querySelector('.quickbar'), qNew = pg && e && V.tool === 'pick' && !wrap.querySelector('textarea.cut-edit') ? quickBar(e) : null;   // 고른 것 바로 쓰는 단추 (같은 요소면 단추만 바꿔요)
+      if (qOld && qNew && qOld.dataset.lid === qNew.dataset.lid) qOld.replaceChildren(...qNew.childNodes); else { if (qOld) qOld.remove(); if (qNew) wrap.append(qNew); }
       tools.replaceChildren(...TOOLS.map(([id, title, key, ic]) => h('button.tool' + (V.tool === id ? '.on' : ''), { title: `${title} (${key})`, 'aria-label': title, 'aria-pressed': String(V.tool === id), onclick: () => { V.tool = id; V.erase = false; emit(); } }, icon(ic, 18))));
       empty.hidden = !!pg; cv.hidden = !pg;
       // 숫자 칸: 적거나 화살표 키로 바꾸는 동안 바로 그려 보여 주고, 멈추거나 칸을 떠나면 한 번 기록해요 (lim.set: 값을 넣는 방법이 따로 있을 때)
@@ -1375,7 +1384,7 @@ export const cutRoom = {
       // 오른쪽 칸은 바뀔 때마다 새로 그려요. 그때 쓰던 칸(숫자·글·고르는 칸)의 초점과 적던 글, 스크롤 자리를 그대로 이어 줘요
       const ae = document.activeElement, kl = ae && side.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && !/^(checkbox|radio|color|button|file)$/.test(ae.type) && ae.getAttribute('aria-label'), twins = () => [...side.querySelectorAll(ae.tagName)].filter(x => x.getAttribute('aria-label') === kl);
       if (down && side.contains(down) && side.childNodes.length) { V.sideStale = true; strip.hidden = !pages().length; paintThumbs(); if (pg && V.fitted !== pg.id) fit(); else draw(); return; }   // 누르는 중이면 오른쪽 칸은 손을 뗀 뒤에
-      const lst0 = side.querySelector('.el-list.els'), lsTop = lst0 ? lst0.scrollTop : 0;
+      const lst0 = els.querySelector('.el-list.els'), lsTop = lst0 ? lst0.scrollTop : 0;
       const keep = kl ? { i: twins().indexOf(ae), v: ae.value, same: side.dataset.for === String(e ? e.id : ''), sel: (() => { try { return [ae.selectionStart, ae.selectionEnd]; } catch (_) { return null; } })() } : null, top0 = side.scrollTop;
       side.replaceChildren(...(!pg ? [h('p.empty', null, '페이지를 만들면 설정이 여기 보여요.')] : !e ? [
         ...toolSec(),
@@ -1391,8 +1400,6 @@ export const cutRoom = {
         h('div.btn-row', null, h('button.btn.small', { onclick: exportDialog }, '내보내기…'), h('button.btn.small', { onclick: () => run('cut.export') }, '이 페이지 PNG'), h('button.btn.small', { onclick: () => run('cut.exportAll') }, '모든 페이지 저장')),
         h('div.btn-row', null, h('button.btn.small', { title: '적어 둔 대사를 줄마다 말풍선으로 한 번에 만들어요', onclick: scriptDialog }, '대사 한꺼번에 넣기…'), h('button.btn.small', { onclick: () => run('cut.translate') }, '대사 번역…'), h('button.btn.small', { onclick: () => run('cut.sfx') }, '효과음 넣기')),
         overBtns(pg) || '',
-        h('h3.sec', null, '요소 목록'),
-        elList(),
         h('h3.sec', null, '새 말풍선 종류'), gallery(),
         h('p.panel-note', null, '종류를 고른 뒤 말풍선 도구(B)로 끌거나 눌러서 놓아요. 요소를 누르면 그 요소의 설정이 보여요. 보관함 그림은 페이지 아무 데나 끌어다 놓으면 컷이 되고, 컷 위에 놓으면 그 컷에 담겨요. 보관함에서 두 번 눌러도 돼요.'),
       ] : [
@@ -1550,10 +1557,10 @@ export const cutRoom = {
         OWN_OP.has(e.type) && rng('전체 진하기 %', 'op', e, { min: 0, max: 100, step: 5, def: 1, view: 100, aria: '요소 진하기' }),   // 스티커·도형·틀·글자는 위에 제 진하기 칸이 있어요
         e.type !== 'cover' && !e.cz && (() => { const m = mixed('blend', e, ''); return h('label.field', { title: '밑에 깔린 그림과 섞이는 법이에요. 곱하기는 흰 곳이 비쳐서, 그림 위에 얹은 손그림·효과음·톤이 자연스러워요.' }, h('span.field-name.w', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: ev => { const v = ev.target.value; for (const x of peers()) for (const y of isB(x) ? joined(pg, x) : [x]) { if (v) y.blend = v; else delete y.blend; } commit('섞는 법'); } }, [m ? h('option', { value: '\u0000', selected: true, disabled: true }, '여러 가지') : null, ...BLENDS.map(([v, t]) => h('option', { value: v, selected: !m && (e.blend || '') === v }, t))])); })(),
         h('div.btn-row', null, h('button.btn.small', { onclick: () => run('cut.front') }, '맨 앞'), h('button.btn.small', { onclick: () => run('cut.forward') }, '앞으로'), h('button.btn.small', { onclick: () => run('cut.backward') }, '뒤로'), h('button.btn.small', { onclick: () => run('cut.back') }, '맨 뒤'), h('span.grow'), h('button.icon-btn', { title: '지우기', 'aria-label': '지우기', onclick: () => run('cut.delete') }, icon('trash'))),
-        fold('요소 목록', false, elList()),
       ].filter(Boolean)));
+      els.replaceChildren(!pg ? h('p.empty', null, '페이지를 만들면 요소가 여기 보여요.') : pg.els.length ? elList() : h('p.empty', null, '아직 요소가 없어요. 컷·말풍선·글자를 넣으면 여기 쌓여요.'));
       side.scrollTop = side.dataset.for === String(e ? e.id : '') ? top0 : 0; side.dataset.for = e ? e.id : '';   // 다른 것을 고르면 맨 위부터
-      for (const L of side.querySelectorAll('.el-list.els')) { L.scrollTop = lsTop; const on = L.querySelector('.el-name.on'); if (on) { const lr = L.getBoundingClientRect(), rr = on.getBoundingClientRect(); if (rr.top < lr.top || rr.bottom > lr.bottom) L.scrollTop += rr.top - lr.top - (lr.height - rr.height) / 2; } }   // 요소 목록은 보던 자리 그대로, 고른 줄은 보이게
+      for (const L of els.querySelectorAll('.el-list.els')) { L.scrollTop = lsTop; const on = L.querySelector('.el-name.on'); if (on) { const lr = L.getBoundingClientRect(), rr = on.getBoundingClientRect(); if (rr.top < lr.top || rr.bottom > lr.bottom) L.scrollTop += rr.top - lr.top - (lr.height - rr.height) / 2; } }   // 요소 목록은 보던 자리 그대로, 고른 줄은 보이게
       if (keep) { const n = twins()[keep.i]; if (n) { n.focus({ preventScroll: true }); if (keep.same && n.tagName !== 'SELECT' && n.value !== keep.v) n.value = keep.v; if (keep.sel && keep.sel[0] != null) try { n.setSelectionRange(...keep.sel); } catch (_) { /* 숫자 칸은 커서 자리가 없어요 */ } } }
       // 아래쪽 페이지 줄: 미리보기는 내용이 바뀐 쪽만, 손을 멈춘 뒤에 다시 그려요 (쪽이 많아도 누를 때마다 멈칫하지 않게)
       const live = new Set(pages().map(p => p.id)); for (const id of thumbs.keys()) if (!live.has(id)) thumbs.delete(id);

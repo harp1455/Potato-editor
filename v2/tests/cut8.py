@@ -46,7 +46,7 @@ with sync_playwright() as pw:
     assert P(page, "__potato.cut.view().zoom") == z0 and P(page, "__potato.cut.view().oy") == oy - 200
     P(page, "__potato.cut.fitView('page')"); page.wait_for_timeout(200)   # 긴 페이지는 폭 맞춤이 기본이라, 이 시험은 페이지 전체를 보고 해요
     # 위쪽 줄: 말풍선을 누르면 가운데에 놓이고 바로 대사를 적어요
-    n0 = P(page, ELS + ".length"); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('안녕'); page.keyboard.press('Escape')
+    n0 = P(page, ELS + ".length"); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.type('안녕'); page.keyboard.press('Escape')
     assert P(page, ELS + ".length") == n0 + 1 and P(page, ELS + ".at(-1).text") == '안녕'
     # 모두 고르기 → 왼쪽 맞추기 → 복제 → 되돌리기, 순서 앞으로·뒤로
     page.locator('canvas.viewport').focus(); page.keyboard.press('Control+a'); page.click('.vid-side >> text=왼쪽 >> nth=0'); xs = P(page, ELS + ".map(e => e.x)"); assert len(set(xs)) == 1, xs
@@ -74,7 +74,7 @@ with sync_playwright() as pw:
     page.mouse.move(SX(e['x'] + 60), SY(e['y'] + 60)); page.mouse.down(); page.mouse.move(SX(e['x'] + 110), SY(e['y'] + 60), steps=3); page.mouse.up()
     assert abs(P(page, ELS + "[0].ix") - 50) < 4 and P(page, ELS + "[0].x") == e['x']; page.keyboard.press('Escape')
     # 글자는 모서리를 끌면 글자 크기가 바뀌어요. 스티커는 색을 입히고 테두리를 둘러요
-    page.click('.cut-bar >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.wait_for_timeout(150); t = P(page, ELS + ".at(-1)")
+    page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=글자'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.wait_for_timeout(150); t = P(page, ELS + ".at(-1)")
     page.mouse.move(SX(t['x'] + t['w']), SY(t['y'] + t['h'])); page.mouse.down(); page.mouse.move(SX(t['x'] + t['w'] * 1.5 + 0), SY(t['y'] + t['h'] * 1.5), steps=3); page.mouse.up()
     assert P(page, ELS + ".at(-1).size") > t['size'] * 1.5, (t, P(page, ELS + ".at(-1)"))
     P(page, "(() => { __potato.picked.clear(); __potato.picked.add(__potato.state.project.media[0].id); __potato.emit(); })()"); P(page, "__potato.run('cut.addPic')")
@@ -85,7 +85,7 @@ with sync_playwright() as pw:
     for yy in (700, 760): page.mouse.move(SX(120), SY(yy)); page.mouse.down(); page.mouse.move(SX(300), SY(yy + 20), steps=5); page.mouse.up()
     dr = P(page, ELS + ".at(-1)"); assert P(page, ELS + ".length") == n5 + 1 and dr['type'] == 'draw' and len(dr['strokes']) == 2 and dr['w'] > 150, dr
     page.keyboard.press('v'); page.click('.vid-side >> text=마지막 획 지우기'); assert len(P(page, ELS + ".at(-1).strokes")) == 1
-    page.keyboard.press('Escape'); page.click('.cut-bar >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.wait_for_timeout(100)
+    page.keyboard.press('Escape'); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=말풍선'); page.wait_for_selector('textarea.cut-edit'); page.keyboard.press('Escape'); page.wait_for_timeout(100)
     page.check('.vid-side label:has-text("글자에 맞춰 크기 자동 조절") input'); w1 = P(page, ELS + ".at(-1).w"); page.fill('.vid-side textarea[aria-label="대사"]', '아주 길고 긴 대사를 적으면 말풍선이 저절로 커져요'); page.keyboard.press('Tab'); assert P(page, ELS + ".at(-1).w") > w1 * 1.3
     page.keyboard.press('Escape'); page.click('.cut-bar >> text=컷 나누기'); page.click('.menu-item >> text=모양 골라서 나누기'); page.wait_for_selector('.tpl-item'); assert page.locator('.tpl-item').count() == 12; shot(page, '100-templates')
     np1 = P(page, ELS + ".filter(e => e.type === 'panel').length"); page.click('.tpl-item >> text=엇갈림'); assert P(page, ELS + ".filter(e => e.type === 'panel').length") == np1 + 6
@@ -111,7 +111,7 @@ with sync_playwright() as pw:
     page.mouse.click(ex + 20, ey); assert P(page, "__potato.cut.sel()") != cvr['id']   # 잠근 것은 눌러도 안 골라져요
     page.keyboard.press('Escape'); [page.keyboard.press('Control+z') for _ in range(5)]; assert P(page, ELS + ".length") == n3
     # 글자 꾸밈: 효과음 견본으로 넣고, 글자 모양 견본을 입히고, 값을 바꿔요 (되돌리면 그대로)
-    page.keyboard.press('Escape'); n2 = P(page, ELS + ".length"); page.click('.cut-bar >> text=효과음'); page.click('.menu-item >> text=두근 설렘'); sx = P(page, ELS + ".at(-1)")
+    page.keyboard.press('Escape'); n2 = P(page, ELS + ".length"); page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=효과음…'); page.click('.menu-item >> text=두근 설렘'); sx = P(page, ELS + ".at(-1)")
     assert P(page, ELS + ".length") == n2 + 1 and sx['text'] == '두근' and sx['sw2'] > 0 and sx['jit'] == 22 and sx['w'] > 100, sx
     assert page.locator('.txt-grid .bub-pre').count() == 16; page.click('.txt-grid .bub-pre[aria-label="네온 글자 모양"]'); nx = P(page, ELS + ".at(-1)"); assert nx['glow'] == 45 and nx['jit'] == 0 and nx['text'] == '두근'
     page.click('.vid-side summary >> text=효과음 모양'); page.fill('.vid-side input[aria-label="휘기"]', '40'); page.keyboard.press('Tab'); assert P(page, ELS + ".at(-1).arc") == 40

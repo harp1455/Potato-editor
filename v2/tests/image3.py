@@ -254,7 +254,7 @@ with sync_playwright() as pw:
     assert abs(cb['x'] + cb['w'] / 2 - bm[0]['x']) < 1 and abs(cb['y'] + cb['h'] / 2 - bm[0]['y']) < 1 and abs(cb['tx'] - bm[1]['x']) < 1 and abs(cb['rot'] - 90) < 1, (cb, bm)
     assert any(e['type'] == 'frame' and e['kind'] == 'rec' for e in els) and any(e['type'] == 'text' and e['text'] == '쾅!' for e in els) and any(e['type'] == 'pic' for e in els)
     shot(page, '07-cut')
-    page.click('.cut-bar >> text=도형·틀'); assert page.locator('.menu-item >> text=CCTV (감시 카메라)').count() == 1; page.keyboard.press('Escape')   # 컷 작업실에도 CCTV 틀
+    page.click('.cut-bar .insert-btn'); page.click('.menu-item >> text=도형·집중선·카메라 틀…'); assert page.locator('.menu-item >> text=CCTV (감시 카메라)').count() == 1; page.keyboard.press('Escape')   # 컷 작업실에도 CCTV 틀
     key('Control+z'); assert not P(page, "(__potato.state.project.pages || []).length")
     assert not errs, errs
 
