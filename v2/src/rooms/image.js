@@ -1,9 +1,9 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
+import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, fillAt, fillAll, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
+import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
@@ -35,12 +35,13 @@ const TOOLS = [
   { id: 'sam', title: 'AI로 고르기', key: 'A', icon: 'aiSel', sel: 1, hint: '고르고 싶은 것을 누르면 AI가 외곽선을 따요. Shift를 누르고 누르면 같은 것에 점을 더하고, Alt를 누르고 누르면 그 자리는 빼요. 끌면 그 상자 안에서 찾아요.' },
   ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'eraser' || t.id === 'cover'),
   { id: 'fix', title: '고치기 붓', key: 'J', icon: 'brush', as: 'cover', d: 'M3 13l6.5-6.5 M8 4.5l3.5 3.5 M9.5 3l3.5 3.5-2 2-3.5-3.5z M2 14l1.5-.5L3 13z', hint: '칠한 곳을 고쳐요. 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 골라요. [ ]로 굵기를 바꿔요.' },
+  { id: 'fill', title: '채우기 (페인트통)', key: 'G', icon: 'brush', d: 'M3 8.5l5-5 5 5-4.3 4.3a1 1 0 0 1-1.4 0z M8 3.5l-2-2 M13.6 10.6s1.1 1.5 1.1 2.3a1.1 1.1 0 0 1-2.2 0c0-.8 1.1-2.3 1.1-2.3z', hint: '누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채워요. 채운 색은 그리기 레이어에 들어가서 원래 그림은 그대로예요. 위에서 허용 범위를 정하고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
   ...PAINT_TOOLS.filter(t => t.id === 'text' || t.id === 'shape'),
   { id: 'eyedrop', title: '스포이트', key: 'I', icon: 'brush', d: 'M11.3 1.6a2 2 0 0 1 2.9 2.9l-1.7 1.7.8.8-1.4 1.4-.8-.8-5.9 5.9H2.6v-2.6l5.9-5.9-.8-.8 1.4-1.4.8.8z', hint: '그림을 누르면 그 자리 색을 뽑아 붓·도형·글자 색으로 써요. 다른 도구에서는 Alt를 누른 채 눌러도 돼요.' },
   { id: 'hand', title: '화면 옮기기', key: 'H', icon: 'hand', hint: '끌어서 화면을 옮겨요. 다른 도구를 쓰는 중에도 Space를 누르고 끌면 돼요.' },
   { id: 'zoom', title: '확대', key: 'Z', icon: 'zoom', hint: '눌러서 확대, Alt를 누르고 눌러서 축소해요. 마우스 휠로도 돼요.' },
 ];
-const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, fix: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
+const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, fix: 2, fill: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
 // 가리기 붓과 고치기 붓은 같은 붓(cover)이에요. 지금 방식이 고치는 쪽이면 도구 줄에서 '고치기 붓'이 켜져요
 const shownTool = () => (view.tool === 'cover' && isFixMode(paintOpt().cover) ? 'fix' : view.tool);
 const toolOf = () => TOOLS.find(t => t.id === view.tool) || TOOLS[0];   // 실제 도구 (고치기 붓도 가리기 붓의 옵션을 써요)
@@ -465,7 +466,7 @@ function setCursor() {
 // ---- 파일 ----
 // 그림 넣기: asNew = 그림마다 새 그림판(탭), toCanvas = 지금 그림판의 레이어로, lib = 보관함에만.
 // 그림판이 하나도 없으면 그림마다 탭이 열려요 (8.x처럼 여러 장을 열어 PageUp·PageDown으로 넘기며 고치게)
-export const MAX_TABS = 30;   // 한 번에 여는 그림판 수 (메모리를 지키려고). 나머지는 보관함에 남아요
+export const MAX_TABS = 1000;   // 한 번에 여는 그림판 수. 그림은 볼 때 풀고, 멀리 있는 그림판의 그림은 메모리에서 내려요 (store.js의 trimBitmaps)
 const byName = fs => [...fs].filter(isImage).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 export async function importFiles(files, o) { return importList(byName(files).map(file => ({ file, dir: '' })), o); }
 // 넣는 사이에 누른 Ctrl+Z는 다 넣고 기록한 뒤에 해요 (넣던 그림이 보관함에 들어간 채 기록 전이라, 먼저 되돌리면 그 그림들을 잃어요)
@@ -1169,6 +1170,7 @@ export const imageRoom = {
         return drag(e, ev => { if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return; if (!moved) moveStart([t.id]); moved = true; t.x = Math.round(x0 + (ev.clientX - e.clientX) / view.zoom); t.y = Math.round(y0 + (ev.clientY - e.clientY) / view.zoom); drawSoon(); }, () => { moveEnd(); if (moved) commit('레이어 옮기기'); else setTimeout(() => (bub ? editEl(t) : editText(t))); });   // 끄는 동안은 그림판만 (패널은 놓을 때)
       }
       if (tool === 'eyedrop') return pickColor(c, p, view.eyeFor || 'brush');
+      if (tool === 'fill') { if (e.altKey) return pickColor(c, p, 'brush'); return fillAt(c, p, { flatten }); }
       if (PAINT_TOOLS.some(t => t.id === tool)) return paintDown(e, c, p, tool, { view, at, draw, drawSoon, moveStart, moveEnd, drag, layerFromBlob, flatten, addShape });
       const cur = layerOf();
       if (cur && tool === 'move' && tailDown(e, cur, p, at)) return;   // 말풍선 꼬리 끝을 끌어 말하는 사람 쪽으로
@@ -1245,13 +1247,16 @@ export const imageRoom = {
     const update = () => {
       const p = state.project, c = canvasOf(), t = toolOf(); mc = null;   // 무엇이 바뀌었을지 모르니 끄는 동안 그려 둔 레이어는 버려요
       const pc = paintOpt().color || '#000000';
-      tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && GROUP[t.id] !== GROUP[TOOLS[i - 1].id] ? h('span.tool-sep') : null, h('button.tool' + (shownTool() === t.id ? '.on' : ''), { 'data-tip': t.title, 'data-tipkey': fmtKeys(keysOf('tool.' + t.id)), 'aria-label': `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-pressed': String(shownTool() === t.id), 'data-tool': t.id, onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean),
-        h('span.grow'), h('label.tool-color', { 'data-tip': '지금 색 (붓·도형)', style: `background:${pc}` }, h('input', { type: 'color', value: pc, 'aria-label': '지금 색', onchange: e => { setPaint('color', e.target.value); view.optRev++; emit(); } })));
+      // 도구 줄·탭 줄은 내용이 바뀔 때만 새로 만들어요 (그림판이 수백 개여도 붓질·값 바꾸기마다 탭 수백 개를 다시 만들지 않게. 단추 위의 움직임도 끊기지 않아요)
+      const kk = JSON.stringify(settings.get('keys') || 0), toolKey = [shownTool(), pc, kk].join('|');
+      if (toolKey !== tools.k0) { tools.k0 = toolKey; tools.replaceChildren(...TOOLS.flatMap((t, i) => [i && GROUP[t.id] !== GROUP[TOOLS[i - 1].id] ? h('span.tool-sep') : null, h('button.tool' + (shownTool() === t.id ? '.on' : ''), { 'data-tip': t.title, 'data-tipkey': fmtKeys(keysOf('tool.' + t.id)), 'aria-label': `${t.title} (${fmtKeys(keysOf('tool.' + t.id)) || '단축키 없음'})`, 'aria-pressed': String(shownTool() === t.id), 'data-tool': t.id, onclick: () => run('tool.' + t.id) }, toolIcon(t, 18))]).filter(Boolean),
+        h('span.grow'), h('label.tool-color', { 'data-tip': '지금 색 (붓·도형)', style: `background:${pc}` }, h('input', { type: 'color', value: pc, 'aria-label': '지금 색', onchange: e => { setPaint('color', e.target.value); view.optRev++; emit(); } }))); }
       const at = p.canvases.findIndex(d => d.id === p.activeCanvas), nTab = p.canvases.length;
-      strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
+      const tabKey = p.id + '|' + p.activeCanvas + '|' + kk + '|' + p.canvases.map(d => d.id + '\u0001' + d.name + '\u0001' + (d.czr ? JSON.stringify(d.czr) : '') + (d.from ? 'f' : '') + (isChanged(d) ? '*' : '')).join('\u0002');
+      if (tabKey !== strip.k0) { strip.k0 = tabKey; strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
         h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 저장·복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.czr ? h('span.tab-cz', { style: 'margin-right:4px;font-weight:700;color:' + (d.czr.ok ? 'var(--potato)' : '#e8862a'), title: d.czr.ok ? '자동 흰칠 확인 끝' : d.czr.hit ? '자동 흰칠 확인 전' : d.czr.none ? '자동 흰칠: 아직 찾지 않았어요. 꼭 직접 봐 주세요' : '자동 흰칠: 가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요' }, d.czr.ok ? '✓' : d.czr.hit ? '•' : '!') : null, d.name),   // 자동 흰칠 검토 표시
         isChanged(d) ? h('span.doc-tab-dirty', { title: `고친 뒤 아직 저장하지 않았어요 (${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 저장)`, 'aria-label': '저장 안 함' }, '●') : null,   // 고친 그림판
-        h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12)))));
+        h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12))))); }
       tabNav.replaceChildren(...[unsavedChip(), nTab > 1 && h('button.doc-step', { style: STEP + (at <= 0 ? ';opacity:.35;cursor:default' : ''), title: `앞 그림판 (${fmtKeys(keysOf('canvas.prev'))})`, 'aria-label': '앞 그림판', disabled: at <= 0, onclick: () => run('canvas.prev') }, h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12))),
         nTab > 1 && h('button.doc-count', { style: STEP + ';width:auto;min-width:44px;padding:0 4px;font-size:12px;font-variant-numeric:tabular-nums', title: '그림판 목록 (눌러서 바로 가기)', 'aria-label': `그림판 ${nTab}개 가운데 ${at + 1}번째. 눌러서 목록 보기`,
           onclick: e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `그림판 ${nTab}개` }, ...p.canvases.map((d, i) => ({ label: `${i + 1}. ${d.name}`, checked: d.id === p.activeCanvas, run: () => showCanvas(d.id) }))], r.left, r.bottom + 2); } }, `${at + 1} / ${nTab}`),
@@ -1272,6 +1277,10 @@ export const imageRoom = {
           t.id === 'eyedrop' && h('span.opt-hint', null, `누른 자리 색을 ${{ brush: '붓', shape: '도형', text: '글자', cover: '흰칠' }[view.eyeFor || 'brush']} 색으로 써요.`),
           t.id === 'wand' && range('허용 범위', 'tol', 1, 100, 20, ''),
           t.id === 'wand' && h('label.check', null, h('input', { type: 'checkbox', checked: opt('contig', true), onchange: e => setOpt('contig', e.target.checked) }), '이어진 곳만'),
+          ...(t.id === 'fill' ? (() => { const o = paintOpt(), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
+            return [h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '채울 색', onchange: e => { setPaint('color', e.target.value); emit(); } })), rg('허용 범위', 'ftol', 0, 100, ''), rg('진하기', 'alpha', 5, 100, '%'),
+              h('label.check', null, h('input', { type: 'checkbox', checked: o.fcontig !== false, onchange: e => setPaint('fcontig', e.target.checked) }), '이어진 곳만'),
+              h('button.btn.small', { title: `고른 곳이 있으면 그곳만, 없으면 그림판 전체를 지금 색으로 채워요 (${fmtKeys(keysOf('layer.fillColor'))})`, onclick: () => run('layer.fillColor') }, '전체 채우기')]; })() : []),
           t.id === 'magic' && range('붓 굵기', 'size', 6, 120, 28, 'px'),
           t.id === 'magic' && range('번짐', 'spread', 0, 100, 35, ''),
           ...(t.id === 'crop' ? (lvOn ? levelBar(c) : cropBar(c)) : []),
@@ -1289,6 +1298,7 @@ export const imageRoom = {
             return [t.id === 'shape' && h('select.text', { 'aria-label': '도형 모양', style: 'width:auto;flex:none', onchange: e => { setPaint('shape', e.target.value); emit(); } }, SHAPES.map(([v, tt]) => h('option', { value: v, selected: o.shape === v }, tt))),
               t.id !== 'eraser' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '그리는 색', onchange: e => setPaint('color', e.target.value) })), t.id !== 'eraser' && eyeBtn(t.id),
               rg('굵기', 'size', 1, 200, 'px'), t.id !== 'eraser' && rg('진하기', 'alpha', 5, 100, '%'),
+              t.id !== 'shape' && Object.assign(rg('손떨림 보정', 'smooth', 0, 100, ''), { title: '높일수록 선이 붓을 천천히 따라오며 매끈해져요. 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.' }),
               t.id === 'shape' && h('label.check', null, h('input', { type: 'checkbox', checked: !!o.fill, onchange: e => setPaint('fill', e.target.checked) }), '속 채우기'),
               t.id === 'shape' && ['rect', 'ellipse'].includes(o.shape) && h('label.check', { title: '끌 때마다 도형 레이어가 돼요. 나중에 모양·색·테두리를 속성에서 고쳐요. 끄면 그리기 레이어에 그려져요.' }, h('input', { type: 'checkbox', checked: o.shapeEl !== false, onchange: e => setPaint('shapeEl', e.target.checked) }), '나중에 고치기')]; })() : []),
           ...(t.id === 'text' ? textBar(c, tl) : []),
@@ -1934,6 +1944,51 @@ export function registerImageCmds() {
   const turn = dir => { const c = canvasOf(), W = c.w, H = c.h; c.layers.forEach(l => { const s = layerSize(l), cx = l.x + s.w / 2, cy = l.y + s.h / 2, nx = dir > 0 ? H - cy : cy, ny = dir > 0 ? cx : W - cx; l.rot = (((l.rot || 0) + 90 * dir) % 360 + 360) % 360; l.x = Math.round(nx - s.w / 2); l.y = Math.round(ny - s.h / 2); }); c.w = H; c.h = W; delete c.lines; selNone(); commit(dir > 0 ? '그림판 오른쪽으로 돌리기' : '그림판 왼쪽으로 돌리기'); fit(); };
   addCmd({ id: 'canvas.size', title: '그림 크기 바꾸기… (레이어도 같이)', menu: '레이어', group: 'canvas', room: 'image', keys: 'Ctrl+Alt+I', words: '크기 리사이즈 resize 줄이기 키우기 1080 1920 절반 2배 해상도 이미지 크기', enabled: cvHere, run: () => sizeDialog('img') });
   addCmd({ id: 'canvas.extend', title: '그림판 크기 바꾸기… (여백 붙이기·잘라내기)', menu: '레이어', group: 'canvas', room: 'image', keys: 'Ctrl+Alt+C', words: '캔버스 크기 여백 비율 1:1 4:5 9:16 정사각형 바탕색 canvas 넓히기', enabled: cvHere, run: () => sizeDialog('cv') });
+  // ---- 여느 그림 편집기에 다 있는 기본 기능 ----
+  // 새 빈 레이어: 고른 레이어 바로 위에 투명한 그리기 레이어를 만들어요. 붓·채우기·가리기 붓은 고른 그리기 레이어에 그려요
+  addCmd({ id: 'layer.new', title: '새 빈 레이어', menu: '레이어', group: 'el', room: 'image', keys: 'Alt+Shift+N', words: '레이어 추가 만들기 투명 new layer 빈 그리기', enabled: () => inImage() && hasCanvas(), run: () => {
+    const c = canvasOf(), cur = layerOf(), t = mkCv(c.w, c.h), n = c.layers.filter(l => /^레이어 \d+$/.test(l.name || '')).length + 1;
+    const m = addMediaFast(t, '레이어.png', { hidden: true }), l = addLayer(c, m); l.x = 0; l.y = 0; l.scale = 1; l.name = '레이어 ' + n; l.paint = true;
+    if (cur && c.layers.includes(cur)) { c.layers.splice(c.layers.indexOf(l), 1); c.layers.splice(c.layers.indexOf(cur) + 1, 0, l); if (cur.group) l.group = cur.group; }
+    state.project.sel = l.id; commit('새 빈 레이어');
+  } });
+  // 새 빈 그림판: 크기와 바탕을 정해 빈 그림판(탭)을 만들어요
+  addCmd({ id: 'layer.newApp', title: '', room: 'image', keys: 'Ctrl+Shift+N', enabled: () => inImage() && hasCanvas(), run: () => run('layer.new') });   // 설치판에서는 포토샵처럼 Ctrl+Shift+N으로도 (브라우저는 이 키를 먼저 가져가요)
+  addCmd({ id: 'canvas.new', title: '새 빈 그림판…', menu: '파일', group: 'canvas', room: 'image', keys: 'Alt+N', words: '새로 만들기 빈 캔버스 new 흰 바탕 투명 도화지', enabled: inImage, run: () => {
+    const last = settings.get('newCanvas') || {}, cur = canvasOf(), W = h('input.num', { type: 'number', min: 16, max: 8192, value: last.w || (cur ? cur.w : 1024), 'aria-label': '폭' }), H = h('input.num', { type: 'number', min: 16, max: 8192, value: last.h || (cur ? cur.h : 1024), 'aria-label': '높이' });
+    const bg = h('select.text', { 'aria-label': '바탕' }, [['white', '흰색'], ['clear', '투명'], ['black', '검은색'], ['color', '지금 색 (붓 색)']].map(([v, t]) => h('option', { value: v, selected: (last.bg || 'white') === v }, t)));
+    const sizes = [['정사각형 1024', 1024, 1024], ['세로 832 × 1216', 832, 1216], ['가로 1216 × 832', 1216, 832], ['가로 1920 × 1080', 1920, 1080], ['세로 1080 × 1920', 1080, 1920], ...(cur ? [['지금 그림판과 같게', cur.w, cur.h]] : [])];
+    dialog({ title: '새 빈 그림판', body: h('div.vid-form', null,
+      h('label.field', null, h('span.field-name', null, '크기'), W, h('span', null, '×'), H),
+      h('div.btn-row', { style: 'flex-wrap:wrap' }, sizes.map(([t, w, hh]) => h('button.btn.small', { type: 'button', onclick: () => { W.value = w; H.value = hh; } }, t))),
+      h('label.field', null, h('span.field-name', null, '바탕'), bg)),
+      buttons: [{ label: '취소' }, { label: '만들기', primary: true, run: () => {
+        const w = clamp(Math.round(+W.value) || 1024, 16, 8192), hh = clamp(Math.round(+H.value) || 1024, 16, 8192); settings.set('newCanvas', { w, h: hh, bg: bg.value });
+        keepRedo(state.project.activeCanvas);
+        const n = state.project.canvases.filter(x => /^새 그림판/.test(x.name)).length + 1, c = newCanvas('새 그림판' + (n > 1 ? ' ' + n : ''), w, hh), t = mkCv(w, hh);
+        if (bg.value !== 'clear') { const g = t.getContext('2d'); g.fillStyle = bg.value === 'white' ? '#ffffff' : bg.value === 'black' ? '#000000' : (paintOpt().color || '#ffffff'); g.fillRect(0, 0, w, hh); }
+        const m = addMediaFast(t, bg.value === 'clear' ? '레이어.png' : '바탕.png', { hidden: true }), l = addLayer(c, m); l.x = 0; l.y = 0; l.scale = 1;
+        if (bg.value === 'clear') { l.name = '레이어 1'; l.paint = true; } else {
+          l.name = '바탕'; const t2 = mkCv(w, hh), m2 = addMediaFast(t2, '레이어.png', { hidden: true }), l2 = addLayer(c, m2); l2.x = 0; l2.y = 0; l2.scale = 1; l2.name = '레이어 1'; l2.paint = true;   // 바탕 위에 바로 그릴 빈 레이어도 함께
+        }
+        commit('새 빈 그림판'); fit();
+      } }] });
+  } });
+  // 그림판 전체 뒤집기: 레이어마다 자리를 거울처럼 옮기고 뒤집어요. 글자·말풍선·틀은 읽을 수 있게 자리만 옮겨요
+  const flipAll = ax => { const c = canvasOf(); for (const l of c.layers) { const s = layerSize(l); if (ax === 'x') l.x = Math.round(c.w - l.x - s.w); else l.y = Math.round(c.h - l.y - s.h); l.rot = ((-(l.rot || 0)) % 360 + 360) % 360; if (!isText(l) && !isEl(l)) { if (ax === 'x') l.flipX = !l.flipX; else l.flipY = !l.flipY; } }
+    if (c.lines) { if (ax === 'x' && c.lines.v) c.lines.v = c.lines.v.map(x => c.w - x); if (ax === 'y' && c.lines.h) c.lines.h = c.lines.h.map(y => c.h - y); }
+    selNone(); commit(ax === 'x' ? '그림판 좌우로 뒤집기' : '그림판 위아래로 뒤집기'); };
+  addCmd({ id: 'canvas.flipX', title: '그림판 전체를 좌우로 뒤집기', menu: '레이어', group: 'canvas', room: 'image', words: '반전 flip 거울 캔버스 좌우 대칭', enabled: hasCanvas, run: () => flipAll('x') });
+  addCmd({ id: 'canvas.flipY', title: '그림판 전체를 위아래로 뒤집기', menu: '레이어', group: 'canvas', room: 'image', words: '반전 flip 거울 캔버스 상하', enabled: hasCanvas, run: () => flipAll('y') });
+  // 맨 위로·맨 아래로: 함께 고른 레이어는 차례 그대로. 묶음 속 레이어 하나만 보내면 묶음에서 빠져요
+  const toEnd = d => { const c = canvasOf(), ps = picked().slice().sort((a, b) => c.layers.indexOf(a) - c.layers.indexOf(b)); if (!ps.length) return; const before = c.layers.map(l => l.id).join();
+    for (const l of ps) if (l.group && !members(c, l.group).every(m => ps.includes(m))) delete l.group;
+    const rest = c.layers.filter(l => !ps.includes(l)); c.layers = d > 0 ? [...rest, ...ps] : [...ps, ...rest];
+    if (c.layers.map(l => l.id).join() !== before) { fixGroups(c); commit(d > 0 ? '레이어 맨 위로' : '레이어 맨 아래로'); } };
+  addCmd({ id: 'layer.top', title: '레이어 맨 위로', menu: '레이어', keys: 'Ctrl+Shift+]', words: '맨 앞으로 순서', enabled: hasLayer, run: () => toEnd(1) });
+  addCmd({ id: 'layer.bottom', title: '레이어 맨 아래로', menu: '레이어', keys: 'Ctrl+Shift+[', words: '맨 뒤로 순서', enabled: hasLayer, run: () => toEnd(-1) });
+  // 지금 색으로 채우기: 고른 곳이 있으면 그곳만, 없으면 그림판 전체를 고른 그리기 레이어(없으면 새 레이어)에 채워요
+  addCmd({ id: 'layer.fillColor', title: '지금 색으로 채우기 (고른 곳, 없으면 전체)', menu: '레이어', group: 'el', room: 'image', keys: 'Alt+Backspace', words: '색 채우기 fill 페인트 칠하기 전경색', enabled: () => inImage() && hasCanvas(), run: () => fillAll(canvasOf(), sel.any ? sel.cv : null) });
   addCmd({ id: 'canvas.turnR', title: '그림판을 오른쪽으로 90도 돌리기', menu: '레이어', group: 'canvas', room: 'image', words: '회전 rotate', enabled: hasCanvas, run: () => turn(1) });
   addCmd({ id: 'canvas.turnL', title: '그림판을 왼쪽으로 90도 돌리기', menu: '레이어', group: 'canvas', room: 'image', words: '회전 rotate', enabled: hasCanvas, run: () => turn(-1) });
   addCmd({ id: 'layer.flipX', title: '레이어 좌우로 뒤집기', menu: '레이어', group: 'flip', words: '반전 flip', enabled: hasLayer, run: () => { const l = layerOf(); if (flipEl(l, 'x')) return; l.flipX = !l.flipX; commit('좌우로 뒤집기'); } });   // 말풍선은 꼬리만 반대쪽으로

@@ -395,7 +395,8 @@ function treeEl() {
 // 찾는 중이면 찾을 말·거르기와, 뒤에서 읽어 적은 프롬프트 수도 넣어요 (프롬프트가 더 적히면 찾은 것을 다시 맞춰요)
 let lastBase = '';
 const promptCount = () => state.project.media.reduce((a, m) => a + (m.prompt ? 1 : 0), 0);
-const baseKey = () => { const p = state.project; return JSON.stringify([p.id, room(), settings.get('binClick') || '', p.media.map(m => (m.hidden ? 0 : [m.id, m.name, m.folder || 0, m.meta ? 1 : 0])), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], state.thumbs.size, [...usedIds()], finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
+// 보관함에 안 보이는 그림(붓질·흰칠로 생긴 것)은 빼고 봐요: 붓질할 때마다 보관함 목록 전체를 다시 그리지 않게 (그림이 천 장이면 그것만으로 손이 밀려요)
+const baseKey = () => { const p = state.project, vis = p.media.filter(m => !m.hidden), vs = new Set(vis.map(m => m.id)); return JSON.stringify([p.id, room(), settings.get('binClick') || '', vis.map(m => [m.id, m.name, m.folder || 0, m.meta ? 1 : 0]), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], vis.reduce((a, m) => a + (state.thumbs.has(m.id) ? 1 : 0), 0), [...usedIds()].filter(id => vs.has(id)), finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
 // 찾기 칸에 초점이 있는 동안에는 패널 틀이 보관함을 다시 그리지 않아요 (적던 칸이 사라지지 않게). 그사이 그림이 들어오거나 빠지거나
 // 뒤에서 프롬프트가 더 적히면 찾기 칸은 두고 나머지만 그 자리에서 다시 맞춰요
 onChange(() => { const a = document.activeElement, el = a && a.closest && a.closest('.bin-find') && a.closest('.bin-panel'); if (el && state.project && el.binBase !== baseKey()) refind(); });

@@ -458,9 +458,18 @@ async function dofApply(j, say, c, l, st) {
 
 // 작업 줄 패널: 진행을 보고 멈추고, 실패하거나 멈춘 것은 다시 해요
 const jobBar = (j, style) => h('div.job-bar', { role: 'progressbar', 'aria-label': j.title + ' 진행', 'aria-valuenow': Math.round(j.p * 100), 'aria-valuemin': '0', 'aria-valuemax': '100', style }, h('span', { style: `width:${Math.round(j.p * 100)}%` }));
+// 진행만 바뀌면 막대 폭과 글만 제자리에서 고쳐요 (목록을 통째로 다시 만들면 막대가 매번 처음부터 다시 차오르듯 보여요)
+const jobsSig = () => jobs.map(j => [j.title, j.state, !!j.stop, !!j.canStop, !!j.retry].join(':')).join('|');
 export const jobsPanel = {
   title: 'AI 작업',
+  key: () => jobsSig() + '#' + jobs.map(j => Math.round(j.p * 100) + ':' + j.text).join('|'),
+  patch(el) {
+    const rows = [...el.querySelectorAll(':scope > .job')]; if (el.jobsSig !== jobsSig() || rows.length !== jobs.length) return false;
+    rows.forEach((r, i) => { const j = jobs[i], bar = r.querySelector('.job-bar'), t = r.querySelector('.job-text'), v = Math.round(j.p * 100); if (bar) { bar.setAttribute('aria-valuenow', v); bar.firstChild.style.width = v + '%'; } if (t && t.textContent !== j.text) t.textContent = j.text; });
+    return true;
+  },
   render(el) {
+    el.jobsSig = jobsSig();
     if (!jobs.length) return el.append(h('p.empty', null, '오래 걸리는 AI 작업이 여기 줄을 서요. 진행 상황을 보고 멈출 수 있어요. 도는 동안에는 아래 상태 줄에도 보여요.'));
     el.append(...jobs.map(j => h('div.job.' + j.state, null,
       h('div.job-head', null, h('b', null, j.title),

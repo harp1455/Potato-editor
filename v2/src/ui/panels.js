@@ -63,8 +63,8 @@ export const PANELS = {
   layers: {
     title: '레이어',
     // 늘 보이는 레이어 칸의 머리 줄 단추
-    actions: () => [['위로', 'layer.up', 'up'], ['아래로', 'layer.down', 'down'], ['묶기', 'layer.group'], ['합치기', 'layer.mergeDown'], ['지우기', 'layer.delete', 'trash']].map(([t, id, ic]) => ic
-      ? h('button.icon-btn.small', { title: `레이어 ${t}`, 'aria-label': `레이어 ${t}`, onclick: () => run(id) }, icon(ic))
+    actions: () => [['새 빈 레이어', 'layer.new', 'plus'], ['위로', 'layer.up', 'up'], ['아래로', 'layer.down', 'down'], ['묶기', 'layer.group'], ['합치기', 'layer.mergeDown'], ['지우기', 'layer.delete', 'trash']].map(([t, id, ic]) => ic
+      ? h('button.icon-btn.small', { title: /레이어/.test(t) ? t : `레이어 ${t}`, 'aria-label': /레이어/.test(t) ? t : `레이어 ${t}`, onclick: () => run(id) }, icon(ic))
       : h('button.pin-act', { title: (cmd(id) || {}).title || t, onclick: () => run(id) }, t)),
     render(el) {
       const c = canvasOf();

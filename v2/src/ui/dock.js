@@ -61,6 +61,8 @@ export function showPanel(id) { const S = state0(); if (id === 'jobs' && !ZONES.
   const z = ZONES.find(x => tabsIn(x).includes(id)); if (!z) return; S[z].fold = false; S[z].active = id; save(S); }
 
 const bodies = {};
+// 자리마다 바로 전에 보이던 것: 탭 밑줄 자리와 고른 패널. 다시 그릴 때 바뀐 자리만 움직이게 해요 (한쪽 탭을 바꿨는데 반대쪽까지 새로 나타나듯 깜빡이지 않게)
+const seen = { left: {}, right: {} };
 const NAME = { left: '왼쪽', right: '오른쪽' };
 
 export function renderDock(work, center) {
@@ -76,40 +78,53 @@ export function renderDock(work, center) {
     const line = h('span.tab-line', { 'aria-hidden': 'true' });
     tabs.forEach(id => bar.append(h('button.zone-tab' + (id === act ? '.on' : ''), { oncontextmenu: e => { e.preventDefault(); showMenu([{ label: `'${PANELS[id].title}' 탭 보기`, run: () => showPanel(id) }, { label: (NAME[z] || '') + ' 자리 접기', run: () => foldZone(z, true) }, '-', { label: '패널 모두 숨기기 (그림만 크게)', run: () => toggleFocus() }], e.clientX, e.clientY); },
       role: 'tab', 'aria-selected': String(id === act), 'data-panel': id,
-      onclick: () => { if (S[z].active === id) return; S[z].active = id; save(S); },
+      onclick: () => { const N = state0(); if (activeIn(N, z) === id) return; N[z].active = id; save(N); },   // 누를 때의 값을 새로 읽어요 (이 자리는 다른 쪽이 바뀌어도 다시 만들지 않으니까요)
     }, PANELS[id].title)));
     bar.append(line, h('button.icon-btn.zone-fold', { title: `${NAME[z]} 패널 접기`, 'aria-label': `${NAME[z]} 패널 접기`, onclick: () => foldZone(z, true) }, z === 'left' ? '‹' : '›'));
-    const body = h('div.zone-body', { role: 'tabpanel' });
-    bodies[z] = act ? { el: body, id: act } : null;
+    const key = room() + ':' + act, isNew = seen[z].key !== key; seen[z].key = key;
+    const body = h('div.zone-body' + (isNew ? '.fresh' : ''), { role: 'tabpanel' });
+    bodies[z] = act ? { el: body, id: act, fresh: isNew } : null;
+    if (seen[z].w) { line.style.transition = 'none'; line.style.opacity = '1'; line.style.width = seen[z].w + 'px'; line.style.transform = `translateX(${seen[z].x}px)`; } else line.style.transition = 'none';   // 밑줄은 전에 있던 자리에서 시작해요 (처음이면 움직임 없이 제자리에)
     el.append(bar, body);
     if (pin) {
       const pb = h('div.zone-body.pin-body');
       bodies[z + 'Pin'] = { el: pb, id: pin };
       el.append(h('div.pin-head', null, h('span.grow', null, PANELS[pin].title), ...(PANELS[pin].actions ? PANELS[pin].actions() : [])), pb);
     } else bodies[z + 'Pin'] = null;
-    requestAnimationFrame(() => placeLine(bar));
+    requestAnimationFrame(() => { const first = !seen[z].w; if (!first) { void line.offsetWidth; line.style.transition = ''; } placeLine(bar, z); if (first) requestAnimationFrame(() => { line.style.transition = ''; }); });
     return el;
   };
   const split = z => h('div.split.v' + (!S[z].fold && (tabsIn(z).length || (z === 'right' && pinOf())) ? '' : '.empty'), {
     role: 'separator', 'aria-orientation': 'vertical', title: '끌어서 넓이 바꾸기, 두 번 누르면 이 자리 접기',
     ondblclick: () => foldZone(z, true),
     onpointerdown: e => {
-      const s0 = S[z].size, el = work.querySelector('.zone.' + z);
+      const N = state0(), s0 = N[z].size, el = work.querySelector('.zone.' + z);
       drag(e, ev => {
         const d = z === 'left' ? ev.clientX - e.clientX : e.clientX - ev.clientX;
-        S[z].size = clamp(s0 + d, MIN[z], MAX[z]); el.style.setProperty('--size', S[z].size + 'px'); dispatchEvent(new Event('resize'));
-      }, () => { if (S[z].size !== s0) save(S); });
+        N[z].size = clamp(s0 + d, MIN[z], MAX[z]); el.style.setProperty('--size', N[z].size + 'px'); dispatchEvent(new Event('resize'));
+      }, () => { if (N[z].size !== s0) save(N); });
     },
   });
-  work.replaceChildren(zone('left'), split('left'), h('div.mid', null, center), split('right'), zone('right'));
+  // 바뀐 자리만 바꿔 끼워요: 가운데(그림판)와 안 바뀐 쪽은 그대로 둬서, 한쪽 탭을 바꿔도 다른 곳의 움직임이 처음부터 다시 돌지 않아요
+  const sigOf = z => JSON.stringify([room(), tabsIn(z), activeIn(S, z), z === 'right' ? pinOf() : null, S[z].fold, S[z].size, z === 'right' && pinOf() && PANELS[pinOf()].actions ? 1 : 0]);
+  const mid = work.dockMid && work.dockMid.parentNode === work && work.dockMid.firstChild === center ? work.dockMid : null;
+  if (!mid) {
+    work.dockMid = h('div.mid', null, center); work.dockSig = { left: sigOf('left'), right: sigOf('right') };
+    work.replaceChildren(zone('left'), split('left'), work.dockMid, split('right'), zone('right'));
+  } else for (const z of ZONES) {
+    const sg = sigOf(z); if (work.dockSig[z] === sg) continue; work.dockSig[z] = sg;
+    const oz = work.querySelector(':scope > .zone.' + z), os = z === 'left' ? oz.nextElementSibling : oz.previousElementSibling;
+    oz.replaceWith(zone(z)); os.replaceWith(split(z));
+  }
   document.body.toggleAttribute('data-focus', !!S.unfold);
   updatePanels(true);
 }
 // 탭 밑줄: 고른 탭 아래로 미끄러져요 (transform만 움직여요)
-function placeLine(bar) {
+function placeLine(bar, z) {
   const on = bar.querySelector('.zone-tab.on'), line = bar.querySelector('.tab-line'); if (!line) return;
   if (!on) { line.style.opacity = '0'; return; }
   line.style.opacity = '1'; line.style.width = on.offsetWidth + 'px'; line.style.transform = `translateX(${on.offsetLeft}px)`;
+  if (z && on.offsetWidth) { seen[z].w = on.offsetWidth; seen[z].x = on.offsetLeft; }
 }
 
 let rendering = false;
@@ -129,7 +144,7 @@ function updatePanels0(force) {
     const k = PANELS[b.id].key ? b.id + '|' + PANELS[b.id].key() : null;
     if (!force && k && b.el.panelKey === k) continue;
     if (!force && k && PANELS[b.id].patch && PANELS[b.id].patch(b.el)) { b.el.panelKey = k; continue; }   // 작은 변화는 패널이 제자리에서 고쳐요
-    const top = b.el.scrollTop; b.el.replaceChildren(); b.el.className = 'zone-body' + (z === 'rightPin' ? ' pin-body' : ''); PANELS[b.id].render(b.el); b.el.scrollTop = top;
+    const top = b.el.scrollTop; b.el.replaceChildren(); b.el.className = 'zone-body' + (z === 'rightPin' ? ' pin-body' : '') + (b.fresh ? ' fresh' : ''); PANELS[b.id].render(b.el); b.el.scrollTop = top;
     b.el.panelKey = k;
     if (keep) { const again = [...b.el.querySelectorAll('[data-id]')].find(x => x.dataset.id === keep); if (again) again.focus({ preventScroll: true }); }
   }

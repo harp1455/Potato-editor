@@ -298,10 +298,10 @@ with sync_playwright() as pw:
     P(page, "__potato.settings.set('keys', {})"); assert not errs, errs
 
     # ---- 검수 2 ----
-    # 예전 이름으로 저장해 둔 Shift 기호 키('Ctrl+Shift+{')도 지금 이름(Ctrl+Shift+[)으로 읽고 그대로 들어요
-    P(page, "__potato.settings.set('keys', { 'layer.dup': 'Ctrl+Shift+{' })"); page.wait_for_timeout(60); assert KEYS(page, 'layer.dup') == 'Ctrl+Shift+['
+    # 예전 이름으로 저장해 둔 Shift 기호 키('Ctrl+Shift+<')도 지금 이름(Ctrl+Shift+,)으로 읽고 그대로 들어요
+    P(page, "__potato.settings.set('keys', { 'layer.dup': 'Ctrl+Shift+<' })"); page.wait_for_timeout(60); assert KEYS(page, 'layer.dup') == 'Ctrl+Shift+,'   # (Ctrl+Shift+[ 는 이제 '레이어 맨 아래로'의 기본 키예요)
     nL = lambda: P(page, "__potato.state.project.canvases[0].layers.length")
-    n0 = nL(); page.locator('.viewport').focus(); page.keyboard.press('Control+Shift+BracketLeft'); page.wait_for_timeout(100); assert nL() == n0 + 1, (n0, nL())
+    n0 = nL(); page.locator('.viewport').focus(); page.keyboard.press('Control+Shift+Comma'); page.wait_for_timeout(100); assert nL() == n0 + 1, (n0, nL())
     page.keyboard.press('Control+z'); page.wait_for_timeout(100); assert nL() == n0; P(page, "__potato.settings.set('keys', {})")
     # 확대·축소는 Shift를 함께 눌러도(+ 글쇠), 숫자판 +로 눌러도 그림판이 커져요 (브라우저 화면 확대로 새지 않게)
     zm = lambda: P(page, "__potato.image.view.zoom"); z0 = zm(); page.keyboard.press('Control+Shift+Equal'); page.wait_for_timeout(60); z1 = zm()

@@ -1,5 +1,5 @@
 // 그리는 도구: 붓, 지우개, 도형, 글자. 그린 것은 '그리기' 레이어에 들어가서 원래 그림은 그대로예요.
-import { state, commit, emit, layerOf, addMedia, addLayer, ensureBitmap, tidyMedia, dropBitmap, pendRec } from '../core/store.js';
+import { state, commit, emit, layerOf, addMedia, addMediaFast, addLayer, ensureBitmap, tidyMedia, dropBitmap, pendRec } from '../core/store.js';
 import { LOOK_KEYS, textLayout, fontStr, drawLettering, glyphPieces } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 import { renderEl } from './cut.js';
@@ -25,7 +25,7 @@ const EL_KIND = { rect: 'rect', ellipse: 'ellipse', round: 'round', tri: 'tri', 
 export const shapeAsEl = o => !!EL_KIND[o.shape] && (o.shapeEl !== false || !['rect', 'ellipse'].includes(o.shape));
 const shapeBox = d => ({ x: Math.round(Math.min(d.a.x, d.b.x)), y: Math.round(Math.min(d.a.y, d.b.y)), w: Math.round(Math.abs(d.b.x - d.a.x)), h: Math.round(Math.abs(d.b.y - d.a.y)) });
 const shapeLook = o => ({ fill: o.fill ? o.color : '', bc: o.color, bw: o.fill ? 0 : o.size, op: o.alpha / 100 });
-const P = () => ({ color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
+const P = () => ({ ftol: 20, fcontig: true, smooth: 0, color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
 export const paintOpt = P, setPaint = (k, v) => settings.set('paint', { ...P(), [k]: v });
 let lastPt = null, strokes = 0;
 
@@ -65,7 +65,8 @@ async function begin(c, to) {
   const M = new DOMMatrix().translate(w.width / 2, w.height / 2).scale((l.flipX ? -1 : 1) / l.scale, (l.flipY ? -1 : 1) / l.scale).rotate(-(l.rot || 0)).translate(-(l.x + w.width * l.scale / 2), -(l.y + w.height * l.scale / 2));
   const toLayer = p => { const q = M.transformPoint(new DOMPoint(p.x, p.y)); return { x: q.x, y: q.y }; }, fromCanvas = g2 => g2.setTransform(M);
   // 새 그림은 저장한 PNG를 다시 풀지 않고 그린 캔버스에서 바로 만들어요 (큰 그림판에서 손을 뗀 뒤 기록이 늦게 남지 않게)
-  const done = async label => { const oldId = l.mediaId, m = await addMedia(new File([await new Promise(r => w.toBlob(r, 'image/png'))], '그리기.png', { type: 'image/png' }), null, { hidden: true }); state.bitmaps.set(oldId, old); if (!state.bitmaps.has(m.id)) state.bitmaps.set(m.id, await createImageBitmap(w)); l.mediaId = m.id; commit(label); dropBitmap(oldId); if (++strokes % 20 === 0) tidyMedia(); };   // 스무 번 그을 때마다, 되돌리기로도 못 돌아가는 옛 그림을 치워요
+  // 손을 떼면 곧바로 기록해요: 그린 캔버스를 그대로 새 그림으로 쓰고, 파일로 굽는 일은 뒤에서 해요 (빨리 여러 번 그어도 밀리지 않게)
+  const done = async label => { const oldId = l.mediaId, m = addMediaFast(w, '그리기.png', { hidden: true }); state.bitmaps.set(oldId, old); l.mediaId = m.id; commit(label); dropBitmap(oldId); if (++strokes % 20 === 0) tidyMedia(); };   // 스무 번 그을 때마다, 되돌리기로도 못 돌아가는 옛 그림을 치워요
   const cancel = () => { state.bitmaps.set(l.mediaId, old); };
   return { l, g, w, toLayer, fromCanvas, done, cancel, k: 1 / l.scale };
 }
@@ -165,6 +166,21 @@ async function applyCover(c, d, api) {
   const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.drawImage(out, 0, 0); S.g.restore();
   await S.done(COVER_LABEL[kind]);
 }
+// 채우기(페인트통): 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로. 보이는 그대로에서 찾고, 그리기 레이어에 칠해요 (원래 그림은 그대로)
+export const fillAt = (c, p, api) => pendRec((async () => {
+  if (p.x < 0 || p.y < 0 || p.x >= c.w || p.y >= c.h) return;
+  const o = P(), { wandMask } = await import('../core/select.js'), img = await api.flatten(c), m = wandMask(img, p.x, p.y, o.ftol, o.fcontig !== false, 4096);
+  const out = mkc(c.w, c.h), g = out.getContext('2d'); g.imageSmoothingEnabled = m.width !== c.w;
+  for (const [dx, dy] of [[0, 0], [-0.6, 0], [0.6, 0], [0, -0.6], [0, 0.6]]) g.drawImage(m, dx, dy, c.w, c.h);   // 가장자리 선 밑으로 반 화소쯤 더 들어가서 틈이 비치지 않게
+  g.globalCompositeOperation = 'source-in'; g.fillStyle = o.color; g.fillRect(0, 0, c.w, c.h);
+  const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.globalAlpha = o.alpha / 100; S.g.drawImage(out, 0, 0); S.g.restore(); await S.done('채우기');
+})());
+// 지금 색으로 채우기: mask(고른 곳 캔버스)가 있으면 그곳만, 없으면 그림판 전체
+export const fillAll = (c, mask) => pendRec((async () => {
+  const o = P(), out = mkc(c.w, c.h), g = out.getContext('2d'); g.fillStyle = o.color; g.fillRect(0, 0, c.w, c.h);
+  if (mask) { g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.w, c.h); }
+  const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.globalAlpha = o.alpha / 100; S.g.drawImage(out, 0, 0); S.g.restore(); await S.done('색 채우기');
+})());
 // 끌어서 윤곽 따기: 끈 네모 안의 물건 모양을 AI가 따서 그 모양대로 가려요
 async function outlineCover(c, d, api) {
   const a = d.pts[0], b = d.pts[d.pts.length - 1], box = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
@@ -275,11 +291,14 @@ export async function paintDown(e, c, p, tool, api) {
     if (!eraseOn) { const { toast } = await import('../ui/overlay.js'); toast('지울 것이 없어요. 지우개는 가리기 붓과 자동 흰칠로 가린 곳, 붓으로 그린 곳을 지워요. 원래 그림을 지우려면 가리기 붓의 지우기를 써 주세요.'); return; }
   }
   // 누르는 순간부터 지나간 점을 모아 두고, 그릴 레이어가 준비되면 밀린 점까지 한꺼번에 그려요 (준비하는 사이에 그은 선이 빠지지 않게)
+  const pen = ev => (ev.pointerType === 'pen' && ev.pressure > 0 ? Math.max(0.15, Math.min(1, ev.pressure * 1.25)) : 1);   // 펜 태블릿: 누르는 힘 → 굵기
+  p = { ...p, pr: pen(e) }; let hold = { x: p.x, y: p.y };   // hold = 손떨림 보정으로 붓이 실제로 있는 곳 (마우스를 천천히 따라와요)
+  const lag = Math.max(0.08, 1 - (o.smooth || 0) / 100 * 0.92);
   const pts = [p], straight = e.shiftKey && lastPt ? lastPt : null; let S = null, lg = null, show = () => {}, n = 0;
   const flush = () => {
     if (!S) return;
-    if (n === 0) { const a = S.toLayer(pts[0]); if (straight) { const b0 = S.toLayer(straight); lg.beginPath(); lg.moveTo(b0.x, b0.y); lg.lineTo(a.x, a.y); lg.stroke(); } else { lg.beginPath(); lg.arc(a.x, a.y, o.size * S.k / 2, 0, Math.PI * 2); lg.fill(); } n = 1; }
-    for (; n < pts.length; n++) { const a = S.toLayer(pts[n - 1]), b = S.toLayer(pts[n]); lg.beginPath(); lg.moveTo(a.x, a.y); lg.lineTo(b.x, b.y); lg.stroke(); }
+    if (n === 0) { const a = S.toLayer(pts[0]); if (straight) { const b0 = S.toLayer(straight); lg.beginPath(); lg.moveTo(b0.x, b0.y); lg.lineTo(a.x, a.y); lg.stroke(); } else { lg.beginPath(); lg.arc(a.x, a.y, o.size * S.k * pts[0].pr / 2, 0, Math.PI * 2); lg.fill(); } n = 1; }
+    for (; n < pts.length; n++) { const a = S.toLayer(pts[n - 1]), b = S.toLayer(pts[n]); lg.lineWidth = o.size * S.k * (pts[n - 1].pr + pts[n].pr) / 2; lg.beginPath(); lg.moveTo(a.x, a.y); lg.lineTo(b.x, b.y); lg.stroke(); }
     show();
   };
   const ready = begin(c, eraseOn).then(s => {
@@ -292,7 +311,9 @@ export async function paintDown(e, c, p, tool, api) {
     show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } (api.drawSoon || draw)(); };
     flush();
   });
-  drag(e, ev => { const q = at(ev), last = pts[pts.length - 1]; if (Math.hypot(q.x - last.x, q.y - last.y) * view.zoom < 1) return; pts.push(q); flush(); },
-    () => pendRec((async () => { await ready; flush(); lastPt = pts[pts.length - 1]; if (api.moveEnd) api.moveEnd(); await S.done(tool === 'eraser' ? '지우개' : '붓'); })()));   // 손을 떼자마자 누른 Ctrl+Z는 이 붓질이 기록된 뒤에 해요
+  let mouse = null;
+  drag(e, ev => { const m = at(ev); mouse = m; hold = { x: hold.x + (m.x - hold.x) * lag, y: hold.y + (m.y - hold.y) * lag }; const q = { ...hold, pr: pen(ev) }, last = pts[pts.length - 1]; if (Math.hypot(q.x - last.x, q.y - last.y) * view.zoom < 1) return; pts.push(q); flush(); },
+    () => pendRec((async () => { await ready; if ((o.smooth || 0) > 0 && mouse) pts.push({ ...mouse, pr: pts[pts.length - 1].pr });   // 손을 떼면 선이 마우스 자리까지 마저 와요
+      flush(); lastPt = pts[pts.length - 1]; if (api.moveEnd) api.moveEnd(); await S.done(tool === 'eraser' ? '지우개' : '붓'); })()));   // 손을 떼자마자 누른 Ctrl+Z는 이 붓질이 기록된 뒤에 해요
   emit();
 }

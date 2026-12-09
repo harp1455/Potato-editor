@@ -84,7 +84,8 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .tab-line { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--potato); transition: transform 160ms var(--ease), width 160ms var(--ease); pointer-events: none; }
 .zone-fold { width: 28px; height: 34px; border-radius: 0; color: var(--faint); font-size: 15px; }
 .zone.left .zone-fold { margin-left: auto; }
-.zone-body { padding: 12px; gap: 10px; animation: pote-in 80ms var(--ease); }
+.zone-body { padding: 12px; gap: 10px; }
+.zone-body.fresh { animation: pote-in 80ms var(--ease); }   /* 탭을 바꾼 자리만 나타나요 (다른 자리는 그대로) */
 .pin-head { height: 34px; flex: none; display: flex; align-items: center; padding: 0 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--dim); }
 .pin-foot { display: grid; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .zone-body.pin-body > .layer-list { margin: 0; width: 100%; }   /* 레이어 첫 줄이 머리 줄 밑에 숨지 않게 */
@@ -221,3 +222,6 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .cut-els > .empty { padding: 10px 12px; }
 /* 일괄 처리: 시작 단추 줄은 아래에 붙어 있어요 (설정이 길어도 굴리지 않고 바로 시작) */
 .char-room.batch-room { padding-bottom: 0; } .batch-room .batch-go { position: sticky; bottom: 0; flex: none; z-index: 2; margin: 0 -24px; padding: 12px 24px; background: var(--deep); border-top: 1px solid var(--line); }
+/* 그림판 탭이 수백 개여도 화면에 보이는 탭만 자리를 계산해요 */
+.doc-strip { contain: layout style; }
+.doc-strip > .doc-tab { content-visibility: auto; contain-intrinsic-size: auto 110px auto 30px; }

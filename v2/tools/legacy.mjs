@@ -174,6 +174,16 @@ ${(pick('gif2.js', ['gsMp4Codec', 'encodeMp4']) + '\n' + encMain).replace(/^(\s*
 // 5) AI 도구들: 자동 흰칠(찾기·모양 따기), 선화 추출, 깊이 흐림, AI 중간 장면
 const czSrc = read('cz.js'), h0 = czSrc.indexOf('const CZ_MODELS = {'), h1 = czSrc.indexOf('/* ---- 일꾼'), c0 = czSrc.indexOf('function czPrep('), c1 = czSrc.indexOf('function czProgress(');
 if (h0 < 0 || h1 < h0 || c0 < h1 || c1 < c0) throw new Error('cz.js에서 자동 흰칠 부분을 찾지 못했어요');
+// 5-1) 2.0에서만 고치는 것 (8.x 파일은 그대로): 자동 흰칠이 '잘 잡아 놓고 엉뚱한 곳을 도형(타원)으로 더 가리는' 일을 줄여요.
+// 윤곽 모드에서 모양 모델이 이 그림의 가릴 곳을 이미 땄으면, 모양 모델이 아무것도 못 본 찾기 상자는 아주 확실할 때만 칠해요.
+// '다시 확인'에서 남은 곳은 상자 모양(타원)이 아니라 그 안의 덜 칠한 조각 모양대로 칠하고, 조각이 없으면 아주 확실할 때만 칠해요.
+// 모양 모델이 아무것도 못 땄을 때는 예전처럼 찾기 상자를 윤곽·타원으로 칠해요 (하나도 못 가리는 것보다 나아서)
+let czBody = czSrc.slice(c0, c1);
+function czPatch(find, to, what) { if (czBody.split(find).length !== 2) throw new Error(`cz.js에서 '${what}' 자리를 찾지 못했어요`); czBody = czBody.replace(find, () => to); }
+czPatch("  const M = seg.slice(), boxes = czDetBoxes(st);", "  const M = seg.slice(), boxes = czDetBoxes(st), segAny = seg.some(v => v), sure = Math.min(0.9, 3 * czThr('deep'));", '흰칠 도형 기준');
+czPatch("    } else if (sb) czBlit(M, W, H, sb);\n    else czEllipseInto(M, W, H, czGrow(b, 5));", "    } else if (segAny && !(b.s >= sure)) continue;\n    else if (sb) czBlit(M, W, H, sb);\n    else czEllipseInto(M, W, H, czGrow(b, 5));", '흰칠 도형 줄이기');
+czPatch("  for (const b of st.extra) { const sb = st.sam.get(czBoxKey(b)); if (sb) czBlit(M, W, H, sb); else czEllipseInto(M, W, H, czGrow(b, 5)); }",
+  "  for (const b of st.extra) {\n    let got = false;\n    for (const q of czSegAll(st)) { if (!czWantSeg(q.c) || q.s < 0.1) continue; const cx = q.x + q.w / 2, cy = q.y + q.h / 2; if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) { czBlit(M, W, H, q); got = true; } }\n    if (got || (segAny && !(b.s >= sure))) continue;\n    const sb = st.sam.get(czBoxKey(b)); if (sb) czBlit(M, W, H, sb); else czEllipseInto(M, W, H, czGrow(b, 5));\n  }", '다시 확인에서 남은 곳');
 const czHead = czSrc.slice(h0, h1).replace(/\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\('cutCzCfg'\)[^\n]*/, '{});');
 writeFileSync(join(out, 'ai2.gen.js'), `// 자동으로 만든 파일이에요. 고치지 마세요 (tools/legacy.mjs가 8.x의 cz.js·ai.js·depth.js·gif2.js에서 만들어요)
 /* eslint-disable */
@@ -181,7 +191,7 @@ export function makeAi2(deps) {
   const { newCanvas, clamp, czLoad, czCall, cz, aiLine, czPackState, aiMask } = deps;
   const dpCache = new Map();
 ${czHead}
-${czSrc.slice(c0, c1)}
+${czBody}
 ${pick('cz.js', ['czDrawShapes'])}
 ${pick('ai.js', ['aiPixels', 'aiLineArt'])}
 ${pick('depth.js', ['dpRaw', 'dpBox', 'dpGuided', 'dpGray', 'dpDepth', 'dpSubject', 'dpOtsu', 'dpNormBlur', 'dpDof', 'dpFill', 'dpExtend', 'dpPrepare', 'dpFrame'])}

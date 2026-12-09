@@ -81,17 +81,20 @@ export const stamp = () => ++seq;   // 고른 곳 바꾸기와 기록 가운데 
 const cvStr = it => it.cs || (it.cs = Object.fromEntries(it.snap.canvases.map(c => [c.id, JSON.stringify(c)])));
 // 보관함 목록이 앞 기록과 같으면 그 목록을 같이 써요 (그림이 수천 장이어도 되돌리기 한 칸마다 목록을 통째로 복사하지 않게). 기록 속 목록은 고치지 않고 바꿔 끼우기만 해요
 const mediaText = ms => JSON.stringify((ms || []).map(m => (m && m.prompt ? { ...m, prompt: m.prompt.length } : m)));
+// 그림판은 하나씩 글로 바꿔 보고, 앞 기록과 같은 그림판은 앞 기록의 것을 그대로 같이 써요 (기록 속 그림판은 고치지 않아요).
+// 그림판이 천 개여도 붓질 한 번에 바뀐 그림판 하나만 새로 복사해요 (예전에는 기록할 때마다 작업 전체를 통째로 복사해서 그림판이 많을수록 손이 밀렸어요)
 function snapOf(p, prev) {
-  const ms = mediaText(p.media);
-  if (prev && prev.ms === ms && Array.isArray(prev.snap.media)) { const c = JSON.parse(JSON.stringify({ ...p, media: [] })); c.media = prev.snap.media; return [c, prev.ms]; }
-  return [clone(p), ms];
+  const ms = mediaText(p.media), pc = prev ? cvStr(prev) : null, po = prev ? new Map(prev.snap.canvases.map(c => [c.id, c])) : null, cs = {};
+  const canvases = (p.canvases || []).map(c => { const t = JSON.stringify(c), same = pc && pc[c.id] === t && po.get(c.id); cs[c.id] = same ? pc[c.id] : t; return same || JSON.parse(t); });
+  const snap = JSON.parse(JSON.stringify({ ...p, media: [], canvases: [] })); snap.canvases = canvases;
+  snap.media = prev && prev.ms === ms && Array.isArray(prev.snap.media) ? prev.snap.media : clone({ media: p.media || [] }).media;
+  return [snap, ms, cs];
 }
 export function commit(label, mark) {
   const prev = hist.items[hist.at];
   hist.items.length = hist.at + 1;
-  const [snap, ms] = snapOf(state.project, prev), it = { label, snap, ms, t: Date.now(), s: stamp(), ...(mark || {}) }, now = cvStr(it), old = prev ? cvStr(prev) : {};
+  const [snap, ms, cs] = snapOf(state.project, prev), it = { label, snap, ms, cs, t: Date.now(), s: stamp(), ...(mark || {}) }, now = cs, old = prev ? cvStr(prev) : {};
   it.cv = [...new Set([...Object.keys(now), ...Object.keys(old)])].filter(id => now[id] !== old[id] || id === it.cu || id === it.cr);
-  for (const id in now) if (now[id] === old[id]) now[id] = old[id];   // 안 바뀐 그림판은 앞 기록의 글을 같이 써요 (그림판이 많아도 기록이 메모리를 덜 먹게)
   hist.items.push(it);
   if (hist.items.length > MAX) hist.items.shift();
   hist.at = hist.items.length - 1;
@@ -321,6 +324,7 @@ let saveT = 0;
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 600); }
 export async function saveNow() {
   clearTimeout(saveT);
+  try { await flushBlobs(); } catch (_) { /* 아래에서 저장을 해 봐요 */ }   // 뒤에서 굽던 붓질 그림이 먼저 저장된 뒤에 작업을 저장해요 (작업이 아직 없는 그림 파일을 가리키지 않게)
   const p = state.project; p.at = Date.now();
   try { await idb.put('projects', p.id, clone(p)); state.saved = true; state.saveErr = ''; try { localStorage.setItem(NS + '.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ } }
   catch (e) { console.error(e); state.saved = false; const first = !state.saveErr; state.saveErr = (e && e.message) || '알 수 없는 까닭'; if (first) onSaveErr(state.saveErr); }
@@ -375,6 +379,26 @@ export function dropBitmap(id) {
     if (b.close) b.close(); state.bitmaps.delete(k);
   }
 }
+// 풀어 둔 그림이 너무 많이 쌓이면(약 2억 화소, 800 MB쯤) 멀리 있는 그림판의 그림부터 메모리에서 내려요. 그림판을 수백 장 열어 넘겨 보거나
+// 열린 그림판 모두에 자동 흰칠을 돌려도 메모리가 끝없이 늘지 않아요. 내린 그림은 그 그림판을 다시 볼 때 저장된 것을 읽어 와요.
+// 보고 있는 그림판과 앞뒤 두 장, 방금 푼 그림, 되돌리기용 옛 그림, 컷·영상이 쓰는 그림은 그대로 둬요
+const BMP_BUDGET = 2e8, fresh = [];
+export function trimBitmaps(budget = BMP_BUDGET) {
+  const p = state.project; if (!p) return 0;
+  let px = 0; for (const b of state.bitmaps.values()) px += (b.width || 0) * (b.height || 0);
+  if (px <= budget) return 0;
+  const cs = p.canvases || [], at = cs.findIndex(c => c.id === p.activeCanvas), near = new Set(), far = new Set();
+  cs.forEach((c, i) => { const to = Math.abs(i - at) <= 2 ? near : far; for (const l of c.layers || []) { if (l.mediaId) to.add(l.mediaId); if (l.maskId) to.add(l.maskId); } });
+  let rest = null, n = 0;
+  for (const [id, b] of [...state.bitmaps]) {
+    if (px <= budget * 0.6) break;
+    if (!far.has(id) || near.has(id) || fresh.includes(id) || oldPics.includes(id) || pendBlobs.has(id) || !b.close) continue;
+    if (rest === null) rest = JSON.stringify({ ...p, media: [], canvases: [] });
+    if (rest.includes('"' + id + '"')) continue;
+    px -= b.width * b.height; b.close(); state.bitmaps.delete(id); n++;
+  }
+  return n;
+}
 export const ensureBitmap = id => loadBitmap(id, true);
 // 조용히 풀기: 다 풀려도 화면 전체를 다시 그리라고 알리지 않아요 (영상 작업실이 재생하며 장면 그림을 하나씩 풀 때, 시간 막대까지 매번 다시 그리지 않게).
 // 같은 그림을 다른 곳이 알리며 풀어 달라고 했으면 알려요
@@ -384,7 +408,7 @@ function loadBitmap(id, tell) {
   if (state.bitmaps.has(id)) return Promise.resolve(state.bitmaps.get(id));
   if (tell) loud.add(id);
   if (!loading.has(id)) loading.set(id, (async () => {
-    try { const blob = await idb.get('blobs', id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); if (loud.has(id)) emit(); return b; }
+    try { await blobReady(id); const blob = await idb.get('blobs', id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); fresh.push(id); if (fresh.length > 16) fresh.shift(); trimBitmaps(); if (loud.has(id)) emit(); return b; }
     catch (_) { return null; } finally { loading.delete(id); loud.delete(id); }
   })());
   return loading.get(id);
@@ -510,7 +534,7 @@ export async function tidyMedia() {
   // 복제한 작업·다른 탭·맡겨 둔 되돌리기가 함께 쓰는 그림 파일은 남겨요
   const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) refsOf(q, keep);
   for (const s of stash.values()) for (const x of s.hist.items) refsOf(x.snap, keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
-  for (const m of dead) { const b = state.bitmaps.get(m.id), u = state.thumbs.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(m.id); } if (keep.has(m.id)) continue; bytes += m.size || 0; await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
+  for (const m of dead) { const b = state.bitmaps.get(m.id), u = state.thumbs.get(m.id); if (b && b.close) b.close(); state.bitmaps.delete(m.id); if (u) { URL.revokeObjectURL(u); state.thumbs.delete(m.id); } if (keep.has(m.id)) continue; bytes += m.size || 0; await blobReady(m.id); await idb.del('blobs', m.id); await idb.del('blobs', 't:' + m.id); }
   return { n: dead.length, bytes };
 }
 // 작업 하나에 딸린 저장 조각들: 그림과 미리보기, 영상 작업실의 소리·클립, 영상
@@ -604,7 +628,35 @@ export function ensureFolder(path, base = null) {
   }
   return parent;
 }
-export const mediaBlob = id => idb.get('blobs', id);
+export const mediaBlob = async id => { await blobReady(id); return idb.get('blobs', id); };
+// 붓질처럼 손으로 그린 그림: 그린 캔버스를 곧바로 그림으로 쓰고, 파일로 굽고 저장하는 일은 뒤에서 차례로 해요.
+// (예전에는 손을 뗄 때마다 PNG로 굽고 다시 풀 때까지 기다려서, 빨리 여러 번 그으면 밀리고 앞의 획이 깜빡였어요)
+// 저장이 끝나기 전에 그 그림 파일이 필요한 곳(되돌리기로 다시 읽기, 내보내기, 작업 저장, 백업)은 blobReady·flushBlobs로 기다려요
+const pendBlobs = new Map(); let blobQ = Promise.resolve();
+export const blobReady = id => pendBlobs.get(id) || Promise.resolve();
+export const flushBlobs = async () => { while (pendBlobs.size) await Promise.all([...pendBlobs.values()]); };
+export function addMediaFast(canvas, name, info = {}) {
+  const m = { id: uid('m'), name: name || '그림', type: 'image', w: canvas.width, h: canvas.height, size: 0, folder: null, ...info };
+  // 작은 미리보기는 바로 (레이어 목록에 곧장 보이게)
+  const k = Math.min(1, 192 / Math.max(canvas.width, canvas.height)), t = document.createElement('canvas');
+  t.width = Math.max(1, Math.round(canvas.width * k)); t.height = Math.max(1, Math.round(canvas.height * k)); t.getContext('2d').drawImage(canvas, 0, 0, t.width, t.height);
+  try { state.thumbs.set(m.id, t.toDataURL('image/webp', 0.8)); } catch (_) { /* 미리보기 없이 */ }
+  state.bitmaps.set(m.id, canvas); state.project.media.push(m);
+  // 잠깐 뒤에는 캔버스 대신 굳힌 그림으로 바꿔 둬요 (다른 곳이 여느 그림처럼 다루게)
+  createImageBitmap(canvas).then(b => { if (state.bitmaps.get(m.id) === canvas) state.bitmaps.set(m.id, b); else b.close(); }).catch(() => {});
+  const pid = state.project.id;
+  const job = blobQ = blobQ.then(async () => {
+    try {
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/png')); if (!blob) return;
+      await idb.put('blobs', m.id, new File([blob], m.name, { type: 'image/png' }));
+      const tb = await new Promise(r => t.toBlob(r, 'image/webp', 0.8)); if (tb) await idb.put('blobs', 't:' + m.id, tb);
+      if (state.project && state.project.id === pid) { const cur = state.project.media.find(x => x.id === m.id); if (cur) cur.size = blob.size; }
+    } catch (e) { console.error(e); }
+    finally { pendBlobs.delete(m.id); }
+  });
+  pendBlobs.set(m.id, job);
+  return m;
+}
 
 // ---- 그림판 ----
 export const canvasOf = () => state.project.canvases.find(c => c.id === state.project.activeCanvas) || null;

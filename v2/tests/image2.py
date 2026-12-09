@@ -333,10 +333,10 @@ with sync_playwright() as pw:
     page.locator('.viewport').focus(); key('Control+PageDown'); assert act() == 'ㄹ'; key('Control+PageUp'); assert act() == 'ㄷ'
     key('Alt+2'); page.click('.mb-item >> text=파일'); assert page.locator('.menu-item >> text=그림 열기… (보관함에 넣기)').count() == 1; page.keyboard.press('Escape')
     key('Alt+1'); page.click('.mb-item >> text=파일'); assert page.locator('.menu-item >> text=그림 열기… (그림마다 새 그림판)').count() == 1; page.keyboard.press('Escape')
-    # 한 번에 30개가 넘으면 30개만 열고 나머지는 보관함에 있다고 알려요
+    # 그림판은 한 번에 1000개까지 열어요 (32장을 넣으면 32장 다 열려요)
     P(page, "(async () => { const fs = []; for (let i = 0; i < 32; i++) { const c = document.createElement('canvas'); c.width = 20; c.height = 20; c.getContext('2d').fillRect(0, 0, i + 1, 20); fs.push(new File([await new Promise(r => c.toBlob(r))], `많이${i + 1}.png`, { type: 'image/png' })); } await __potato.image.importFiles(fs, { asNew: true }); })()")
-    page.wait_for_function(CV + ".length === 37"); page.wait_for_selector('.toast >> text=나머지 2장은 보관함에 있어요')
-    assert act() == '많이1' and tabs()[-1] == '많이30' and count() == '8 / 37'   # 숫자 차례대로 (많이2가 많이10보다 앞)
+    page.wait_for_function(CV + ".length === 39"); page.wait_for_selector('.toast >> text=그림판 32개를 열었어요'); assert page.locator('.toast >> text=나머지').count() == 0
+    assert act() == '많이1' and tabs()[-1] == '많이32' and count() == '8 / 39'   # 숫자 차례대로 (많이2가 많이10보다 앞)
     assert tabs()[7:10] == ['많이1', '많이2', '많이3'], tabs()[7:10]
     shot(page, '63-done')
     assert not errs, errs

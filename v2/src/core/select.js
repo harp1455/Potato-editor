@@ -105,8 +105,8 @@ export function selBounds() {
 
 // ---- 그림을 보고 고르기 (비슷한 색, 마법 붓) ----
 // 계산은 긴 쪽 1280까지 줄인 그림으로 해요. img = 그림판을 그대로 그린 캔버스
-function work(img) {
-  const s = Math.min(1, 1280 / Math.max(img.width, img.height)), W = Math.max(1, Math.round(img.width * s)), H = Math.max(1, Math.round(img.height * s));
+function work(img, max = 1280) {
+  const s = Math.min(1, max / Math.max(img.width, img.height)), W = Math.max(1, Math.round(img.width * s)), H = Math.max(1, Math.round(img.height * s));
   const c = mk(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
   return { s, W, H, d: g.getImageData(0, 0, W, H).data };
 }
@@ -120,8 +120,10 @@ function maskFrom(on, W, H) {
 const diff = (d, i, r, g, b, a) => Math.max(Math.abs(d[i] - r), Math.abs(d[i + 1] - g), Math.abs(d[i + 2] - b), Math.abs(d[i + 3] - a));
 
 // 비슷한 색: 누른 곳과 색이 비슷한 곳. tol 0~100, contiguous면 이어진 곳만
-export function selWand(op, img, x, y, tol = 20, contiguous = true) {
-  const { s, W, H, d } = work(img), X = Math.min(W - 1, Math.max(0, Math.round(x * s))), Y = Math.min(H - 1, Math.max(0, Math.round(y * s)));
+export function selWand(op, img, x, y, tol = 20, contiguous = true) { selMask(op, wandMask(img, x, y, tol, contiguous)); }
+// 누른 곳과 비슷한 색인 곳을 흰 가림 그림(캔버스)으로. max = 찾을 때 쓰는 가장 긴 쪽 (채우기는 더 크게 봐서 가장자리가 또렷해요)
+export function wandMask(img, x, y, tol = 20, contiguous = true, max = 1280) {
+  const { s, W, H, d } = work(img, max), X = Math.min(W - 1, Math.max(0, Math.round(x * s))), Y = Math.min(H - 1, Math.max(0, Math.round(y * s)));
   const j = (Y * W + X) * 4, r = d[j], g = d[j + 1], b = d[j + 2], a = d[j + 3], T = tol * 2.55, on = new Uint8Array(W * H);
   if (!contiguous) { for (let i = 0; i < W * H; i++) if (diff(d, i * 4, r, g, b, a) <= T) on[i] = 1; }
   else {
@@ -135,7 +137,7 @@ export function selWand(op, img, x, y, tol = 20, contiguous = true) {
       }
     }
   }
-  selMask(op, maskFrom(on, W, H));
+  return maskFrom(on, W, H);
 }
 
 const NB = [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-1, -1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [1, 1, 1.414]];

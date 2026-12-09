@@ -97,6 +97,7 @@ function registerCmds() {
     '컷': { split: '컷 나누기', bubble: '말풍선', view: '화면·자석' }, '보기': { guide: '안내선·자', panel: '패널' }, '파일': { binSort: '보관함 차례 바꾸기', import: '백업·가져오기' } };
   const FOLD_ID = { 'ai.censorCfg': '자동 흰칠 더', 'ai.censorFolder': '자동 흰칠 더', 'ai.censorClear': '자동 흰칠 더', 'ai.czClear': '자동 흰칠 더', 'ai.czLearn': '자동 흰칠 더', 'ai.czCompare': '자동 흰칠 더', 'cut.cz.white': '자동 흰칠 가리는 법', 'cut.cz.mosaic': '자동 흰칠 가리는 법', 'cut.cz.blur': '자동 흰칠 가리는 법',
     'ai.people': '레이어로 나누기', 'ai.peopleAuto': '레이어로 나누기', 'ai.bgSplit': '레이어로 나누기', 'ai.parts': '레이어로 나누기', 'cut.forward': '순서 바꾸기', 'cut.backward': '순서 바꾸기', 'cut.front': '순서 바꾸기', 'cut.back': '순서 바꾸기',
+    'layer.top': '순서', 'layer.bottom': '순서', 'layer.up': '순서', 'layer.down': '순서',
     'layer.flipX': '뒤집기·돌리기', 'layer.flipY': '뒤집기·돌리기', 'layer.rot90': '뒤집기·돌리기', 'layer.toAll': '다른 그림판에도 넣기', 'layer.toFolder': '다른 그림판에도 넣기',
     'cut.cutEl': '요소 복사·붙여넣기', 'cut.copy': '요소 복사·붙여넣기', 'cut.paste': '요소 복사·붙여넣기', 'cut.dup': '요소 복사·붙여넣기', 'cut.newPage': '페이지', 'cut.dupPage': '페이지', 'cut.deletePage': '페이지', 'cut.overview': '페이지',
     'layer.rename': '레이어 정리', 'layer.hide': '레이어 정리', 'layer.lock': '레이어 정리', 'layer.showAll': '레이어 정리', 'layer.editText': '글자·대사 고치기', 'layer.splitText': '글자·대사 고치기', 'layer.editEl': '글자·대사 고치기', 'canvas.toCut': '컷·영상 작업실로 보내기', 'video.sendImage': '컷·영상 작업실로 보내기',
@@ -197,9 +198,17 @@ function renderChrome() {
   document.body.dataset.room = cur;
   document.body.toggleAttribute('data-nostatus', settings.get('statusBar') === false);
   // 작업실 바꾸기: 고른 칸 바탕(.sw-pill)이 미끄러져 가요. 화면 전체는 움직이지 않아요
-  const pill = h('span.sw-pill', { 'aria-hidden': 'true' });
-  els.switch.replaceChildren(pill, ...shownRooms().map(r => h('button.switch-item' + (r.id === cur ? '.on' : ''), { role: 'tab', 'aria-selected': String(r.id === cur), title: `${r.title} 작업실 (${fmtKeys(keysOf('room.' + r.id))})`, onclick: () => settings.set('room', r.id) }, r.title)));
-  requestAnimationFrame(() => { const on = els.switch.querySelector('.switch-item.on'); if (!on) return; pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`; });
+  // 칸 바탕은 한 번 만든 것을 계속 써요 (다시 만들면 폭 0에서 자라나서, 작업실을 바꿀 때마다 미끄러지지 않고 새로 생겨나 보여요)
+  const rooms = shownRooms(), rk = rooms.map(r => r.id + ':' + fmtKeys(keysOf('room.' + r.id))).join('|');
+  let pill = els.switch.querySelector('.sw-pill');
+  if (!pill || els.switch.rk !== rk) {
+    els.switch.rk = rk; const had = !!pill; pill = pill || h('span.sw-pill', { 'aria-hidden': 'true' });
+    if (!had) pill.style.transition = 'none';   // 처음에는 움직임 없이 제자리에
+    els.switch.replaceChildren(pill, ...rooms.map(r => h('button.switch-item', { role: 'tab', 'data-room': r.id, title: `${r.title} 작업실 (${fmtKeys(keysOf('room.' + r.id))})`, onclick: () => settings.set('room', r.id) }, r.title)));
+  }
+  for (const b of els.switch.querySelectorAll('.switch-item')) { const on = b.dataset.room === cur; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+  const place = () => { const on = els.switch.querySelector('.switch-item.on'); if (!on) return; pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`; if (pill.style.transition) requestAnimationFrame(() => { pill.style.transition = ''; }); };
+  if (pill.style.transition) requestAnimationFrame(place); else place();
   renderMenubar();
   // 위쪽 단추의 키 안내도 내가 바꾼 키로
   const pk = fmtKeys(keysOf('view.palette')), sk = fmtKeys(keysOf('app.settings'));
@@ -294,13 +303,14 @@ function helpSections() {
       ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요."],
       ['차례와 정리', '위쪽 차례 단추로 이름 차례·넣은 차례·큰 그림부터 바꿔요. 보관함에서 뺀 그림의 파일은 되돌리기가 끝난 뒤(다음에 켤 때) 저장 공간에서 지워져요.']]],
     ['이미지 작업실', [
-      ['여러 장 고치기', `그림 열기(${K('file.open')})나 폴더째 열기로 여러 장을 고르면 그림마다 그림판(탭)이 하나씩 열려요(한 번에 30개까지). ${K('canvas.prev')}·${K('canvas.next')} 글쇠나 탭 줄의 ‹ ›로 앞뒤 그림판을 넘기고, 가운데 숫자를 누르면 그림판 목록에서 바로 가요.`],
+      ['여러 장 고치기', `그림 열기(${K('file.open')})나 폴더째 열기로 여러 장을 고르면 그림마다 그림판(탭)이 하나씩 열려요(한 번에 1000개까지. 그림은 볼 때 읽고, 멀리 있는 그림판의 그림은 메모리에서 내려 둬요). ${K('canvas.prev')}·${K('canvas.next')} 글쇠나 탭 줄의 ‹ ›로 앞뒤 그림판을 넘기고, 가운데 숫자를 누르면 그림판 목록에서 바로 가요.`],
       ['그림판 탭', '탭 이름을 두 번 누르면 이름을 바꿔요. 오른쪽 단추로 복제·내보내기·지우기·다른 그림판 모두 지우기를 해요. 그림판이 있을 때 여러 장을 끌어다 놓으면 새 그림판으로 열지, 레이어로 겹칠지 물어요. Shift를 누르고 놓으면 묻지 않고 바로 반대로 넣어요.'],
       ['되돌리기', `${K('edit.undo')}는 지금 보는 그림판(탭)에서 한 일만 차례로 되돌려요. 다른 탭에서 한 일은 그 탭에서 되돌리고, 다른 탭에 다녀와도, 저장된 뒤에도 이 그림판의 다시 하기(${redo})는 그대로 남아요. AI·내보내기 일이 도는 동안 탭을 넘겨도 기록은 그대로예요. 고른 곳을 바꾼 게 마지막이면 고른 곳부터 되돌려요. 그림판을 연 것은 열자마자 누를 때만 되돌려져요. 컷·영상 작업실에서만 보이는 일(컷 자동 배치, 장면 넣기, 컷 작업실에서 그림을 넣으며 놓은 것 등)은 이미지 작업실의 되돌리기·다시 하기로 건드리지 않고, 어느 작업실에서 하는지 알려 줘요.`],
       ['옮기기', '그려진 곳을 누르면 그 레이어가 골라져요. 붓 자국처럼 비친 곳을 누르면 아래 그림이 골라지고, Ctrl을 누르고 누르면 겹친 아래 레이어를 차례로 골라요. 화살표로 1px씩, Shift와 함께면 10px씩 옮겨요.'],
       ['고르기', '네모·동그라미·올가미·마법봉·마법 붓·AI로 고르기. Shift는 더하기, Alt는 빼기예요. 고르는 도구 위쪽 줄에서 경계 흐림을 정하면 새 레이어로·지우기·복사·모자이크·흐리게·가림막의 가장자리가 그만큼 부드러워져요.'],
       ['고른 곳에 하는 일', '고르기 메뉴에서 새 레이어로, 지우기, 흐리게, 모자이크, 색 채우기, 그림판 자르기, 가림막.'],
       ['복사·붙여넣기', 'Ctrl+C·X·V로 고른 레이어를, 고른 곳이 있으면 그 조각을 복사해요. 다른 탭에 붙이면 같은 자리에 들어가요. 고른 곳이 있을 때 Delete는 그곳만 지우고, Esc는 고르기를 풀어요.'],
+      ['기본 편집', `새 빈 레이어(${K('layer.new')}, 레이어 칸의 + 단추)는 고른 레이어 바로 위에 투명한 그리기 레이어를 만들어요. 붓·채우기·가리기 붓은 고른 그리기 레이어에 그려요. 채우기(페인트통, ${K('tool.fill')})는 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채우고, ${K('layer.fillColor')}은 고른 곳(없으면 그림판 전체)을 채워요. 파일 메뉴의 새 빈 그림판(${K('canvas.new')})으로 크기와 바탕을 정해 빈 그림판을 만들어요. 레이어 메뉴에 그림판 전체 좌우·위아래 뒤집기, 레이어 맨 위로(${K('layer.top')})·맨 아래로(${K('layer.bottom')})가 있어요. 붓과 지우개의 '손떨림 보정'을 올리면 선이 매끈해지고, 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.`],
       ['레이어 정리', '레이어 목록에서 Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 그림판에서는 Shift를 누르고 눌러 여러 개를 골라 같이 옮겨요. 줄을 끌어 순서를 바꾸고, 아래 칸에서 불투명도·섞는 법·아래와 합치기·모두 합치기를 해요. 오른쪽 단추로 이름 바꾸기·숨기기·잠그기·그림판에 맞추기도 돼요. 레이어가 많아도 끌거나 붓으로 그리는 동안은 그림판만 다시 그려서 부드럽게 움직이고, 레이어·속성 패널은 손을 떼면 바뀌어요.'],
       ['레이어 묶기', `레이어를 여러 개 골라 ${K('layer.group')}로 묶어요(풀기는 ${K('layer.ungroup')}). 그림판에서 누르면 묶음째 골라져 같이 움직이고, 하나만 고르려면 Alt를 누르고 눌러요. 레이어 목록에서 묶음을 접고 펴고, 묶음째 숨기기·잠그기·불투명도를 바꿔요. 줄을 묶음 안으로 끌어 넣을 수도 있어요.`],
       ['글자', '글자 도구(T)로 그림을 누르면 그 자리에 바로 적어요. 넣은 글자는 다시 누르거나 두 번 누르면(Enter도) 그 자리에서 고치고, 모서리를 끌어 키우면 또렷하게 다시 그려요. 네온·자막 띠·금빛·효과음 같은 모양과 글꼴·테두리·후광·그림자는 위쪽 줄과 속성 탭에서 바꿔요. 글자의 일부를 지우거나 뒤틀면 그림이 되고, Ctrl+Z로 다시 글자로 돌아와요.'],
@@ -982,6 +992,7 @@ async function start() {
   else if (settings.get('autoUpd') !== false && Date.now() - (settings.get('updSeen') || 0) > 864e5 && VERSION !== 'dev') setTimeout(() => checkUpdate(true), 4000);
   window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, check } };
   import('./core/files.js').then(f => { window.__potato.files = f; });
+  import('./legacy/shim.js').then(f => { window.__potato.legacyAi = f.legacyAi; });
   import('./core/ai.js').then(f => { window.__potato.ai = f; }); import('./core/packs.js').then(f => { window.__potato.packs = f; });
   import('./core/select.js').then(f => { window.__potato.sel = f; });
   import('./core/naimeta.js').then(f => { window.__potato.nai = f; });   // 그림에 든 NAI 정보 읽기 (시험용)
