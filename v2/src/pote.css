@@ -272,3 +272,8 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .vid-side .vid-fold .vid-fold { padding-left: 6px; border-left: 2px solid var(--raise); }
 .vid-side .vid-fold .field .range { min-width: 0; } .vid-side .vid-fold .field .field-unit { min-width: 26px; text-align: right; }
 /* [gap/vpic] 끝 */
+
+/* ---- 붓·채우기 줄: 새 칸(색…, 붓 종류, 대칭·자)이 1440 폭에서도 한 줄에 들어가게 ---- */
+.optbar:has(.cpx-open) { gap: 6px; }
+.optbar:has(.cpx-open) .opt input.range { width: 52px; }
+.optbar .opt-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

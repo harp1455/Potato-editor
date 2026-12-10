@@ -55,9 +55,14 @@ export function aidOverlay(g, c, view) {
 }
 // 위쪽 줄 (붓·지우개): 좌우 대칭, 자
 export function aidBar() {
-  const o = O();
-  return [h('label.check.gl-aid', { title: '그림판 가운데 세로선을 거울 삼아 맞은편에도 똑같이 그려져요. 얼굴이나 무늬를 그릴 때 좋아요.' }, h('input', { type: 'checkbox', checked: !!o.sym, 'aria-label': '좌우 대칭', onchange: e => setAid('sym', e.target.checked) }), '좌우 대칭'),
-    h('label.opt.gl-aid', { title: '끄는 방향에 가까운 쪽으로 선이 곧게 그어져요. 아무 방향의 곧은 선은 Shift를 누른 채 두 곳을 차례로 눌러요.' }, h('span', null, '자'), h('select.text', { 'aria-label': '자', style: 'width:auto;flex:none', onchange: e => setAid('ruler', e.target.value) }, RULERS.map(([v, s]) => h('option', { value: v, selected: o.ruler === v }, s))))];
+  // 붓 줄에 칸이 많아서 단추 하나로 모았어요 (누르면 좌우 대칭과 자를 골라요)
+  const text = o => (o.sym || o.ruler ? [o.sym ? '대칭' : '', o.ruler ? '자' : ''].filter(Boolean).join('·') + ' 켬 ▾' : '대칭·자 ▾');
+  const set = (k, v) => { setAid(k, v); const o = O(); btn.textContent = text(o); btn.classList.toggle('on', !!(o.sym || o.ruler)); };
+  const btn = h('button.btn.small.gl-aid' + (O().sym || O().ruler ? '.on' : ''), { 'aria-label': '좌우 대칭과 자', title: '좌우 대칭: 그림판 가운데 세로선을 거울 삼아 맞은편에도 똑같이 그려져요. 자: 끄는 방향에 가까운 쪽으로 선이 곧게 그어져요.', onclick: async e => {
+    const r = e.currentTarget.getBoundingClientRect(), o = O(), { showMenu } = await import('../ui/overlay.js');
+    showMenu([{ label: '좌우 대칭', checked: !!o.sym, run: () => set('sym', !o.sym) }, '-', { head: '자 (선을 곧게)' }, ...RULERS.map(([v, s]) => ({ label: s, checked: (o.ruler || '') === v, run: () => set('ruler', v) }))], r.left, r.bottom + 2);
+  } }, text(O()));
+  return [btn];
 }
 export function aidCmds() {
   const inImage = () => settings.get('room') === 'image', say = async t => (await import('../ui/overlay.js')).toast(t);

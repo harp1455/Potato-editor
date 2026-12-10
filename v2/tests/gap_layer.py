@@ -182,7 +182,7 @@ with sync_playwright() as pw:
 
     # ---- 5) 좌우 대칭, 자 ----
     focus(); page.keyboard.press('Alt+Shift+N'); page.wait_for_function(AC + ".layers.length === 3"); page.keyboard.press("p")
-    assert page.locator('.optbar >> text=좌우 대칭').count() == 1 and page.locator('.optbar select[aria-label="자"]').count() == 1
+    assert page.locator('.optbar button[aria-label="좌우 대칭과 자"]').count() == 1
     SETP("color: '#ff0000', alpha: 100, size: 12, smooth: 0"); page.keyboard.press('Shift+M'); assert P(page, "__potato.settings.get('drawAid').sym") is True
     stroke(40, 30, 90, 50); assert P(page, LABEL) == '붓'
     a = [px(40, 30), px(90, 50), px(360, 30), px(310, 50), px(65, 40), px(335, 40)]; assert all(red(v) for v in a), a   # 맞은편에도 똑같이
