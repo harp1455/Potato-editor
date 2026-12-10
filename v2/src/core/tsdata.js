@@ -23,18 +23,22 @@ export const AUTO_ERRORS_KO = { 'det.person.miss': 'AI가 사람을 놓쳤어요
 const DB = NS + '-train';
 let dbp = null;
 function db() {
-  if (!dbp) dbp = new Promise((res, rej) => {
+  if (dbp) return dbp;
+  const p = dbp = new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => { for (const s of ['samples', 'images', 'thumbs', 'meta']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
-    r.onsuccess = () => res(r.result);
+    // 브라우저가 연결을 끊으면(저장 공간 오류, 다른 창의 판 올리기 등) 다음 저장 때 새로 열어요. 끊긴 연결을 계속 쓰면 그 뒤의 저장·그림 넣기가 모두 실패해요
+    r.onsuccess = () => { const d = r.result, drop = () => { if (dbp === p) dbp = null; }; d.onclose = drop; d.onversionchange = () => { drop(); d.close(); }; res(d); };
     r.onerror = () => { dbp = null; rej(r.error); };
   });
   return dbp;
 }
 async function tx(stores, mode, f) {
-  const d = await db();
+  let d = await db(), t;
+  // 연결이 끊겨 있으면 한 번 새로 열어서 다시 해요
+  try { t = d.transaction(stores, mode); } catch (e) { if (!e || e.name !== 'InvalidStateError') throw e; if (dbp) { const p0 = dbp; if (await p0 === d && dbp === p0) dbp = null; } d = await db(); t = d.transaction(stores, mode); }
   return new Promise((res, rej) => {
-    const t = d.transaction(stores, mode), os = Array.isArray(stores) ? stores.map(s => t.objectStore(s)) : t.objectStore(stores), rq = f(os);
+    const os = Array.isArray(stores) ? stores.map(s => t.objectStore(s)) : t.objectStore(stores), rq = f(os);
     t.oncomplete = () => res(rq && rq.result);
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error || new Error('저장 공간이 모자라거나 저장이 중단됐어요.'));

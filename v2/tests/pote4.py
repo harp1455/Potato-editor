@@ -93,6 +93,13 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); page.wait_for_timeout(300); SETP("gclear: true"); stroke(50, 250, 350, 250)
     a = page.evaluate(PX + "(55, 250)"); b = page.evaluate(PX + "(349, 250)"); assert a[0] > 220 and a[1] < 60 and b[1] > 230, (a, b)
     assert page.locator('.opt >> text=시작 색').count() == 1
+
+    # ---- 4) 브라우저가 저장소 연결을 끊어도 다음 저장·그림 넣기는 새로 연결해서 돼요 ----
+    P(page, "__potato.store.idbCut()"); n0 = P(page, "__potato.state.project.media.length")
+    page.keyboard.press('p'); SETP("color: '#000000', size: 10, gclear: false"); stroke(300, 20, 340, 20)
+    P(page, "__potato.store.flushBlobs()"); P(page, "__potato.store.saveNow()"); page.wait_for_function("__potato.state.saved === true", timeout=8000)
+    assert P(page, "__potato.store.idb.keys('projects').then(k => k.length)") >= 1
+    assert page.locator('.toast.err').count() == 0, page.locator('.toast.err').all_inner_texts()
     assert not errs, errs
     br.close()
 print('pote4 통과')

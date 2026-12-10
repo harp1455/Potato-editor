@@ -9,23 +9,28 @@ import { settings } from './settings.js';
 const DB = NS;
 let dbp = null;
 function db() {
-  if (!dbp) dbp = new Promise((res, rej) => {
+  if (dbp) return dbp;
+  const p = dbp = new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => { r.result.createObjectStore('projects'); r.result.createObjectStore('blobs'); };
-    r.onsuccess = () => res(r.result);
+    // 브라우저가 연결을 끊으면(저장 공간 오류, 다른 창의 판 올리기 등) 다음 저장 때 새로 열어요. 끊긴 연결을 계속 쓰면 그 뒤의 저장·그림 넣기가 모두 실패해요
+    r.onsuccess = () => { const d = r.result, drop = () => { if (dbp === p) dbp = null; }; d.onclose = drop; d.onversionchange = () => { drop(); d.close(); }; res(d); };
     r.onerror = () => { dbp = null; rej(r.error); };   // 다음에 다시 열어 볼 수 있게
   });
   return dbp;
 }
 async function tx(store, mode, f) {
-  const d = await db();
+  let d = await db(), t;
+  // 연결이 끊겨 있으면 한 번 새로 열어서 다시 해요
+  try { t = d.transaction(store, mode); } catch (e) { if (!e || e.name !== 'InvalidStateError') throw e; if (dbp) { const p0 = dbp; if (await p0 === d && dbp === p0) dbp = null; } d = await db(); t = d.transaction(store, mode); }
   return new Promise((res, rej) => {
-    const t = d.transaction(store, mode), rq = f(t.objectStore(store));
+    const rq = f(t.objectStore(store));
     t.oncomplete = () => res(rq && rq.result);
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error || new Error('저장 공간이 모자라거나 저장이 중단됐어요.'));   // 공간이 모자라면 오류 없이 중단만 돼요
   });
 }
+export const idbCut = async () => (await db()).close();   // 시험용: 브라우저가 연결을 끊은 것처럼
 export const idb = {
   get: (s, k) => tx(s, 'readonly', o => o.get(k)),
   put: (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)),
