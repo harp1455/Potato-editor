@@ -1,6 +1,6 @@
 // 파일 다루기: 폴더째 읽기, 폴더째 저장(폴더에 바로 또는 ZIP), NAI 정보 찾기·지우기
 
-const IMG = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+const IMG = /\.(png|jpe?g|webp|gif|bmp|avif|ps[db])$/i;   // psd: 이미지 작업실이 레이어째 열어요, psb는 못 연다고 알려요 (rooms/imgpsd.js)
 export const isImage = f => /^image\//.test(f.type) || IMG.test(f.name);
 
 // ---- 읽기 ----

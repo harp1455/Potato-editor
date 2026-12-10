@@ -15,6 +15,8 @@ export * as els from './imgels.js';   // 시험용: __potato.image.els
 export * as adv from './adjfx.js';   // 시험용: __potato.image.adv
 export * as save from './imgsave.js';   // 시험용: __potato.image.save
 import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSaves } from './imgsave.js';
+import { psdTake, psdRow, psdCmds } from './imgpsd.js';   // PSD 열기·PSD로 내보내기
+export * as psd from './imgpsd.js';   // 시험용: __potato.image.psd
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
 import { showPanel } from '../ui/dock.js';
@@ -486,6 +488,7 @@ export async function importFiles(files, o) { return importList(byName(files).ma
 // 넣는 사이에 누른 Ctrl+Z는 다 넣고 기록한 뒤에 해요 (넣던 그림이 보관함에 들어간 채 기록 전이라, 먼저 되돌리면 그 그림들을 잃어요)
 export const importList = (items, o) => pendRec(importList0(items, o));
 async function importList0(items, { toCanvas = false, asNew = false, lib = false } = {}) {
+  items = await psdTake(items, lib); if (!items.length && items.jobs) return;   // PSD는 레이어째 새 그림판으로 (보관함에만 넣을 때는 합친 그림 한 장으로)
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   if (!toCanvas || !canvasOf()) keepRedo(state.project.activeCanvas);   // 새 탭·보관함에만 넣으면 지금 그림판은 그대로라 다시 하기도 남겨요 (보관함에 그림이 들어가기 전에)
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
@@ -521,6 +524,7 @@ function putLayers(ms, label) {
 // place = 지금 그림판에 레이어로 넣기
 function pickFiles(place) {
   const i = h('input', { type: 'file', accept: 'image/*', multiple: true });
+  i.accept += ',.psd,.psb';   // PSD도 골라요 (PSB는 못 연다고 알려 줘요)
   i.onchange = () => importFiles(i.files, place ? { toCanvas: true } : settings.get('room') === 'image' ? { asNew: true } : { lib: true });
   i.click();
 }
@@ -622,6 +626,7 @@ function exportDialog(scope) {
     h('div.field-row', null, pickField(O, '형식', 'fmt', [['same', `원래 형식${oe ? ` (${oe.toUpperCase()})` : ''}`], ['png', 'PNG (가장 깨끗함)'], ['jpg', 'JPG (작은 용량)'], ['webp', 'WebP (작고 선명)']], false, () => lossy()), pickField(O, '크기', 'k', [[0.5, '절반'], [1, '원래 크기'], [2, '2배']], true)),
     qrow,
     pickField(O, 'NAI 정보', 'meta', metaOpts),
+    psdRow(() => scopeList(O.scope)),   // 레이어째 PSD로 내보내기
     h('p.dlg-text', null, '내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요). 고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.'));
   dialog({ title: '그림판 내보내기', body, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => {
     settings.set('imgExport', { scope: O.scope, fmt: O.fmt, q: O.q, k: O.k }); settings.set('meta', O.meta); exportCanvases(scopeList(O.scope), O);
@@ -1892,6 +1897,7 @@ export function registerImageCmds() {
   addCmd({ id: 'file.export', title: '지금 그림판 바로 내보내기 (따로 한 장)', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+E', words: '저장 export png jpg 사본 다른 곳', enabled: () => hasCanvas() && inImage(), run: exportPng });
   addCmd({ id: 'file.exportDlg', title: '그림판 내보내기… (범위·형식·크기·NAI 정보)', menu: '파일', group: 'out', room: 'image', keys: 'Ctrl+Alt+E', words: '저장 export 모두 여러 장 폴더 zip jpg webp 2배 nai 정보 메타', enabled: () => hasCanvas() && inImage(), run: s => exportDialog(typeof s === 'string' ? s : undefined) });
   addCmd({ id: 'file.exportSet', title: '여러 크기·형식으로 내보내기…', menu: '파일', group: 'out', room: 'image', words: '묶음 jpg webp 저장 export', enabled: () => hasCanvas() && inImage(), run: exportSet });
+  psdCmds(addCmd);   // file.exportPsd · file.openPsd
   const manyCv = () => inImage() && state.project.canvases.length > 1, cvHere = () => inImage() && hasCanvas();   // 그림판(탭) 다루기는 이미지 작업실에서만 (다른 작업실에서는 보이지 않는 탭이라서)
   addCmd({ id: 'canvas.next', title: '다음 그림판', menu: '보기', group: 'tab', room: 'image', keys: 'PageDown', words: '탭 넘기기 다음 그림', enabled: manyCv, run: () => stepCanvas(1) });
   addCmd({ id: 'canvas.prev', title: '앞 그림판', menu: '보기', group: 'tab', room: 'image', keys: 'PageUp', words: '탭 넘기기 이전 그림', enabled: manyCv, run: () => stepCanvas(-1) });

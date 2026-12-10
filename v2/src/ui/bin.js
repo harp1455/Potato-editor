@@ -28,6 +28,7 @@ const rooms = () => Promise.all([CUT || import('../rooms/cut.js').then(m => (CUT
 
 // 넣은 그림들을 돌려줘요. 작업 파일(백업·8.x)만 놓았으면 그쪽에서 열어 주니 '넣을 그림이 없어요'라고 하지 않아요
 export async function importInto(items, base = null) {
+  items = await (await import('../rooms/imgpsd.js')).psdTake(items, room() !== 'image');   // PSD: 이미지 작업실에서는 레이어째 새 그림판으로, 다른 작업실에서는 합친 그림 한 장으로
   if (items.bad) toast(`풀지 못한 ZIP ${items.bad}개는 건너뛰었어요. 망가졌거나 암호가 걸린 ZIP일 수 있어요.`, 'err');
   if (!items.length) { if (!items.jobs && !items.bad) toast('넣을 그림이 없어요. PNG, JPG, WebP 같은 그림 파일이나 그림이 든 ZIP만 넣을 수 있어요.', 'err'); return []; }
   const b = items.length > 3 ? busy(`그림을 넣는 중이에요. 0 / ${items.length}`) : null;
