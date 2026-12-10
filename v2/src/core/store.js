@@ -550,7 +550,7 @@ const quoted = (text, out = new Set()) => { for (const x of text.matchAll(/"([a-
 const refMedia = p => [...quoted(JSON.stringify({ ...p, media: [] }))].filter(isMid);
 // 작업(또는 기록 속 모양)이 가리키는 조각 id들: 보관함 목록은 글로 바꾸지 않고 id만 넣어요 (그림이 수천 장이고 프롬프트가 길어도 정리가 멈칫하지 않게)
 const refsOf = (q, out = new Set()) => { if (!q) return out; quoted(JSON.stringify({ ...q, media: [] }), out); for (const m of q.media || []) if (m && m.id) out.add(m.id); return out; };
-export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set((s.scenes || []).filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).flatMap(v => ['vid:' + v.id, ...(v.inp ? ['vin:' + v.id] : [])]), ...(p.fonts || []).map(f => 'font:' + f.id)];
+export const blobKeys = p => [...[...new Set([...(p.media || []).map(m => m.id), ...refMedia(p)])].flatMap(id => [id, 't:' + id]), ...(p.sequences || []).flatMap(s => [...(s.audio ? [s.audio] : []), ...(s.audios || [])].map(a => 'aud:' + a.id).concat([...new Set([...(s.scenes || []), ...(s.overs || [])].filter(x => x.clip).map(x => 'clip:' + x.clip))])), ...(p.videos || []).flatMap(v => ['vid:' + v.id, ...(v.inp ? ['vin:' + v.id] : [])]), ...(p.fonts || []).map(f => 'font:' + f.id)];
 export async function deleteProject(id) {
   const p = await idb.get('projects', id);
   await idb.del('projects', id); stash.delete(id); touchRecent(id, true); await idb.del('blobs', 'pt:' + id).catch(() => {});   // pt: = 작업 목록의 미리보기

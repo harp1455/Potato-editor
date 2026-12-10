@@ -21,6 +21,8 @@ import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundR
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
 export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
+import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
+export * as vpic from './vpic.js';
 
 const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
 const even = v => Math.max(16, Math.min(4096, Math.round(v / 2) * 2));
@@ -88,7 +90,9 @@ function clipOf(id) {
 // 미리 보기: 재생 중이면 영상을 같이 틀고(어긋나면 맞추고), 멈춰 있으면 그 시각의 화면을 찾아 둬요
 function clipFrame(x, p) {
   const o = clipOf(x.clip); if (!o.ok) return null;
+  if (x.ramp) return rampFrame(x, p, o, drawN);   // 서서히 바뀌는 빠르기 (vspeed.js)
   const v = o.el, at = clamp((x.from || 0) + p * x.dur, 0, Math.max(0, (v.duration || 1e9) - 0.02)); o.used = drawN;
+  if (v.playbackRate !== 1) v.playbackRate = 1;   // 빠르기가 바뀌는 장면이 쓰던 영상이면 보통 빠르기로
   if (grabbing()) return v;
   if (V.playing && V.rate === 1 && p < 1) { if (v.paused) { v.currentTime = at; v.play().catch(() => {}); } else if (Math.abs(v.currentTime - at) > 0.3) v.currentTime = at; }
   else { if (!v.paused) v.pause(); if (!v.seeking && Math.abs(v.currentTime - at) > 0.02) v.currentTime = at; }
@@ -97,9 +101,10 @@ function clipFrame(x, p) {
 const clipSeek = (v, t) => new Promise(res => { if (Math.abs(v.currentTime - t) < 0.001 && !v.seeking) return res(); let done = false; const ok = () => { if (!done) { done = true; res(); } }; v.addEventListener('seeked', ok, { once: true }); setTimeout(ok, 4000); v.currentTime = t; });
 // 내보낼 때: t초에 보이는 클립 장면(겹쳐 바뀌는 중이면 앞 장면도)을 정확히 그 화면에 맞춰 둬요
 async function clipPrep(s, t) {
+  await picPrep(s, t);   // 얹은 영상·장면 필터 파일 (vpic.js)
   let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i], prev = s.scenes[i - 1]; if (!x) return;
-  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); await clipSeek(o.el, clamp((y.from || 0) + lt, 0, Math.max(0, (o.el.duration || 1e9) - 0.02))); };
+  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); await clipSeek(o.el, clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02))); };
   if (x.clip) await go(x, clamp(t - a, 0, x.dur));
   if (prev && prev.clip && prev.clip !== x.clip && t - a < Math.min(x.fade || 0, x.dur)) await go(prev, prev.dur);
 }
@@ -113,6 +118,7 @@ export const seqLen = x => seqDurs(x).reduce((a, d) => a + d, 0);
 // p(0~1) 때 보이는 장의 그림 id
 function seqAt(x, p) {
   const D = seqDurs(x), L = seqLen(x); let t = (x.from || 0) + p * x.dur;
+  if (x.ramp) t = rampSrc(x, p);   // 서서히 바뀌는 빠르기
   if (x.loop && L > 0 && t > L) t -= Math.floor((t - 1e-6) / L) * L;
   t = clamp(t, 0, Math.max(0, L - 1e-6)); let a = 0;
   for (let i = 0; i < D.length; i++) { a += D[i]; if (t < a) return x.seq[i]; }
@@ -148,7 +154,7 @@ function trimPics(t = V.t, force) {
   for (const [id, b, d, n] of L.sort((x, y) => y[2] - x[2])) { if (bytes <= PIC_BUDGET * 0.75 || d < 0.5) break; if (b.close) b.close(); state.bitmaps.delete(id); bytes -= n; }
 }
 // 장면을 얼마까지 늘릴 수 있는지: 영상 클립은 파일 끝까지, 움직임 장면은 되풀이하지 않으면 마지막 장까지
-const maxDur = x => (x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from || 0)) : x.seq && !x.loop ? Math.max(0.02, seqLen(x) - (x.from || 0)) : 600);
+const maxDur = x => rampMax(x, x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from || 0)) : x.seq && !x.loop ? Math.max(0.02, seqLen(x) - (x.from || 0)) : 600);
 const picId = x => (x.seq ? x.seq[0] : x.mediaId);   // 장면의 (첫) 그림
 const thumbOf = x => (x.clip ? x.thumb : state.thumbs.get(picId(x))) || '';
 function scenePic(x, p) {
@@ -173,6 +179,7 @@ function drawScene(g, x, w, h, p = 0) {
   const G = sceneGeo(x, b, w, h, p);
   g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(G.cx, G.cy); if (G.rot) g.rotate(G.rot * DEG); if (x.flip) g.scale(-1, 1);
   if (x.op != null && x.op < 1) g.globalAlpha *= clamp(x.op, 0, 1);
+  if (x.adj && drawAdj(g, x, b, G, w, h)) { g.restore(); return; }   // 장면 색 보정 (vcolor.js)
   g.imageSmoothingQuality = 'high'; g.drawImage(b.pic || b, -G.hw, -G.hh, G.hw * 2, G.hh * 2); g.restore();
 }
 // 움짤 연출(8.x에서 가져온 것): 움직임 97가지, 장면 넘김 196가지, 입자·화면 효과. 처음 쓸 때 한 번 준비해요
@@ -319,14 +326,16 @@ export function renderSeq(g, s, t, w, h) {
   for (const f of live) if (kindOf(f) === 'p') fxLib().fxParticles(g, f, t, w, h);
   for (const o of s.overs || []) {
     if (t < o.t0 || t >= o.t0 + o.dur) continue;
-    const b = o.text != null ? textPic(o) : state.bitmaps.get(o.mediaId); if (!b) { ensureBitmap(o.mediaId); continue; }
+    const b = o.text != null ? textPic(o) : o.clip ? overClipPic(o, t) : state.bitmaps.get(o.mediaId); if (!b) { if (!o.clip) ensureBitmap(o.mediaId); continue; }
     // 움직임 점이 있으면 처음 값에서 점마다의 값으로 바뀌어요
     const K = keysOf(o), lt = t - o.t0, at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
     g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100); if (r) g.rotate(r * DEG); if (o.flip) g.scale(-1, 1);
+    if (o.blend) g.globalCompositeOperation = blendOp(o);   // 섞는 법 (vtrack.js)
     // 나타날 때 · 있는 동안 · 사라질 때의 움직임
     if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, F.animAt(n, clamp(p, 0, 1), dw, dh, base));
       if (o.aloop) on(o.aloop.n, frac(lt / Math.max(0.1, o.aloop.d || 1)));
       if (o.ain && !o.per && lt < (o.ain.d || 0.6)) on(o.ain.n, lt / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
+    if (o.mask && maskDraw(g, o, b, dw, dh)) { g.restore(); continue; }   // 가리기 (vtrack.js)
     if (o.text != null && (o.per || o.tfx)) drawGlyphs(g, o, lt, dw / b.width, w, h); else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
     g.restore();
   }
@@ -516,6 +525,7 @@ function draw() {
   finally { g.restore(); }
   if (!V.playing) { g.save(); try { drawSel(g, s, cv.width, cv.height); } catch (_) { /* 고른 테두리만 못 그려요 */ } g.restore(); }
   for (const o of CLIP.values()) if (o.el && !o.el.paused && (o.used !== drawN || !V.playing)) o.el.pause();
+  overTick();   // 안 보이게 된 얹은 영상도 멈춰요
 }
 // ---- 고른 것: 자막·얹는 것·효과·소리 하나 ----
 export const KINDS = { cap: '자막', over: '얹는 것', fx: '효과', aud: '소리' };
@@ -533,7 +543,7 @@ function shownAt(o) {
 function playSpan(a, b) { const s = seqOf(); if (!s) return; play(false); V.t = clamp(a, 0, Math.max(0, total(s) - 1e-4)); play(true); V.stopAt = Math.min(b, total(s)); }
 // 얹는 것의 자리·크기·각도 (t초에, 나타나기 움직임은 빼고). 미리보기에서 누른 곳과 고른 테두리에 써요
 function overGeo(o, t, w, h) {
-  const b = o.text != null ? textPic(o) : state.bitmaps.get(o.mediaId); if (!b) return null;
+  const b = o.text != null ? textPic(o) : o.clip ? overClipSize(o) : state.bitmaps.get(o.mediaId); if (!b) return null;
   const K = keysOf(o), lt = clamp(t - o.t0, 0, o.dur), at = (k, d) => valAt(o[k] ?? d, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h);
   return { cx: w * at('x', 50) / 100, cy: h * at('y', 50) / 100, hw: dw / 2, hh: dh / 2, rot: at('rot', 0) };
 }
@@ -596,11 +606,12 @@ const snapAng = (a, e) => { a = ((a + 180) % 360 + 360) % 360 - 180; if (e.shift
 const firstLine = v => String(v || '').split('\n')[0].trim();
 export function nameOf(k, o) {
   if (k === 'cap') return firstLine(o.text) || '(빈 자막)';
+  if (k === 'over' && o.clip) return o.name || '영상';   // 얹은 영상
   if (k === 'over') return o.text != null ? firstLine(o.text) || '(빈 글자)' : ((state.project.media.find(m => m.id === o.mediaId) || {}).name || '그림');
   if (k === 'fx') return (fxLib().FXK[o.kind] || [0, o.kind])[1];
   return o.name || '소리';
 }
-const kindName = (k, o) => (k === 'over' ? (o.text != null ? '글자' : '얹는 그림') : KINDS[k]);
+const kindName = (k, o) => (k === 'over' ? (o.text != null ? '글자' : o.clip ? '얹는 영상' : '얹는 그림') : KINDS[k]);
 const listOf = (s, k) => (k === 'cap' ? s.caps || (s.caps = []) : k === 'over' ? s.overs || (s.overs = []) : k === 'fx' ? s.fx || (s.fx = []) : ownTracks(s));
 // 같은 종류끼리 시간이 겹치면 줄을 나눠요 (서로 가리지 않게). 돌려주는 것: [막대 { k, o, a, b, row }, 줄 수]
 export function laneRows(s) {
@@ -1263,6 +1274,7 @@ export const videoRoom = {
     const cbtn = (label, id) => { const c = cmd(id), k = keyOf(id); if (!c) return null; return btn(label, () => run(id), c ? c.title + (k ? ` (${k})` : '') : '', !canRun(c)); };
     // 접는 칸: 열고 닫은 것을 기억해요 (다시 그려도 그대로)
     const fold = (key, title, kids, open) => { const d = h('details.sec-fold.vid-fold', { open: V.open.has(key) ? V.open.get(key) : open }, h('summary', { onclick: () => setTimeout(() => V.open.set(key, d.open)) }, title), ...kids); return d; };   // 사람이 열고 닫은 것만 기억해요
+    const PU = { num, pickOne, tick, btn, cbtn, fold, draw };   // vpic.js의 칸들이 쓰는 도구
     const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);
       return h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: e => { const v = e.target.value; if (v === '\u0000file') { e.target.value = cur; addFontFile(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000load') { e.target.value = cur; loadLocalFonts(); return; } if (v) o.font = v; else delete o.font; commit(what + ' 글꼴'); } },
         FONTS.map(([v, t]) => h('option', { value: v, selected: cur === v }, t)), pf.length ? h('optgroup', { label: '이 작업에 넣은 글꼴' }, pf.map(f => h('option', { value: `"${f.name}"`, selected: cur === `"${f.name}"` }, f.name))) : null,
@@ -1323,6 +1335,8 @@ export const videoRoom = {
         pickOne('맞춤', x0.fit, [['contain', '다 보이게'], ['cover', '꽉 채우게']], v => all(x => { x.fit = v; }, '장면 맞춤')),
         pickOne('화면 움직임', x0.move || '', MOVES, v => all(x => { if (v) x.move = v; else delete x.move; }, '화면 움직임')),
         x0.move ? num('움직이는 정도', x0.moveAmt ?? 12, 1, 1, v => all(x => { x.moveAmt = clamp(v, 1, 60); }, '움직이는 정도'), '%') : null,
+        ...speedRows(PU, s, one, many),
+        ...colorRows(PU, s, one, many),
         // 넘김: 앞 장면에서 이 장면으로 넘어오는 모양 (누르면 움직이는 미리보기로 골라요)
         h('h3.sec', null, '넘김'),
         h('button.btn.small.vid-trbtn', { onclick: () => transDialog(many.map(x => x.id)), title: '앞 장면에서 이 장면으로 넘어오는 모양을 움직이는 미리보기로 골라요. 장면 줄의 ◇를 눌러도 돼요.' }, many.length > 1 && many.some(x => trWord(x) !== trWord(x0)) ? '여러 가지 · 바꾸기…' : trWord(x0) + ' · 바꾸기…'),
@@ -1352,7 +1366,7 @@ export const videoRoom = {
       h('div.field-row', null, paint('글자', c.color || '#ffffff', v => { c.color = v; commit('자막 색'); }), paint('테두리', c.sc || '#000000', v => { c.sc = v; commit('자막 테두리 색'); })),
       h('div.field-row', null, num('굵기', c.sw ?? (c.box ? 0 : 16), 1, 0, v => { c.sw = clamp(v, 0, 40); commit('자막 테두리 굵기'); }, '%'), tick('뒤에 상자', c.box, v => { if (v) c.box = true; else delete c.box; commit('자막 상자'); }, '글자 뒤에 반투명 검은 상자를 깔아요')),
       h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리보기에서 자막을 위아래로 끌면 자리가 바뀌어요.')];
-    const overPanel = (s, o) => { const T = o.text != null, m = !T && state.project.media.find(x => x.id === o.mediaId), what = T ? '글자' : '얹는 그림';
+    const overPanel = (s, o) => { const T = o.text != null, m = !T && (o.clip ? { name: o.name || '영상' } : state.project.media.find(x => x.id === o.mediaId)), what = T ? '글자' : o.clip ? '얹는 영상' : '얹는 그림';
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
         T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요')))], false) : null,
@@ -1367,6 +1381,7 @@ export const videoRoom = {
         T ? h('div.field-row', null, tick('뒤에 상자', o.box, v => { if (v) o.box = true; else delete o.box; commit('글자 상자'); }), o.box ? paint('상자', o.boxColor || '#000000', v => { o.boxColor = v; commit('글자 상자'); }) : h('span')) : null,
         T && o.box ? num('상자 진하기', o.boxA ?? 60, 5, 0, v => { o.boxA = clamp(v, 0, 100); commit('글자 상자'); }, '%') : null,
         T ? h('p.panel-note', null, '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %예요. 글자 수가 늘어도 크기는 그대로예요.') : null,
+        ...overRows(PU, s, o),
         h('h3.sec', null, '자리'),
         h('div.field-row', null, num('가로', +(o.x ?? 50).toFixed(1), 1, -50, v => { o.x = clamp(v, -50, 150); commit(what + ' 자리'); }, '%'), num('세로', +(o.y ?? 50).toFixed(1), 1, -50, v => { o.y = clamp(v, -50, 150); commit(what + ' 자리'); }, '%')),
         h('div.field-row', null, num('회전', +(o.rot || 0).toFixed(1), 1, -360, v => { if (v) o.rot = clamp(v, -360, 360); else delete o.rot; commit(what + ' 돌리기'); }, '°'), !T ? tick('좌우 뒤집기', o.flip, v => { if (v) o.flip = true; else delete o.flip; commit('좌우 뒤집기'); }) : h('span')),
@@ -1421,6 +1436,7 @@ export const videoRoom = {
     const addPanel = s => [h('h3.sec', null, '넣기'),
       h('div.btn-row', null, cbtn('지금 시각에 자막 넣기', 'video.addCap'), cbtn('글자 얹기', 'video.addText'), cbtn('꾸민 글자', 'video.addStyled'), cbtn('이모지 얹기', 'video.addEmoji'),
         h('button.btn.small', { disabled: !picked.size || !s.scenes.length, title: picked.size ? '보관함에서 고른 그림을 지금 시각에 장면 위에 얹어요' : '보관함에서 얹을 그림을 먼저 골라 주세요', onclick: () => run('video.addOver') }, '고른 그림 얹기')),
+      h('div.btn-row', null, cbtn('영상 얹기… (영상 위에 영상)', 'video.addOverClip')),
       // 효과: 자주 쓰는 빠른 묶음 몇 개는 바로, 나머지는 창에서 그림 단추로 골라요
       h('div.btn-row', null, cbtn('효과 넣기…', 'video.addFx'), ...[0, 3, 5].map(i => btn(FX_PRE[i][0], () => addFxPre(i), `빠른 묶음: ${FX_PRE[i][1].map(([k]) => (fxLib().FXK[k] || [0, k])[1]).join(' + ')}. 지금 시각부터 넣고 한 번 재생해요`, !s.scenes.length))),
       h('div.btn-row', null, cbtn('소리 파일 넣기', 'video.audio'), cbtn('AI 더빙…', 'ai.dub'), cbtn('장면마다 자막', 'video.capsPerScene'), cbtn('SRT 불러오기', 'video.srtIn'), cbtn('SRT로 저장', 'video.srtOut')),
@@ -1969,6 +1985,7 @@ function splitAt(t) {
       movesToKeys(x);
       const i = s.scenes.indexOf(x), y = { ...JSON.parse(JSON.stringify(x)), id: uid('s'), dur: +(x.dur - d1).toFixed(3), fade: 0 }; delete y.trans;
       splitKeys(x, y, d1); if (x.clip || x.seq) y.from = +((x.from || 0) + d1).toFixed(3); if (x.seq && x.loop && y.from >= seqLen(x)) y.from = +(y.from % seqLen(x)).toFixed(3);
+      if (x.ramp) rampSplit(x, y, d1);   // 빠르기 그래프도 나눠 가져요
       x.dur = d1; s.scenes.splice(i + 1, 0, y); V.sel = new Set([y.id]); commit('장면 나누기'); return true;
     }
     a += x.dur;
@@ -2002,6 +2019,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
   addCmd({ id: 'video.addEmoji', title: '지금 시각에 이모지 얹기…', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '스티커 하트 emoji', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const d = dialog({ title: '이모지 얹기', body: h('div.emoji-grid', null, fxLib().EMOJIS.map(em => h('button.emoji', { 'aria-label': em, onclick: () => { d.close(); addTextOver({ text: em, sw: 0, bold: false, y: 40, fs: 14, aloop: { n: 'pulse', d: 1.2 } }, '이모지 얹기'); wantFocus = null; } }, em))), buttons: [{ label: '닫기' }] }); } });
   addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); let last = null; [...picked].forEach((id, i) => { last = { id: uid('o'), mediaId: id, t0, dur: +Math.min(2, Math.max(0.5, T - t0)).toFixed(2), x: 50 + i * 3, y: 50 + i * 3, size: 30, opacity: 1 }; (s.overs || (s.overs = [])).push(last); ensureBitmap(id); }); if (last) V.focus = { k: 'over', id: last.id }; commit('그림 얹기'); } });
+  vpicInit({ V, grabbing, draw, inRoom, seqOf, total, picTargets });   // 그림 쪽 더하기의 명령 (영상 얹기·색 보정·서서히 바뀌는 빠르기)
   addCmd({ id: 'video.capsPerScene', title: '장면마다 자막 한 줄씩 만들기', menu: '영상', group: 'cap', sub: '더 얹기·자막', words: '자막 한꺼번에 장면별', enabled: any, run: capsPerScene });
   addCmd({ id: 'video.srtIn', title: 'SRT 자막 파일 불러오기…', menu: '영상', group: 'cap', sub: '더 얹기·자막', words: 'srt vtt 자막 파일 열기', enabled: () => inRoom() || !!seqOf(), run: srtIn });
   addCmd({ id: 'video.srtOut', title: '자막을 SRT 파일로 저장', menu: '영상', group: 'cap', sub: '더 얹기·자막', words: 'srt 자막 파일 내보내기', enabled: () => !!seqOf() && (seqOf().caps || []).length > 0, run: srtOut });

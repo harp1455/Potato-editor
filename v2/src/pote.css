@@ -267,3 +267,8 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .vid-chip.aud.off { opacity: .45; text-decoration: line-through; }
 .vid-beat { position: absolute; width: 1px; height: 18px; margin-left: -0.5px; background: var(--potato); opacity: .8; pointer-events: none; z-index: 1; }
 /* ---- 영상 소리 끝 ---- */
+/* [gap/vpic] 영상 작업실: 서서히 바뀌는 빠르기 그래프, 색 보정 칸 */
+.vid-ramp { display: block; width: 100%; height: 46px; background: var(--well); border: 1px solid var(--line); border-radius: 2px; }
+.vid-side .vid-fold .vid-fold { padding-left: 6px; border-left: 2px solid var(--raise); }
+.vid-side .vid-fold .field .range { min-width: 0; } .vid-side .vid-fold .field .field-unit { min-width: 26px; text-align: right; }
+/* [gap/vpic] 끝 */
