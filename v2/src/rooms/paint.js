@@ -3,6 +3,8 @@ import { state, commit, emit, layerOf, addMedia, addMediaFast, addLayer, ensureB
 import { LOOK_KEYS, textLayout, fontStr, drawLettering, glyphPieces } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 import { renderEl } from './cut.js';
+import { fillPlusOn, fillPlus } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
+import { symWrap, aidApi } from './rulers.js';   // 좌우 대칭·자
 
 export const PAINT_TOOLS = [
   { id: 'brush', title: '붓', key: 'P', icon: 'brush', hint: '끌어서 그려요. 그린 것은 그리기 레이어에 들어가요. Shift를 누르고 누르면 앞서 찍은 곳에서 곧은 선으로 이어져요. [ ]로 굵기를 바꾸고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
@@ -174,6 +176,7 @@ async function applyCover(c, d, api) {
 // 채우기(페인트통): 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로. 보이는 그대로에서 찾고, 그리기 레이어에 칠해요 (원래 그림은 그대로)
 export const fillAt = (c, p, api) => pendRec((async () => {
   if (p.x < 0 || p.y < 0 || p.x >= c.w || p.y >= c.h) return;
+  const fp = fillPlusOn(); if (fp) return fillPlus(c, p, P(), fp, api, begin);   // 틈 막기·참고할 곳을 켰으면 fillplus.js가 채워요
   const o = P(), { wandMask } = await import('../core/select.js'), img = await api.flatten(c), m = wandMask(img, p.x, p.y, o.ftol, o.fcontig !== false, 4096);
   const out = mkc(c.w, c.h), g = out.getContext('2d'); g.imageSmoothingEnabled = m.width !== c.w;
   for (const [dx, dy] of [[0, 0], [-0.6, 0], [0.6, 0], [0, -0.6], [0, 0.6]]) g.drawImage(m, dx, dy, c.w, c.h);   // 가장자리 선 밑으로 반 화소쯤 더 들어가서 틈이 비치지 않게
@@ -283,6 +286,7 @@ async function retext0(id, patch, label, fold, quiet) {
 
 // image.js의 pointerdown에서 불러요. api = { view, at, draw, drag, layerFromBlob }
 export async function paintDown(e, c, p, tool, api) {
+  api = aidApi(api, p, tool);   // 자를 켰으면 붓·지우개가 곧게 그어져요 (rulers.js)
   const o = P(), { view, at, draw, drag } = api;
   if (tool === 'cover') {
     if (o.cover === 'clone') {   // 도장: Alt를 누른 채 누르면 복사해 올 곳, 그냥 칠하면 그곳의 그림을 옮겨요
@@ -326,6 +330,7 @@ export async function paintDown(e, c, p, tool, api) {
     const soft = tool === 'brush' && o.alpha < 100, mk = () => { const b = document.createElement('canvas'); b.width = S.w.width; b.height = S.w.height; return b; };
     const base = soft ? mk() : null, line = soft ? mk() : null; if (soft) base.getContext('2d').drawImage(S.w, 0, 0);
     lg = soft ? line.getContext('2d') : g; lg.lineCap = lg.lineJoin = 'round'; lg.lineWidth = o.size * S.k; lg.strokeStyle = lg.fillStyle = o.color;
+    lg = symWrap(lg, S, c, tool);   // 좌우 대칭을 켰으면 그리는 것마다 맞은편에도 그려요 (rulers.js)
     if (tool === 'eraser') g.globalCompositeOperation = 'destination-out';
     show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } S.sync(); (api.drawSoon || draw)(); };
     flush();

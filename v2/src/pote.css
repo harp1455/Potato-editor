@@ -225,3 +225,11 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 /* 그림판 탭이 수백 개여도 화면에 보이는 탭만 자리를 계산해요 */
 .doc-strip { contain: layout style; }
 .doc-strip > .doc-tab { content-visibility: auto; contain-intrinsic-size: auto 110px auto 30px; }
+
+/* ---- gap/layer: 자유 변형 줄 (warp.js) ---- */
+.warp-bar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: var(--r); background: var(--raise); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; }
+.warp-bar .warp-name { font-size: 12px; font-weight: 600; margin-right: 4px; }
+.warp-bar .btn.on, .optbar .btn.gl-aid.on { border-color: var(--potato); color: var(--potato); }
+/* 붓·채우기 줄에 칸이 늘어서, 그 줄의 막대는 조금 짧게 (좁은 화면에서도 새 칸이 보이게) */
+.optbar:has(.gl-aid) .opt input.range { width: 76px; }
+/* ---- gap/layer 끝 ---- */
