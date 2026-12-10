@@ -225,3 +225,8 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 /* 그림판 탭이 수백 개여도 화면에 보이는 탭만 자리를 계산해요 */
 .doc-strip { contain: layout style; }
 .doc-strip > .doc-tab { content-visibility: auto; contain-intrinsic-size: auto 110px auto 30px; }
+/* [gap/vpic] 영상 작업실: 서서히 바뀌는 빠르기 그래프, 색 보정 칸 */
+.vid-ramp { display: block; width: 100%; height: 46px; background: var(--well); border: 1px solid var(--line); border-radius: 2px; }
+.vid-side .vid-fold .vid-fold { padding-left: 6px; border-left: 2px solid var(--raise); }
+.vid-side .vid-fold .field .range { min-width: 0; } .vid-side .vid-fold .field .field-unit { min-width: 26px; text-align: right; }
+/* [gap/vpic] 끝 */
