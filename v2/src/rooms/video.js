@@ -17,6 +17,10 @@ import { dialog, toast, busy, showMenu, confirmBox, askText, cmdItem } from '../
 import { settings } from '../core/settings.js';
 import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
 import { srtOf, srtParse } from '../ui/vsub.js';
+import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundRows, masterRow, laneSound } from './vsound.js';   // 소리 끄기·전체 크기·박자 (vsound.js)
+import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
+export * as vsound from './vsound.js';   // 시험용
+export * as vautocap from '../ui/vautocap.js';   // 시험용
 
 const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
 const even = v => Math.max(16, Math.min(4096, Math.round(v / 2) * 2));
@@ -460,7 +464,7 @@ function syncAudio(s, restart) {
   for (const a of s ? allTracks(s) : []) {
     live.add(a.id); const o = AUD.get(a.id); if (!o) { if (!AUDBAD.has(a.id)) audOf(a).then(() => { if (AUD.get(a.id)) syncAudio(seqOf()); else AUDBAD.add(a.id); }).catch(() => AUDBAD.add(a.id)); continue; }   // 소리 파일이 사라졌으면 그 소리만 건너뛰어요 (다시 찾느라 멈추지 않게)
     const L = Math.min(spanOf(a, o, T), T - a.t0), q = V.t - a.t0, on = V.playing && V.rate === 1 && q >= 0 && q < L;   // 거꾸로·빨리 감을 때는 소리를 쉬어요
-    o.el.volume = clamp((a.vol ?? 1) * Math.min(1, a.fin ? q / a.fin : 1, a.fout ? (L - q) / a.fout : 1), 0, 1);
+    o.el.volume = liveVol(s, a, Math.min(1, a.fin ? q / a.fin : 1, a.fout ? (L - q) / a.fout : 1));   // 꺼 둔 소리·전체 소리 크기까지 (vsound.js)
     const lp = loops(a, o), want = (a.from || 0) + (lp ? q % lenOf(a, o) : q);
     if (on && (o.el.paused || restart)) { o.el.currentTime = want; o.el.play().catch(() => {}); }
     else if (on && !o.el.seeking && Math.abs(o.el.currentTime - want) > (lp ? Math.min(0.3, lenOf(a, o) / 3) : 0.3)) o.el.currentTime = want;   // 되풀이할 때 처음으로 돌아가고, 많이 어긋나면 맞춰요
@@ -474,12 +478,14 @@ async function audioBuffer(s, secs) {
   const T = allTracks(s); if (!T.length) return null;
   const ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 }), n = Math.max(1, Math.round(secs * 48000)), out = ac.createBuffer(2, n, 48000); let any = false;
   for (const a of T) {
+    if (soundOff(s, a)) continue;   // 꺼 둔 소리·장면 소리는 섞지 않아요 (vsound.js)
     const b = await idb.get('blobs', a.clip ? 'clip:' + a.clip : 'aud:' + a.id); if (!b) continue;
     let src = DEC.get(b); if (src === undefined) { try { src = await ac.decodeAudioData(await b.arrayBuffer()); } catch (_) { src = null; /* 소리가 없는 영상 */ } DEC.set(b, src); } if (!src) continue;
     const r = src.sampleRate, f0 = Math.round((a.from || 0) * r), len = Math.round((a.dur ?? (src.duration - (a.from || 0))) * r), o0 = Math.round(a.t0 * 48000), vol = a.vol ?? 1; any = true;
     // 되풀이: 쓰는 부분을 처음부터 다시 이어 붙여 정한 길이(없으면 영상 끝)까지 채워요
     for (let c = 0; c < 2; c++) { const d = out.getChannelData(c), f = src.getChannelData(Math.min(c, src.numberOfChannels - 1)), k = r / 48000, seg = Math.min(len, f.length - f0); if (seg < 1) continue; const lp = a.loop && seg / r > 0.1, m = Math.min(n - o0, lp ? Math.floor((a.span ?? (secs - a.t0)) * 48000) : Math.floor(seg / k)); const fi = (a.fin || 0) * 48000, fo = (a.fout || 0) * 48000; for (let q = Math.max(0, -o0); q < m; q++) { const g = Math.min(1, fi ? q / fi : 1, fo ? (m - q) / fo : 1), j = Math.floor(q * k); d[o0 + q] += f[f0 + (lp ? j % seg : j)] * vol * g; } }
   }
+  masterMix(s, out);   // 전체 소리 크기 (vsound.js)
   ac.close(); return any ? out : null;
 }
 // 파형과 자르는 손잡이: 밝은 구간이 영상에 들어가는 부분이에요. 양 끝을 끌어 잘라요
@@ -1034,6 +1040,7 @@ export const videoRoom = {
       lane.replaceChildren(h('div.vid-lane-in', { style: `width:${s ? X0 * 2 + Math.ceil(total(s) * V.pps) + 48 : 0}px;height:${n * 20 + 2}px` }, items.map(({ k, o, a, b, row }) => { const on = !!V.focus && V.focus.id === o.id, name = nameOf(k, o);
         return h('button.vid-chip.' + k + (on ? '.on' : ''), { 'data-k': k, 'data-id': o.id, 'aria-pressed': String(on), style: `top:${row * 20 + 3}px;left:${xOf(a)}px;width:${Math.max(6, (b - a) * V.pps)}px`, title: `${kindName(k, o)}: ${name}, ${a.toFixed(2)}~${b.toFixed(2)}초. 누르면 골라요. 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요.${k === 'cap' || o.text != null ? ' 두 번 누르면 글자를 고쳐 적어요.' : ''}`, onclick: e => { if (!e.detail) focusItem(k, o.id); } }, name); }),
         h('div.vid-head', { style: `left:${headX()}px` }), h('div.vid-ins', { hidden: true }), h('div.vid-tip', { hidden: true })));
+      laneSound(lane, s, items, xOf);   // 소리 막대에 서서히 구간·꺼 둔 표시·박자 눈금 (vsound.js)
       lane.scrollLeft = strip.scrollLeft;
     };
     const laneTip = (ev, text) => { const m = lane.querySelector('.vid-tip'); if (!m) return; m.hidden = !text; if (text) { m.textContent = text; m.style.left = (ev.clientX - lane.getBoundingClientRect().left + lane.scrollLeft + 12) + 'px'; m.style.top = (ev.clientY - lane.getBoundingClientRect().top + lane.scrollTop - 22) + 'px'; } };
@@ -1286,6 +1293,7 @@ export const videoRoom = {
           h('optgroup', { label: '흔한 크기' }, SIZES.map(([w, hh, t], i) => h('option', { value: i }, `${t} (${w} × ${hh})`))), h('option', { value: 'custom' }, '직접 넣기…')])),
       h('label.field', null, h('span.field-name.w', null, '빠르기'), h('select.text', { 'aria-label': '초당 장 수', onchange: e => { s.fps = +e.target.value; commit('초당 장 수'); } }, [...new Set([...FPS, s.fps])].sort((a, b) => a - b).map(f => h('option', { value: f, selected: s.fps === f }, `초당 ${f}장`)))),
       h('label.field', null, h('span.field-name.w', null, '바탕'), h('input', { type: 'color', value: s.bg || '#000000', 'aria-label': '바탕색', onchange: e => { s.bg = e.target.value; commit('바탕색'); } })),
+      masterRow(s, { num }),   // 전체 소리 크기 (vsound.js)
       h('label.field', null, h('span.field-name.w', null, '새 장면 넘김'), h('button.btn.small.vid-trbtn', { 'aria-label': '새 장면 넘김', title: '새로 넣는 장면에 들어갈 넘김이에요 (움짤·영상의 장 사이는 빼요)', onclick: () => transDialog([]) }, (n => n.k === 'none' ? '바로 넘기기' : `${trName(n.k)} ${n.d}초`)(ntrOf(s))))];
     // ---- 여러 장면 한꺼번에 (8.x처럼): 빠르기 · 거꾸로 · 부메랑 · 반으로 솎기 · 효과 없이 · AI 중간 장면 ----
     const batchRows = (s, L) => { const tot = L.reduce((a, x) => a + x.dur, 0), gN = grpScenes(s, L[0]).length;
@@ -1305,6 +1313,7 @@ export const videoRoom = {
         ...(many.length > 1 ? batchRows(s, many) : grpRow(s, one)),
         num(many.length > 1 ? '한 장 길이' : '길이', +(one ? one.dur : x0.dur).toFixed(3), 0.1, 0.02, v => all(x => { x.dur = clamp(v, 0.02, maxDur(x)); }, '장면 길이'), '초'),
         one && one.clip ? h('div.field-row', null, num('시작', +(one.from || 0).toFixed(2), 0.1, 0, v => { one.from = +clamp(v, 0, Math.max(0, (one.cd || 36000) - 0.05)).toFixed(3); one.dur = Math.min(one.dur, +((one.cd || 36000) - one.from).toFixed(3)); commit('영상 시작 자리'); }, '초'), num('소리', Math.round((one.vol ?? 1) * 100), 5, 0, v => { one.vol = clamp(v, 0, 200) / 100; commit('영상 소리 크기'); }, '%')) : null,
+        ...sceneSoundRows(s, one, many, { num, tick, btn }),   // 이 장면 소리 끄기 (vsound.js)
         one && one.clip ? h('p.panel-note', null, `영상 '${one.name}' (전체 ${(one.cd || 0).toFixed(1)}초). '시작'은 영상의 몇 초부터 쓸지예요. Ctrl+B로 지금 시각에서 나눌 수 있어요.`) : null,
         // 움직임 장면: 어디서부터 쓸지, 길게 늘이면 되풀이할지
         ...(one && one.seq ? [h('div.field-row', null, num('시작', +(one.from || 0).toFixed(2), 0.1, 0, v => { one.from = +clamp(v, 0, Math.max(0, seqLen(one) - 0.02)).toFixed(3); one.dur = Math.min(one.dur, maxDur(one)); commit('움직임 시작 자리'); }, '초'),
@@ -1398,6 +1407,7 @@ export const videoRoom = {
         h('div.field-row', null, num('점점 크게', a.fin || 0, 0.1, 0, v => { a.fin = clamp(v, 0, 30); commit('소리 서서히'); }, '초'), num('점점 작게', a.fout || 0, 0.1, 0, v => { a.fout = clamp(v, 0, 30); commit('소리 서서히'); }, '초')),
         tick('소리가 짧으면 되풀이', a.loop, v => { if (v) a.loop = true; else { delete a.loop; delete a.span; } commit('소리 되풀이'); }, '밝은 부분을 처음부터 다시 이어 붙여 정한 길이(정하지 않으면 영상 끝)까지 채워요'),
         a.loop ? num('깔리는 길이', +(a.span ?? Math.max(0.1, T - (a.t0 || 0))).toFixed(2), 0.5, 0.1, v => { if (v >= T - (a.t0 || 0) - 0.01) delete a.span; else a.span = clamp(v, 0.1, 36000); commit('소리 되풀이 길이'); }, '초') : null,
+        ...soundRows(s, a, { num, tick, btn }),   // 이 소리 끄기·박자 찾기·자동 자막 (vsound.js)
         h('div.btn-row', null, btn('지금 시각부터 나오게', () => { a.t0 = +V.t.toFixed(2); commit('소리 시작'); }), cbtn('전체 길이에 깔기', 'video.audFit')),
         h('p.panel-note', null, `${o && o.len ? `파일 길이 ${o.len.toFixed(1)}초. ` : ''}아래 줄의 소리 막대를 끌면 시작이, 양 끝을 끌면 길이가 바뀌어요. 소리는 MP4로 내보낼 때만 들어가요. 여러 개를 넣으면 겹쳐서 나와요.`)];
     };
@@ -2025,6 +2035,9 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.playItem', title: '고른 것이 나오는 부분만 재생', menu: null, group: 'item', words: '미리 보기 한 번', enabled: item, run: playItem });
   addCmd({ id: 'video.saveLook', title: '고른 글자 꾸밈을 내 꾸밈으로 저장…', menu: null, group: 'item', words: '내 스타일 프리셋 저장 글자 모양', enabled: () => inRoom() && !!curItem() && V.focus.k === 'over' && curItem().o.text != null, run: () => saveLook(curItem().o) });
   addCmd({ id: 'video.audFit', title: '고른 소리를 전체 길이에 깔기', menu: null, group: 'item', words: '배경음 반복 되풀이 bgm loop', enabled: () => inRoom() && !!curItem() && V.focus.k === 'aud', run: audFit });
+  const soundApi = { V, inRoom, seqOf, total, picks, curItem, audioBuffer, focusItem, maxDur, tracksOf, ownTracks };   // 소리·자동 자막 쪽에 건네는 작업실 안쪽 것
+  registerSoundCmds(soundApi);   // 소리 끄기·서서히·박자에 장면 맞추기 (vsound.js)
+  registerAutocapCmds(soundApi);   // 자동 자막 (ui/vautocap.js)
   addCmd({ id: 'video.dup', title: '장면 복제', menu: '영상', group: 'scene', keys: 'Ctrl+D', enabled: () => has() && !V.focus, run: () => { const s = seqOf(), made = []; [...s.scenes].forEach(x => { if (!V.sel.has(x.id)) return; const y = { ...JSON.parse(JSON.stringify(x)), id: uid('s') }; s.scenes.splice(s.scenes.indexOf(x) + 1, 0, y); made.push(y.id); }); V.sel = new Set(made); commit(made.length > 1 ? `장면 ${made.length}개 복제` : '장면 복제'); } });   // 움직임 점까지 따로 복사해요 (복제본을 고쳐도 원본은 그대로)
   addCmd({ id: 'video.picCenter', title: '장면 그림 가운데로', menu: null, group: 'pic', words: '위치 가운데 정렬', enabled: any, run: () => picSet('center') });
   addCmd({ id: 'video.picReset', title: '장면 그림 원래대로 (자리·크기·회전)', menu: null, group: 'pic', words: '초기화 위치 크기 회전 뒤집기', enabled: any, run: () => picSet('reset') });
