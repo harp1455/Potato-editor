@@ -225,3 +225,10 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 /* 그림판 탭이 수백 개여도 화면에 보이는 탭만 자리를 계산해요 */
 .doc-strip { contain: layout style; }
 .doc-strip > .doc-tab { content-visibility: auto; contain-intrinsic-size: auto 110px auto 30px; }
+/* ---- 영상 소리 (vsound.js): 소리 막대의 서서히 구간·꺼 둔 소리·박자 눈금 ---- */
+.vid-chip.aud.fin::before, .vid-chip.aud.fout::after { content: ''; position: absolute; top: 0; bottom: 0; background: var(--potato); opacity: .55; pointer-events: none; }
+.vid-chip.aud.fin::before { left: 0; width: var(--fin, 0px); clip-path: polygon(0 100%, 100% 0, 100% 100%); }   /* 서서히 커지기: 왼쪽에서 올라가는 세모 */
+.vid-chip.aud.fout::after { right: var(--fend, 0px); width: var(--fout, 0px); clip-path: polygon(0 0, 100% 100%, 0 100%); }   /* 서서히 작아지기: 오른쪽으로 내려가는 세모 */
+.vid-chip.aud.off { opacity: .45; text-decoration: line-through; }
+.vid-beat { position: absolute; width: 1px; height: 18px; margin-left: -0.5px; background: var(--potato); opacity: .8; pointer-events: none; z-index: 1; }
+/* ---- 영상 소리 끝 ---- */
