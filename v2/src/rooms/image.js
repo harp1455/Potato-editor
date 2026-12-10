@@ -18,6 +18,8 @@ import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSav
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
 import { showPanel } from '../ui/dock.js';
+import { brushOpts, gradOpts } from './paintx.js';   // 붓 종류·내 붓·여러 색 그라디언트 칸
+import { colorBtn } from '../ui/colorpanel.js';   // 색 고르기 창
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
 // bare = 보정을 빼고 보기 (원본 비교), moving = 끌고 있는 레이어 id들 (그동안 나머지 레이어는 그려 둔 것을 써요)
@@ -1321,6 +1323,9 @@ export const imageRoom = {
               t.id !== 'shape' && Object.assign(rg('손떨림 보정', 'smooth', 0, 100, ''), { title: '높일수록 선이 붓을 천천히 따라오며 매끈해져요. 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.' }),
               t.id === 'shape' && h('label.check', null, h('input', { type: 'checkbox', checked: !!o.fill, onchange: e => setPaint('fill', e.target.checked) }), '속 채우기'),
               t.id === 'shape' && ['rect', 'ellipse'].includes(o.shape) && h('label.check', { title: '끌 때마다 도형 레이어가 돼요. 나중에 모양·색·테두리를 속성에서 고쳐요. 끄면 그리기 레이어에 그려져요.' }, h('input', { type: 'checkbox', checked: o.shapeEl !== false, onchange: e => setPaint('shapeEl', e.target.checked) }), '나중에 고치기')]; })() : []),
+          ...(t.id === 'brush' || t.id === 'eraser' ? brushOpts(t.id, () => { view.optRev++; emit(); }) : []),
+          ...(t.id === 'gradient' ? gradOpts(() => { view.optRev++; emit(); }) : []),
+          ...(['brush', 'shape', 'fill', 'gradient'].includes(t.id) ? [colorBtn(() => { view.optRev++; emit(); })] : []),
           ...(t.id === 'text' ? textBar(c, tl) : []),
           t.id !== 'crop' && h('span.grow'),
           ...(t.id === 'move' && !sel.any ? [insertBtn()] : []),
