@@ -18,6 +18,12 @@ import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSav
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
 import { showPanel } from '../ui/dock.js';
+import { MASK_TOOL, maskDown, maskBar, maskR, maskSize, maskCmds } from './maskpaint.js';   // 가림막 붓
+import { warpDraw, warpOverlay, warpCmds } from './warp.js';   // 자유 변형
+import { fillBar, fillCmds } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
+import { aidBar, aidOverlay, aidCmds } from './rulers.js';   // 좌우 대칭·자
+export * as warp from './warp.js';   // 시험용: __potato.image.warp
+export * as fillplus from './fillplus.js';   // 시험용: __potato.image.fillplus
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
 // bare = 보정을 빼고 보기 (원본 비교), moving = 끌고 있는 레이어 id들 (그동안 나머지 레이어는 그려 둔 것을 써요)
@@ -35,6 +41,7 @@ const TOOLS = [
   { id: 'sam', title: 'AI로 고르기', key: 'A', icon: 'aiSel', sel: 1, hint: '고르고 싶은 것을 누르면 AI가 외곽선을 따요. Shift를 누르고 누르면 같은 것에 점을 더하고, Alt를 누르고 누르면 그 자리는 빼요. 끌면 그 상자 안에서 찾아요.' },
   ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'eraser' || t.id === 'cover'),
   { id: 'fix', title: '고치기 붓', key: 'J', icon: 'brush', as: 'cover', d: 'M3 13l6.5-6.5 M8 4.5l3.5 3.5 M9.5 3l3.5 3.5-2 2-3.5-3.5z M2 14l1.5-.5L3 13z', hint: '칠한 곳을 고쳐요. 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 골라요. [ ]로 굵기를 바꿔요.' },
+  MASK_TOOL,
   { id: 'fill', title: '채우기 (페인트통)', key: 'G', icon: 'brush', d: 'M3 8.5l5-5 5 5-4.3 4.3a1 1 0 0 1-1.4 0z M8 3.5l-2-2 M13.6 10.6s1.1 1.5 1.1 2.3a1.1 1.1 0 0 1-2.2 0c0-.8 1.1-2.3 1.1-2.3z', hint: '누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채워요. 채운 색은 그리기 레이어에 들어가서 원래 그림은 그대로예요. 위에서 허용 범위를 정하고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
   { id: 'gradient', title: '그라디언트', key: 'Shift+G', icon: 'brush', d: 'M2 3h12v10H2z M5 3v10 M8 3v10 M11 3v10 M2 13L14 3', hint: '끌면 시작한 곳의 색에서 손을 뗀 곳의 색으로 서서히 바뀌게 칠해요. 고른 곳이 있으면 그곳만 칠해요. 그리기 레이어에 들어가서 원래 그림은 그대로예요. Shift를 누르면 반듯한 방향으로 끌려요.' },
   ...PAINT_TOOLS.filter(t => t.id === 'text' || t.id === 'shape'),
@@ -43,6 +50,7 @@ const TOOLS = [
   { id: 'zoom', title: '확대', key: 'Z', icon: 'zoom', hint: '눌러서 확대, Alt를 누르고 눌러서 축소해요. 마우스 휠로도 돼요.' },
 ];
 const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, fix: 2, fill: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
+GROUP.mask = 2;   // 가림막 붓은 붓 무리에
 // 가리기 붓과 고치기 붓은 같은 붓(cover)이에요. 지금 방식이 고치는 쪽이면 도구 줄에서 '고치기 붓'이 켜져요
 const shownTool = () => (view.tool === 'cover' && isFixMode(paintOpt().cover) ? 'fix' : view.tool);
 const toolOf = () => TOOLS.find(t => t.id === view.tool) || TOOLS[0];   // 실제 도구 (고치기 붓도 가리기 붓의 옵션을 써요)
@@ -188,6 +196,7 @@ function drawAdjLayer(g, c, l, bare, only) { if (!bare && !only && l.adj) adjOve
 function drawOne(g, l, bare, scr, only) {
   if (scr && view.hide && view.hide.has(l.id)) return true;   // hide = 화면에서만 잠깐 빼는 레이어 (자동 흰칠 검토의 '원래 그림 보기')
   if (scr && view.live && view.live.id === l.id) { drawLive(g, l); return true; }   // 고치는 중인 글자는 화면에서만 바로 그려요
+  if (scr && view.warp && view.warp.id === l.id) return warpDraw(g, l);   // 자유 변형 중인 레이어는 지금 끄는 모양으로
   const bmp = state.bitmaps.get(l.mediaId); if (!bmp) { ensureBitmap(l.mediaId); return false; }
   const s = layerSize(l); let img = l.maskId ? masked(l, bmp) : bmp, f = bare ? 'none' : filterOf(l);
   if (!bare && advOn(l.adj)) { const r = advLayer(g, l, img, scr, bmp instanceof HTMLCanvasElement); if (r) { img = r; f = l.adj.blur ? `blur(${l.adj.blur * l.scale}px)` : 'none'; } else glNote(); }   // 새 보정은 계산해 둔 그림으로 (흐림만 그릴 때)
@@ -453,6 +462,7 @@ export function draw() {
   drawSel(dpr);
   ctx.save(); ctx.translate(view.ox, view.oy); ctx.scale(view.zoom, view.zoom); drawLines(ctx); guides(ctx); drawDraft(ctx); ctx.restore();
   drawCrop(c);
+  warpOverlay(ctx); aidOverlay(ctx, c, view);   // 자유 변형 손잡이, 좌우 대칭 거울 선
   if (view.bare) { ctx.save(); ctx.font = '600 12px sans-serif'; const t = '보정 전 원본', tw = ctx.measureText(t).width; ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(12, 24, tw + 16, 22); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(t, 20, 35); ctx.restore(); }   // 원본 비교 중이라고 알려요
   drawRulers(cv.width / dpr, cv.height / dpr); drawRing();
 }
@@ -460,6 +470,7 @@ export function draw() {
 function brushR() {
   const t = view.tool, o = paintOpt(); if (view.space || view.pick || !canvasOf()) return 0;
   if (t === 'brush' || t === 'eraser') return o.size / 2 * view.zoom;
+  if (t === 'mask') return maskR() * view.zoom;
   if (t === 'cover') return o.cshape === 'brush' || o.cover === 'smudge' || o.cover === 'clone' ? o.csize / 2 * view.zoom : 0;
   return t === 'magic' ? opt('size', 28) / 2 : 0;
 }
@@ -1184,6 +1195,7 @@ export const imageRoom = {
         return drag(e, ev => { if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return; if (!moved) moveStart([t.id]); moved = true; t.x = Math.round(x0 + (ev.clientX - e.clientX) / view.zoom); t.y = Math.round(y0 + (ev.clientY - e.clientY) / view.zoom); drawSoon(); }, () => { moveEnd(); if (moved) commit('레이어 옮기기'); else setTimeout(() => (bub ? editEl(t) : editText(t))); });   // 끄는 동안은 그림판만 (패널은 놓을 때)
       }
       if (tool === 'eyedrop') return pickColor(c, p, view.eyeFor || 'brush');
+      if (tool === 'mask') return maskDown(e, c, p, { at, drag });   // 가림막 붓
       if (tool === 'fill') { if (e.altKey) return pickColor(c, p, 'brush'); return fillAt(c, p, { flatten }); }
       if (tool === 'gradient') { if (e.altKey) return pickColor(c, p, 'brush'); return gradDown(e, c, p, { view, at, draw, drag, mask: () => (sel.any ? sel.cv : null) }); }
       if (PAINT_TOOLS.some(t => t.id === tool)) return paintDown(e, c, p, tool, { view, at, draw, drawSoon, moveStart, moveEnd, drag, layerFromBlob, flatten, addShape });
@@ -1296,6 +1308,7 @@ export const imageRoom = {
             return [h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '채울 색', onchange: e => { setPaint('color', e.target.value); emit(); } })), rg('허용 범위', 'ftol', 0, 100, ''), rg('진하기', 'alpha', 5, 100, '%'),
               h('label.check', null, h('input', { type: 'checkbox', checked: o.fcontig !== false, onchange: e => setPaint('fcontig', e.target.checked) }), '이어진 곳만'),
               h('button.btn.small', { title: `고른 곳이 있으면 그곳만, 없으면 그림판 전체를 지금 색으로 채워요 (${fmtKeys(keysOf('layer.fillColor'))})`, onclick: () => run('layer.fillColor') }, '전체 채우기')]; })() : []),
+          ...(t.id === 'fill' ? fillBar() : []),
           ...(t.id === 'gradient' ? (() => { const o = paintOpt(), col = (label, k) => h('label.opt', null, h('span', null, label), h('input', { type: 'color', value: o[k], 'aria-label': label, onchange: e => { setPaint(k, e.target.value); emit(); } })), out = h('span.opt-val', null, o.alpha + '%');
             return [col('시작 색', 'color'), o.gclear ? null : col('끝 색', 'gcolor2'),
               h('label.check', { title: '끝으로 갈수록 색이 사라져요' }, h('input', { type: 'checkbox', checked: !!o.gclear, onchange: e => { setPaint('gclear', e.target.checked); view.optRev++; emit(); } }), '끝을 투명하게'),
@@ -1321,6 +1334,8 @@ export const imageRoom = {
               t.id !== 'shape' && Object.assign(rg('손떨림 보정', 'smooth', 0, 100, ''), { title: '높일수록 선이 붓을 천천히 따라오며 매끈해져요. 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.' }),
               t.id === 'shape' && h('label.check', null, h('input', { type: 'checkbox', checked: !!o.fill, onchange: e => setPaint('fill', e.target.checked) }), '속 채우기'),
               t.id === 'shape' && ['rect', 'ellipse'].includes(o.shape) && h('label.check', { title: '끌 때마다 도형 레이어가 돼요. 나중에 모양·색·테두리를 속성에서 고쳐요. 끄면 그리기 레이어에 그려져요.' }, h('input', { type: 'checkbox', checked: o.shapeEl !== false, onchange: e => setPaint('shapeEl', e.target.checked) }), '나중에 고치기')]; })() : []),
+          ...(t.id === 'brush' || t.id === 'eraser' ? aidBar() : []),
+          ...(t.id === 'mask' ? maskBar() : []),
           ...(t.id === 'text' ? textBar(c, tl) : []),
           t.id !== 'crop' && h('span.grow'),
           ...(t.id === 'move' && !sel.any ? [insertBtn()] : []),
@@ -1553,11 +1568,13 @@ async function pickColor(c, p, kind) {
 }
 // [ ]로 붓 크기 바꾸기 (8.x처럼 1.2배씩): 붓·지우개는 굵기, 가리기 붓은 가리기 굵기, 마법 붓은 붓 굵기
 const SIZED = ['brush', 'eraser', 'cover', 'magic'];
+SIZED.push('mask');
 function sizeStep(d) {
   const t = view.tool, o = paintOpt(), nx = (v, lo, hi) => clamp(d > 0 ? Math.max(v + 1, Math.round(v * 1.2)) : Math.min(v - 1, Math.round(v / 1.2)), lo, hi);
   if (t === 'brush' || t === 'eraser') setPaint('size', nx(o.size, 1, 200));
   else if (t === 'cover') setPaint('csize', nx(o.csize, 4, 400));
   else if (t === 'magic') setOpt('size', nx(opt('size', 28), 6, 120));
+  else if (t === 'mask') maskSize(d);
   else return;
   view.optRev++; emit(); drawRing();
 }
@@ -2107,4 +2124,5 @@ export function registerImageCmds() {
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], k = e.shiftKey ? 10 : 1;
     if (d && nudge(d[0] * k, d[1] * k)) e.preventDefault();
   });
+  maskCmds(); fillCmds(); warpCmds(); aidCmds();   // 가림막 붓, 선화 레이어, 자유 변형, 좌우 대칭·자
 }
