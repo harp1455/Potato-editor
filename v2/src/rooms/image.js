@@ -26,6 +26,8 @@ import { fillBar, fillCmds } from './fillplus.js';   // 채우기: 틈 막기·�
 import { aidBar, aidOverlay, aidCmds } from './rulers.js';   // 좌우 대칭·자
 export * as warp from './warp.js';   // 시험용: __potato.image.warp
 export * as fillplus from './fillplus.js';   // 시험용: __potato.image.fillplus
+import { brushOpts, gradOpts } from './paintx.js';   // 붓 종류·내 붓·여러 색 그라디언트 칸
+import { colorBtn } from '../ui/colorpanel.js';   // 색 고르기 창
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
 // bare = 보정을 빼고 보기 (원본 비교), moving = 끌고 있는 레이어 id들 (그동안 나머지 레이어는 그려 둔 것을 써요)
@@ -1341,6 +1343,9 @@ export const imageRoom = {
               t.id === 'shape' && ['rect', 'ellipse'].includes(o.shape) && h('label.check', { title: '끌 때마다 도형 레이어가 돼요. 나중에 모양·색·테두리를 속성에서 고쳐요. 끄면 그리기 레이어에 그려져요.' }, h('input', { type: 'checkbox', checked: o.shapeEl !== false, onchange: e => setPaint('shapeEl', e.target.checked) }), '나중에 고치기')]; })() : []),
           ...(t.id === 'brush' || t.id === 'eraser' ? aidBar() : []),
           ...(t.id === 'mask' ? maskBar() : []),
+          ...(t.id === 'brush' || t.id === 'eraser' ? brushOpts(t.id, () => { view.optRev++; emit(); }) : []),
+          ...(t.id === 'gradient' ? gradOpts(() => { view.optRev++; emit(); }) : []),
+          ...(['brush', 'shape', 'fill', 'gradient'].includes(t.id) ? [colorBtn(() => { view.optRev++; emit(); })] : []),
           ...(t.id === 'text' ? textBar(c, tl) : []),
           t.id !== 'crop' && h('span.grow'),
           ...(t.id === 'move' && !sel.any ? [insertBtn()] : []),

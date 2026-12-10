@@ -5,6 +5,7 @@ import { settings } from '../core/settings.js';
 import { renderEl } from './cut.js';
 import { fillPlusOn, fillPlus } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
 import { symWrap, aidApi } from './rulers.js';   // 좌우 대칭·자
+import { xWants, xStroke, gradStops } from './paintx.js';   // 붓 종류·부드러운 지우개·여러 색 그라디언트
 
 export const PAINT_TOOLS = [
   { id: 'brush', title: '붓', key: 'P', icon: 'brush', hint: '끌어서 그려요. 그린 것은 그리기 레이어에 들어가요. Shift를 누르고 누르면 앞서 찍은 곳에서 곧은 선으로 이어져요. [ ]로 굵기를 바꾸고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
@@ -192,6 +193,7 @@ export const fillAll = (c, mask) => pendRec((async () => {
 // 그라디언트: 끈 선을 따라 시작 색에서 끝 색(또는 투명)으로. 고른 곳이 있으면 그곳만
 function gradFill(g, d) {
   const o = d.o, a = d.a, b = d.b, L = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)), gr = o.gshape === 'radial' ? g.createRadialGradient(a.x, a.y, 0, a.x, a.y, L) : g.createLinearGradient(a.x, a.y, b.x, b.y);
+  if (gradStops(gr, o)) { g.fillStyle = gr; g.fillRect(0, 0, d.c.w, d.c.h); return; }   // 여러 색 그라디언트 (paintx.js)
   gr.addColorStop(0, o.color); gr.addColorStop(1, o.gclear ? o.color + '00' : o.gcolor2); g.fillStyle = gr; g.fillRect(0, 0, d.c.w, d.c.h);
 }
 export function gradDown(e, c, p, api) {
@@ -313,6 +315,7 @@ export async function paintDown(e, c, p, tool, api) {
     if (!eraseOn) { const { toast } = await import('../ui/overlay.js'); toast('지울 것이 없어요. 지우개는 가리기 붓과 자동 흰칠로 가린 곳, 붓으로 그린 곳을 지워요. 원래 그림을 지우려면 가리기 붓의 지우기를 써 주세요.'); return; }
   }
   if (eraseOn && eraseOn.lockA) { const { toast } = await import('../ui/overlay.js'); toast('투명 잠금이 켜진 레이어는 지울 수 없어요. 레이어 메뉴에서 투명 잠금을 풀어 주세요.'); return; }
+  if (xWants(tool, o, e)) return xStroke(e, c, p, tool, o, api, { begin, eraseOn, from: lastPt, last: q => { lastPt = q; } });   // 부드러운 붓·에어브러시·누르는 힘으로 진하기·부드러운 지우개 (paintx.js)
   // 누르는 순간부터 지나간 점을 모아 두고, 그릴 레이어가 준비되면 밀린 점까지 한꺼번에 그려요 (준비하는 사이에 그은 선이 빠지지 않게)
   const pen = ev => (ev.pointerType === 'pen' && ev.pressure > 0 ? Math.max(0.15, Math.min(1, ev.pressure * 1.25)) : 1);   // 펜 태블릿: 누르는 힘 → 굵기
   p = { ...p, pr: pen(e) }; let hold = { x: p.x, y: p.y };   // hold = 손떨림 보정으로 붓이 실제로 있는 곳 (마우스를 천천히 따라와요)

@@ -233,3 +233,30 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 /* 붓·채우기 줄에 칸이 늘어서, 그 줄의 막대는 조금 짧게 (좁은 화면에서도 새 칸이 보이게) */
 .optbar:has(.gl-aid) .opt input.range { width: 76px; }
 /* ---- gap/layer 끝 ---- */
+/* ---- gap/paint: 색 고르기 창 · 여러 색 그라디언트 · 내 붓 (시작) ---- */
+.cpx { position: fixed; z-index: 42; width: 256px; padding: 0 12px 12px; display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 12px 36px rgba(0,0,0,.45); font-size: 12px; color: var(--text); }
+.cpx-head { display: flex; align-items: center; height: 30px; margin: 0 -12px; padding: 0 6px 0 12px; font-weight: 600; border-bottom: 1px solid var(--line); cursor: move; touch-action: none; }
+.cpx-svbox, .cpx-huebox { position: relative; touch-action: none; } .cpx-sv, .cpx-hue { display: block; width: 100%; border-radius: 4px; cursor: crosshair; outline-offset: 2px; } .cpx-sv { height: 140px; } .cpx-hue { height: 14px; }
+.cpx-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); pointer-events: none; }
+.cpx-bar { position: absolute; top: -2px; width: 6px; height: 18px; margin-left: -3px; border-radius: 3px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); pointer-events: none; }
+.cpx-row { display: flex; align-items: center; gap: 6px; } .cpx-hex { width: 74px; flex: none; font-family: ui-monospace, Consolas, monospace; }
+.cpx-two { position: relative; width: 34px; height: 30px; flex: none; } .cpx-fg, .cpx-bg { position: absolute; width: 21px; height: 21px; padding: 0; border-radius: 4px; border: 2px solid var(--text); cursor: pointer; } .cpx-fg { left: 0; top: 0; } .cpx-bg { right: 0; bottom: 0; }
+.cpx-fg.on, .cpx-bg.on { outline: 2px solid var(--potato); outline-offset: 1px; z-index: 1; }
+.cpx-sub { display: flex; align-items: center; color: var(--dim); font-weight: 600; margin-top: 2px; } .cpx-link { color: var(--potato); font-size: 12px; padding: 0; background: none; border: 0; cursor: pointer; }
+.cpx-chips { display: flex; flex-wrap: wrap; gap: 4px; min-height: 18px; } .cpx-chip { width: 18px; height: 18px; padding: 0; border-radius: 3px; border: 1px solid var(--edge); cursor: pointer; } .cpx-chip:hover { outline: 2px solid var(--potato); } .cpx-none { color: var(--faint); }
+.cpx-mini { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; border: 1px solid var(--edge); vertical-align: -1px; }
+.dlg:has(.gx-rows) { width: 540px; } .gx { display: grid; gap: 10px; } .gx > * { min-width: 0; } .gx .field .text { flex: 1; min-width: 0; } .gx-bar { background: conic-gradient(#bbb 25%, #eee 0 50%, #bbb 0 75%, #eee 0) 0 0 / 12px 12px; }
+.gx-bar { height: 30px; border-radius: 4px; border: 1px solid var(--edge); overflow: hidden; } .gx-bar > div { width: 100%; height: 100%; }
+.gx-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } .gx-row { display: flex; align-items: center; gap: 10px; } .gx-row .opt { flex: 1; min-width: 0; white-space: nowrap; } .gx-row .opt .range { flex: 1; width: auto; min-width: 40px; } .gx-row input[type=color] { flex: none; }
+.gx-list { display: flex; flex-wrap: wrap; gap: 8px; } .gx-chip { position: relative; display: grid; gap: 2px; justify-items: center; font-size: 11px; color: var(--dim); }
+.gx-pick { width: 64px; height: 24px; padding: 0; border-radius: 4px; border: 1px solid var(--edge); cursor: pointer; } .gx-pick:hover { outline: 2px solid var(--potato); } .gx-name { max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gx-del { position: absolute; right: -5px; top: -6px; width: 16px; height: 16px; padding: 0; line-height: 14px; border-radius: 50%; border: 1px solid var(--edge); background: var(--raise); color: var(--text); cursor: pointer; }
+.gx-on { flex: none; width: 72px; height: 18px; padding: 0; border-radius: 3px; border: 1px solid var(--edge); cursor: pointer; }
+/* 여러 색을 쓰는 동안에는 두 색 칸(시작 색·끝 색·끝을 투명하게)을 숨겨요 */
+.optbar:has(.gx-on) :is(label.opt:has(input[aria-label="시작 색"]), label.opt:has(input[aria-label="끝 색"]), label.check:has(+ label.opt select[aria-label="그라디언트 모양"])) { display: none; }
+.bxp { position: fixed; z-index: 42; width: 290px; padding: 12px; display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 12px 36px rgba(0,0,0,.45); font-size: 12px; color: var(--text); }
+.bxp > * { min-width: 0; } .bxp-kinds { display: flex; gap: 4px; } .bxp-kinds .btn { flex: 1; padding: 0 4px; } .bxp-say { color: var(--dim); } .bxp .opt .range { flex: 1; width: auto; } .bxp .field .text { flex: 1; min-width: 0; }
+.bx-list { display: grid; gap: 6px; max-height: 180px; overflow: auto; } .bx-row { display: flex; align-items: center; gap: 8px; } .bx-use { max-width: 130px; overflow: hidden; text-overflow: ellipsis; flex: none; } .bx-row .opt-hint { overflow: hidden; text-overflow: ellipsis; }
+/* 붓 도구의 위쪽 줄: 칸이 늘어서 슬라이더를 조금 줄여요 (한 줄에 다 보이게) */
+.optbar:has(.bx-open) .opt .range { width: 76px; }
+/* ---- gap/paint (끝) ---- */
