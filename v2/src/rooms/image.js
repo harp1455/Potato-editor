@@ -1,5 +1,5 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, fillAt, fillAll, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
+import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, fillAt, fillAll, gradDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
@@ -36,6 +36,7 @@ const TOOLS = [
   ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'eraser' || t.id === 'cover'),
   { id: 'fix', title: '고치기 붓', key: 'J', icon: 'brush', as: 'cover', d: 'M3 13l6.5-6.5 M8 4.5l3.5 3.5 M9.5 3l3.5 3.5-2 2-3.5-3.5z M2 14l1.5-.5L3 13z', hint: '칠한 곳을 고쳐요. 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 골라요. [ ]로 굵기를 바꿔요.' },
   { id: 'fill', title: '채우기 (페인트통)', key: 'G', icon: 'brush', d: 'M3 8.5l5-5 5 5-4.3 4.3a1 1 0 0 1-1.4 0z M8 3.5l-2-2 M13.6 10.6s1.1 1.5 1.1 2.3a1.1 1.1 0 0 1-2.2 0c0-.8 1.1-2.3 1.1-2.3z', hint: '누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채워요. 채운 색은 그리기 레이어에 들어가서 원래 그림은 그대로예요. 위에서 허용 범위를 정하고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
+  { id: 'gradient', title: '그라디언트', key: 'Shift+G', icon: 'brush', d: 'M2 3h12v10H2z M5 3v10 M8 3v10 M11 3v10 M2 13L14 3', hint: '끌면 시작한 곳의 색에서 손을 뗀 곳의 색으로 서서히 바뀌게 칠해요. 고른 곳이 있으면 그곳만 칠해요. 그리기 레이어에 들어가서 원래 그림은 그대로예요. Shift를 누르면 반듯한 방향으로 끌려요.' },
   ...PAINT_TOOLS.filter(t => t.id === 'text' || t.id === 'shape'),
   { id: 'eyedrop', title: '스포이트', key: 'I', icon: 'brush', d: 'M11.3 1.6a2 2 0 0 1 2.9 2.9l-1.7 1.7.8.8-1.4 1.4-.8-.8-5.9 5.9H2.6v-2.6l5.9-5.9-.8-.8 1.4-1.4.8.8z', hint: '그림을 누르면 그 자리 색을 뽑아 붓·도형·글자 색으로 써요. 다른 도구에서는 Alt를 누른 채 눌러도 돼요.' },
   { id: 'hand', title: '화면 옮기기', key: 'H', icon: 'hand', hint: '끌어서 화면을 옮겨요. 다른 도구를 쓰는 중에도 Space를 누르고 끌면 돼요.' },
@@ -266,20 +267,32 @@ function advWhole(g, c, a, f, op = 1) {
 }
 // 레이어 from부터 to 앞까지 차례로. 묶음 불투명도가 있는 묶음은 따로 그린 뒤 한 번에 얹어요 (묶음 속 레이어가 겹친 곳이 두 번 비치지 않게)
 let grpCv = null;   // 화면에서 묶음을 따로 그리는 캔버스 (다시 써요)
+// ---- 클리핑: l.clip인 레이어는 바로 아래의 (클리핑이 아닌) 레이어가 그려진 곳에만 보여요. 아래 레이어를 숨기면 같이 안 보여요 ----
+export const clipBase = (L, k) => { if (!L[k] || !L[k].clip) return null; let j = k - 1; while (j >= 0 && L[j].clip) j--; return j >= 0 && !L[j].adjLayer ? L[j] : null; };
+let clipA = null, clipB = null;
+function drawClip(g, l, base, bare, scr) {
+  if (!base.visible) return true;
+  const W = g.canvas.width, H = g.canvas.height, T = g.getTransform(), get = cur => (cur && cur.width === W && cur.height === H ? cur : mkCv(W, H));
+  const a = scr ? (clipA = get(clipA)) : mkCv(W, H), b = scr ? (clipB = get(clipB)) : mkCv(W, H), ag = a.getContext('2d'), bg = b.getContext('2d');
+  for (const x of [ag, bg]) { x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.filter = 'none'; x.clearRect(0, 0, W, H); x.setTransform(T); }
+  let ok = drawOne(bg, l, bare, scr, 'clip'); ok = drawOne(ag, base, bare, scr, 'clip') && ok;
+  bg.setTransform(1, 0, 0, 1, 0, 0); bg.globalCompositeOperation = 'destination-in'; bg.drawImage(a, 0, 0);
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); if (l.blend) g.globalCompositeOperation = l.blend; g.drawImage(b, 0, 0); g.restore(); return ok;
+}
 function drawRange(g, c, from, to, bare, scr, only) {
   const L = c.layers; let ok = true;
+  const one = (tg, k) => { const l = L[k]; if (l.adjLayer) return drawAdjLayer(tg, c, l, bare, only); const b = only ? null : clipBase(L, k); return b ? drawClip(tg, l, b, bare, scr) : drawOne(tg, l, bare, scr, only); };
   for (let i = from; i < to; i++) {
     const l = L[i], op = only ? 1 : grpOp(c, l);
     if (op < 1) {
       let j = i; while (j + 1 < to && L[j + 1].group === l.group) j++;
       const W = g.canvas.width, H = g.canvas.height, t = scr ? (grpCv && grpCv.width === W && grpCv.height === H ? grpCv : (grpCv = mkCv(W, H))) : mkCv(W, H), tg = t.getContext('2d');
       tg.setTransform(1, 0, 0, 1, 0, 0); tg.clearRect(0, 0, W, H); tg.setTransform(g.getTransform());
-      for (let k = i; k <= j; k++) if (L[k].visible) ok = (L[k].adjLayer ? drawAdjLayer(tg, c, L[k], bare, only) : drawOne(tg, L[k], bare, scr, only)) && ok;
+      for (let k = i; k <= j; k++) if (L[k].visible) ok = one(tg, k) && ok;
       if (op > 0) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.drawImage(t, 0, 0); g.restore(); }
       i = j; continue;
     }
-    if (l.visible && l.adjLayer) { ok = drawAdjLayer(g, c, l, bare, only) && ok; continue; }
-    if (l.visible && (!only || l.id === only)) ok = drawOne(g, l, bare, scr, only) && ok;
+    if (l.visible && (l.adjLayer || !only || l.id === only)) ok = one(g, i) && ok;
   }
   return ok;
 }
@@ -295,6 +308,7 @@ function paintMoving(g, c, bare) {
   const L = c.layers, idx = L.flatMap((l, i) => (view.moving.has(l.id) ? [i] : []));
   if (!idx.length || (view.live && !view.moving.has(view.live.id))) return drawRange(g, c, 0, L.length, bare, true);   // 고치는 중인 다른 글자가 있으면 그려 둔 것을 쓰지 않아요
   let i0 = idx[0], i1 = idx[idx.length - 1] + 1;
+  while (i0 > 0 && L[i0].clip) i0--; while (i1 < L.length && L[i1].clip) i1++;   // 클리핑한 레이어는 받침 레이어와 함께 다시 그려요
   while (i0 > 0 && grpOp(c, L[i0]) < 1 && L[i0 - 1].group === L[i0].group) i0--;   // 불투명도가 있는 묶음은 가르지 않아요
   while (i1 < L.length && grpOp(c, L[i1 - 1]) < 1 && L[i1].group === L[i1 - 1].group) i1++;
   // 위 레이어를 한 장으로 두려면 모두 보통으로 섞여야 해요 (아래와 섞는 레이어는 옮기는 레이어와도 섞이니까요)
@@ -407,7 +421,7 @@ function drawSel(dpr) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(ring, 0, 0); ctx.restore();
 }
 function drawDraft(g) {
-  if (view.draft && (view.draft.kind === 'shape' || view.draft.kind === 'cover')) return drawPaintDraft(g, view.draft);
+  if (view.draft && ['shape', 'cover', 'grad'].includes(view.draft.kind)) return drawPaintDraft(g, view.draft);
   const d = view.draft; if (!d) return;
   g.save(); g.lineWidth = 1 / view.zoom; g.strokeStyle = '#eaf4ff'; g.setLineDash([4 / view.zoom, 3 / view.zoom]);
   const path = () => { g.beginPath(); d.pts.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)); };
@@ -861,7 +875,7 @@ export function bareView(on) { on = !!on; if (view.bare === on) return; view.bar
 // 프리셋 견본 그림: 레이어면 그 그림, 그림판이면 보정 전의 합친 그림 (작게, 바뀔 때만 다시 만들어요)
 const lookSrc = new Map();
 export async function adjThumbSrc(t) {
-  const key = isCv(t) ? JSON.stringify([t.w, t.h, t.bg, t.layers.map(l => [l.mediaId, l.maskId, l.x, l.y, l.scale, l.rot, l.visible, l.opacity, l.blend, l.adj, l.flipX, l.flipY])]) : t.mediaId + '|' + (t.maskId || '');
+  const key = isCv(t) ? JSON.stringify([t.w, t.h, t.bg, t.layers.map(l => [l.mediaId, l.maskId, l.x, l.y, l.scale, l.rot, l.visible, l.opacity, l.blend, l.adj, l.flipX, l.flipY, l.clip])]) : t.mediaId + '|' + (t.maskId || '');
   const k0 = isCv(t) ? 'c' + t.id : 'l' + t.id, hit = lookSrc.get(k0); if (hit && hit.key === key) return hit.cv;
   const img = isCv(t) ? await flatten({ ...t, adj: null }, null, Math.min(1, 320 / Math.max(t.w, t.h))) : await layerPic(t); if (!img) return null;   // 그림판은 작게 합쳐요 (큰 그림판에서 레이어를 바꿀 때마다 제 크기로 합치면 몇 초씩 멈춰요)
   const f = Math.min(1, 160 / Math.max(img.width, img.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(img.width * f)); cv.height = Math.max(1, Math.round(img.height * f));
@@ -1171,6 +1185,7 @@ export const imageRoom = {
       }
       if (tool === 'eyedrop') return pickColor(c, p, view.eyeFor || 'brush');
       if (tool === 'fill') { if (e.altKey) return pickColor(c, p, 'brush'); return fillAt(c, p, { flatten }); }
+      if (tool === 'gradient') { if (e.altKey) return pickColor(c, p, 'brush'); return gradDown(e, c, p, { view, at, draw, drag, mask: () => (sel.any ? sel.cv : null) }); }
       if (PAINT_TOOLS.some(t => t.id === tool)) return paintDown(e, c, p, tool, { view, at, draw, drawSoon, moveStart, moveEnd, drag, layerFromBlob, flatten, addShape });
       const cur = layerOf();
       if (cur && tool === 'move' && tailDown(e, cur, p, at)) return;   // 말풍선 꼬리 끝을 끌어 말하는 사람 쪽으로
@@ -1281,6 +1296,11 @@ export const imageRoom = {
             return [h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '채울 색', onchange: e => { setPaint('color', e.target.value); emit(); } })), rg('허용 범위', 'ftol', 0, 100, ''), rg('진하기', 'alpha', 5, 100, '%'),
               h('label.check', null, h('input', { type: 'checkbox', checked: o.fcontig !== false, onchange: e => setPaint('fcontig', e.target.checked) }), '이어진 곳만'),
               h('button.btn.small', { title: `고른 곳이 있으면 그곳만, 없으면 그림판 전체를 지금 색으로 채워요 (${fmtKeys(keysOf('layer.fillColor'))})`, onclick: () => run('layer.fillColor') }, '전체 채우기')]; })() : []),
+          ...(t.id === 'gradient' ? (() => { const o = paintOpt(), col = (label, k) => h('label.opt', null, h('span', null, label), h('input', { type: 'color', value: o[k], 'aria-label': label, onchange: e => { setPaint(k, e.target.value); emit(); } })), out = h('span.opt-val', null, o.alpha + '%');
+            return [col('시작 색', 'color'), o.gclear ? null : col('끝 색', 'gcolor2'),
+              h('label.check', { title: '끝으로 갈수록 색이 사라져요' }, h('input', { type: 'checkbox', checked: !!o.gclear, onchange: e => { setPaint('gclear', e.target.checked); view.optRev++; emit(); } }), '끝을 투명하게'),
+              h('label.opt', null, h('span', null, '모양'), h('select.text', { 'aria-label': '그라디언트 모양', onchange: e => setPaint('gshape', e.target.value) }, [['line', '곧게'], ['radial', '둥글게']].map(([v, s]) => h('option', { value: v, selected: o.gshape === v }, s)))),
+              h('label.opt', null, h('span', null, '진하기'), h('input.range', { type: 'range', min: 5, max: 100, value: o.alpha, 'aria-label': '진하기', oninput: e => { setPaint('alpha', +e.target.value); out.textContent = e.target.value + '%'; } }), out)]; })() : []),
           t.id === 'magic' && range('붓 굵기', 'size', 6, 120, 28, 'px'),
           t.id === 'magic' && range('번짐', 'spread', 0, 100, 35, ''),
           ...(t.id === 'crop' ? (lvOn ? levelBar(c) : cropBar(c)) : []),
@@ -1651,7 +1671,7 @@ const mergeLayers = rec(async (list, name, label) => {
   const b = t.width * t.height > 8e6 ? busy('레이어를 합치는 중이에요.') : null;   // 큰 그림은 몇 초 걸려요
   let m; try { m = await addMedia(new File([await toBlob(t)], name + '.png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id); } finally { if (b) b.done(''); }
   if (canvasOf() !== c || list.some(l => !c.layers.includes(l))) return;   // 그사이 되돌렸으면 그만둬요
-  const n = { id: uid('l'), name, mediaId: m.id, x: x0, y: y0, scale: (x1 - x0) / t.width, rot: 0, opacity: 1, visible: true, locked: false, ...(list.every(l => l.paint) ? { paint: true } : {}), ...(g0 ? { group: g0 } : {}) };
+  const n = { id: uid('l'), name, mediaId: m.id, x: x0, y: y0, scale: (x1 - x0) / t.width, rot: 0, opacity: 1, visible: true, locked: false, ...(list.every(l => l.paint) ? { paint: true } : {}), ...(g0 ? { group: g0 } : {}), ...(list[0].clip ? { clip: true } : {}) };
   c.layers.splice(c.layers.indexOf(list[list.length - 1]) + 1, 0, n); c.layers = c.layers.filter(l => !list.includes(l)); fixGroups(c); state.project.sel = n.id; more = null;
   commit(label); toast(`레이어 ${list.length}개를 '${name}' 하나로 합쳤어요. 되돌리려면 Ctrl+Z예요.`);
 });
@@ -2040,6 +2060,10 @@ export function registerImageCmds() {
   addCmd({ id: 'layer.rename', title: '레이어 이름 바꾸기…', menu: '레이어', group: 'text', words: '이름', enabled: hasLayer, run: async () => { const l = layerOf(), v = await askText('레이어 이름', l.name, '바꾸기'); if (v && v.trim() && v.trim() !== l.name && canvasOf() && canvasOf().layers.includes(l)) { l.name = v.trim().slice(0, 40); commit('레이어 이름 바꾸기'); } } });
   addCmd({ id: 'layer.hide', get title() { const l = layerOf(); return l && !l.visible ? '레이어 보이기' : '레이어 숨기기'; }, menu: '레이어', group: 'show', words: '숨기기 보이기 눈', enabled: hasLayer, run: () => { const ps = picked(), v = !layerOf().visible; ps.forEach(l => { l.visible = v; }); commit(v ? '레이어 보이기' : '레이어 숨기기'); } });
   addCmd({ id: 'layer.lock', get title() { const l = layerOf(); return l && l.locked ? '레이어 잠금 풀기' : '레이어 잠그기'; }, menu: '레이어', group: 'show', words: '잠금 고정', enabled: hasLayer, run: () => { const ps = picked(), v = !layerOf().locked; ps.forEach(l => { l.locked = v; }); commit(v ? '레이어 잠그기' : '잠금 풀기'); } });
+  addCmd({ id: 'layer.clip', get title() { const l = layerOf(); return l && l.clip ? '클리핑 풀기' : '아래 레이어에 맞춰 보이기 (클리핑)'; }, menu: '레이어', group: 'show', room: 'image', keys: 'Ctrl+Alt+G', words: '클리핑 clipping 마스크 아래 레이어 삐져나오지', checked: () => !!(layerOf() && layerOf().clip), enabled: () => inImage() && hasLayer() && !isAdjLayer(layerOf()),
+    run: () => { const c = canvasOf(), ps = picked().filter(l => !l.adjLayer), v = !layerOf().clip; if (v && ps.every(l => c.layers.indexOf(l) === 0)) { toast('맨 아래 레이어는 맞출 아래 레이어가 없어요.'); return; } ps.forEach(l => { if (v) l.clip = true; else delete l.clip; }); commit(v ? '클리핑' : '클리핑 풀기'); if (v) toast('바로 아래 레이어가 그려진 곳에만 보여요. 다시 누르면 풀려요.'); } });
+  addCmd({ id: 'layer.lockA', get title() { const l = layerOf(); return l && l.lockA ? '투명 잠금 풀기' : '투명한 곳 잠그기 (투명 잠금)'; }, menu: '레이어', group: 'show', room: 'image', keys: '/', words: '투명 잠금 투명 픽셀 잠그기 lock alpha transparency', checked: () => !!(layerOf() && layerOf().lockA), enabled: () => inImage() && hasLayer(),
+    run: () => { const ps = picked(), v = !layerOf().lockA; if (v && !ps.some(l => l.paint)) { toast('투명 잠금은 그리기 레이어에서 써요. 그림 위에 색을 입히려면 새 빈 레이어를 만들고 클리핑을 켜 주세요.'); return; } ps.forEach(l => { if (v && l.paint) l.lockA = true; else delete l.lockA; }); commit(v ? '투명 잠금' : '투명 잠금 풀기'); if (v) toast('이제 이 레이어는 이미 그려진 곳에만 칠해져요. 다시 누르면 풀려요.'); } });
   addCmd({ id: 'layer.showAll', title: '숨긴 레이어 모두 보이기', menu: '레이어', group: 'show', enabled: () => inCv() && canvasOf().layers.some(l => !l.visible), run: () => { canvasOf().layers.forEach(l => { l.visible = true; }); commit('숨긴 레이어 모두 보이기'); } });
   addCmd({ id: 'layer.mergeDown', title: '아래 레이어와 합치기', menu: '레이어', group: 'merge', words: '합치기 병합 merge 굳히기', enabled: () => inImage() && one() && !!below(), run: mergeDown });
   addCmd({ id: 'layer.mergePicked', get title() { return `고른 레이어 합치기${picked().length > 1 ? ` (${picked().length}개)` : ''}`; }, menu: '레이어', group: 'merge', words: '합치기 병합 merge 여러', enabled: () => inImage() && picked().filter(l => l.visible).length > 1, run: () => { const ps = picked(), G = pickedGroup(); return mergeLayers(ps, G ? G.name : '합친 레이어', G ? `묶음 '${G.name}' 합치기` : `레이어 ${ps.filter(l => l.visible).length}개 합치기`); } });

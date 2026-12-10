@@ -98,11 +98,12 @@ export const PANELS = {
           ...dnd(() => row, () => (ps.includes(l) ? ps : [l]).map(x => x.id), l.id, null),
         },
           h('button.icon-btn.small', { title: l.visible ? '숨기기' : '보이기', 'aria-label': l.visible ? '숨기기' : '보이기', onclick: e => { e.stopPropagation(); l.visible = !l.visible; commit(l.visible ? '레이어 보이기' : '레이어 숨기기'); } }, icon(l.visible ? 'eye' : 'eyeOff', 14)),
+          l.clip ? h('span', { title: '클리핑: 바로 아래 레이어가 그려진 곳에만 보여요', style: 'flex:none;color:var(--dim);margin:0 -2px 0 6px' }, '↳') : null,
           l.adjLayer ? h('span.layer-thumb.adj-thumb', { title: '보정 레이어: 아래 레이어 전체에 보정을 입혀요' }, '◐') : h('img.layer-thumb', { src: state.thumbs.get(l.mediaId) || '', alt: '', draggable: 'false' }),
           isText(l) ? h('span', { title: '글자 레이어 (두 번 누르면 고쳐요)', style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon('text', 12)) : null,
           isEl(l) ? h('span', { title: `${EL_NAME[l.el.type] || '요소'} 레이어 (속성에서 모양을 고쳐요)`, style: 'flex:none;display:inline-grid;color:var(--dim)' }, icon(EL_ICON[l.el.type] || 'shape', 12)) : null,
           h('span.layer-name', { title: isText(l) ? '두 번 눌러 글자 고치기' : isEl(l) && l.el.type === 'bubble' ? '두 번 눌러 대사 고치기' : '두 번 눌러 이름 바꾸기' }, l.name),
-          l.opacity < 1 ? badge(Math.round(l.opacity * 100) + '%') : null, l.maskId ? badge('가림막') : null, l.blend ? badge('섞기') : null,
+          l.opacity < 1 ? badge(Math.round(l.opacity * 100) + '%') : null, l.maskId ? badge('가림막') : null, l.blend ? badge('섞기') : null, l.lockA ? badge('투명 잠금') : null,
           h('button.icon-btn.small' + (l.locked ? '.on' : ''), { title: l.locked ? '잠금 풀기' : '잠그기', 'aria-label': l.locked ? '잠금 풀기' : '잠그기', 'aria-pressed': String(l.locked), onclick: e => { e.stopPropagation(); l.locked = !l.locked; commit(l.locked ? '레이어 잠그기' : '잠금 풀기'); } }, icon('lock', 14)));
       };
       // 묶음 줄: 접기·펴기, 묶음째 보이기·잠그기, 누르면 묶음 전체를 골라요. 두 번 누르면 이름 바꾸기
@@ -142,6 +143,7 @@ export const PANELS = {
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { ps.forEach(x => { if (e.target.value) x.blend = e.target.value; else delete x.blend; }); commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))),
         h('div.btn-row', null, ps.length > 1 ? btn(G ? '묶음 합치기' : `고른 ${ps.length}개 합치기`, 'layer.mergePicked', G ? '묶음을 보이는 그대로 그림 한 장으로 합쳐요' : '고른 레이어를 보이는 그대로 그림 한 장으로 합쳐요') : btn('아래와 합치기', 'layer.mergeDown', '바로 아래 레이어와 그림 한 장으로 합쳐요 (붓 자국·흰칠을 그림에 굳힐 때)'),
           btn('모두 합치기', 'layer.mergeVisible', '보이는 레이어를 모두 그림 한 장으로 합쳐요'), c.layers.some(x => !x.visible) ? btn('모두 보이기', 'layer.showAll', '숨긴 레이어를 모두 보이게 해요') : null),
+        G ? null : h('div.btn-row', null, btn(l.clip ? '클리핑 풀기' : '클리핑', 'layer.clip', `바로 아래 레이어가 그려진 곳에만 보이게 해요 (${fmtKeys(keysOf('layer.clip'))}). 삐져나오지 않게 색이나 그림자를 입힐 때 써요`), btn(l.lockA ? '투명 잠금 풀기' : '투명 잠금', 'layer.lockA', `이미 그려진 곳에만 칠해지게 해요 (${fmtKeys(keysOf('layer.lockA'))}). 그리기 레이어에서 써요`)),
         h('div.btn-row', null, G ? null : btn('묶기', 'layer.group', `고른 레이어를 한 묶음으로 (${fmtKeys(keysOf('layer.group'))}). 그림판에서 누르면 묶음째 골라지고 같이 움직여요`), ps.some(x => x.group) ? btn('묶음 풀기', 'layer.ungroup', `묶음을 풀어요 (${fmtKeys(keysOf('layer.ungroup'))}). 레이어는 그대로 남아요`) : null, G ? btn('이름 바꾸기', 'layer.renameGroup', '묶음 이름을 바꿔요') : null));
       if (el.classList.contains('pin-body')) { const rows = look ? [...look.querySelectorAll(':scope > .btn-row')] : []; el.append(list, ...(rows.length ? [h('div.pin-foot', null, ...rows)] : [])); return; }   // 늘 보이는 레이어 칸: 목록 + 합치기·묶음 단추 (불투명도·섞는 법은 속성 칸)   // 오른쪽 아래에 늘 보이는 레이어: 목록만 (불투명도·섞는 법은 속성 칸, 묶기·합치기는 머리 줄)
       el.append(list, ...(look ? [look] : [h('p.panel-note', null, '레이어를 누르면 골라져요. Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 끌어서 순서를 바꾸고, 여러 개를 골라 Ctrl+G로 묶어요.')]), h('div.panel-foot', null,

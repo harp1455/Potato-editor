@@ -25,7 +25,7 @@ const EL_KIND = { rect: 'rect', ellipse: 'ellipse', round: 'round', tri: 'tri', 
 export const shapeAsEl = o => !!EL_KIND[o.shape] && (o.shapeEl !== false || !['rect', 'ellipse'].includes(o.shape));
 const shapeBox = d => ({ x: Math.round(Math.min(d.a.x, d.b.x)), y: Math.round(Math.min(d.a.y, d.b.y)), w: Math.round(Math.abs(d.b.x - d.a.x)), h: Math.round(Math.abs(d.b.y - d.a.y)) });
 const shapeLook = o => ({ fill: o.fill ? o.color : '', bc: o.color, bw: o.fill ? 0 : o.size, op: o.alpha / 100 });
-const P = () => ({ ftol: 20, fcontig: true, smooth: 0, color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
+const P = () => ({ ftol: 20, fcontig: true, smooth: 0, gcolor2: '#ffffff', gclear: false, gshape: 'line', color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
 export const paintOpt = P, setPaint = (k, v) => settings.set('paint', { ...P(), [k]: v });
 let lastPt = null, strokes = 0;
 
@@ -59,16 +59,19 @@ async function cover(c, l) {
 // 작업용 그림(캔버스)을 잠시 레이어 그림 자리에 끼워 두고, 끝나면 새 그림으로 저장해요
 async function begin(c, to) {
   const l = to || await target(c), old = await ensureBitmap(l.mediaId), w = document.createElement('canvas'); w.width = old.width; w.height = old.height; const g = w.getContext('2d'); g.drawImage(old, 0, 0);
-  state.bitmaps.set(l.mediaId, w);
+  // 투명 잠금: 그리는 캔버스(w)는 그대로 두고, 보이는 그림(disp)은 '원래 그림 + 원래 그려져 있던 곳에만 얹은 새 칠'로 그때그때 다시 만들어요
+  const lk = !!l.lockA, disp = lk ? mkc(w.width, w.height) : w, dg = lk ? disp.getContext('2d') : null;
+  const sync = () => { if (!lk) return; dg.globalCompositeOperation = 'copy'; dg.drawImage(old, 0, 0); dg.globalCompositeOperation = 'source-atop'; dg.drawImage(w, 0, 0); };
+  sync(); state.bitmaps.set(l.mediaId, disp);
   // 레이어가 옮겨졌거나 크기가 바뀌었어도 그림판 자리 그대로 그려지게
   // 그림판 좌표 → 레이어 그림 좌표: 옮기기·크기뿐 아니라 돌리기·뒤집기도 거꾸로 풀어요
   const M = new DOMMatrix().translate(w.width / 2, w.height / 2).scale((l.flipX ? -1 : 1) / l.scale, (l.flipY ? -1 : 1) / l.scale).rotate(-(l.rot || 0)).translate(-(l.x + w.width * l.scale / 2), -(l.y + w.height * l.scale / 2));
   const toLayer = p => { const q = M.transformPoint(new DOMPoint(p.x, p.y)); return { x: q.x, y: q.y }; }, fromCanvas = g2 => g2.setTransform(M);
   // 새 그림은 저장한 PNG를 다시 풀지 않고 그린 캔버스에서 바로 만들어요 (큰 그림판에서 손을 뗀 뒤 기록이 늦게 남지 않게)
   // 손을 떼면 곧바로 기록해요: 그린 캔버스를 그대로 새 그림으로 쓰고, 파일로 굽는 일은 뒤에서 해요 (빨리 여러 번 그어도 밀리지 않게)
-  const done = async label => { const oldId = l.mediaId, m = addMediaFast(w, '그리기.png', { hidden: true }); state.bitmaps.set(oldId, old); l.mediaId = m.id; commit(label); dropBitmap(oldId); if (++strokes % 20 === 0) tidyMedia(); };   // 스무 번 그을 때마다, 되돌리기로도 못 돌아가는 옛 그림을 치워요
+  const done = async label => { sync(); const oldId = l.mediaId, m = addMediaFast(disp, '그리기.png', { hidden: true }); state.bitmaps.set(oldId, old); l.mediaId = m.id; commit(label); dropBitmap(oldId); if (++strokes % 20 === 0) tidyMedia(); };   // 스무 번 그을 때마다, 되돌리기로도 못 돌아가는 옛 그림을 치워요
   const cancel = () => { state.bitmaps.set(l.mediaId, old); };
-  return { l, g, w, toLayer, fromCanvas, done, cancel, k: 1 / l.scale };
+  return { l, g, w, toLayer, fromCanvas, done, cancel, sync, k: 1 / l.scale };
 }
 function drawShape(g, kind, a, b, o, k = 1) {
   g.save(); g.lineWidth = o.size * k; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = g.fillStyle = o.color; g.globalAlpha = o.alpha / 100; g.beginPath();
@@ -82,6 +85,7 @@ function drawShape(g, kind, a, b, o, k = 1) {
 // 도형을 끄는 동안의 미리 보기 (그림판 좌표)
 export function drawPaintDraft(g, d) {
   if (d && d.kind === 'shape' && shapeAsEl(d.o)) { const { op, ...lk } = shapeLook(d.o); g.save(); g.globalAlpha = op; renderEl(g, { type: 'shape', kind: EL_KIND[d.shape], ...shapeBox(d), ...lk }); g.restore(); return; }   // 도형 레이어가 될 모양은 그대로 미리 보여요
+  if (d && d.kind === 'grad') { g.save(); g.beginPath(); g.rect(0, 0, d.c.w, d.c.h); g.clip(); g.globalAlpha = d.o.alpha / 100; gradFill(g, d); g.restore(); g.save(); const t = g.getTransform(), z = Math.hypot(t.a, t.b) || 1; g.lineWidth = 1.5 / z; g.strokeStyle = '#eaf4ff'; g.beginPath(); g.moveTo(d.a.x, d.a.y); g.lineTo(d.b.x, d.b.y); g.stroke(); g.restore(); return; }
   if (d && d.kind === 'shape') return drawShape(g, d.shape, d.a, d.b, d.o);
   if (d && d.kind === 'cover') { g.save(); g.globalAlpha = 0.55; coverPath(g, d, d.o.cover === 'white' ? d.o.ccolor : '#4b9fe8'); g.restore(); }
 }
@@ -137,6 +141,7 @@ async function applyCover(c, d, api) {
   }
   if (kind === 'erase') {   // 고른 레이어의 그림을 지워요 (그 레이어의 새 그림으로 바뀌고, 되돌릴 수 있어요)
     const l = layerOf(); if (!l || l.locked) { const { toast } = await import('../ui/overlay.js'); toast('지울 레이어를 먼저 골라 주세요.'); return; }
+    if (l.lockA) { const { toast } = await import('../ui/overlay.js'); toast('투명 잠금이 켜진 레이어는 지울 수 없어요. 레이어 메뉴에서 투명 잠금을 풀어 주세요.'); return; }
     const wasEl = !!(l.el && l.elm === l.mediaId), S = await begin(c, l), wasText = textToPic(l); if (wasEl) { delete l.el; delete l.elm; delete l.ek; }   // 말풍선·도형도 지우면 그림이 돼요
     S.g.save(); S.g.globalCompositeOperation = 'destination-out'; S.fromCanvas(S.g); S.g.drawImage(maskOf(soft), 0, 0); S.g.restore(); await S.done(COVER_LABEL.erase);
     if (wasText || wasEl) { const { toast } = await import('../ui/overlay.js'); toast(wasText ? TEXT_PIC : '말풍선·도형의 일부를 바꿔서 이제 그림이 됐어요. 다시 고치려면 Ctrl+Z로 되돌려요.'); } return;
@@ -181,6 +186,19 @@ export const fillAll = (c, mask) => pendRec((async () => {
   if (mask) { g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.w, c.h); }
   const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.globalAlpha = o.alpha / 100; S.g.drawImage(out, 0, 0); S.g.restore(); await S.done('색 채우기');
 })());
+// 그라디언트: 끈 선을 따라 시작 색에서 끝 색(또는 투명)으로. 고른 곳이 있으면 그곳만
+function gradFill(g, d) {
+  const o = d.o, a = d.a, b = d.b, L = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)), gr = o.gshape === 'radial' ? g.createRadialGradient(a.x, a.y, 0, a.x, a.y, L) : g.createLinearGradient(a.x, a.y, b.x, b.y);
+  gr.addColorStop(0, o.color); gr.addColorStop(1, o.gclear ? o.color + '00' : o.gcolor2); g.fillStyle = gr; g.fillRect(0, 0, d.c.w, d.c.h);
+}
+export function gradDown(e, c, p, api) {
+  const o = P(), d = api.view.draft = { kind: 'grad', a: p, b: p, o, c }; let moved = false;
+  return api.drag(e, ev => { let q = api.at(ev); if (ev.shiftKey) { const dx = q.x - p.x, dy = q.y - p.y, an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, L = Math.hypot(dx, dy); q = { x: p.x + Math.cos(an) * L, y: p.y + Math.sin(an) * L }; } d.b = q; moved = true; api.draw(); },
+    () => { api.view.draft = null; api.draw(); if (!moved || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 3) return;
+      return pendRec((async () => { const out = mkc(c.w, c.h), g = out.getContext('2d'), mask = api.mask(); gradFill(g, d);
+        if (mask) { g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.w, c.h); }
+        const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.globalAlpha = o.alpha / 100; S.g.drawImage(out, 0, 0); S.g.restore(); await S.done('그라디언트'); })()); });
+}
 // 끌어서 윤곽 따기: 끈 네모 안의 물건 모양을 AI가 따서 그 모양대로 가려요
 async function outlineCover(c, d, api) {
   const a = d.pts[0], b = d.pts[d.pts.length - 1], box = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
@@ -290,6 +308,7 @@ export async function paintDown(e, c, p, tool, api) {
     eraseOn = ok(above) ? above : [...c.layers].reverse().find(ok) || null;   // 고른 그림 바로 위의 그리기 레이어부터
     if (!eraseOn) { const { toast } = await import('../ui/overlay.js'); toast('지울 것이 없어요. 지우개는 가리기 붓과 자동 흰칠로 가린 곳, 붓으로 그린 곳을 지워요. 원래 그림을 지우려면 가리기 붓의 지우기를 써 주세요.'); return; }
   }
+  if (eraseOn && eraseOn.lockA) { const { toast } = await import('../ui/overlay.js'); toast('투명 잠금이 켜진 레이어는 지울 수 없어요. 레이어 메뉴에서 투명 잠금을 풀어 주세요.'); return; }
   // 누르는 순간부터 지나간 점을 모아 두고, 그릴 레이어가 준비되면 밀린 점까지 한꺼번에 그려요 (준비하는 사이에 그은 선이 빠지지 않게)
   const pen = ev => (ev.pointerType === 'pen' && ev.pressure > 0 ? Math.max(0.15, Math.min(1, ev.pressure * 1.25)) : 1);   // 펜 태블릿: 누르는 힘 → 굵기
   p = { ...p, pr: pen(e) }; let hold = { x: p.x, y: p.y };   // hold = 손떨림 보정으로 붓이 실제로 있는 곳 (마우스를 천천히 따라와요)
@@ -308,7 +327,7 @@ export async function paintDown(e, c, p, tool, api) {
     const base = soft ? mk() : null, line = soft ? mk() : null; if (soft) base.getContext('2d').drawImage(S.w, 0, 0);
     lg = soft ? line.getContext('2d') : g; lg.lineCap = lg.lineJoin = 'round'; lg.lineWidth = o.size * S.k; lg.strokeStyle = lg.fillStyle = o.color;
     if (tool === 'eraser') g.globalCompositeOperation = 'destination-out';
-    show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } (api.drawSoon || draw)(); };
+    show = () => { if (soft) { g.clearRect(0, 0, S.w.width, S.w.height); g.globalAlpha = 1; g.drawImage(base, 0, 0); g.globalAlpha = o.alpha / 100; g.drawImage(line, 0, 0); } S.sync(); (api.drawSoon || draw)(); };
     flush();
   });
   let mouse = null;
