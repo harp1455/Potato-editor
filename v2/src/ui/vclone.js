@@ -116,12 +116,14 @@ function sceneClip() {   // 지금 시각의 장면이 영상 클립이면 { id,
 }
 export function openClone() {
   const S = { blob: null, name: '', box: null, t0: 0, t1: 3, kind: 'auto', busy: false, stop: false, res: null, url: '' };
-  const body = h('div.vclone'), d = dialog({ title: '영상에서 움직임 따오기', wide: true, body, onClose: () => { S.stop = true; if (S.url) URL.revokeObjectURL(S.url); if (S.view) S.view.stop(); } });
+  const body = h('div.vclone'), d = dialog({ title: '영상에서 움직임 따오기', wide: true, body, onClose: () => { S.stop = true; letGo(); if (S.url) { const u = S.url; setTimeout(() => URL.revokeObjectURL(u), 1000); } if (S.view) S.view.stop(); drop(); } });
+  const letGo = () => { const v = S.vid; S.vid = null; if (v) { v.pause(); v.removeAttribute('src'); v.load(); } };   // 영상 칸을 바꾸거나 닫을 때 읽던 영상을 먼저 놓아줘요 (읽는 도중에 닫으면 창이 멈출 수 있어서)
+  const drop = () => { if (S.res) for (const b of S.res.pics) b.close && b.close(); S.res = null; };   // 프레임 그림은 바로 놓아줘요 (메모리)
   const pickFile = () => { const i = h('input', { type: 'file', accept: 'video/*,.mp4,.mov,.webm,.mkv' }); i.onchange = () => { const f = i.files[0]; if (f) setSrc(f, f.name, 0); }; i.click(); };
   const setSrc = (blob, name, from) => { S.blob = blob; S.name = name || '영상'; S.box = null; S.t0 = r2(from || 0); S.t1 = r2(S.t0 + 3); S.res = null; page(); };
   const clip = sceneClip();
   const page = () => {
-    body.replaceChildren();
+    letGo(); body.replaceChildren();
     if (!S.blob) {
       body.append(h('p.dlg-text', null, 'MV처럼 글자가 멋지게 움직이는 영상에서, 그 글자의 움직임을 재서 \'내 움직임\'으로 만들어요. 인터넷 연결이나 AI는 쓰지 않아요.'),
         h('div.btn-row', null, clip ? h('button.btn.primary', { onclick: async () => { const b = await idb.get('blobs', 'clip:' + clip.id); if (!b) { toast('이 장면의 영상 파일을 찾지 못했어요.', 'err'); return; } setSrc(b, clip.name, clip.from); } }, '지금 장면의 영상 쓰기') : null, h('button.btn' + (clip ? '' : '.primary'), { onclick: pickFile }, '영상 파일 고르기…')),
@@ -130,7 +132,7 @@ export function openClone() {
     }
     if (S.res) return resultPage();
     if (!S.url) S.url = URL.createObjectURL(S.blob);
-    const vid = h('video', { src: S.url, muted: true, playsInline: true, preload: 'auto', 'aria-label': '영상' }), ov = h('canvas.vclone-box', { 'aria-hidden': 'true' }), wrap = h('div.vclone-stage', null, vid, ov);
+    const vid = S.vid = h('video', { src: S.url, muted: true, playsInline: true, preload: 'auto', 'aria-label': '영상' }), ov = h('canvas.vclone-box', { 'aria-hidden': 'true' }), wrap = h('div.vclone-stage', null, vid, ov);
     const seek = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: S.t0, 'aria-label': '재생 위치', oninput: e => { vid.currentTime = +e.target.value; } }), clock = h('span.unit', null, '0.00초');
     const playB = h('button.btn', { onclick: () => { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); } }, '재생');
     vid.addEventListener('play', () => { playB.textContent = '멈춤'; }); vid.addEventListener('pause', () => { playB.textContent = '재생'; });
@@ -178,7 +180,7 @@ export function openClone() {
       S.view.el, ...notes.map(t => h('p.panel-note', null, t)),
       h('label.field', null, h('span.field-name', null, '이름'), nameIn), h('label.field', null, h('span.field-name', null, '저장할 칸'), kindSel),
       h('label.check', null, lookCk, ' 잰 색·테두리도 \'내 꾸밈\'으로 저장'), h('label.check', null, wearCk, tgt ? ' 고른 글자에 바로 입히기' : ' 고른 글자에 바로 입히기 (글자를 먼저 고르면 돼요)'),
-      h('div.btn-row', null, h('button.btn', { onclick: () => { S.res = null; page(); } }, '다시 재기'), h('button.btn.primary', { onclick: () => save() }, '저장')));
+      h('div.btn-row', null, h('button.btn', { onclick: () => { if (S.view) S.view.stop(); drop(); page(); } }, '다시 재기'), h('button.btn.primary', { onclick: () => save() }, '저장')));
     const save = () => {
       const name = nameIn.value.trim().slice(0, 40) || '따온 움직임', kind = kindSel.value, slot = SLOT[kind];
       const n = addMotion({ name, kind, data: JSON.parse(JSON.stringify(r.motion)) }); if (!n) { toast('내 움직임은 100가지까지 저장해요. 안 쓰는 움직임을 지우고 다시 저장해 주세요.', 'err'); return; }
