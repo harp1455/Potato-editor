@@ -16,7 +16,9 @@ def key_ink(F, fill=None):
         else:
             y = Med @ np.array([0.299, 0.587, 0.114], np.float32); fill = np.median(Med[y >= np.percentile(y, 99.5)], 0)
     A0 = np.clip(1 - np.sqrt(((F - fill) ** 2).sum(-1)) / 0.35, 0, 1).astype(np.float32)
-    m = np.clip(M.box_blur((np.median(A0, 0) > 0.15).astype(np.float32), 3) * 4, 0, 1)
+    t = (np.median(A0, 0) > 0.15); rr = np.where(t.any(1))[0]
+    rad = max(3, int(0.45 * (rr.max() - rr.min() + 1))) if len(rr) else 3     # 후광·색 번짐까지 덮게 글자 높이의 반쯤 넓혀서 바탕을 메워요
+    m = np.clip(M.box_blur(t.astype(np.float32), rad) * 6, 0, 1)
     num = M.gauss(Med * (1 - m)[..., None], 6); den = M.gauss((1 - m), 6)[..., None]
     B = np.where(den > 0.05, num / np.maximum(den, 1e-6), Med)
     return B, A0
@@ -64,18 +66,28 @@ def pivot_fix(rows, cref, P):
         r['tx'] = r['tx'] + d[0] - m[0]; r['ty'] = r['ty'] + d[1] - m[1]
 
 
-def track(A, ref, lo_frac=0.08, win=None, A0=None):
+def track(A, ref, lo_frac=0.08, win=None, A0=None, S=None):
     """기준 프레임 ref와 견줘 프레임마다 값. 잉크가 너무 적은 프레임은 모양 값을 앞뒤에서 이어 채워요."""
     n, H, W = A.shape
     x0, x1 = win or (0, W)
     sub = A[:, :, x0:x1]
     ys, xs = np.mgrid[0:H, x0:x1].astype(np.float64)
     R = M.moments(sub[ref], xs, ys)
-    rows = []
+    rows = []; Rr = None; tpl = None
     for i in range(n):
         Mi = M.moments(sub[i], xs, ys)
         m = Mi['m'] if Mi else 0.0
         s = M.solve(Mi, R) if Mi and m > lo_frac * R['m'] else None
+        if s is not None and A0 is not None and s['bl'] > 1.5:   # 많이 흐리면: 흐린 기준과 직접 맞춰 흐림을 다시 재고, 문턱 없는 잉크로 크기를 구해요
+            Z = S if S is not None else A0      # 부호 있는 잉크(채움색 쪽으로 얼마나)는 흐려도 합이 그대로라 진하기를 바로 재요
+            if Rr is None:
+                tpl = Z[ref][:, x0:x1] - np.median(Z[ref][:, x0:x1]); Rr = M.moments(np.abs(tpl), xs, ys)
+            tg = Z[i][:, x0:x1] - np.median(Z[i][:, x0:x1])
+            sh = np.roll(np.roll(tpl, int(round(s['ty'])), 0), int(round(s['tx'])), 1)
+            sg, opf = M.fit_blur(tg, sh, s['bl'])
+            Mr = M.moments(np.clip(tg, 0, None) if S is not None else tg, xs, ys)
+            if Mr and Rr:
+                s2 = M.solve(Mr, Rr, fix=sg); s2['op'] = s['op']; s = s2
         rows.append({'m': m / R['m'], 'ok': s is not None, **(s or {})})
     # 돌기 이어 붙이기: 2차 모멘트는 180° 차이를 못 가려서, 기준에서 앞뒤로 가장 가까운 쪽으로 이어요
     for rng in (range(ref - 1, -1, -1), range(ref + 1, n)):
@@ -114,6 +126,11 @@ def track(A, ref, lo_frac=0.08, win=None, A0=None):
         for i, r in enumerate(rows):
             r['raw'] = float((raw[i] - lo) / den)
             r['op'] = min(1.2, r['raw'] / max(r['sx'] * r['sy'], 0.02))   # 진하기는 문턱 없는 잉크로 (옅은 프레임도 맞게)
+    if S is not None:   # 진하기는 부호 있는 잉크의 합으로: 흐려도·테두리가 섞여도 그대로라 가장 믿을 만해요
+        ss = S[:, :, x0:x1].reshape(n, -1).sum(1); den = ss[ref]
+        if abs(den) > 1e-6:
+            for i, r in enumerate(rows):
+                r['op'] = float(min(1.2, max(0.0, ss[i] / den / max(r['sx'] * r['sy'], 0.02))))
     return R, rows
 
 
@@ -179,7 +196,7 @@ def decide(A, kind='auto', A0=None):
         return {'kind': 'out', 'ref': (rs[0] + rs[1]) // 2, 'fl': fl, 'fa': float(rs[1]), 'note': note}
     T = period(A)
     # 기준 모습: 클립 첫 프레임 (되풀이 움직임은 어디가 '제자리'인지 알 수 없어, 클립을 움직임 시작에서 자른다고 봐요)
-    ref = 0 if mass[0] > 0.6 * mx else int(mass[:max(3, int(math.ceil(T)))].argmax())
+    ref = 0 if mass[0] > 0.3 * mx else int(mass[:max(3, int(math.ceil(T)))].argmax())
     return {'kind': 'loop', 'ref': ref, 'T': T, 'fa': float(ref), 'note': note}
 
 

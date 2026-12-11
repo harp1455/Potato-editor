@@ -27,15 +27,15 @@ def gauss(a, s):
     return out
 
 
-def stroke_mask(f):
-    """테두리 있는 자막 찾기 (vsub.js의 vsMask를 옮긴 것): 밝은 획 바로 옆에 어두운 테두리가 있는 칸."""
-    y = f @ np.array([0.299, 0.587, 0.114], np.float32)
-    bright = y > 0.7; dark = y < 0.3
-    near = np.zeros_like(dark)
-    for dy in (-2, -1, 0, 1, 2):
-        for dx in (-2, -1, 0, 1, 2):
-            near |= np.roll(np.roll(dark, dy, 0), dx, 1)
-    return bright & near
+def stroke_mask(f, r=2):
+    """테두리 있는 자막 찾기 (앱의 core/textmask.js textMask와 같은 계산): 밝고(165↑) 둘레 r칸 안에 85 넘게 어두운 곳이 있는 칸."""
+    V = (f @ np.array([0.299, 0.587, 0.114], np.float32)) * 255
+    H, W = V.shape
+    p = np.pad(V, r, mode='edge'); lo = np.full_like(V, 255.0)
+    for dy in range(2 * r + 1):
+        for dx in range(2 * r + 1):
+            lo = np.minimum(lo, p[dy:dy + H, dx:dx + W])
+    return (V >= 165) & (V - lo >= 85)
 
 
 def edge_energy(F):
@@ -49,7 +49,9 @@ def background(F):
     e = edge_energy(F); lo, hi = e.min(), e.max()
     if hi - lo > 0.15 * hi:
         pick = np.where(e <= lo + 0.03 * (hi - lo))[0]
-        return np.median(F[pick], 0), 'empty-frames'
+        B = np.median(F[pick], 0)
+        if edge_energy(B[None])[0] < lo + 0.35 * (hi - lo) and edge_energy(B[None])[0] < 0.5 * hi:   # 그 프레임들이 정말 비었을 때만
+            return B, 'empty-frames'
     return np.median(F, 0), 'median'
 
 
@@ -121,14 +123,14 @@ def moments(a, xs, ys):
     return {'m': m, 'c': np.array([cx, cy]), 'C': C, 'g2': g2, 'amp': amp}
 
 
-def solve(M, R, sig0=0.7):
+def solve(M, R, sig0=0.7, fix=None):
     """기준(R)과 이 프레임(M)의 모멘트로 자리·크기·회전·진하기·흐림을 구해요."""
     if M is None:
         return None
     Cr = R['C']; ev, Q = np.linalg.eigh(Cr)          # 기준의 두 축
     if np.linalg.det(Q) < 0:                          # 오른손 좌표로 (돌기 방향이 뒤집히지 않게)
         Q = Q.copy(); Q[:, 1] *= -1
-    sig = 0.0; out = None
+    sig = 0.0 if fix is None else fix; out = None
     for _ in range(6):
         C = M['C'] - sig * sig * np.eye(2)
         C2 = Q.T @ C @ Q
@@ -140,6 +142,8 @@ def solve(M, R, sig0=0.7):
         for perm in ((0, 1), (1, 0)):
             if long_ref and perm != (0, 1):
                 continue
+            if not long_ref and ev[1] < 1.3 * ev[0]:   # 거의 동그란 모양은 돌기를 잴 수 없어요
+                perm = (0, 1)
             v = V[:, perm[0]]; ang = math.atan2(v[1], v[0])
             ang = (ang + math.pi / 2) % math.pi - math.pi / 2
             s0 = math.sqrt(lam[perm[0]] / max(ev[0], 1e-6)); s1 = math.sqrt(lam[perm[1]] / max(ev[1], 1e-6))
@@ -152,7 +156,7 @@ def solve(M, R, sig0=0.7):
         op = M['m'] / max(R['m'] * sx * sy, 1e-9)
         sl = (sx + sy) / 2
         st = op * op * sl * sig0 * R['g2'] / max(M['g2'], 1e-12)   # 흐린 정도 (테두리의 날카로움으로)
-        nsig = math.sqrt(max(0.0, st * st - sig0 * sig0))
+        nsig = min(40.0, math.sqrt(max(0.0, st * st - sig0 * sig0))) if fix is None else fix
         out = {'tx': M['c'][0] - R['c'][0], 'ty': M['c'][1] - R['c'][1], 'sx': sx, 'sy': sy, 'r': math.degrees(ang), 'op': op, 'bl': nsig}
         if abs(nsig - sig) < 0.05:
             break
@@ -202,3 +206,40 @@ def stroke_width(a, fillmask):
     ink_m = a > 0.3 * a.max()
     per = (fillmask ^ np.roll(fillmask, 1, 0)).sum() + (fillmask ^ np.roll(fillmask, 1, 1)).sum()
     return max(0.0, (ink_m.sum() - fillmask.sum()) / max(per, 1))
+
+
+def gauss_fft(a, s):
+    """가우스 흐림 (FFT, 큰 흐림도 빠르게)."""
+    if s < 0.3:
+        return a
+    H, W = a.shape
+    fy = np.fft.fftfreq(H)[:, None]; fx = np.fft.rfftfreq(W)[None, :]
+    k = np.exp(-2 * (math.pi * s) ** 2 * (fx * fx + fy * fy))
+    return np.fft.irfft2(np.fft.rfft2(a) * k, s=(H, W))
+
+
+def fit_blur(target, template, guess):
+    """이 프레임 잉크 ≈ 진하기 × 흐린(기준 잉크): 흐림 크기를 찾아요 (px)."""
+    pad = int(min(60, 3 * max(guess, 4)))
+    t = np.pad(target, pad); m = np.pad(template, pad)
+    def err(s, want_op=False):
+        b = gauss_fft(m, s); bb = (b * b).sum()
+        if bb <= 0:
+            return (1e18, 0.0) if want_op else 1e18
+        op = (b * t).sum() / bb
+        e = ((t - op * b) ** 2).sum()
+        return (e, op) if want_op else e
+    grid = [0, 1, 2, 3, 4, 6, 8, 11, 15, 20, 26, 34, 44]
+    E = [err(s) for s in grid]; i = int(np.argmin(E))
+    if 0 < i < len(grid) - 1:
+        lo, hi = grid[i - 1], grid[i + 1]
+        for _ in range(8):
+            a, b = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+            if err(a) < err(b):
+                hi = b
+            else:
+                lo = a
+        sg = (lo + hi) / 2
+    else:
+        sg = float(grid[i])
+    return sg, float(max(0.0, err(sg, True)[1]))

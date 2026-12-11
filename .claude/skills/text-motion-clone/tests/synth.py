@@ -43,7 +43,7 @@ def write_mp4(frames, w, h, fps, path):
     assert p.returncode == 0
 
 
-def make_clip(page, over, path, w=640, h=360, fps=30, dur=2.0, bg='#202830'):
+def make_clip(page, over, path, w=640, h=360, fps=30, dur=2.0, bg='#202830', motions=None):
     ts = [i / fps for i in range(int(round(dur * fps)))]
-    write_mp4(render(page, over, w, h, ts, bg), w, h, fps, path)
+    write_mp4(render(page, over, w, h, ts, bg, motions), w, h, fps, path)
     return ts
