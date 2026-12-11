@@ -21,6 +21,7 @@ import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
 import { srtOf, srtParse } from '../ui/vsub.js';
 import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundRows, masterRow, laneSound } from './vsound.js';   // 소리 끄기·전체 크기·박자 (vsound.js)
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
+import { registerCloneCmds } from '../ui/vclone.js';   // 영상에서 움직임 따오기
 export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
 import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
@@ -1439,6 +1440,7 @@ export const videoRoom = {
         h('h3.sec', null, '움직임'),
         ...(T ? [pickOne('글자마다', o.per || '', PER, v => { if (v) o.per = v; else delete o.per; commit('글자 움직임'); }), o.per ? num('글자 사이', o.gap ?? 0.07, 0.01, 0, v => { o.gap = clamp(v, 0, 2); commit('글자 사이 시간'); }, '초') : null, pickOne('글자 효과', o.tfx || '', TFX, v => { if (v) o.tfx = v; else delete o.tfx; commit('글자 효과'); })] : []),
         anim(o, '나타날 때', 'ain', fxLib().AN_IN), anim(o, '있는 동안', 'aloop', fxLib().AN_LOOP), anim(o, '사라질 때', 'aout', fxLib().AN_OUT),
+        T ? h('div.btn-row', null, btn('영상에서 따오기…', () => run('video.motionClone'), 'MV 같은 영상 속 자막의 움직임을 재서 내 움직임으로 만들어요')) : null,
         h('h3.sec', null, '시간'), ...timeRows(s, o, what),
         h('h3.sec', null, '움직임 점'),
         ...keyRows(o, [['x', '가로', -50, 150, 50, '%'], ['y', '세로', -50, 150, 50, '%'], T ? ['fs', '글자 크기', 0.5, 100, 8, '%'] : ['size', '크기', 1, 400, 30, '%'], ['opacity', '진하기', 0, 100, 1, '%'], ['rot', '회전', -360, 360, 0, '°']], what, () => V.t - o.t0, k => o[k] ?? overDefs(o)[k])];
@@ -2106,6 +2108,7 @@ export function registerVideoCmds() {
   const soundApi = { V, inRoom, seqOf, total, picks, curItem, audioBuffer, focusItem, maxDur, tracksOf, ownTracks };   // 소리·자동 자막 쪽에 건네는 작업실 안쪽 것
   registerSoundCmds(soundApi);   // 소리 끄기·서서히·박자에 장면 맞추기 (vsound.js)
   registerAutocapCmds(soundApi);   // 자동 자막 (ui/vautocap.js)
+  registerCloneCmds(soundApi);   // 영상에서 움직임 따오기 (ui/vclone.js)
   addCmd({ id: 'video.dup', title: '장면 복제', menu: '영상', group: 'scene', keys: 'Ctrl+D', enabled: () => has() && !V.focus, run: () => { const s = seqOf(), made = []; [...s.scenes].forEach(x => { if (!V.sel.has(x.id)) return; const y = { ...JSON.parse(JSON.stringify(x)), id: uid('s') }; s.scenes.splice(s.scenes.indexOf(x) + 1, 0, y); made.push(y.id); }); V.sel = new Set(made); commit(made.length > 1 ? `장면 ${made.length}개 복제` : '장면 복제'); } });   // 움직임 점까지 따로 복사해요 (복제본을 고쳐도 원본은 그대로)
   addCmd({ id: 'video.picCenter', title: '장면 그림 가운데로', menu: null, group: 'pic', words: '위치 가운데 정렬', enabled: any, run: () => picSet('center') });
   addCmd({ id: 'video.picReset', title: '장면 그림 원래대로 (자리·크기·회전)', menu: null, group: 'pic', words: '초기화 위치 크기 회전 뒤집기', enabled: any, run: () => picSet('reset') });

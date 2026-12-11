@@ -208,14 +208,31 @@ def stroke_width(a, fillmask):
     return max(0.0, (ink_m.sum() - fillmask.sum()) / max(per, 1))
 
 
-def gauss_fft(a, s):
-    """가우스 흐림 (FFT, 큰 흐림도 빠르게)."""
+def gauss_zero(a, s):
+    """바깥이 0인 가우스 흐림. 큰 흐림은 상자 흐림 세 번으로 빠르게 (앱 core/mclone.js의 gaussZero와 같은 계산)."""
     if s < 0.3:
         return a
     H, W = a.shape
-    fy = np.fft.fftfreq(H)[:, None]; fx = np.fft.rfftfreq(W)[None, :]
-    k = np.exp(-2 * (math.pi * s) ** 2 * (fx * fx + fy * fy))
-    return np.fft.irfft2(np.fft.rfft2(a) * k, s=(H, W))
+    if s < 3:
+        r = int(math.ceil(s * 3)); x = np.arange(-r, r + 1); k = np.exp(-x * x / (2 * s * s)); k /= k.sum()
+        out = a.astype(np.float64)
+        for ax in (1, 0):
+            p = np.pad(out, [(r, r) if i == ax else (0, 0) for i in range(2)])
+            out = sum(k[i] * np.take(p, np.arange(i, i + out.shape[ax]), axis=ax) for i in range(len(k)))
+        return out
+    n = 3; wI = math.sqrt(12 * s * s / n + 1); wl = int(math.floor(wI))
+    if wl % 2 == 0:
+        wl -= 1
+    wu = wl + 2; m = round((12 * s * s - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4))
+    cur = a.astype(np.float64)
+    for pss in range(n):
+        r = ((wl if pss < m else wu) - 1) // 2; k = 2 * r + 1
+        for ax in (1, 0):
+            p = np.pad(cur, [(r, r) if i == ax else (0, 0) for i in range(2)])
+            c = np.cumsum(p, axis=ax); c = np.concatenate([np.zeros_like(np.take(c, [0], axis=ax)), c], axis=ax)
+            L = cur.shape[ax]
+            cur = (np.take(c, np.arange(k, k + L), axis=ax) - np.take(c, np.arange(0, L), axis=ax)) / k
+    return cur
 
 
 def fit_blur(target, template, guess):
@@ -223,7 +240,7 @@ def fit_blur(target, template, guess):
     pad = int(min(60, 3 * max(guess, 4)))
     t = np.pad(target, pad); m = np.pad(template, pad)
     def err(s, want_op=False):
-        b = gauss_fft(m, s); bb = (b * b).sum()
+        b = gauss_zero(m, s); bb = (b * b).sum()
         if bb <= 0:
             return (1e18, 0.0) if want_op else 1e18
         op = (b * t).sum() / bb

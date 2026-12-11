@@ -3,6 +3,7 @@ import { NS } from '../core/brand.js';
 import * as MB from 'mediabunny';
 import { generate, ready } from '../api/gemini.js';
 import { settings } from '../core/settings.js';
+import { textMask as vsMask } from '../core/textmask.js';
 import { addCmd } from '../core/cmd.js';
 import { download } from '../core/files.js';
 import { toast as say, confirmBox } from './overlay.js';
@@ -43,14 +44,6 @@ const vsClock = (t, ms) => { t = Math.max(0, t); const h = Math.floor(t / 3600),
 const vsParseT = s => { s = String(s || '').trim(); if (!s) return null; const p = s.split(':').map(Number); if (p.some(x => !isFinite(x))) return null; return p.reduce((a, x) => a * 60 + x, 0); };
 
 /* ---- ① 자막 찾기: 글자 획 후보 → 가만히 있는 것만 → 구간 나누기 ---- */
-// 밝고(165↑) 바로 옆(r칸 안)에 훨씬 어두운 곳이 있는 칸 = 테두리·그림자가 있는 글자 획. V = 밝기(색 있는 자막도 잡게 R·G·B 중 큰 값)
-function vsMask(V, W, H, r, M, tmp) {
-  const N = W * H, a = tmp.a, b = tmp.b;
-  for (let y = 0; y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) { let m = 255; const k1 = x + r >= W ? W - 1 : x + r; for (let k = x - r < 0 ? 0 : x - r; k <= k1; k++) { const v = V[o + k]; if (v < m) m = v; } a[o + x] = m; } }
-  for (let y = 0; y < H; y++) { const k0 = y - r < 0 ? 0 : y - r, k1 = y + r >= H ? H - 1 : y + r, o = y * W; for (let x = 0; x < W; x++) { let m = 255; for (let k = k0; k <= k1; k++) { const v = a[k * W + x]; if (v < m) m = v; } b[o + x] = m; } }
-  let n = 0; for (let i = 0; i < N; i++) { const v = V[i], on = v >= 165 && v - b[i] >= 85 ? 1 : 0; M[i] = on; n += on; }
-  return n;
-}
 // 장면은 조금씩 바뀌지만 자막 한 줄은 모든 획이 '같은 순간에 나타나서 같은 순간에 사라져요'.
 // 칸마다 획이 켜진 때·꺼진 때를 적어 두었다가, 켜진 때와 꺼진 때가 같은 칸이 한 무더기 나오면 그게 자막 한 줄이에요.
 function vsTracker(W, H, onSeg) {

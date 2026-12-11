@@ -42,6 +42,45 @@ def warp(img, m, cx, cy):
     return sample(img, sx + cx, sy + cy)
 
 
+def wipe_at(t, cp, d, soft):
+    """드러내기 가림막 (앱 motionfx.js의 wipe와 같은 기울기): 상자 안 자리 t(0~1)의 보이는 정도."""
+    s = max(0.001, soft); st = []
+    stop = lambda u, a: st.append((min(1.0, max(0.0, u)), a))
+    if d == 'center':
+        e = cp * (1 + s) * 0.5; a = 0.5 - e; b = a + s * 0.5
+        for u, al in ((0, 0), (a, 0), (b, 1), (1 - b, 1), (1 - a, 0), (1, 0)):
+            stop(u, al)
+    else:
+        e = cp * (1 + s)
+        if d in ('rtl', 'btt'):
+            stop(1 - e, 0); stop(1 - (e - s), 1)
+        else:
+            stop(e - s, 1); stop(e, 0)
+    st.sort(key=lambda x: x[0])
+    xs = np.array([u for u, _ in st]); ys = np.array([a for _, a in st], float)
+    return np.interp(t, xs, ys) if len(set(xs)) == len(xs) else _interp_dup(t, xs, ys)
+
+
+def _interp_dup(t, xs, ys):
+    t = np.asarray(t, float); out = np.empty_like(t)
+    for i, v in np.ndenumerate(t):
+        if v <= xs[0]:
+            out[i] = ys[0]
+        elif v >= xs[-1]:
+            out[i] = ys[-1]
+        else:
+            j = next(j for j in range(len(xs) - 1) if xs[j] <= v <= xs[j + 1])
+            out[i] = ys[j] + (ys[j + 1] - ys[j]) * (v - xs[j]) / (xs[j + 1] - xs[j]) if xs[j + 1] > xs[j] else ys[j + 1]
+    return out
+
+
+def wipe_mask(shape, x0, y0, w, h, o):
+    H, W = shape; d = o.get('cpDir', 'ltr')
+    if d in ('ttb', 'btt'):
+        return np.repeat(wipe_at((np.arange(H) + 0.5 - y0) / h, o['cp'], d, o.get('cpSoft', 0.15))[:, None], W, 1)
+    return np.repeat(wipe_at((np.arange(W) + 0.5 - x0) / w, o['cp'], d, o.get('cpSoft', 0.15))[None, :], H, 0)
+
+
 # ---------------- 읽기 ----------------
 
 def auto_box(path, info, start, end):
@@ -502,7 +541,10 @@ def run(path, box=None, start=None, end=None, kind='auto', fill=None, out='.', n
                 p = ((t - place_t0) / dur) % 1.0
             o = AN.anim_at(motion, p, gw_, gh_, base * k, Rm)
             mtx = AN.apply_matrix(o)
-            img = warp(gd if rgb else ga, mtx, cx, cy) * o['op']
+            src = gd if rgb else ga
+            if o.get('cp', 1.0) < 0.999:      # 드러내기: 요소 상자 안에서 cp만큼만 보여요
+                src = src * wipe_mask(src.shape[:2], cx - gw_ / 2, cy - gh_ / 2, gw_, gh_, o)[(...,) + ((None,) if src.ndim == 3 else ())]
+            img = warp(src, mtx, cx, cy) * o['op']
             if o.get('bl', 0) > 0.3:
                 img = M.gauss(img, o['bl'])
             acc = acc + img

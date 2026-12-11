@@ -277,3 +277,15 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .optbar:has(.cpx-open) { gap: 6px; }
 .optbar:has(.cpx-open) .opt input.range { width: 52px; }
 .optbar .opt-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 영상에서 움직임 따오기 */
+.vclone { display: grid; gap: 8px; }
+.vclone-stage { position: relative; background: #000; border-radius: 6px; overflow: hidden; }
+.vclone-stage video { display: block; width: 100%; max-height: 46vh; object-fit: contain; }
+.vclone-stage .vclone-box { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: crosshair; touch-action: none; }
+.vclone-view { display: grid; gap: 6px; }
+.vclone-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vclone-pair figure { margin: 0; display: grid; gap: 4px; }
+.vclone-pair figcaption { font-size: 12px; opacity: .75; text-align: center; }
+.vclone-pic { width: 100%; height: auto; background: #111; border-radius: 4px; image-rendering: auto; }
+.vclone progress { width: 100%; }

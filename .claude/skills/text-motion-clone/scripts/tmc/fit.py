@@ -43,7 +43,8 @@ def fit_ease(u, D, Y, w):
             y1, y2 = np.clip(sol, -1.5, 2.5)
             E = b1 * y1 + b2 * y2 + b3
             res = Y - D[None] * E[:, None]
-            cost = float(((res ** 2) * w[None]).sum())
+            # 값이 몇 개 없으면 여러 이징이 똑같이 잘 맞아요: 곧은 쪽(x1≈y1, x2≈y2)을 아주 조금 더 좋게 쳐서 늘 같은 답을 골라요
+            cost = float(((res ** 2) * w[None]).sum()) + 1e-3 * ((x1 - y1) ** 2 + (x2 - y2) ** 2)
             if best is None or cost < best[0]:
                 best = (cost, [float(x1), float(y1), float(x2), float(y2)], res)
     return best[1], best[2]
