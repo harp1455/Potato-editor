@@ -3,6 +3,7 @@
 import { hosts } from '../ui/hosts.js';
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
+import { registerMotions, myAt, isMy, keepInProject, myMotions, nameOf as motionName, KINDS as MKINDS, SLOT as MSLOT, liveName, lookFile, readLookFile, takeMotions, LOOK_EXT, looksUsing, dropMotion, updateMotion } from '../core/motion.js';   // 내 움직임 (바깥에서 만든 움직임, 꾸밈 파일)
 import { h, icon, drag, clamp } from '../ui/dom.js';
 import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
 import { runJob, aiLoad } from '../core/ai.js';
@@ -184,7 +185,9 @@ function drawScene(g, x, w, h, p = 0) {
 }
 // 움짤 연출(8.x에서 가져온 것): 움직임 97가지, 장면 넘김 196가지, 입자·화면 효과. 처음 쓸 때 한 번 준비해요
 let FXM = null;
-export const fxLib = () => FXM || (FXM = makeFx({ newCanvas: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, clamp, uid: () => uid('f'), gsTotal: () => (seqOf() ? total(seqOf()) : 0), gs: { get set() { return { bg: (seqOf() || {}).bg || '#000000' }; } } }));
+export const fxLib = () => FXM || (registerMotions(FXM = makeFx({ newCanvas: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, clamp, uid: () => uid('f'), gsTotal: () => (seqOf() ? total(seqOf()) : 0), gs: { get set() { return { bg: (seqOf() || {}).bg || '#000000' }; } } })), FXM);
+// 움직임 한 칸의 모양: 내 움직임(my:)은 새 칸까지 계산하는 myAt, 나머지는 엔진 그대로
+export const animVal = (F, n, p, w, h, base) => (isMy(n) ? myAt(n, p, w, h, base) : F.animAt(n, p, w, h, base));
 const frac = v => v - Math.floor(v), strHash = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 let glA = null, glB = null;
 function glTrans(g, s, prev, x, k, p, w, h) {
@@ -290,7 +293,7 @@ function drawGlyphs(g, o, lt, k, w, h) {
     else if (o.tfx === 'shiver') { const f = Math.floor(lt * 24); dx += (hash1(f, q.i) - 0.5) * gw * 0.08; dy += (hash1(q.i, f) - 0.5) * gw * 0.08; } else if (o.tfx === 'flicker') a *= hash1(Math.floor(lt * 12), q.i) > 0.22 ? 1 : 0.3;
     const neon = o.tfx === 'neon' ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(lt * Math.PI * 2))) * 16 * base : 0, j = o.tfx === 'glitch' ? hash1(Math.floor(lt * 12), 7.7) : 1, gl = j < 0.35 ? (j - 0.17) * gh * 0.5 : 0;
     g.save(); g.translate((q.x - G.W / 2) * k + dx, (q.y - G.H / 2) * k + dy); if (rot) g.rotate(rot); g.globalAlpha *= a;
-    if (o.per === 'each' && o.ain && F.ANIM_CSS[o.ain.n]) { const p = (lt - d) / ad; if (p < 0) { g.restore(); continue; } if (p < 1) F.animApply(g, F.animAt(o.ain.n, p, gw, gh, base)); }
+    if (o.per === 'each' && o.ain && F.ANIM_CSS[o.ain.n]) { const p = (lt - d) / ad; if (p < 0) { g.restore(); continue; } if (p < 1) F.animApply(g, animVal(F, o.ain.n, p, gw, gh, base)); }
     if (blur > 0.3 || rainbow || neon) g.filter = `${blur > 0.3 ? `blur(${blur.toFixed(1)}px) ` : ''}${rainbow ? `hue-rotate(${Math.round((lt * 140 + q.i * 32) % 360)}deg) ` : ''}${neon ? `drop-shadow(0 0 ${neon.toFixed(1)}px ${o.glowColor || '#ff3fa4'})` : ''}`.trim();
     g.drawImage(q.c, -gw / 2, -gh / 2, gw, gh);
     if (gl) { g.globalAlpha *= 0.55; g.filter = 'hue-rotate(160deg) saturate(3)'; g.drawImage(q.c, -gw / 2 + gl, -gh / 2, gw, gh); g.filter = 'hue-rotate(260deg) saturate(3)'; g.drawImage(q.c, -gw / 2 - gl * 0.6, -gh / 2 + gl * 0.15, gw, gh); }   // 지지직: 색이 어긋난 그림자가 잠깐씩
@@ -332,7 +335,7 @@ export function renderSeq(g, s, t, w, h) {
     g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100); if (r) g.rotate(r * DEG); if (o.flip) g.scale(-1, 1);
     if (o.blend) g.globalCompositeOperation = blendOp(o);   // 섞는 법 (vtrack.js)
     // 나타날 때 · 있는 동안 · 사라질 때의 움직임
-    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, F.animAt(n, clamp(p, 0, 1), dw, dh, base));
+    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, animVal(F, n, clamp(p, 0, 1), dw, dh, base));
       if (o.aloop) on(o.aloop.n, frac(lt / Math.max(0.1, o.aloop.d || 1)));
       if (o.ain && !o.per && lt < (o.ain.d || 0.6)) on(o.ain.n, lt / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
     if (o.mask && maskDraw(g, o, b, dw, dh)) { g.restore(); continue; }   // 가리기 (vtrack.js)
@@ -455,6 +458,7 @@ async function audLoad(a) {
 let cachePid = null, cacheGen = 0;
 const letGo = el => { el.pause(); URL.revokeObjectURL(el.src); el.removeAttribute('src'); el.load(); };
 onChange(() => {
+  if (FXM && state.project.motions) registerMotions();   // 작업에 담긴 내 움직임 (다른 컴퓨터에서 만든 것도)
   const id = state.project && state.project.id; if (id === cachePid || grabbing()) return; cachePid = id; cacheGen++;
   // 앞 작업의 재생 막대·고른 장면·고른 글자는 새 작업에 맞지 않아요 (넣는 자리가 엉뚱한 곳이 되지 않게 처음부터)
   if (V.playing) { V.playing = false; cancelAnimationFrame(V.raf); } V.rate = 1; V.stopAt = null; V.t = 0; V.sel = new Set(); V.focus = null;
@@ -730,15 +734,16 @@ export const TPRE = [
   ['짜잔!', { color: '#ffffff', sc: '#ff8a00', sw: 12, ain: ['jackInTheBox', 0.8], aloop: ['tada', 1.5], aout: ['bounceOut', 0.6] }],
   ['경첩 퇴장', { color: '#ffffff', sc: '#111111', sw: 10, ain: ['rollIn', 0.8], aout: ['hinge', 1.6] }],
 ];
-const LOOKS = ['color', 'sc', 'sw', 'bold', 'glow', 'glowColor', 'box', 'boxColor', 'boxA', 'per', 'gap', 'tfx', 'ain', 'aloop', 'aout'];
+export const LOOKS = ['color', 'sc', 'sw', 'bold', 'glow', 'glowColor', 'box', 'boxColor', 'boxA', 'per', 'gap', 'order', 'tfx', 'ain', 'aloop', 'aout'];
 function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] of Object.entries(P)) o[k] = Array.isArray(v) ? { n: v[0], d: v[1] } : v; }
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
 const MINE = [...LOOKS, 'font'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
 pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
-function wearLook(o, L) {
+export function wearLook(o, L) {
   const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }
+  for (const k of ['ain', 'aloop', 'aout']) if (o[k] && isMy(o[k].n)) { o[k].n = liveName(o[k].n); keepInProject(o[k].n); }   // 내 움직임은 작업에도 한 벌
   // 다른 작업에 넣은 글꼴 파일("이름" 하나): 꾸밈에 담아 둔 파일을 이 작업에도 넣어요. 담아 두지 않았으면(내 컴퓨터 글꼴 등) 없다고 알려 줘요
   const f = o.font, here = !/^"[^"]+"$/.test(f || '') || FONTS.some(x => x[0] === f) || (settings.get('localFonts') || []).some(n => `"${n}"` === f) || (state.project.fonts || []).some(x => `"${x.name}"` === f);
   if (here) return;
@@ -760,6 +765,41 @@ async function dropLook(L) {
   if (!await confirmBox('내 꾸밈 지우기', `'${L.name}' 꾸밈을 지울까요? 이 컴퓨터의 모든 작업에서 사라져요. 이미 입힌 글자는 그대로예요.`, '지우기', true)) return;
   settings.set('videoLooks', myLooks().filter(x => x.id !== L.id)); emit(); toast(`'${L.name}' 꾸밈을 지웠어요.`);
 }
+// 움직임 고르는 목록의 '내 움직임' 묶음 (그 칸에 맞는 것만: 나타날 때 / 있는 동안 / 사라질 때)
+function myAnimOpts(o, key) {
+  const kind = Object.keys(MSLOT).find(k => MSLOT[k] === key), L = myMotions().filter(m => m.kind === kind), cur = o[key] && isMy(o[key].n) ? o[key].n : null;
+  const opts = L.map(m => h('option', { value: motionName(m), selected: cur === motionName(m) }, m.name));
+  if (cur && !L.some(m => motionName(m) === cur)) opts.push(h('option', { value: cur, selected: true }, `${fxLib().AN_KO[cur] || '내 움직임'} (이 작업에 담긴 것)`));
+  return opts.length ? [h('optgroup', { label: '내 움직임' }, opts)] : [];
+}
+// 꾸밈 파일(.potelook.json): 꾸밈과 그 꾸밈이 쓰는 내 움직임을 한 파일로 주고받아요
+async function lookExport(L) {
+  const name = `${String(L.name).replace(/[\\/:*?"<>|]/g, '_')}${LOOK_EXT}`;
+  if (await download(new Blob([JSON.stringify(lookFile(L, LOOKS), null, 2)], { type: 'application/json' }), name)) toast(`'${name}'로 저장했어요. 다른 컴퓨터의 포테 스튜디오에서 '꾸밈 파일 불러오기'로 넣어요.`);
+}
+export function lookImport(files) {
+  const go = async f => {
+    let R; try { R = readLookFile(JSON.parse(await f.text()), LOOKS); } catch (e) { toast(`'${f.name}'을 불러오지 못했어요. ${e instanceof SyntaxError ? '꾸밈 파일 모양이 아니에요.' : e.message}`, 'err'); return; }
+    const had = myLooks().find(x => x.name === R.name); let mode = 'add';
+    if (had) { mode = await new Promise(res => dialog({ title: '같은 이름의 꾸밈', body: h('p.dlg-text', null, `'${R.name}' 꾸밈이 이미 있어요. 불러온 꾸밈으로 바꿀까요, 둘 다 둘까요?`), buttons: [{ label: '그만두기', run: () => res(null) }, { label: '둘 다 두기', run: () => res('both') }, { label: '바꾸기', primary: true, run: () => res('swap') }], onClose: () => res(null) })); if (!mode) return; }
+    if (mode !== 'swap' && myLooks().length >= LOOKS_MAX) { toast(`내 꾸밈은 ${LOOKS_MAX}가지까지 저장해요. 안 쓰는 꾸밈을 지우고 다시 불러와 주세요.`, 'err'); return; }
+    let look; try { look = takeMotions(R); } catch (e) { toast(e.message, 'err'); return; }
+    let name = R.name; if (mode === 'both') { let k = 2; while (myLooks().some(x => x.name === `${R.name} (${k})`)) k++; name = `${R.name} (${k})`; }
+    settings.set('videoLooks', mode === 'swap' ? myLooks().map(x => (x.id === had.id ? { ...x, look } : x)) : [...myLooks(), { id: uid('l'), name, look }]); emit();
+    const n = R.motions.length;
+    toast(`'${name}' 꾸밈을 불러왔어요.${n ? ` 움직임 ${n}가지도 '내 움직임'에 넣었어요.` : ''}${R.dropped.length ? ` 이 판에서 모르는 칸은 빼고 넣었어요: ${R.dropped.join(', ')}` : ''}`, '');
+  };
+  if (files) { (async () => { for (const f of files) await go(f); })(); return; }
+  const i = h('input', { type: 'file', accept: '.json,application/json', multiple: true }); i.onchange = async () => { for (const f of i.files) await go(f); }; i.click();
+}
+// 내 움직임 지우기: 쓰는 꾸밈이 있으면 알려 주고 물어봐요 (이미 입힌 글자와 작업은 작업에 담긴 것으로 그대로 움직여요)
+async function motionDrop(m) {
+  const by = looksUsing(m.id);
+  const msg = by.length ? `'${m.name}' 움직임을 이 꾸밈이 써요: ${by.join(', ')}. 지우면 이 꾸밈을 새로 입힐 때 그 움직임이 빠져요. 이미 입힌 글자는 그대로 움직여요. 지울까요?` : `'${m.name}' 움직임을 지울까요? 이 컴퓨터의 움직임 목록에서 사라져요. 이미 입힌 글자는 그대로 움직여요.`;
+  if (!await confirmBox('내 움직임 지우기', msg, '지우기', true)) return;
+  dropMotion(m.id); emit(); toast(`'${m.name}' 움직임을 지웠어요.`);
+}
+async function motionRename(m) { const n = String(await askText('움직임 이름', m.name, '바꾸기') || '').trim().slice(0, 40); if (!n || n === m.name) return; updateMotion(m.id, { name: n }); emit(); }
 // 내 꾸밈 단추 앞의 작은 견본: 글자 색·테두리·후광을 '가' 한 글자로 보여 줘요
 function lookChip(L) {
   const p = L.look || {}, col = (v, d) => (/^#[0-9a-f]{3,8}$/i.test(v || '') ? v : d), sc = col(p.sc, '#000000'), out = (p.sw ?? 12) > 0 ? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => `${x}px ${y}px 0 ${sc}`) : [];
@@ -1252,7 +1292,7 @@ export const videoRoom = {
     side.addEventListener('keydown', e => { if (e.key === 'Escape' && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); e.stopPropagation(); e.target.blur(); } });   // Esc = 다 적었어요
     let lastFocus = '';
     const paintSide = () => {
-      const s = seqOf(), now = JSON.stringify([s, [...V.sel], V.focus, picked.size, state.project.media.length, (state.project.fonts || []).length, (settings.get('localFonts') || []).length, myLooks().map(L => L.id), (state.project.pages || []).length, state.project.canvases.length]);
+      const s = seqOf(), now = JSON.stringify([s, [...V.sel], V.focus, picked.size, state.project.media.length, (state.project.fonts || []).length, (settings.get('localFonts') || []).length, myLooks().map(L => L.id), myMotions().map(m => m.id + m.rev + m.name), (state.project.pages || []).length, state.project.canvases.length]);
       if (!force && !pending && !wantFocus && now === sig && s === sigOf) return;
       const f = fieldOf(document.activeElement);
       if (f && f === typed) { pending = true; return; }   // 칸을 떠나면(focusout) 다시 그려요
@@ -1357,7 +1397,7 @@ export const videoRoom = {
         h('div.btn-row', null, h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': '앞으로 옮기기', onclick: () => run('video.left') }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': '뒤로 옮기기', onclick: () => run('video.right') }, icon('down')), h('span.grow'), h('button.icon-btn', { title: '장면 지우기 (Delete)', 'aria-label': '장면 지우기', onclick: () => run('video.delete') }, icon('trash')))];
     };
     // ---- 고른 것 하나 ----
-    const anim = (o, label, key, list) => h('div.field-row.anim', null, h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { if (e.target.value) o[key] = { n: e.target.value, d: (o[key] && o[key].d) || (key === 'aloop' ? 1.2 : 0.6) }; else delete o[key]; commit('얹는 것 움직임'); } }, [h('option', { value: '' }, '없음'), ...list.map(n => h('option', { value: n, selected: !!o[key] && o[key].n === n }, fxLib().AN_KO[n] || n))])), o[key] ? num('', o[key].d, 0.1, 0.1, v => { o[key].d = clamp(v, 0.1, 20); commit('얹는 것 움직임 길이'); }, '초', `${label} 걸리는 시간`) : null);
+    const anim = (o, label, key, list) => h('div.field-row.anim', null, h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { if (e.target.value) { o[key] = { n: e.target.value, d: (o[key] && o[key].d) || (key === 'aloop' ? 1.2 : 0.6) }; keepInProject(e.target.value); } else delete o[key]; commit('얹는 것 움직임'); } }, [h('option', { value: '' }, '없음'), ...list.map(n => h('option', { value: n, selected: !!o[key] && o[key].n === n }, fxLib().AN_KO[n] || n)), ...myAnimOpts(o, key)])), o[key] ? num('', o[key].d, 0.1, 0.1, v => { o[key].d = clamp(v, 0.1, 20); commit('얹는 것 움직임 길이'); }, '초', `${label} 걸리는 시간`) : null);
     const capPanel = (s, c) => [
       h('textarea.text.area', { rows: 2, 'aria-label': '자막', 'data-k': c.id, value: c.text, oninput: e => { c.text = e.target.value; draw(); }, onchange: () => commit('자막 고치기') }),
       ...timeRows(s, c, '자막'),
@@ -1370,9 +1410,10 @@ export const videoRoom = {
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
         T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요')))], false) : null,
-        T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', null, btn([lookChip(L), L.name], () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요`),
+        T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', { oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '입히기', run: () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); } }, { label: '파일로 내보내기…', run: () => lookExport(L) }, { label: '꾸밈 파일 불러오기…', run: () => lookImport() }, '-', { label: '지우기', run: () => dropLook(L) }], e.clientX, e.clientY); } }, btn([lookChip(L), L.name], () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요. 우클릭하면 파일로 내보내기`),
           h('button.icon-btn', { title: `'${L.name}' 꾸밈 지우기`, 'aria-label': `${L.name} 꾸밈 지우기`, onclick: () => dropLook(L) }, icon('trash'))))),
-          h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요.')], false) : null,
+          h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook'), cbtn('꾸밈 파일 불러오기…', 'video.lookImport')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요. 꾸밈을 우클릭하면 파일로 내보내요.'),
+          myMotions().length ? [h('h3.sec', null, `내 움직임 ${myMotions().length}가지`), h('div.vid-pre', null, myMotions().map(m => h('span.btn-row', null, h('span', { style: 'font-size:12px;padding:0 4px', title: `${MKINDS[m.kind]} 목록에 있어요` }, `${m.name} · ${MKINDS[m.kind]}`), h('button.icon-btn', { title: `'${m.name}' 이름 바꾸기`, 'aria-label': `${m.name} 움직임 이름 바꾸기`, onclick: () => motionRename(m), style: 'font-size:11px;width:auto;padding:0 5px' }, '이름'), h('button.icon-btn', { title: `'${m.name}' 움직임 지우기`, 'aria-label': `${m.name} 움직임 지우기`, onclick: () => motionDrop(m) }, icon('trash')))))] : null], false) : null,
         T ? fontSel(o, '글자') : null,
         h('div.field-row', null, T ? num('글자 크기', +(o.fs ?? 8).toFixed(2), 0.5, 0.5, v => { o.fs = clamp(v, 0.5, 100); commit('글자 크기'); }, '%') : num('크기', o.size ?? 30, 1, 1, v => { o.size = clamp(v, 1, 400); commit('얹는 그림 크기'); }, '%'), num('진하기', Math.round((o.opacity ?? 1) * 100), 5, 0, v => { o.opacity = clamp(v, 0, 100) / 100; commit(what + ' 진하기'); }, '%')),
         T ? h('div.field-row', null, paint('색', o.color || '#ffffff', v => { o.color = v; commit('글자 색'); }), tick('굵게', o.bold !== false, v => { if (v) delete o.bold; else o.bold = false; commit('글자 굵기'); })) : null,
@@ -2051,6 +2092,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.dupItem', title: '고른 자막·글자·효과·소리 복제', menu: null, group: 'item', keys: 'Ctrl+D', words: '얹는 것 복사', enabled: item, run: dupItem });
   addCmd({ id: 'video.delItem', title: '고른 자막·글자·효과·소리 지우기', menu: null, group: 'item', words: '얹는 것 빼기 삭제 delete', enabled: item, run: delItem });
   addCmd({ id: 'video.playItem', title: '고른 것이 나오는 부분만 재생', menu: null, group: 'item', words: '미리 보기 한 번', enabled: item, run: playItem });
+  addCmd({ id: 'video.lookImport', title: '꾸밈 파일 불러오기…', menu: null, words: '내 꾸밈 스타일 프리셋 불러오기 가져오기 파일 potelook 움직임', enabled: () => inRoom(), run: () => lookImport() });
   addCmd({ id: 'video.saveLook', title: '고른 글자 꾸밈을 내 꾸밈으로 저장…', menu: null, group: 'item', words: '내 스타일 프리셋 저장 글자 모양', enabled: () => inRoom() && !!curItem() && V.focus.k === 'over' && curItem().o.text != null, run: () => saveLook(curItem().o) });
   addCmd({ id: 'video.audFit', title: '고른 소리를 전체 길이에 깔기', menu: null, group: 'item', words: '배경음 반복 되풀이 bgm loop', enabled: () => inRoom() && !!curItem() && V.focus.k === 'aud', run: audFit });
   const soundApi = { V, inRoom, seqOf, total, picks, curItem, audioBuffer, focusItem, maxDur, tracksOf, ownTracks };   // 소리·자동 자막 쪽에 건네는 작업실 안쪽 것

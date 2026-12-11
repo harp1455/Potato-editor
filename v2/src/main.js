@@ -1019,6 +1019,7 @@ async function start() {
   import('./rooms/cut.js').then(f => { window.__potato.cut = f; });
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
+  import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   window.__potato.liq = { makeField, stroke, warp };
   window.__potato.tidy = tidyMedia; import('./core/store.js').then(f => { window.__potato.store = f; });
   import('./ui/bin.js').then(f => { window.__potato.picked = f.picked; });
