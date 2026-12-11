@@ -1,0 +1,9 @@
+# 실제 영상 클립·결과물은 저장소에 넣지 않아요
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4v
+tmc-out/
+dist/
+__pycache__/
