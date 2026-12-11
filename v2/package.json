@@ -1,6 +1,6 @@
 {
   "name": "pote-studio",
-  "version": "2.0.0-beta.5",
+  "version": "2.0.0-beta.6",
   "description": "포테 스튜디오 (감자 편집기 2.0 정식판)",
   "scripts": {
     "build": "node build.mjs",
