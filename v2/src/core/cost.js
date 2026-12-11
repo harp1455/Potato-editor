@@ -92,9 +92,11 @@ export function calOf(job, model) {
 // 일 하나에 쓴 금액 재기: 시작할 때 부르고, 끝나면 end(잘 끝났는지)로 그동안 그 종류(kind)의 요청에 쓴 금액(달러)을 받아요.
 // 요청이 하나도 없었으면 null. 잘 끝났고 금액을 알면 보정 기록에 남겨요
 export function costRun(job, model, est, kind) {
-  const t0 = Date.now();
+  // 시작할 때 맨 위(가장 새) 기록을 기억해 두고, 그 위에 새로 쌓인 것만 세요. 시각(밀리초)으로만 가르면 바로 앞 일과 같은 밀리초에 끝난 요청이 두 번 세어졌어요
+  const t0 = Date.now(), key = r => JSON.stringify(r), h0 = usageLog()[0], k0 = h0 ? key(h0) : null;
   return { t0, end(ok) {
-    const L = usageLog().filter(r => r.t >= t0 && (!kind || r.kind === kind)); if (!L.length) return null;
+    const all = usageLog(); let i = k0 == null ? all.length : all.findIndex(r => key(r) === k0); if (i < 0) i = all.filter(r => r.t >= t0).length;
+    const L = all.slice(0, i).filter(r => !kind || r.kind === kind); if (!L.length) return null;
     const usd = L.reduce((a, r) => a + (costOf(r) || 0), 0);
     if (ok && est > 0 && usd > 0) try { localStorage.setItem(CAL, JSON.stringify([{ t: Date.now(), job, model, est, usd }, ...calLog()].slice(0, 120))); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
     return usd;
