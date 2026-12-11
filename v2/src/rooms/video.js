@@ -3,6 +3,7 @@
 import { hosts } from '../ui/hosts.js';
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
+import { mergeFx, fxOn, lookOf as fxLook, rankOf, maxRank, drawFx, cpForGlyph } from '../core/motionfx.js';   // 내 움직임의 새 칸(흐림·드러내기·자간·후광·색·색 번짐)과 글자 순서
 import { registerMotions, myAt, isMy, keepInProject, myMotions, nameOf as motionName, KINDS as MKINDS, SLOT as MSLOT, liveName, lookFile, readLookFile, takeMotions, LOOK_EXT, looksUsing, dropMotion, updateMotion } from '../core/motion.js';   // 내 움직임 (바깥에서 만든 움직임, 꾸밈 파일)
 import { h, icon, drag, clamp } from '../ui/dom.js';
 import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
@@ -277,15 +278,17 @@ function glyphsOf(o, color) {
   const ok = fontReady(o), fs = PIC_FS, lines = String(o.text || ' ').split('\n'), font = fontStr(o), pad = padOf(o, fs), m = document.createElement('canvas').getContext('2d'); m.font = font;
   const rows = lines.map(l => { const seg = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(l)].map(x => x.segment) : Array.from(l); return seg.map(ch => ({ ch, w: m.measureText(ch).width })); });
   const W = Math.ceil(Math.max(1, ...rows.map(r => r.reduce((a, x) => a + x.w, 0))) + pad * 2), H = Math.ceil(lines.length * fs * 1.25 + pad * 2), list = []; let i = 0;
-  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++ }); } x += q.w; } });
-  G = { W, H, list }; if (ok) { if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); } return G;
+  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; let j = 0; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++, li, j: j++ }); } x += q.w; } });
+  const cnt = []; for (const q of list) cnt[q.li] = (cnt[q.li] || 0) + 1;
+  G = { W, H, list, cnt }; if (ok) { if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); } return G;
 }
 // k = 글자 그림 1px이 화면에서 몇 px인지
-function drawGlyphs(g, o, lt, k, w, h) {
-  const rainbow = o.tfx === 'rainbow', G = glyphsOf(o, rainbow ? '#ff4040' : (o.color || '#ffffff')), F = fxLib(), gap = o.gap ?? 0.07, base = Math.min(w, h) / 1000, ad = (o.ain && o.ain.d) || 0.6;
+// X = 줄 전체에 걸린 내 움직임의 새 칸 (있는 동안·사라질 때), 글자마다의 새 칸은 나타날 때 움직임에서
+function drawGlyphs(g, o, lt, k, w, h, X) {
+  const rainbow = o.tfx === 'rainbow', L = fxLook(o, X), G = glyphsOf(L, rainbow ? '#ff4040' : (L.color || '#ffffff')), F = fxLib(), gap = o.gap ?? 0.07, base = Math.min(w, h) / 1000, ad = (o.ain && o.ain.d) || 0.6, n = G.list.length, ls0 = (X && X.ls) || 0;
   if (o.box) { const sw = PIC_FS * (o.sw ?? 12) / 100, bx = padOf(o, PIC_FS) - PIC_FS * 0.3 - sw / 2 - 2; boxBehind(g, o, (bx - G.W / 2) * k, (bx - G.H / 2) * k, (G.W - bx * 2) * k, (G.H - bx * 2) * k, PIC_FS * k); }
   for (const q of G.list) {
-    const d = q.i * gap, gw = q.c.width * k, gh = q.c.height * k; let a = 1, blur = 0, dy = 0, dx = 0, rot = 0;
+    const d = rankOf(o.order, q.i, n, o.text) * gap, gw = q.c.width * k, gh = q.c.height * k; let a = 1, blur = 0, dy = 0, dx = 0, rot = 0, Xg = X ? cpForGlyph(X, q.x - q.c.width / 2, q.c.width, G.W) : null;
     if (o.per === 'type') { if (lt < d) continue; }
     else if (o.per === 'blur') { const p = clamp((lt - d) / 0.45, 0, 1); if (p <= 0) continue; a = p; blur = (1 - p) * 14 * k * 4; }
     else if (o.per === 'drop') { const p = clamp((lt - d) / 0.4, 0, 1); if (p <= 0) continue; const e = 1 - Math.pow(1 - p, 3); a = Math.min(1, p * 2); dy = -(1 - e) * G.H * k * 0.9; }
@@ -293,9 +296,11 @@ function drawGlyphs(g, o, lt, k, w, h) {
     else if (o.tfx === 'shiver') { const f = Math.floor(lt * 24); dx += (hash1(f, q.i) - 0.5) * gw * 0.08; dy += (hash1(q.i, f) - 0.5) * gw * 0.08; } else if (o.tfx === 'flicker') a *= hash1(Math.floor(lt * 12), q.i) > 0.22 ? 1 : 0.3;
     const neon = o.tfx === 'neon' ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(lt * Math.PI * 2))) * 16 * base : 0, j = o.tfx === 'glitch' ? hash1(Math.floor(lt * 12), 7.7) : 1, gl = j < 0.35 ? (j - 0.17) * gh * 0.5 : 0;
     g.save(); g.translate((q.x - G.W / 2) * k + dx, (q.y - G.H / 2) * k + dy); if (rot) g.rotate(rot); g.globalAlpha *= a;
-    if (o.per === 'each' && o.ain && F.ANIM_CSS[o.ain.n]) { const p = (lt - d) / ad; if (p < 0) { g.restore(); continue; } if (p < 1) F.animApply(g, animVal(F, o.ain.n, p, gw, gh, base)); }
+    if (o.per === 'each' && o.ain && F.ANIM_CSS[o.ain.n]) { const p = (lt - d) / ad; if (p < 0) { g.restore(); continue; } if (p < 1) { const v = animVal(F, o.ain.n, p, gw, gh, base); F.animApply(g, v); Xg = mergeFx(Xg, v); } }
+    const ls = ls0 + (Xg && Xg !== X && Xg.ls != null ? Xg.ls - ls0 : 0); if (ls) g.translate(ls * PIC_FS * (q.j - ((G.cnt[q.li] || 1) - 1) / 2) * k, 0);   // 자간 (em)
     if (blur > 0.3 || rainbow || neon) g.filter = `${blur > 0.3 ? `blur(${blur.toFixed(1)}px) ` : ''}${rainbow ? `hue-rotate(${Math.round((lt * 140 + q.i * 32) % 360)}deg) ` : ''}${neon ? `drop-shadow(0 0 ${neon.toFixed(1)}px ${o.glowColor || '#ff3fa4'})` : ''}`.trim();
-    g.drawImage(q.c, -gw / 2, -gh / 2, gw, gh);
+    if (fxOn(Xg)) { const Lq = fxLook(o, Xg), c = Lq === L ? q.c : (glyphsOf(Lq, rainbow ? '#ff4040' : (Lq.color || '#ffffff')).list[G.list.indexOf(q)] || q).c, s2 = c.width / q.c.width; drawFx(g, c, -gw * s2 / 2, -gh * (c.height / q.c.height) / 2, gw * s2, gh * (c.height / q.c.height), Xg); }
+    else g.drawImage(q.c, -gw / 2, -gh / 2, gw, gh);
     if (gl) { g.globalAlpha *= 0.55; g.filter = 'hue-rotate(160deg) saturate(3)'; g.drawImage(q.c, -gw / 2 + gl, -gh / 2, gw, gh); g.filter = 'hue-rotate(260deg) saturate(3)'; g.drawImage(q.c, -gw / 2 - gl * 0.6, -gh / 2 + gl * 0.15, gw, gh); }   // 지지직: 색이 어긋난 그림자가 잠깐씩
     g.restore();
   }
@@ -335,11 +340,14 @@ export function renderSeq(g, s, t, w, h) {
     g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100); if (r) g.rotate(r * DEG); if (o.flip) g.scale(-1, 1);
     if (o.blend) g.globalCompositeOperation = blendOp(o);   // 섞는 법 (vtrack.js)
     // 나타날 때 · 있는 동안 · 사라질 때의 움직임
-    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => F.ANIM_CSS[n] && F.animApply(g, animVal(F, n, clamp(p, 0, 1), dw, dh, base));
+    let X = null;   // 내 움직임의 새 칸 (흐림·드러내기·자간·후광·색·색 번짐)
+    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => { if (!F.ANIM_CSS[n]) return; const v = animVal(F, n, clamp(p, 0, 1), dw, dh, base); F.animApply(g, v); X = mergeFx(X, v); };
       if (o.aloop) on(o.aloop.n, frac(lt / Math.max(0.1, o.aloop.d || 1)));
       if (o.ain && !o.per && lt < (o.ain.d || 0.6)) on(o.ain.n, lt / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
     if (o.mask && maskDraw(g, o, b, dw, dh)) { g.restore(); continue; }   // 가리기 (vtrack.js)
-    if (o.text != null && (o.per || o.tfx)) drawGlyphs(g, o, lt, dw / b.width, w, h); else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
+    if (o.text != null && (o.per || o.tfx || (X && Math.abs(X.ls || 0) > 1e-3))) drawGlyphs(g, o, lt, dw / b.width, w, h, X);
+    else if (fxOn(X)) { const L = o.text != null ? fxLook(o, X) : o, bb = L !== o ? textPic(L) : b, kk = dw / b.width; drawFx(g, bb, -bb.width * kk / 2, -bb.height * kk / 2, bb.width * kk, bb.height * kk, X); }
+    else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
     g.restore();
   }
   for (const f of live) if (kindOf(f) === 's') fxLib().fxScreen(g, f, t, w, h);
@@ -539,7 +547,7 @@ const focusOf = s => (V.focus && s ? itemOf(s, V.focus.k, V.focus.id) : null);
 function spanItem(s, k, o) { const T = total(s), a = o.t0 || 0; return [a, k === 'fx' ? (o.t1 == null ? T : o.t1) : k === 'aud' ? a + spanOf(o, AUD.get(o.id), T) : a + o.dur]; }
 // 얹은 것이 다 나타난 때 (나타나는 움직임이 끝난 뒤). 넣은 직후 바로 보이게 재생 막대를 여기로 옮겨요
 function shownAt(o) {
-  const n = [...String(o.text || '')].filter(c => c.trim()).length, gap = o.gap ?? 0.07, d = (o.ain && o.ain.d) || 0, m = gap * Math.max(0, n - 1);
+  const n = [...String(o.text || '')].filter(c => c.trim()).length, gap = o.gap ?? 0.07, d = (o.ain && o.ain.d) || 0, m = gap * (o.per === 'each' ? maxRank(o.order, n) : Math.max(0, n - 1));
   const inT = o.per === 'type' ? gap * n : o.per === 'blur' ? m + 0.45 : o.per === 'drop' ? m + 0.4 : o.per === 'each' ? m + d : d;
   return o.t0 + Math.max(0, Math.min(inT + 0.02, o.dur - (o.aout ? (o.aout.d || 0.6) : 0) - 0.02));
 }
