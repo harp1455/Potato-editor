@@ -43,7 +43,7 @@ jobs:
         with:
           node-version: 22
       - run: npm --prefix v2 ci && node v2/build.mjs
-      - run: pip install playwright pycocotools numpy && python -m playwright install --with-deps chrome
+      - run: pip install playwright pycocotools numpy pillow && python -m playwright install --with-deps chrome
       # 영상에서 따오기 시험(pote8)은 합성 클립을 ffmpeg로 만들어요
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       # 시험 목록은 v2/package.json의 "test" 하나만 봐요
