@@ -95,7 +95,7 @@ function registerCmds() {
   // 긴 메뉴는 같은 갈래를 옆으로 펼치는 작은 메뉴(▸)로 접어요 (720px 화면에서도 메뉴가 거의 다 보이게). 작업실이 이미 접어 둔 것은 그대로
   const FOLD = { '레이어': { adj: '보정', grp: '묶음', mask: '가림막', place: '자리 맞추기', canvas: '그림판 크기·돌리기·수평', merge: '합치기' }, AI: { sr: '화질 키우기', gemini: '제미나이', naiinfo: 'NAI 정보', rig: '캐릭터 움직이기' },
     '컷': { split: '컷 나누기', bubble: '말풍선', view: '화면·자석' }, '보기': { guide: '안내선·자', panel: '패널' }, '파일': { binSort: '보관함 차례 바꾸기', import: '백업·가져오기' } };
-  const FOLD_ID = { 'ai.censorCfg': '자동 흰칠 더', 'ai.censorFolder': '자동 흰칠 더', 'ai.censorClear': '자동 흰칠 더', 'ai.czClear': '자동 흰칠 더', 'ai.czLearn': '자동 흰칠 더', 'ai.czCompare': '자동 흰칠 더', 'cut.cz.white': '자동 흰칠 가리는 법', 'cut.cz.mosaic': '자동 흰칠 가리는 법', 'cut.cz.blur': '자동 흰칠 가리는 법',
+  const FOLD_ID = { 'cover.padUp': '흰칠 넓히기·흐리게', 'cover.padDown': '흰칠 넓히기·흐리게', 'cover.softUp': '흰칠 넓히기·흐리게', 'cover.softDown': '흰칠 넓히기·흐리게', 'cover.shapeReset': '흰칠 넓히기·흐리게', 'ai.censorCfg': '자동 흰칠 더', 'ai.censorFolder': '자동 흰칠 더', 'ai.censorClear': '자동 흰칠 더', 'ai.czClear': '자동 흰칠 더', 'ai.czLearn': '자동 흰칠 더', 'ai.czCompare': '자동 흰칠 더', 'cut.cz.white': '자동 흰칠 가리는 법', 'cut.cz.mosaic': '자동 흰칠 가리는 법', 'cut.cz.blur': '자동 흰칠 가리는 법',
     'ai.people': '레이어로 나누기', 'ai.peopleAuto': '레이어로 나누기', 'ai.bgSplit': '레이어로 나누기', 'ai.parts': '레이어로 나누기', 'cut.forward': '순서 바꾸기', 'cut.backward': '순서 바꾸기', 'cut.front': '순서 바꾸기', 'cut.back': '순서 바꾸기',
     'layer.top': '순서', 'layer.bottom': '순서', 'layer.up': '순서', 'layer.down': '순서',
     'layer.flipX': '뒤집기·돌리기', 'layer.flipY': '뒤집기·돌리기', 'layer.rot90': '뒤집기·돌리기', 'layer.toAll': '다른 그림판에도 넣기', 'layer.toFolder': '다른 그림판에도 넣기',
@@ -330,6 +330,7 @@ function helpSections() {
       ['붓 크기와 색 뽑기', '붓·지우개·가리기 붓·마법 붓은 마우스 자리에 칠할 크기가 동그라미로 보여요. [ ]로 굵기를 바꾸고, 붓·도형·글자에서 Alt를 누르고 누르면 그 자리 색을 뽑아요. 색 칸 옆 스포이트 단추로 화면 어디서든 색을 뽑아요.'],
       ['가리기와 자동 흰칠', `가리기 붓(K)으로 칠하거나 끌어서 흰칠·모자이크·흐리게·AI로 지우기를 해요. 위쪽 줄의 자동 흰칠(${K('ai.censor')})은 AI가 가릴 곳을 찾아 모양대로 가리고, 가린 곳 지우개(X)로 덜어 내요.`],
       ['여러 장 자동 흰칠', `AI 칸의 '열린 그림판 모두 자동 흰칠'(${K('ai.censorAll')})이나 '같은 폴더 그림판 자동 흰칠'로 그림판마다 흰칠 레이어를 얹어요. 도는 동안 아래 상태 줄에서 진행을 보고 멈출 수 있고, 멈춰도 그때까지 한 그림판은 남아요. 아직 찾고 있는 그림판은 내보내지 않아요. 멈추거나 오류로 못 찾은 그림판은 탭에 !로 남고 알림과 AI 작업 패널에도 남아요. 다시 하면 그 그림판의 예전 자동 흰칠이 새 결과로 바뀌어요(검토 줄에서 고친 것이 있었으면 알려 줘요. 예전 것은 ${K('edit.undo')}). '원래 레이어와 함께 움직이기'를 꺼 둔 흰칠도 다시 찾으면 원래 그림에 다시 붙어요.`],
+      ['흰칠 넓히기·흐리게', `자동 흰칠이나 직접 가린 흰칠이 모자라면 '여유 +'(${K('cover.padUp')})로 바깥으로 넓히고, 경계가 딱딱하면 '흐리게 +'(${K('cover.softUp')})로 바깥 경계만 부드럽게 해요. 검토 줄, 흰칠 레이어의 속성 칸, 컷 작업실의 자동 흰칠 속성 칸에 단추가 있어요. 고른 흰칠이 없으면 이 그림판(컷 작업실은 이 페이지)의 자동 흰칠 모두에 해요. 몇 번을 눌러도 처음 흰칠에서 다시 만들어서 뭉개지지 않고, 0으로 돌리거나 '처음으로'를 누르면 처음 그대로예요.`],
       ['자동 흰칠 검토', `다 찾으면 탭 줄 아래에 검토 줄이 떠요(AI 칸의 자동 흰칠 검토, ${K('ai.czReview')}). ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 원래 그림이 보여요. B로 흰칠을 더 칠하고 E로 덜어 낸 뒤 Enter로 '확인 끝'이에요(탭에 ✓, 못 찾은 그림판은 !). 흰칠이 하나도 없는 그림판에서 Enter를 누르면 '흰칠 없이 확인할까요?'를 한 번 물어요. Enter로 다음 그림판에 넘어간 바로 뒤에 ${K('edit.undo')}를 누르면 방금 한 확인 끝을 풀고 앞 그림판으로 돌아가요. 이 키들은 그림 쪽에 초점이 있을 때 들어요(옆 패널을 누른 뒤에는 그 패널 키, 자르기 도구에서 Enter는 자르기).`],
       ['검토 마치기', "'모두 확인했어요 → 내보내기'는 범위 '모두'로 내보내기 창을 열어요. 확인하지 않은 그림판이 있으면 내보낼 때, 컷 페이지로 열거나 컷으로 돌려보낼 때 한 번 더 물어요. 확인 표시는 작업에 남아서 다시 열어도 이어서 봐요."],
       ['자르기', '자르기 도구(C)로 남길 곳을 끌어서 골라요. 위쪽 줄에서 4:5·1:1·9:16 같은 비율을 고르면 그 비율로만 끌리고, ⇄로 가로세로를 바꿔요. Enter로 자르고 Esc로 그만둬요. 「모두 자르기」는 열린 그림판을 같은 자리·같은 비율로 한 번에 잘라요. 고른 곳이 있으면 위쪽 줄의 「자르기」로 그 네모만큼 잘라요.'],
@@ -1017,6 +1018,7 @@ async function start() {
   import('./ui/geminitools.js').then(f => { window.__potato.gem = f; });
   import('./rooms/cut.js').then(f => { window.__potato.cut = f; });
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
+  import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   window.__potato.liq = { makeField, stroke, warp };
   window.__potato.tidy = tidyMedia; import('./core/store.js').then(f => { window.__potato.store = f; });
   import('./ui/bin.js').then(f => { window.__potato.picked = f.picked; });

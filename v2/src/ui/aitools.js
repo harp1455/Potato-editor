@@ -15,6 +15,7 @@ import { h as H } from './dom.js';
 import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } from '../rooms/image.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
+import { registerCoverFit } from './coverfit.js';
 import { registerCutAi } from './aicut.js';
 import { syncMine, registerCzLearn, minePane } from './czlearn.js';
 import { rigPane, registerRigModels } from './rigmodels.js';
@@ -302,7 +303,7 @@ export function registerAiCmds(openPacks) {
   }, null, false, 'dof') });
   addCmd({ id: 'layer.aiLink', title: '원래 레이어와 함께 움직이기', menu: '레이어', group: 'flip', words: 'AI 결과 흰칠 선화 이어짐 따로 링크 link', checked: () => !!(selLayer() && selLayer().link && !selLayer().link.free), enabled: () => !!(selLayer() && selLayer().link),
     run: () => { const c = canvasOf(), n = selLayer(), k = n.link, l = c.layers.find(x => x.id === k.of); if (k.free) { if (!l) { toast('원래 레이어가 없어요.'); return; } delete k.free; placeLike(n, l, mediaOf(n).w); k.at = geo(l); commit('원래 레이어와 함께 움직이기'); toast('원래 레이어 자리로 돌아가서, 이제 같이 움직여요.'); } else { k.free = true; commit('원래 레이어와 따로 움직이기'); toast('이제 이 레이어만 따로 움직여요.'); } } });
-  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds(), czl: registerCzLearn(), rig: registerRigModels() });
+  onChange(follow); Object.assign(aiHooks, { overlay, growWith, layerLook, outlineMask, czr: registerCzCmds(), cfit: registerCoverFit(), czl: registerCzLearn(), rig: registerRigModels() });
   addCmd({ id: 'ai.packs', title: 'AI 팩 관리…', menu: 'AI', group: 'packs', run: openPacks });
   addCmd({ id: 'ai.free', title: 'AI 메모리 비우기', menu: 'AI', group: 'packs', words: '메모리 램 느림 모델 내리기 정리', enabled: () => aiHeld() && !jobs.some(j => j.state === 'run' && j.ai), run: () => { if (aiFree()) toast('AI 모델을 메모리에서 내렸어요. 다음 AI 일은 모델을 다시 올리느라 몇 초 더 걸려요. 쉬는 동안(1분 반)이나 작업을 바꾸면 저절로도 내려요.'); } });   // 메모리가 모자랄 때 손으로
   registerCutAi(cmd);   // 컷 작업실에서는 고른 컷의 그림에, 그 밖의 작업실에서는 꺼 두기 (보이지 않는 그림판을 고치지 않게)

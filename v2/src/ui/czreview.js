@@ -8,10 +8,11 @@ import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { runJob, check, jobs } from '../core/ai.js';
 import { toast, dialog, showMenu } from './overlay.js';
-import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf, setUndoPre } from '../rooms/image.js';
+import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf, setUndoPre, picked } from '../rooms/image.js';
 import { setPaint } from '../rooms/paint.js';
 import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';
-import { toLayerFrac, fromLayerFrac } from './czlearn.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
+import { toLayerFrac, fromLayerFrac } from './czlearn.js';
+import { coverFitRow, shapeNow } from './coverfit.js';   // picLayer: AI가 다룰 그림 레이어 (붓 자국·흰칠·글자 레이어를 골랐으면 그 아래 그림)
 
 const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; return c; };
 const png = c => new Promise(r => c.toBlob(r, 'image/png'));
@@ -268,7 +269,7 @@ const BTN = 'white-space:nowrap';
 function renderBar(force) {
   const host = document.querySelector('main.center[data-room="image"] .doc'), L = revTabs();
   if (!RV.on || !inImg() || !host || !L.length) { if (bar) { bar.remove(); bar = null; barKey = ''; } return; }
-  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit, !!x.czr.none, czWait.has(x.id)]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel()]);
+  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit, !!x.czr.none, czWait.has(x.id)]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel(), shapeNow(), picked().map(l => l.id)]);
   if (!force && bar && bar.isConnected && bar.parentNode === host && key === barKey) return;
   barKey = key;
   const i = L.indexOf(c), n = L.length, ok = L.filter(x => x.czr.ok).length, cur = c && c.czr, miss = L.filter(x => !x.czr.ok && !x.czr.hit && !czWait.has(x.id)), all = ok === n, nn = miss.filter(x => x.czr.none).length;
@@ -289,6 +290,8 @@ function renderBar(force) {
     b('지우기', '잘못 칠한 흰칠을 지워요: 지우개 (E)', eraseMore, { off: !cur, on: view.tool === 'eraser' }),
     b('원래 그림', '누르고 있는 동안 흰칠 없이 원래 그림을 봐요 (V를 누르고 있기)', null, { off: !cur, on: RV.peek, ev: { onpointerdown: e => { e.preventDefault(); peek(true); }, onpointerup: () => peek(false), onpointerleave: () => peek(false) } }),
     h('span.tool-vsep'),
+    cur ? coverFitRow() : null,
+    cur ? h('span.tool-vsep') : null,
     cur && cur.ok ? b('확인 끝 ✓', '확인 끝을 풀어요', unOk, { on: true }) : b('확인 끝', '이 그림판은 다 봤어요. 다음 확인할 그림판으로 가요 (Enter)', okHere, { off: !cur, primary: !!cur }),
     b('다시 찾기', '이 그림판만 가릴 곳을 다시 찾아요. 이 그림판의 자동 흰칠이 새 결과로 바뀌어요', () => run('ai.censor'), { off: !c }),
     h('span', { style: 'flex:1 0 8px' }),

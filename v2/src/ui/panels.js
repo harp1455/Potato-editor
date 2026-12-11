@@ -17,6 +17,7 @@ import { jobsPanel } from './aitools.js';
 import { dubPanel } from './geminitools.js';
 import { sfxPanel } from './sfxpanel.js';
 import { advBox, adjBusy } from './adjpanel.js';
+import { coverFitRow, isCoverLayer } from './coverfit.js';
 import { aiPanel } from './aipanel.js';
 import { showPanel } from './dock.js';
 let propsN = 0;
@@ -186,6 +187,7 @@ export const PANELS = {
           return [h('label.field', { title: '묶음을 한 장처럼 흐리게 해요. 묶음 속 레이어 각각의 불투명도는 그대로예요.' }, h('span.field-name', null, '묶음 불투명도'), h('input.range', { type: 'range', min: 0, max: 100, value: Math.round((G.op != null ? G.op : 1) * 100), 'aria-label': '묶음 불투명도',
             oninput: e => { G.op = e.target.value / 100; gv.textContent = e.target.value + '%'; draw(); }, onchange: () => { if (G.op >= 1) delete G.op; commit('묶음 불투명도'); } }), gv)]; })(),
         h('label.field', null, h('span.field-name', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: e => { if (e.target.value) l.blend = e.target.value; else delete l.blend; commit('섞는 법'); } }, BLENDS.map(([v, t]) => h('option', { value: v, selected: (l.blend || '') === v }, t)))));
+      if (isCoverLayer(l)) el.append(h('h3.sec', null, '흰칠 넓히기·흐리게'), coverFitRow(), h('p.panel-note', null, '여유는 가린 곳 바깥으로 흰칠을 넓혀요. 흐리게는 바깥 경계만 부드럽게 해요. 언제든 0으로 돌리면 처음 흰칠 그대로예요.'));   // 8.x의 윤곽 여유·부드럽게
       if (!isText(l) && !l.adjLayer) el.append(...fxSec(l));   // 레이어 효과 (외곽선·그림자·빛)
     },
   },

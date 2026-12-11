@@ -15,6 +15,7 @@ import { dialog, toast, busy, showMenu, askText, confirmBox } from '../ui/overla
 import { SHAPES, LINES, TAILS, PRESETS, drawBubbles, inBubble, insetOf } from '../core/bubble.js';
 import { TEXT_STYLES, SFX_PRESETS, LOOK_KEYS, drawLettering, glyphPieces, textLayout } from '../core/lettering.js';
 import { FX, FX_KEYS, MOODS, hasFx, imageFilter, drawPanelFx } from '../core/panelfx.js';
+let CF = null; import('../ui/coverfit.js').then(m => { CF = m; });   // 흰칠 넓히기·흐리게 단추 (서로 불러 쓰는 고리를 피해 나중에)
 import { sfxOf, switchSfx, VAR as SFX_VAR, whiteToAlpha, pickSfxFiles } from '../ui/sfxpanel.js';
 
 const SIZES = [[800, 4000, '웹툰 세로 스크롤 (800 × 4000)'], [800, 1280, '웹툰 한 화면 (800 × 1280)'], [1000, 1414, '만화 페이지 (1000 × 1414)'], [1080, 1350, '인스타툰 세로 (1080 × 1350)'], [1080, 1920, '세로 (1080 × 1920)'], [1600, 2260, '만화 원고 (1600 × 2260)'], [1920, 1080, '가로 (1920 × 1080)'], [1080, 1080, '정사각형 (1080 × 1080)']];
@@ -1555,6 +1556,7 @@ export const cutRoom = {
         e.type === 'panel' && h('div.btn-row', null, h('button.btn.small', { title: '옆 여백 없이 페이지 폭에 꽉 채워요', onclick: () => { const k = pg.w / e.w; e.x = 0; e.w = pg.w; e.h = Math.round(e.h * k); commit('페이지 폭 꽉 채우기'); } }, '페이지 폭 꽉 채우기')),
         h('div.field-row', null, num('X', 'x', e, 1, { set: moveTo('x') }), num('Y', 'y', e, 1, { set: moveTo('y') })), rng('회전', 'rot', e, { min: -180, max: 180 }), e.type !== 'text' && h('div.field-row', null, num('가로', 'w'), num('세로', 'h')),
         OWN_OP.has(e.type) && rng('전체 진하기 %', 'op', e, { min: 0, max: 100, step: 5, def: 1, view: 100, aria: '요소 진하기' }),   // 스티커·도형·틀·글자는 위에 제 진하기 칸이 있어요
+        e.cz && CF && h('h3.sec', null, '흰칠 넓히기·흐리게'), e.cz && CF && CF.coverFitRow(),   // 8.x의 윤곽 여유·부드럽게
         e.type !== 'cover' && !e.cz && (() => { const m = mixed('blend', e, ''); return h('label.field', { title: '밑에 깔린 그림과 섞이는 법이에요. 곱하기는 흰 곳이 비쳐서, 그림 위에 얹은 손그림·효과음·톤이 자연스러워요.' }, h('span.field-name.w', null, '섞는 법'), h('select.text', { 'aria-label': '섞는 법', onchange: ev => { const v = ev.target.value; for (const x of peers()) for (const y of isB(x) ? joined(pg, x) : [x]) { if (v) y.blend = v; else delete y.blend; } commit('섞는 법'); } }, [m ? h('option', { value: '\u0000', selected: true, disabled: true }, '여러 가지') : null, ...BLENDS.map(([v, t]) => h('option', { value: v, selected: !m && (e.blend || '') === v }, t))])); })(),
         h('div.btn-row', null, h('button.btn.small', { onclick: () => run('cut.front') }, '맨 앞'), h('button.btn.small', { onclick: () => run('cut.forward') }, '앞으로'), h('button.btn.small', { onclick: () => run('cut.backward') }, '뒤로'), h('button.btn.small', { onclick: () => run('cut.back') }, '맨 뒤'), h('span.grow'), h('button.icon-btn', { title: '지우기', 'aria-label': '지우기', onclick: () => run('cut.delete') }, icon('trash'))),
       ].filter(Boolean)));
