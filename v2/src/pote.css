@@ -317,3 +317,7 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .r2-dep { display: grid; gap: 10px; } .r2-sum { display: flex; gap: 14px; flex-wrap: wrap; }
 .r2-rows { max-height: 320px; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: var(--r); }
 .r2-rowi { display: grid; grid-template-columns: minmax(140px, 1.2fr) 120px 1.4fr; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--line); } .r2-rk, .r2-rw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .r2-rw { color: var(--faint); }
+.r2-rowi { grid-template-columns: minmax(140px, 1.2fr) 190px 1.4fr auto; align-items: center; } .r2-rowi.s5 { grid-template-columns: minmax(160px, 1.4fr) 110px 70px 80px 1.6fr; } .r2-rowi.head { color: var(--faint); position: sticky; top: 0; background: var(--strip); }
+.r2-rows.tall { max-height: none; flex: 1; min-height: 200px; } .r2-big .r2-dep { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.r2-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; min-height: 0; } .r2-cmp-pane { margin: 0; display: flex; flex-direction: column; gap: 4px; min-height: 0; } .r2-cmp-pane img { max-width: 100%; max-height: 100%; object-fit: contain; min-height: 0; flex: 1; background: conic-gradient(#bbb 25%, #eee 0 50%, #bbb 0 75%, #eee 0) 0 0 / 16px 16px; } .r2-cmp-pane figcaption { color: var(--dim); }
+.r2-bar select.text, .r2-row select.text { width: auto; max-width: 300px; flex: none; } .r2-bar .btn, .r2-row .btn, .r2-acts .btn { flex: none; }

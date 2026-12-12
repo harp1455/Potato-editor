@@ -60,6 +60,12 @@
         },
         {
           "url": "https://*.r2.cloudflarestorage.com/*"
+        },
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "https://*/*"
         }
       ]
     }

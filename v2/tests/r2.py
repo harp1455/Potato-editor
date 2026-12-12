@@ -38,7 +38,7 @@ def main():
 
         print('1. 연결 설정')
         page.evaluate("__potato.run('r2.settings')"); page.wait_for_selector('.r2-set')
-        for k, v in dict(name='시험 연결', account='acc', bucket=r2mock.BUCKET, endpoint=m.url, publicUrl='https://pub.example.com', ak=r2mock.AK, sk='wrong-secret').items(): page.fill(f'.r2-set [data-k="{k}"]', v)
+        for k, v in dict(name='시험 연결', account='acc', bucket=r2mock.BUCKET, endpoint=m.url, publicUrl=m.url + '/pub', ak=r2mock.AK, sk='wrong-secret').items(): page.fill(f'.r2-set [data-k="{k}"]', v)
         page.click('.r2-set [data-act="test"]'); page.wait_for_selector('.r2-status.err')
         check('키가 맞지 않' in page.inner_text('.r2-status'), '틀린 Secret이면 키가 맞지 않는다고 알려요')
         page.fill('.r2-set [data-k="sk"]', r2mock.SK); page.click('.r2-set [data-act="test"]'); page.wait_for_selector('.r2-status.ok')
@@ -131,7 +131,7 @@ def main():
         check(len(copies) == 12 and not gets, '복사는 R2 안에서만 해요 (받았다 다시 올리지 않아요)')
         check(len([x for x in m.log if x[1] == 'DH2/01.webp' and x[2] == '503']) == 2, '잠깐 끊긴 올리기는 스스로 다시 했어요')
         out = page.evaluate("__potato.state.project.media.find(m => m.r2 && m.r2.k === 'DH/01.webp').r2.out"); check('DH2/01.webp' in out and out['DH2/01.webp']['how'] == 'put', '어디로 올렸는지 그림에 적어 둬요')
-        check('pub.example.com/DH2/' in page.inner_text('.r2-dep'), '새 기본 주소를 보여 줘요')
+        check('/pub/DH2/' in page.inner_text('.r2-dep'), '새 기본 주소를 보여 줘요')
         page.click('.dlg-foot .btn:first-child'); page.wait_for_selector('.r2-dep', state='detached')
 
         print('5. 다시 배포: 번호, 이미 있는 대상, 실패한 것만 다시, 바뀐 원본')

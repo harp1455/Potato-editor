@@ -12,7 +12,7 @@ AK, SK, BUCKET = 'TESTACCESSKEYID0000000000000000ab', 'test-secret-DO-NOT-LEAK-9
 
 class Mock:
     def __init__(self):
-        self.objs, self.log, self.fail, self.lock, self.slow = {}, [], {}, threading.Lock(), 0
+        self.objs, self.log, self.fail, self.lock, self.slow, self.stale, self.private = {}, [], {}, threading.Lock(), 0, {}, '\0'
         mock = self
 
         class H(BaseHTTPRequestHandler):
@@ -53,6 +53,9 @@ class Mock:
                 n = int(self.headers.get('Content-Length') or 0); body = self.rfile.read(n) if n else b''
                 u = urlsplit(self.path); parts = u.path.lstrip('/').split('/', 1); bucket = unquote(parts[0]); key = unquote(parts[1]) if len(parts) > 1 else ''
                 q = dict((unquote(a), unquote(b)) for a, _, b in (x.partition('=') for x in u.query.split('&') if x))
+                if self.command == 'GET' and u.path.startswith('/pub/'):   # 누구나 여는 공개 주소 (서명 없이). stale = 옛 그림을 돌려주는 중간 저장 흉내
+                    k = unquote(u.path[5:]); o = mock.stale.get(k) or mock.objs.get(k); mock.log.append(('PUB', k, ''))
+                    return self._send(200, o['body'], {'Content-Type': o['type']}) if o and not k.startswith(mock.private) else self._err(404, 'NoSuchKey')
                 if not self._signed(body): mock.log.append((self.command, key, 'badsig')); return self._err(403, 'SignatureDoesNotMatch')
                 if bucket != BUCKET: return self._err(404, 'NoSuchBucket')
                 if mock.slow: time.sleep(mock.slow)
