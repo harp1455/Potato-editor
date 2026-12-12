@@ -174,17 +174,105 @@ ${(pick('gif2.js', ['gsMp4Codec', 'encodeMp4']) + '\n' + encMain).replace(/^(\s*
 // 5) AI 도구들: 자동 흰칠(찾기·모양 따기), 선화 추출, 깊이 흐림, AI 중간 장면
 const czSrc = read('cz.js'), h0 = czSrc.indexOf('const CZ_MODELS = {'), h1 = czSrc.indexOf('/* ---- 일꾼'), c0 = czSrc.indexOf('function czPrep('), c1 = czSrc.indexOf('function czProgress(');
 if (h0 < 0 || h1 < h0 || c0 < h1 || c1 < c0) throw new Error('cz.js에서 자동 흰칠 부분을 찾지 못했어요');
-// 5-1) 2.0에서만 고치는 것 (8.x 파일은 그대로): 자동 흰칠이 '잘 잡아 놓고 엉뚱한 곳을 도형(타원)으로 더 가리는' 일을 줄여요.
-// 윤곽 모드에서 모양 모델이 이 그림의 가릴 곳을 이미 땄으면, 모양 모델이 아무것도 못 본 찾기 상자는 아주 확실할 때만 칠해요.
-// '다시 확인'에서 남은 곳은 상자 모양(타원)이 아니라 그 안의 덜 칠한 조각 모양대로 칠하고, 조각이 없으면 아주 확실할 때만 칠해요.
-// 모양 모델이 아무것도 못 땄을 때는 예전처럼 찾기 상자를 윤곽·타원으로 칠해요 (하나도 못 가리는 것보다 나아서)
+// 5-1) 2.0에서만 고치는 것 (8.x 파일은 그대로): 자동 흰칠은 늘 윤곽대로만 칠해요. 도형(타원)으로 대신 칠하는 일은 없어요.
+// - 윤곽 모드에서 모양 모델이 이 그림의 가릴 곳을 이미 땄으면, 모양 모델이 아무것도 못 본 찾기 상자는 아주 확실할 때만 칠해요.
+// - 찾기 상자의 윤곽을 못 땄으면(예전에는 타원) 그 둘레를 다른 크기·다른 자리로 잘라 다시 보고 윤곽을 따요 (czRetry).
+//   그래도 못 따면 그곳은 칠하지 않고 st.retry에 0으로 남겨요 (화면에서 '직접 칠해 주세요'라고 알려요)
 let czBody = czSrc.slice(c0, c1);
 function czPatch(find, to, what) { if (czBody.split(find).length !== 2) throw new Error(`cz.js에서 '${what}' 자리를 찾지 못했어요`); czBody = czBody.replace(find, () => to); }
-czPatch("  const M = seg.slice(), boxes = czDetBoxes(st);", "  const M = seg.slice(), boxes = czDetBoxes(st), segAny = seg.some(v => v), sure = Math.min(0.9, 3 * czThr('deep'));", '흰칠 도형 기준');
-czPatch("    } else if (sb) czBlit(M, W, H, sb);\n    else czEllipseInto(M, W, H, czGrow(b, 5));", "    } else if (segAny && !(b.s >= sure)) continue;\n    else if (sb) czBlit(M, W, H, sb);\n    else czEllipseInto(M, W, H, czGrow(b, 5));", '흰칠 도형 줄이기');
+czPatch("  const M = seg.slice(), boxes = czDetBoxes(st);", "  const M = seg.slice(), boxes = czDetBoxes(st), segAny = seg.some(v => v), sure = Math.min(0.9, 3 * czThr('deep')), R = st.retry || new Map();", '흰칠 도형 기준');
+czPatch("    } else if (sb) czBlit(M, W, H, sb);\n    else czEllipseInto(M, W, H, czGrow(b, 5));", "    } else if (segAny && !(b.s >= sure)) continue;\n    else { const rb = sb || R.get(czBoxKey(b)); if (rb) czBlit(M, W, H, rb); }", '흰칠 도형 없애기');
 czPatch("  for (const b of st.extra) { const sb = st.sam.get(czBoxKey(b)); if (sb) czBlit(M, W, H, sb); else czEllipseInto(M, W, H, czGrow(b, 5)); }",
-  "  for (const b of st.extra) {\n    let got = false;\n    for (const q of czSegAll(st)) { if (!czWantSeg(q.c) || q.s < 0.1) continue; const cx = q.x + q.w / 2, cy = q.y + q.h / 2; if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) { czBlit(M, W, H, q); got = true; } }\n    if (got || (segAny && !(b.s >= sure))) continue;\n    const sb = st.sam.get(czBoxKey(b)); if (sb) czBlit(M, W, H, sb); else czEllipseInto(M, W, H, czGrow(b, 5));\n  }", '다시 확인에서 남은 곳');
-const czHead = czSrc.slice(h0, h1).replace(/\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\('cutCzCfg'\)[^\n]*/, '{});');
+  "  for (const b of st.extra) {\n    let got = false;\n    for (const q of czSegAll(st)) { if (!czWantSeg(q.c) || q.s < 0.1) continue; const cx = q.x + q.w / 2, cy = q.y + q.h / 2; if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) { czBlit(M, W, H, q); got = true; } }\n    if (got || (segAny && !(b.s >= sure))) continue;\n    const rb = st.sam.get(czBoxKey(b)) || R.get(czBoxKey(b)); if (rb) czBlit(M, W, H, rb);\n  }", '다시 확인에서 남은 곳');
+czPatch("  if (st.checkSig !== czCheckSig()) return 'check';", "  if (czBare(st).some(b => !(st.retry && st.retry.has(czBoxKey(b))))) return 'retry';\n  if (st.checkSig !== czCheckSig()) return 'check';", '다시 따기 단계');
+czPatch("    } else if (step === 'check') {", "    } else if (step === 'retry') { say('크기와 자리를 바꿔 다시 따는 중…'); await czRetry(cv, st, tk);\n    } else if (step === 'check') {", '다시 따기 실행');
+czBody += String.raw`
+/* ---- 2.0: 윤곽을 못 딴 상자는 다른 크기·다른 자리로 다시 봐요 (도형으로 대신 칠하지 않아요) ---- */
+// 윤곽이 아직 없는 상자들: 모양 모델 조각이 거의 안 덮었고(8% 이하) 윤곽 따기도 실패한 찾기 상자 + 다시 확인에서 남은 상자
+function czBare(st) {
+  const use = czSegUse(st), segAny = use.some(q => q.data.some(v => v)), sure = Math.min(0.9, 3 * czThr('deep')), out = [];
+  for (const b of czDetBoxes(st)) { if (czBoxCover(use, b) > 0.08 || (segAny && !(b.s >= sure)) || st.sam.get(czBoxKey(b))) continue; out.push(b); }
+  const all = czSegAll(st).filter(q => czWantSeg(q.c) && q.s >= 0.1);
+  for (const b of st.extra) { if (all.some(q => { const cx = q.x + q.w / 2, cy = q.y + q.h / 2; return cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h; }) || (segAny && !(b.s >= sure)) || st.sam.get(czBoxKey(b))) continue; out.push(b); }
+  return out;
+}
+// 못 딴 곳 (다시 봐도 윤곽이 없어서 칠하지 않은 상자들)
+const czMissed = st => czBare(st).filter(b => !(st.retry && st.retry.get(czBoxKey(b))));
+function czRetry(cv, st, tk) {
+  const R = st.retry || (st.retry = new Map());
+  const job = cz.samQ.then(async () => { for (const b of czBare(st)) { const k = czBoxKey(b); if (!R.has(k)) R.set(k, (await czRetryBox(cv, b, tk)) || 0); } });
+  cz.samQ = job.catch(() => { }); return job;
+}
+// 그림의 한 부분(r)을 1024 크기로 윤곽 모델에 읽혀요 → 그 부분의 자리와 배율
+async function czSamAt(cv, r) {
+  await czLoad('samE'); await czLoad('samD');
+  const W = cv.width, H = cv.height, rx = Math.floor(r[0]), ry = Math.floor(r[1]), rw = Math.max(1, Math.min(W - rx, Math.round(r[2]))), rh = Math.max(1, Math.min(H - ry, Math.round(r[3])));
+  const s = 1024 / Math.max(rw, rh), tw = Math.max(1, Math.round(rw * s)), th = Math.max(1, Math.round(rh * s));
+  const c = newCanvas(tw, th), gc = c.getContext('2d', { willReadFrequently: true });
+  gc.imageSmoothingQuality = 'high'; gc.drawImage(cv, rx, ry, rw, rh, 0, 0, tw, th);
+  const px = gc.getImageData(0, 0, tw, th).data, x = new Float32Array(tw * th * 3);
+  for (let i = 0, j = 0, n = tw * th; i < n; i++, j += 4) { x[i * 3] = px[j]; x[i * 3 + 1] = px[j + 1]; x[i * 3 + 2] = px[j + 2]; }
+  cz.samEnc = ''; await czCall({ t: 'run2', key: 'samE', feeds: { input_image: { data: x, dims: [th, tw, 3] } }, keep: ['image_embeddings'], outs: [] }, [x.buffer]);
+  return { rx, ry, rw, rh, s };
+}
+async function czSamAsk(c, hb) { // hb: 힌트 상자 (그림 좌표)
+  const x0 = (hb.x - c.rx) * c.s, y0 = (hb.y - c.ry) * c.s, x1 = (hb.x + hb.w - c.rx) * c.s, y1 = (hb.y + hb.h - c.ry) * c.s;
+  const r = await czCall({ t: 'run2', key: 'samD', outs: ['masks'], feeds: {
+    image_embeddings: { ref: 'image_embeddings' },
+    point_coords: { data: new Float32Array([x0, y0, x1, y1]), dims: [1, 2, 2] }, point_labels: { data: new Float32Array([2, 3]), dims: [1, 2] },
+    mask_input: { data: new Float32Array(256 * 256), dims: [1, 1, 256, 256] }, has_mask_input: { data: new Float32Array([0]), dims: [1] },
+    orig_im_size: { data: new Float32Array([c.rh, c.rw]), dims: [2] } } });
+  return { m: r.out.masks.data, nm: r.out.masks.dims[1] || 1 };
+}
+// 느슨하게 고르기: 후보 모양 중 상자 안을 가장 많이 덮은 것 하나를 상자(15% 넓힘) 안쪽만 잘라 써요. 상자를 통째로 채우거나 거의 못 덮은 후보는 빼요
+function czMaskLoose(m, mw, mh, b, nm) {
+  const e = 0.15, x0 = Math.max(0, Math.floor(b.x - b.w * e)), y0 = Math.max(0, Math.floor(b.y - b.h * e)), x1 = Math.min(mw, Math.ceil(b.x + b.w * (1 + e))), y1 = Math.min(mh, Math.ceil(b.y + b.h * (1 + e)));
+  const w = x1 - x0, h = y1 - y0; if (w < 3 || h < 3) return null;
+  const bx0 = Math.max(0, Math.floor(b.x)), by0 = Math.max(0, Math.floor(b.y)), bx1 = Math.min(mw, Math.ceil(b.x + b.w)), by1 = Math.min(mh, Math.ceil(b.y + b.h)), ba = Math.max(1, (bx1 - bx0) * (by1 - by0)), plane = mw * mh;
+  let best = -1, bc = 0;
+  for (let k = 0; k < nm; k++) {
+    const off = k * plane; let inn = 0, cov = 0;
+    for (let y = y0; y < y1; y++) { const o = off + y * mw; for (let x = x0; x < x1; x++) if (m[o + x] > 0) { inn++; if (x >= bx0 && x < bx1 && y >= by0 && y < by1) cov++; } }
+    if (cov < ba * 0.05 || cov > ba * 0.92 || inn > w * h * 0.9) continue;
+    if (cov > bc) { bc = cov; best = k; }
+  }
+  if (best < 0) return null;
+  const bin = new Uint8Array(w * h), off = best * plane;
+  for (let y = 0; y < h; y++) { const o = off + (y + y0) * mw + x0; for (let x = 0; x < w; x++) if (m[o + x] > 0) bin[y * w + x] = 1; }
+  return { x: x0, y: y0, w, h, data: bin };
+}
+// 상자 하나를 차례로 다시 봐요: ① 더 가까이(해상도 ↑) ② 더 넓게 ③ 자리를 옮겨서 ④ 힌트 상자를 넓혀서 윤곽 모델로,
+// ⑤ 모양 모델로 더 가까이·더 넓게. 제대로 딴 첫 결과를 쓰고, 끝까지 없으면 느슨하게 고른 윤곽, 그것도 없으면 null (칠하지 않음)
+async function czRetryBox(cv, b, tk) {
+  const W = cv.width, H = cv.height, L = Math.max(b.w, b.h), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const crop = (f, dx, dy) => { const side = Math.max(160, L * f), rw = Math.min(W, side), rh = Math.min(H, side); return [clamp(cx - rw / 2 + dx * side, 0, W - rw), clamp(cy - rh / 2 + dy * side, 0, H - rh), rw, rh]; };
+  let loose = null;
+  for (const [f, dx, dy, gw] of [[1.6, 0, 0, 1], [3.2, 0, 0, 1], [2.2, 0.18, 0.18, 1], [2.2, -0.18, -0.18, 1], [2, 0, 0, 1.25]]) {
+    if (tk && tk.stop) throw new Error('stop');
+    const c = await czSamAt(cv, crop(f, dx, dy)), hb = { x: cx - b.w * gw / 2, y: cy - b.h * gw / 2, w: b.w * gw, h: b.h * gw };
+    const r = await czSamAsk(c, hb), lb = { x: b.x - c.rx, y: b.y - c.ry, w: b.w, h: b.h };
+    const u = czMaskUnion(r.m, c.rw, c.rh, lb, r.nm);
+    if (u) { u.x += c.rx; u.y += c.ry; return u; }
+    if (!loose) { const l = czMaskLoose(r.m, c.rw, c.rh, lb, r.nm); if (l) { l.x += c.rx; l.y += c.ry; loose = l; } }
+  }
+  const ex = 0.1, X0 = b.x - b.w * ex, X1 = b.x + b.w * (1 + ex), Y0 = b.y - b.h * ex, Y1 = b.y + b.h * (1 + ex);
+  const bx = Math.max(0, Math.floor(X0)), by = Math.max(0, Math.floor(Y0)), bw = Math.min(W, Math.ceil(X1)) - bx, bh = Math.min(H, Math.ceil(Y1)) - by;
+  for (const [f, size] of [[1.15, 640], [2.6, 640], [1.15, 1024]]) {
+    if (tk && tk.stop) throw new Error('stop');
+    if (bw < 3 || bh < 3) break;
+    const t = crop(f, 0, 0).map(Math.round), res = await czSegDetect(cv, 'segN', tk, [t], size), bin = new Uint8Array(bw * bh); let n = 0;
+    for (const q of res) {
+      const qx = q.x + q.w / 2, qy = q.y + q.h / 2; if (!czWantSeg(q.c) || qx < X0 || qx > X1 || qy < Y0 || qy > Y1) continue;
+      for (let y = 0; y < q.h; y++) { const yy = y + q.y - by; if (yy < 0 || yy >= bh) continue; for (let x = 0; x < q.w; x++) { const xx = x + q.x - bx; if (xx >= 0 && xx < bw && q.data[y * q.w + x] && !bin[yy * bw + xx]) { bin[yy * bw + xx] = 1; n++; } } }
+    }
+    if (n >= 0.05 * b.w * b.h) return { x: bx, y: by, w: bw, h: bh, data: bin };
+  }
+  return loose;
+}
+`;
+const czHead0 = czSrc.slice(h0, h1).replace(/\(\(\) => \{ try \{ return JSON\.parse\(localStorage\.getItem\('cutCzCfg'\)[^\n]*/, '{});');
+if (!czHead0.includes("const czContour = () => czCfg.shape !== 'ellipse';")) throw new Error('cz.js에서 모양 설정 자리를 찾지 못했어요');
+const czHead = czHead0.replace("const czContour = () => czCfg.shape !== 'ellipse';", 'const czContour = () => true;   // 2.0은 늘 윤곽대로');
 writeFileSync(join(out, 'ai2.gen.js'), `// 자동으로 만든 파일이에요. 고치지 마세요 (tools/legacy.mjs가 8.x의 cz.js·ai.js·depth.js·gif2.js에서 만들어요)
 /* eslint-disable */
 export function makeAi2(deps) {
@@ -196,7 +284,7 @@ ${pick('cz.js', ['czDrawShapes'])}
 ${pick('ai.js', ['aiPixels', 'aiLineArt'])}
 ${pick('depth.js', ['dpRaw', 'dpBox', 'dpGuided', 'dpGray', 'dpDepth', 'dpSubject', 'dpOtsu', 'dpNormBlur', 'dpDof', 'dpFill', 'dpExtend', 'dpPrepare', 'dpFrame'])}
 ${pick('gif2.js', ['riPlane', 'riRun'])}
-  return { czCfg, CZ_MODELS, czNewState, czAnalyze, czComposeMask, czDilate, aiLineArt, dpDepth, dpSubject, dpOtsu, dpDof, dpPrepare, dpFrame, riRun };
+  return { czCfg, CZ_MODELS, czNewState, czAnalyze, czComposeMask, czMissed, czDilate, aiLineArt, dpDepth, dpSubject, dpOtsu, dpDof, dpPrepare, dpFrame, riRun };
 }
 `);
 // 6) 움짤 연출: 움직임 97가지(Animate.css), 장면 넘김 196가지(gl-transitions), 입자·화면 효과, 카메라 화면

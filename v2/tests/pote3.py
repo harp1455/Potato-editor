@@ -3,7 +3,7 @@
 # - 그림판은 1000개까지, 탭 줄·도구 줄은 바뀔 때만 다시 만들고, 멀리 있는 그림판의 그림은 메모리에서 내려요
 # - 한쪽 탭을 바꿔도 가운데와 반대쪽 자리는 다시 만들지 않아요 (움직임이 처음부터 다시 돌지 않게). 작업실 바꾸기의 칸 바탕도 그대로
 # - 기본 편집: 새 빈 레이어, 새 빈 그림판, 채우기(페인트통), 지금 색으로 채우기, 그림판 뒤집기, 레이어 맨 위로·맨 아래로
-# - 자동 흰칠: 모양 모델이 가릴 곳을 땄으면, 모양 모델이 못 본 찾기 상자를 타원으로 더 칠하지 않아요 (아주 확실한 것만)
+# - 자동 흰칠: 도형(타원)으로 대신 칠하지 않아요. 윤곽을 못 딴 상자는 크기·자리를 바꿔 다시 따고, 그래도 없으면 칠하지 않고 알려요
 import os, sys, tempfile, struct, zlib
 from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,15 +111,44 @@ with sync_playwright() as pw:
     page.locator('.viewport').focus(); page.keyboard.press('End') if False else None
     P(page, "__potato.image.showCanvas(__potato.state.project.canvases[41].id)"); page.wait_for_function("__potato.state.project.canvases[41].layers.every(l => __potato.state.bitmaps.has(l.mediaId))", timeout=8000)   # 내린 그림은 다시 볼 때 읽어 와요
 
-    # ---- 5) 자동 흰칠: 엉뚱한 곳에 타원을 더 칠하지 않아요 ----
+    # ---- 5) 자동 흰칠: 도형(타원)으로 대신 칠하지 않아요. 윤곽을 못 딴 상자는 다시 따기(st.retry)의 윤곽이 있을 때만 칠해요 ----
     r = P(page, """(() => { const A = __potato.legacyAi(); Object.assign(A.czCfg, { model: 'fast', shape: 'contour', sens: 50, male: true, female: true, anus: false, small: false });
       const mkSt = (boxes, segs) => { const st = A.czNewState(400, 400, 0); st.cands['deep'] = boxes.map(b => ({ ...b, m: 'deep', sc: { penis: b.s } })); st.segi['segN'] = segs; st.checkSig = 'x'; for (const b of boxes) st.sam.set([b.x, b.y, b.w, b.h].join(','), 0); return st; };
       const seg = { c: 'penis', s: 0.9, x: 50, y: 50, w: 40, h: 40, data: new Uint8Array(1600).fill(1) };
       const cnt = (M, x0, y0, x1, y1) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n += M[y * 400 + x]; return n; };
       const hit = { x: 45, y: 45, w: 50, h: 50, s: 0.8 }, stray = { x: 300, y: 300, w: 40, h: 40, s: 0.3 }, sure = { x: 300, y: 300, w: 40, h: 40, s: 0.9 };
-      const a = A.czComposeMask(mkSt([hit, stray], [seg])), b = A.czComposeMask(mkSt([hit, sure], [seg])), c = A.czComposeMask(mkSt([stray], []));
-      return [cnt(a, 40, 40, 100, 100), cnt(a, 280, 280, 360, 360), cnt(b, 280, 280, 360, 360), cnt(c, 280, 280, 360, 360)]; })()""")
-    assert r[0] >= 1600 and r[1] == 0 and r[2] > 500 and r[3] > 500, r   # 모양을 딴 곳은 칠하고, 모양 모델이 못 본 낮은 점수 상자는 안 칠해요. 아주 확실하거나 모양을 하나도 못 땄을 때는 칠해요
+      const sa = mkSt([hit, stray], [seg]), sb = mkSt([hit, sure], [seg]), sc = mkSt([stray], []), sd = mkSt([hit, sure], [seg]);
+      sd.retry = new Map([['300,300,40,40', { x: 305, y: 305, w: 30, h: 30, data: new Uint8Array(900).fill(1) }]]);
+      const a = A.czComposeMask(sa), b = A.czComposeMask(sb), c = A.czComposeMask(sc), d = A.czComposeMask(sd);
+      // 타원 모양을 골라 둔 예전 설정도 윤곽으로만 해요
+      A.czCfg.shape = 'ellipse'; const e = A.czComposeMask(mkSt([stray], [])); A.czCfg.shape = 'contour';
+      return [cnt(a, 40, 40, 100, 100), cnt(a, 280, 280, 360, 360), cnt(b, 280, 280, 360, 360), cnt(c, 280, 280, 360, 360), cnt(d, 280, 280, 360, 360), A.czMissed(sa).length, A.czMissed(sb).length, A.czMissed(sc).length, A.czMissed(sd).length, cnt(e, 0, 0, 400, 400)]; })()""")
+    assert r[0] >= 1600 and r[1] == 0 and r[2] == 0 and r[3] == 0 and r[4] == 900, r   # 모양을 딴 곳은 칠하고, 윤곽이 없는 상자는 (확실해도) 도형으로 칠하지 않아요. 다시 따서 얻은 윤곽은 칠해요
+    assert r[5:9] == [0, 1, 1, 0] and r[9] == 0, r   # 못 딴 곳 수: 낮은 점수 상자는 세지 않고, 확실한 상자·모양을 하나도 못 딴 그림의 상자는 세요
+    # 다시 따기: 윤곽을 못 딴 상자를 더 가까이(1.6배 둘레) → 더 넓게(3.2배) → 자리를 옮겨서… 차례로 다시 봐요 (모델 대신 흉내로)
+    RT = """async (mode) => { const A = __potato.legacyAi(); Object.assign(A.czCfg, { model: 'fast', shape: 'contour', sens: 50, male: true, female: true, anus: false, small: false, size: 100, glove: true });
+      const calls = [], W = 1200, H = 900, b = { x: 500, y: 400, w: 60, h: 80, s: 0.9 };
+      window.__poteCzFake = async m => { calls.push(m.key);
+        if (m.key === 'samE') { window.__encDims = m.feeds.input_image.dims; return { out: {} }; }
+        if (m.key === 'samD') { const [rh, rw] = m.feeds.orig_im_size.data, p = m.feeds.point_coords.data, s = 1024 / Math.max(rw, rh), data = new Float32Array(rw * rh).fill(-1);
+          const wide = Math.max(rw, rh) >= 80 * 3;   // 넓게 본 두 번째부터만 윤곽이 나와요
+          if (mode === 'wide' && wide) { const x0 = p[0] / s, y0 = p[1] / s, x1 = p[2] / s, y1 = p[3] / s, ix = (x1 - x0) * 0.1, iy = (y1 - y0) * 0.1; for (let y = Math.round(y0 + iy); y < Math.round(y1 - iy); y++) for (let x = Math.round(x0 + ix); x < Math.round(x1 - ix); x++) data[y * rw + x] = 1; }
+          return { out: { masks: { data, dims: [1, 1, rh, rw] } } }; }
+        if (m.key === 'segN') return { ep: 'wasm', out: { output0: { data: new Float32Array(0), dims: [1, 43, 0] }, output1: { data: new Float32Array(0), dims: [1, 32, 0, 0] } } };
+        throw new Error('뜻밖의 모델: ' + m.key); };
+      try {
+        const st = A.czNewState(W, H, 0), key = [b.x, b.y, b.w, b.h].join(','); st.cands['deep'] = [{ ...b, m: 'deep', sc: { penis: b.s } }]; st.segi['segN'] = []; st.zoom.set('segN|' + key, []); st.occ['segN#' + key] = []; st.sam.set(key, 0);
+        st.checkSig = JSON.stringify(['fast', 50, true, true, false, false, 'contour', 100, true]);
+        const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const said = [];
+        await A.czAnalyze(cv, st, {}, t => said.push(t));
+        const M = A.czComposeMask(st); let n = 0, inBox = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (M[y * W + x]) { n++; if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) inBox++; }
+        return { n, inBox, calls, said, missed: A.czMissed(st).length, enc: window.__encDims };
+      } finally { delete window.__poteCzFake; } }"""
+    w = page.evaluate(RT, 'wide')
+    assert w['calls'] == ['samE', 'samD', 'samE', 'samD'] and w['missed'] == 0 and w['said'] == ['크기와 자리를 바꿔 다시 따는 중…'], w   # 가까이 봐서 안 되면 넓게: 두 번째에서 땄으면 거기서 멈춰요
+    assert 0.55 * 4800 < w['inBox'] <= 4800 and w['n'] == w['inBox'] and max(w['enc'][:2]) == 1024, w   # 딴 윤곽(상자 안쪽 64%)대로만 칠해요. 잘라 낸 둘레를 1024 크기로 키워 봐요
+    z = page.evaluate(RT, 'never')
+    assert z['calls'] == ['samE', 'samD'] * 5 + ['segN'] * 3 and z['n'] == 0 and z['missed'] == 1, z   # 다섯 가지 자르기 + 모양 모델 세 번을 다 해 보고, 그래도 없으면 칠하지 않고 '못 딴 곳'으로 알려요
     assert not errs, errs
     br.close()
 print('pote3 통과')

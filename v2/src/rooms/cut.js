@@ -917,7 +917,7 @@ async function censorPanels(onlySel, all) {
   const jobs = (all ? pages() : [pg0]).flatMap(p => (Array.isArray(onlySel) ? onlySel : onlySel ? group() : p.els).filter(e => e.type === 'panel' && e.mediaId && !e.hide).map(e => [p, e])); if (!jobs.length) { toast(onlySel ? '그림이 든 컷을 골라 주세요.' : all ? '그림이 든 컷이 없어요.' : '이 페이지에 그림이 든 컷이 없어요.'); return; }
   if (!await ensurePacks(['deep', 'deepn', k.model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'])) return;
   // 오른쪽 'AI 작업'에 줄을 서요: 컷이 많으면 거기서 멈출 수 있고, 멈춰도 그때까지 한 컷은 남아요
-  const many = jobs.length > 1, b = busy(`가릴 곳을 찾는 중이에요. 0 / ${jobs.length}` + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')), sp = new Set(), P0 = state.project; let hits = 0, gone = 0, J = null, err = null;
+  const many = jobs.length > 1, b = busy(`가릴 곳을 찾는 중이에요. 0 / ${jobs.length}` + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')), sp = new Set(), P0 = state.project; let hits = 0, gone = 0, miss = 0, J = null, err = null;
   await runJob(all ? '자동 흰칠 (모든 페이지)' : '자동 흰칠 (컷)', async (j, say) => {
     J = j;
     for (const [i, [p, e]] of jobs.entries()) {
@@ -925,6 +925,7 @@ async function censorPanels(onlySel, all) {
       await Promise.all([e.mediaId, ...(e.layers || []).map(L => L.mediaId)].filter(Boolean).map(ensureBitmap));   // 겹친 그림까지 다 불러온 뒤에 봐요
       const sc = Math.min(2, Math.max(1, 1400 / Math.max(e.w, e.h))), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(e.w * sc)); c.height = Math.max(8, Math.round(e.h * sc)); const g = c.getContext('2d'); g.scale(sc, sc); g.translate(-e.x, -e.y); drawEl(g, { ...e, bw: 0, rot: 0 });
       const r = await censorMask(c, j, t => { const s = `가릴 곳을 찾는 중이에요. ${i + 1} / ${jobs.length}${all ? ' · ' + p.name : ''} (${t})`; b.set(s + (many ? ' · 멈추려면 오른쪽 AI 작업에서' : '')); say(s, i / jobs.length); });
+      miss += r.missed || 0;
       if (!p.els.includes(e)) continue;   // 찾는 동안 지운 컷
       const n0 = p.els.length; p.els = p.els.filter(o => !(o.cz === e.id)); if (p.els.length !== n0) gone++;   // 이 컷의 예전 흰칠은 새것으로 바꿔요
       if (r.found) { const m = await addMedia(new File([await new Promise(res => r.canvas.toBlob(res, 'image/png'))], '흰칠.png', { type: 'image/png' }), null, { hidden: true }); await ensureBitmap(m.id); if (!p.els.includes(e)) continue; if (!e.gid) e.gid = uid('g'); p.els.splice(p.els.indexOf(e) + 1, 0, czEl(e, m.id)); hits++; sp.add(p); }
@@ -935,7 +936,7 @@ async function censorPanels(onlySel, all) {
   const where = all && sp.size ? `페이지 ${sp.size}개에서 ` : '';
   if (err) b.done('자동 흰칠을 하지 못했어요. ' + ((err && err.message) || '') + (hits ? ` 그 전까지 ${where}컷 ${hits}개는 가렸어요.` : ''), 'err');
   else if (J && J.stop) b.done(`자동 흰칠을 멈췄어요. ${hits ? `그때까지 ${where}컷 ${hits}개에 흰칠을 얹었어요.` : '얹은 흰칠은 없어요.'}`);
-  else b.done(hits ? `${where}컷 ${hits}개에 흰칠을 얹었어요. 흰칠은 컷 안 그림을 따라 움직이고 컷 밖으로 나가지 않아요. 모자란 곳은 가리기 도구(X)로 덧가려요.` : '가릴 곳을 찾지 못했어요. 가리기 도구(X)로 직접 가릴 수 있어요.');
+  else b.done(hits ? `${where}컷 ${hits}개에 흰칠을 얹었어요. 흰칠은 컷 안 그림을 따라 움직이고 컷 밖으로 나가지 않아요. 모자란 곳은 가리기 도구(X)로 덧가려요.${miss ? ` ${miss}군데는 윤곽을 따지 못해 칠하지 않았으니 꼭 직접 가려 주세요.` : ''}` : miss ? `가릴 곳 ${miss}군데를 찾았지만 윤곽을 따지 못해서 칠하지 않았어요. 가리기 도구(X)로 직접 가려 주세요.` : '가릴 곳을 찾지 못했어요. 가리기 도구(X)로 직접 가릴 수 있어요.', miss ? 'err' : '');
 }
 // 자동 흰칠 요소: 컷 위에 얹는 잠긴 그림. zb에 그때의 컷 안 그림 자리를 적어 두어 그림을 따라가요
 const czEl = (e, mid) => { const m = mediaOf(e.mediaId); return { id: uid('e'), type: 'pic', mediaId: mid, x: e.x, y: e.y, w: e.w, h: e.h, cz: e.id, gid: e.gid, lock: true, ...(e.rot ? { rot: e.rot } : {}), ...(m ? { zb: czSnap(e, m) } : {}), ...czLookOf(settings.get('cutCz')) }; };

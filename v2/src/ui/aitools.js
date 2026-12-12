@@ -536,21 +536,22 @@ export async function censorMask(src, job, say) {
   syncMine(A);   // 내 찾기 모델을 켜 두었으면 그 모델로 보기 (czlearn.js)
   const cv = mk(W, Hh), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh); g.drawImage(src, 0, 0, W, Hh);
   const pass = async (sens, small) => {
-    Object.assign(A.czCfg, { model: k.model, shape: k.shape, pad: k.pad, sens, male: k.male, female: k.female, anus: k.anus, small, color: k.color });
+    Object.assign(A.czCfg, { model: k.model, shape: 'contour', pad: k.pad, sens, male: k.male, female: k.female, anus: k.anus, small, color: k.color });
     const st = A.czNewState(W, Hh, k.pad * Math.max(W, Hh) / 1000);
     await A.czAnalyze(cv, st, job, t => say && say(String(t).replace('…', ''), 0.5));
     let M = A.czComposeMask(st); const pad = Math.round(k.pad * Math.max(W, Hh) / 1000); if (pad > 0) M = A.czDilate(M, W, Hh, pad);
-    last = st; return M;
+    last = st; missed = A.czMissed(st).length; return M;
   };
   const any = M => { for (let i = 0; i < M.length; i++) if (M[i]) return true; return false; };
   // 못 찾으면 한 번 더: 작게 나온 것까지 잘게 나눠 보고, 민감도도 올려서 찾아요 (손에 가려졌거나 멀리 그려진 것)
-  let last = null, M = await pass(k.sens, !!k.small), retried = false;
+  let last = null, missed = 0, M = await pass(k.sens, !!k.small), retried = false;
   if (!any(M) && !(job && job.stop) && (k.sens < 85 || !k.small)) { if (say) say('더 꼼꼼히 찾는 중', 0.6); M = await pass(Math.max(k.sens, 85), true); retried = any(M); }
   const out = mk(W, Hh), og = out.getContext('2d'), id = og.createImageData(W, Hh), col = [1, 3, 5].map(i => parseInt(k.color.slice(i, i + 2), 16)); let found = 0;
   for (let i = 0; i < M.length; i++) if (M[i]) { id.data[i * 4] = col[0]; id.data[i * 4 + 1] = col[1]; id.data[i * 4 + 2] = col[2]; id.data[i * 4 + 3] = 255; found++; }
   og.putImageData(id, 0, 0);
   // parts: 흰칠 덩어리마다 어느 부위로 찾았는지 ({ c, u, v }: 덩어리 안의 한 점, 그림 비율). 흰칠 모델 가르치기의 학습 자료에 써요 (czlearn.js)
-  return { canvas: out, found, retried, parts: found && last ? czParts(M, W, Hh, last, k) : [] };
+  // missed: 찾기는 했는데 크기·자리를 바꿔 다시 봐도 윤곽을 못 따서 칠하지 않은 곳 수 (도형으로 대신 칠하지 않아요)
+  return { canvas: out, found, retried, missed, parts: found && last ? czParts(M, W, Hh, last, k) : [] };
 }
 // 흰칠 덩어리(4방향으로 이어진 곳)마다 부위 정하기: 분할 모델이 딴 조각과 겹친 만큼(점수를 곱해) 표를 주고, 가장 많은 부위로.
 // 분할 조각과 안 겹치면 찾기 모델 상자(덩어리 가운데를 품은 것)의 부위 점수로. 그래도 모르면 남성 성기만 찾는 설정일 때만 남성 성기, 아니면 null (내보낼 때 고른 기본 부위로)
@@ -600,12 +601,11 @@ function censorDialog() {
   const chk = (key, label) => H('label.check', null, H('input', { type: 'checkbox', checked: !!k[key], onchange: e => set(key, e.target.checked) }), label);
   const rng = (key, label, min, max, unit) => H('label.field', null, H('span.field-name.w', null, label), H('input.range', { type: 'range', min, max, value: k[key], 'aria-label': label, onchange: e => set(key, +e.target.value) }), H('span.field-unit', null, k[key] + unit));
   const draw = () => box.replaceChildren(
-    H('p.dlg-text', null, '그림 속 성기를 찾아 그 모양대로 가려요. 결과는 새 레이어로 올라가서 끄고 켜거나 지울 수 있어요. 그림은 이 컴퓨터 안에서만 처리해요.'),
+    H('p.dlg-text', null, '그림 속 성기를 찾아 그 윤곽대로 가려요. 윤곽이 잘 안 따지는 곳은 더 가까이, 더 넓게, 자리를 옮겨 가며 다시 봐요. 결과는 새 레이어로 올라가서 끄고 켜거나 지울 수 있어요. 그림은 이 컴퓨터 안에서만 처리해요.'),
     H('label.field', { title: '보이는 그대로는 그림판의 모든 레이어를 합친 그림에서 찾아서, 다른 레이어에 드러난 곳도 놓치지 않아요. 고른 레이어는 그 레이어 그림만 봐요 (열린 그림판 모두에서는 고른 레이어가 없는 그림판은 바탕 그림을 봐요). 일괄 처리와 컷 작업실은 늘 보이는 그대로 찾아요.' }, H('span.field-name.w', null, '찾을 그림'), H('select.text', { 'aria-label': '찾을 그림', onchange: e => set('src', e.target.value) }, [['view', '보이는 그대로 (그림판 전체)'], ['layer', '고른 레이어만']].map(([v, t]) => H('option', { value: v, selected: k.src === v }, t)))),
     H('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '가벼운 모델로 모양을 따요. 대부분 이걸로 충분해요.'], ['precise', '정밀하게', '큰 모델이라 모양이 더 정확하고 항문도 잘 찾아요. 몇 배 느려요.']].map(([v, t, d]) => H('label.choice-item' + (k.model === v ? '.on' : ''), null, H('input', { type: 'radio', name: 'czm', checked: k.model === v, onchange: () => set('model', v) }), H('span', null, H('b', null, t), H('small', null, d))))),
     H('div.btn-row', null, chk('male', '남성 성기'), chk('female', '여성 성기'), chk('anus', '항문')),
     H('label.check', { title: '멀리서 그린 장면이나 손에 가려 작게 나온 것을 더 잘 찾아요. 시간은 몇 배 걸려요. 꺼 두어도, 하나도 못 찾았을 때는 알아서 한 번 더 꼼꼼히 찾아요.' }, H('input', { type: 'checkbox', checked: !!k.small, onchange: e => set('small', e.target.checked) }), '작게 나온 것도 찾기 (느려요)'),
-    H('label.field', null, H('span.field-name.w', null, '모양'), H('select.text', { 'aria-label': '모양', onchange: e => set('shape', e.target.value) }, [['contour', '윤곽을 따라'], ['ellipse', '타원으로']].map(([v, t]) => H('option', { value: v, selected: k.shape === v }, t)))),
     rng('sens', '민감도', 0, 100, ''), rng('pad', '여유', 0, 12, ''),
     H('label.field', null, H('span.field-name.w', null, '색'), H('input', { type: 'color', value: k.color, 'aria-label': '가리는 색', onchange: e => set('color', e.target.value) })));
   draw();

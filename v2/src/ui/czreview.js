@@ -87,6 +87,7 @@ export async function putCz(c, l, r) {
 // 이 그림판의 자동 흰칠을 손으로 고쳤는지 (검토 줄의 칠하기·지우기, 가리기 붓): 다시 찾으면 고친 것이 새 결과로 바뀌어서 알려 줘요
 const handEdited = c => autoIn(c).some(x => x.czAi && x.mediaId !== x.czAi);
 const EDITED = '예전 흰칠에 손으로 고친 곳이 있었는데 새 결과에는 들어 있지 않아요. 모자란 곳이 없는지 꼭 봐 주세요.';
+export const MISSED = n => `가릴 곳 ${n}군데는 크기와 자리를 바꿔 다시 봐도 윤곽을 따지 못해서 칠하지 않았어요. 그곳은 가리기 붓으로 직접 칠해 주세요.`;
 const srcText = l => (l ? `'${l.name}' 레이어에서` : '보이는 그대로(모든 레이어를 합친 그림)에서');
 // 자동 흰칠 하나 (AI 메뉴, Alt+W): 설정의 '찾을 그림'에 따라 보이는 그대로 또는 고른 레이어에서 찾아요
 export function censorHere() {
@@ -96,10 +97,12 @@ export function censorHere() {
     const had = autoIn(c).length, rv = !!c.czr;
     if (!r.found) {
       if (rv) { c.czr = { ok: false, hit: false }; commit('자동 흰칠 · ' + c.name); }
+      if (r.missed) { toast(MISSED(r.missed) + (had ? ' 예전 자동 흰칠은 그대로 두었어요.' : ''), 'err'); return; }
       toast(had ? '이번에는 가릴 곳을 찾지 못해서 예전 자동 흰칠을 그대로 두었어요. 직접 보고 모자란 곳은 가리기 붓으로 칠해 주세요.' : '가릴 곳을 찾지 못했어요. 수동 흰칠(가리기 붓)로 직접 가릴 수 있어요. 다른 레이어에 그려진 곳까지 보려면 자동 흰칠 설정에서 \'보이는 그대로\'를 골라요.');
       return;
     }
     if (r.retried) toast('처음에는 못 찾아서 더 꼼꼼히 찾았어요. 가린 자리가 맞는지 확인해 주세요.');
+    if (r.missed) toast(MISSED(r.missed), 'err');
     const ed = handEdited(c), n = await putCz(c, one ? l : null, r); if (rv) c.czr = { ok: false, hit: true };
     commit('자동 흰칠'); toast(had ? `예전 자동 흰칠 레이어를 새 결과로 바꿨어요.${ed ? ' ' + EDITED : ''} 예전 것이 나으면 Ctrl+Z로 되돌려요.` : `${srcText(one && l)} 찾아 '${n.name}' 레이어로 가렸어요. ${n.link ? '원래 그림을 옮기거나 뒤집으면 흰칠도 함께 따라가요.' : ''}`);
   });
