@@ -115,7 +115,7 @@ const onWhite = c => { const d = mk(c.width, c.height), g = d.getContext('2d'); 
 function inkAlpha(c) { const g = c.getContext('2d', { willReadFrequently: true }), id = g.getImageData(0, 0, c.width, c.height), d = id.data; for (let i = 0; i < d.length; i += 4) { const a = 255 - Math.min(d[i], d[i + 1], d[i + 2]); d[i] = d[i + 1] = d[i + 2] = 0; d[i + 3] = a * d[i + 3] / 255; } g.putImageData(id, 0, 0); return c; }
 async function makeOne(o, R, m, job, say, cover, pre) {
   const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
-  let type = o.fmt === 'same' ? (EXT[src.type] ? src.type : 'image/png') : o.fmt, found = 0;
+  let type = o.fmt === 'same' ? (EXT[src.type] ? src.type : 'image/png') : o.fmt, found = 0, missed = 0;
   const ext0 = (m.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
   if (!pre && !(o.follow || o.cz || o.bg || o.line || o.up || sized(o) || type !== src.type)) {   // 손대지 않는 그림은 파일 그대로 (지우기면 'NAI 정보 있음' 표시와 상관없이 살펴서 정보만 빼요. 투명도에 숨은 정보까지)
     const blob = o.meta === 'keep' ? src : await stripMeta(src);
@@ -124,7 +124,7 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   let c = pre ? pre.base : await prep(R, m, src), M = pre ? pre.cover : null;
   if (o.cz && !pre) {
     M = cover;
-    if (M === undefined) { const r = await AI.cz(c, job); found = r.found; M = r.found ? r.canvas : null; }
+    if (M === undefined) { const r = await AI.cz(c, job); found = r.found; missed = r.missed || 0; M = r.found ? r.canvas : null; }
     if (M) found = found || 1;
   }
   check(job);
@@ -143,7 +143,7 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   // NAI 정보: 지우기면 투명도 끝 비트에 숨은 정보까지 지워요. 남기기면 투명도는 그대로, PNG면 글자 칸도 옮겨 담아요
   let blob = await canvasBlob(c, type, o.q / 100, o.meta === 'keep'); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)');
   if (o.meta === 'keep' && type === 'image/png') blob = await withPngText(blob, await pngText(src));
-  return { blob, ext: EXT[type], found };
+  return { blob, ext: EXT[type], found, missed };
 }
 // 그림판에서 검토한 그림판 → 흰칠을 뺀 그림과 흰칠만 (흰칠은 맨 끝에 얹어요. 전체 보정은 화면처럼 흰칠에도 입혀요)
 async function preOf(pc) {
@@ -214,11 +214,13 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
     const base = nameOf(o, m, n); let file = base + '.' + x.ext;
     for (let k = 2; taken.has(dir + '/' + file.toLowerCase()); k++) file = `${base} (${k}).${x.ext}`;   // 같은 이름이면 (2), (3)
     taken.add(dir + '/' + file.toLowerCase());
-    return { dir, name: file, blob: x.blob, found: pc ? pc.layers.some(isAuto) : x.found };
+    return { dir, name: file, blob: x.blob, found: pc ? pc.layers.some(isAuto) : x.found, missed: x.missed || 0 };
   });
   if (!r) return false;
   if (!r.got.length && !r.stopped) { toast(`하나도 처리하지 못했어요. 오류 기록을 봐 주세요.`, 'err'); return false; }
   if (r.stopped && !(r.got.length && await askPart('일괄 처리를 멈췄어요', `${list.length}장 가운데 ${r.got.length}장을 처리했어요. 처리한 ${r.got.length}장만 ${o.out === 'bin' ? '보관함에 넣을' : '저장할'}까요?`, `${r.got.length}장만 ${o.out === 'bin' ? '넣기' : '저장'}`))) { if (!r.got.length) toast('멈췄어요. 저장한 그림은 없어요.'); return false; }
+  // 검토를 끈 경우에도 윤곽 실패를 이미 아는 그림은 내보내기 전에 알려요.
+  if (!covers && !pres && !await confirmMissed(r.got)) return false;
   await deliver(pres ? { ...o, cz: true } : o, r.got, { pid, name, fails: r.fails });
   return true;
 }
@@ -299,10 +301,25 @@ async function toBin(out, name) {
 
 // ---- 자동 흰칠 확인 ----
 // 찾기: 그림마다 가린 곳(그림)과 미리보기만 남겨요. 바탕은 확인 창과 만들 때 다시 만들어요 (수백 장이어도 메모리가 넘치지 않게)
+const needsCheck = x => x.missed > 0 && !x.skip && !x.checked;
+function confirmMissed(items) {
+  const left = items.filter(needsCheck);
+  if (!left.length) return true;
+  const n = left.reduce((s, x) => s + x.missed, 0);
+  const names = left.slice(0, 3).map(x => x.m?.name || x.name).join(', ');
+  return confirmBox('흰칠 미처리 확인', `${left.length}장(${names}${left.length > 3 ? ' 등' : ''})에서 자동으로 칠하지 못한 곳이 ${n}곳 있어요. 직접 확인하지 않은 채 저장할까요?`, '그래도 저장', true);
+}
+function reviewTag(it) {
+  if (it.skip) return ['.skip', '저장 안 함'];
+  if (it.checked) return ['.fix', '확인 끝'];
+  if (it.missed) return ['.miss', (it.found ? '일부 미처리 ' : '윤곽 실패 ') + it.missed + '곳'];
+  if (it.edited) return ['.fix', '고침'];
+  return it.found ? ['', '가림'] : ['.miss', '못 찾음'];
+}
 async function findOne(R, m, job) {
   const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
   const c = await prep(R, m, src), r = await AI.cz(c, job), mask = r.found ? await toBlob(r.canvas) : null;
-  return { m, found: r.found, mw: r.canvas.width, mh: r.canvas.height, mask, orig: mask, thumb: await thumbOf(c, mask && r.canvas), edited: false, skip: false };
+  return { m, found: r.found, missed: r.missed || 0, checked: false, mw: r.canvas.width, mh: r.canvas.height, mask, orig: mask, thumb: await thumbOf(c, mask && r.canvas), edited: false, skip: false };
 }
 async function thumbOf(c, M) {
   const k = Math.min(1, 240 / Math.max(c.width, c.height)), t = mk(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k))), g = t.getContext('2d');
@@ -319,28 +336,43 @@ function review(items, R) {
     const tb = (id, t, k) => h('button.btn.small', { 'data-tool': id, title: `${t} (${k})`, onclick: () => setTool(id) }, t);
     const sizeIn = h('input', { type: 'range', min: 4, max: 160, value: size, 'aria-label': '붓 굵기', title: '붓 굵기 ([ ])', oninput: e => { size = +e.target.value; } });
     const skipIn = h('input', { type: 'checkbox', onchange: e => { items[at].skip = e.target.checked; drawList(); } });
+    const checked = h('input', { type: 'checkbox', onchange: () => { items[at].checked = checked.checked; drawList(); } });
+    const checkLabel = h('label.check', { title: 'AI가 칠하지 못한 곳을 직접 살펴본 뒤 표시해요.' }, checked, '직접 확인함');
+    const nextMiss = h('button.btn.small', { onclick: () => {
+      const i = items.findIndex((x, i) => i > at && needsCheck(x));
+      const next = i < 0 ? items.findIndex(needsCheck) : i;
+      if (next !== at) go(next);
+    } }, '다음 미처리');
     const bar = h('div.czr-bar', null, tb('paint', '칠하기', 'B'), tb('erase', '지우기', 'E'), h('label.czr-size', null, '굵기', sizeIn), h('span.tool-vsep'),
       h('button.btn.small', { title: '방금 칠한 것 되돌리기 (Ctrl+Z)', onclick: () => undoStep() }, '되돌리기'),
       h('button.btn.small', { title: 'AI가 찾은 그대로', onclick: () => restore() }, '처음대로'),
       h('button.btn.small', { title: '이 그림의 흰칠을 모두 지워요', onclick: () => clearAll() }, '모두 지우기'), h('span.tool-vsep'),
       h('label.check', null, h('input', { type: 'checkbox', checked: tint, onchange: e => { tint = e.target.checked; draw(); } }), '가린 곳을 분홍으로 보기'),
-      h('label.check', null, skipIn, '이 그림은 저장하지 않기'));
-    const nav = h('div.czr-nav', null, h('button.btn.small', { title: '앞 그림 (←)', onclick: () => go(at - 1) }, '◀ 앞 그림'), info, h('button.btn.small', { title: '다음 그림 (→)', onclick: () => go(at + 1) }, '다음 그림 ▶'));
+      h('label.check', null, skipIn, '이 그림은 저장하지 않기'), checkLabel);
+    const nav = h('div.czr-nav', null, h('button.btn.small', { title: '앞 그림 (←)', onclick: () => go(at - 1) }, '◀ 앞 그림'), nextMiss, info, h('button.btn.small', { title: '다음 그림 (→)', onclick: () => go(at + 1) }, '다음 그림 ▶'));
     const d = dialog({ title: `자동 흰칠 확인 (${items.length}장)`, dismiss: false, body: h('div.czr', null, list, h('div.czr-main', null, bar, box, nav)),
       buttons: [{ label: '그만두기', run: () => { cancel(); return false; } }, { label: '확인하고 저장', primary: true, run: () => { finish(); return false; } }] });
     d.el.classList.add('czr-dlg');
     const close = ok => { if (done) return; done = true; document.removeEventListener('keydown', onKey, true); ro.disconnect(); d.close(); res(ok); };
-    const finish = async () => { await flush(); const n = items.filter(x => !x.skip).length; if (!n) { toast('저장할 그림이 없어요. \'이 그림은 저장하지 않기\'를 풀어 주세요.', 'err'); return; } close(true); };
+    const finish = async () => { await flush(); const n = items.filter(x => !x.skip).length; if (!n) { toast('저장할 그림이 없어요. \'이 그림은 저장하지 않기\'를 풀어 주세요.', 'err'); return; } if (await confirmMissed(items)) close(true); };
     const cancel = async () => { if (await confirmBox('흰칠 확인 그만두기', '찾은 결과를 버리고 그만둘까요? 아무것도 저장하지 않아요.', '그만두기', true)) close(false); };
     function setTool(t) { tool = t; bar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); draw(); }
     function drawList() {
-      list.replaceChildren(...items.map((it, i) => h('button.czr-item' + (i === at ? '.on' : '') + (it.skip ? '.skip' : ''), { role: 'option', 'aria-selected': String(i === at), title: it.m.name, onclick: () => go(i) },
-        h('img', { src: it.thumb, alt: '' }), h('span.czr-name', null, it.m.name),
-        h('span.czr-tag' + (it.skip ? '.skip' : it.edited ? '.fix' : it.found ? '' : '.miss'), null, it.skip ? '저장 안 함' : it.edited ? '고침' : it.found ? '가림' : '못 찾음'))));
-      skipIn.checked = !!items[at].skip;
+      list.replaceChildren(...items.map((it, i) => {
+        const [cls, text] = reviewTag(it);
+        return h('button.czr-item' + (i === at ? '.on' : '') + (it.skip ? '.skip' : ''), { role: 'option', 'aria-selected': String(i === at), title: it.m.name + ' · ' + text, onclick: () => go(i) },
+          h('img', { src: it.thumb, alt: '' }), h('span.czr-name', null, it.m.name), h('span.czr-tag' + cls, null, text));
+      }));
+      const it = items[at];
+      skipIn.checked = !!it.skip;
+      checkLabel.hidden = !it.missed;
+      checked.disabled = !!it.skip || cur?.it !== it;
+      checked.checked = !!it.checked;
       const on = list.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
-      const miss = items.filter(x => !x.found && !x.edited).length;
-      info.textContent = `${at + 1} / ${items.length} · ${items[at].m.name}` + (miss ? ` · 못 찾은 그림 ${miss}장` : '');
+      const miss = items.filter(x => !x.found && !x.missed && !x.edited && !x.skip).length;
+      const left = items.filter(needsCheck).length;
+      nextMiss.hidden = !left;
+      info.textContent = `${at + 1} / ${items.length}` + (left ? ` · 미처리 ${left}장` : '') + (miss ? ` · 못 찾은 그림 ${miss}장` : '') + ' · ' + it.m.name;
     }
     // 화면: 바탕(화면 크기로 줄인 것) 위에 가린 곳. 분홍으로 보기면 반투명 분홍
     function draw() {
@@ -375,8 +407,10 @@ function review(items, R) {
       cur = { it, c, mk: M, undo: [], dirty: false }; fit(); drawList();
     }
     const mg = () => cur.mk.getContext('2d', { willReadFrequently: true });
-    const snap = () => { cur.undo.push(mg().getImageData(0, 0, cur.mk.width, cur.mk.height)); while (cur.undo.length > Math.max(2, Math.min(12, 160e6 / (cur.mk.width * cur.mk.height * 4)))) cur.undo.shift(); cur.dirty = true; };   // 큰 그림은 되돌리기 칸을 줄여요 (메모리)
-    function undoStep() { if (!cur || !cur.undo.length) return; mg().putImageData(cur.undo.pop(), 0, 0); cur.dirty = true; draw(); }
+    // 붓질 자체는 검토 완료가 아니에요. 확인 후 수정하거나 되돌리면 다시 확인해요.
+    function uncheck() { if (cur.it.checked) { cur.it.checked = false; drawList(); } }
+    const snap = () => { uncheck(); cur.undo.push(mg().getImageData(0, 0, cur.mk.width, cur.mk.height)); while (cur.undo.length > Math.max(2, Math.min(12, 160e6 / (cur.mk.width * cur.mk.height * 4)))) cur.undo.shift(); cur.dirty = true; };   // 큰 그림은 되돌리기 칸을 줄여요 (메모리)
+    function undoStep() { if (!cur || !cur.undo.length) return; uncheck(); mg().putImageData(cur.undo.pop(), 0, 0); cur.dirty = true; draw(); }
     async function restore() { if (!cur) return; snap(); const g = mg(); g.clearRect(0, 0, cur.mk.width, cur.mk.height); if (cur.it.orig) { const b = await createImageBitmap(cur.it.orig); g.drawImage(b, 0, 0); b.close(); } draw(); await flush(); cur.it.edited = false; drawList(); }
     function clearAll() { if (!cur) return; snap(); mg().clearRect(0, 0, cur.mk.width, cur.mk.height); draw(); }
     // 붓: 화면 좌표 → 가린 곳 그림 좌표
@@ -524,7 +558,7 @@ export const batchRoom = {
             pick('src', [['live', live ? `지금 그림판 '${live.name}'` : '지금 그림판 (없음)'], ...(B.snap ? [['snap', `저장해 둔 그림판 '${B.snap.name || ''}'`]] : [])]),
             B.src === 'snap' && B.snap && h('button.btn.small', { title: '이미지 작업실에서 열어 보고 고쳐요', onclick: openSnap }, '열어 보기')),
           chk('cz', '자동 흰칠', 'AI가 성기를 찾아 가려요. 모양과 민감도는 AI 칸의 자동 흰칠 설정을 따라요. 원래 그림에서 찾고, 배경·선화·화질·크기를 다 한 뒤 맨 끝에 얹어요.'),
-          B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', B.revIn === 'tabs' ? '그림마다 그림판(탭)을 열고 흰칠을 얹어요. 이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 가리기 붓·지우개로 고친 뒤 저장해요. 끄면 바로 저장해요.' : '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 바로 저장해요.'),
+          B.cz && chk('review', '저장하기 전에 한 장씩 확인하기', B.revIn === 'tabs' ? '그림마다 그림판(탭)을 열고 흰칠을 얹어요. 이미지 작업실 위쪽 검토 줄에서 넘기며 보고, 가리기 붓·지우개로 고친 뒤 저장해요. 끄면 윤곽을 못 딴 곳이 있을 때만 물어요.' : '모두 찾은 뒤 확인 창이 떠요. 그림마다 가린 곳을 보고 붓으로 더 칠하거나 지운 뒤 저장해요. 끄면 윤곽을 못 딴 곳이 있을 때만 물어요.'),
           B.cz && B.review && row('확인하는 곳', B.revIn === 'tabs' ? `한 번에 ${MAX_OPEN}장까지 열려요. 다 보면 검토 줄의 '모두 확인했어요 → 일괄 처리 마저 하기'로 나머지 일(배경·선화·화질·크기·형식·이름·받을 곳)을 해요. 그림판에서 고친 것(글자·보정 등)도 함께 들어가요.` : '이 창 안에서 왼쪽 목록을 보며 넘기고 고쳐요.', pick('revIn', [['dlg', '확인 창에서'], ['tabs', '그림판으로 열어서 검토하기']])),
           chk('bg', '배경 지우기', 'AI가 인물만 남기고 배경을 투명하게 해요. JPG는 PNG로 바뀌어요.'),
           row('선화', B.line ? (LINES.find(x => x[0] === B.line) || ['', '', ''])[2] : 'AI가 그림에서 선만 따요. 선화 창처럼 선 종류와 진하기를 골라요.', pick('line', [['', '안 함'], ...LINES.map(([v, t]) => [v, t])]),
