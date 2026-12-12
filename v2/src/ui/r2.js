@@ -399,8 +399,8 @@ async function compare(client, pf, row) {
 // 검수 뒤 배포(기본)인지 처리 뒤 바로 배포인지, 그리고 함께 쓸 일괄 처리 '내 방법'과 자동 흰칠 설정(찾는 모델·민감도·모양).
 const PK = 'r2Presets';
 export const presets = () => settings.get(PK) || [];
-const PRESET_KEYS = ['pf', 'bucket', 'src', 'dst', 'mode', 'only', 'copyRest', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl', 'when'];
-const DEP0 = { src: '', dst: '', mode: 'new', only: 'all', copyRest: true, clash: 'skip', meta: 'strip', q: 92, manifest: false, backup: true, checkUrl: true, when: 'review' };
+const PRESET_KEYS = ['pf', 'bucket', 'src', 'dst', 'mode', 'only', 'copyRest', 'noExt', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl', 'when'];
+const DEP0 = { src: '', dst: '', mode: 'new', only: 'all', copyRest: true, noExt: false, clash: 'skip', meta: 'strip', q: 92, manifest: false, backup: true, checkUrl: true, when: 'review' };
 const binFolderOf = src => { const p = normPrefix(src).slice(0, -1); return folders().find(f => folderPath(f.id) === p) || null; };
 // 프리셋으로 돌리기: 자동 흰칠 설정과 일괄 처리 설정을 맞추고, 그 폴더를 일괄 처리해서 R2 배포 창까지 가요
 export async function runPreset(id) {
@@ -448,7 +448,7 @@ export function r2Deploy(init = {}) {
   const d = dialog({ title: B ? `R2로 배포 (${B.label || '일괄 처리 결과'})` : 'R2로 배포', wide: true, dismiss: false, body, buttons: [{ label: '닫기', run: () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } } }, { label: '', run: () => false }] });
   d.el.classList.add('r2-dlg'); d.el.querySelector('.dlg-foot .btn:last-child').replaceWith(goBtn);
   const tell = (t, kind = '') => { stat.textContent = t; stat.className = 'dlg-text r2-status' + (kind ? ' ' + kind : ''); };
-  const keepOpt = () => settings.set('r2DeployOpt', Object.fromEntries(['copyRest', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl'].map(k => [k, O[k]])));
+  const keepOpt = () => settings.set('r2DeployOpt', Object.fromEntries(['copyRest', 'noExt', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl'].map(k => [k, O[k]])));
   const pf = () => profileById(O.pf);
   async function suggest() {
     const my = ++seq; if (!client || !O.src || dstTouched || O.mode === 'over') return;
@@ -489,6 +489,7 @@ export function r2Deploy(init = {}) {
           !B && h('label.field', null, h('span.field-name.r2-w', null, '화질 (JPG·WebP)'), h('input.num', { type: 'number', min: 50, max: 100, value: O.q, 'aria-label': '화질', 'data-k': 'q', onchange: e => { O.q = Math.max(50, Math.min(100, Math.round(+e.target.value || 92))); e.target.value = O.q; keepOpt(); } })),
           h('div.r2-row', null,
             !over && chk('copyRest', '손대지 않은 그림도 복사해서 폴더를 빠짐없이 만들기', '끄면 고친 그림만 올라가요'),
+            !over && chk('noExt', '확장자 없이 올리기 (01.webp → 01)', '그림 파일의 이름에서 .webp·.png 같은 확장자를 떼고 올려요. 파일 종류 정보는 그대로 붙어서 그림으로 열려요. 그림이 아닌 파일은 이름 그대로예요'),
             over && chk('backup', '덮어쓰기 전에 원본을 백업 폴더에 복사해 두기', `R2의 ${BACKUP_ROOT} 아래에 날짜 폴더로 남겨요. 'R2 현황'에서 되돌릴 수 있어요`),
             !over && chk('manifest', `목록 파일(${MANIFEST})도 올리기`, '대상 폴더의 파일 목록·지문을 적은 JSON이에요. 키는 들어가지 않아요'),
             pf() && pf().publicUrl ? chk('checkUrl', '올린 뒤 공개 주소로 열리는지 확인하기') : null),
@@ -550,9 +551,8 @@ export function r2Deploy(init = {}) {
         }
       }
       const dstNow = O.mode === 'over' ? O.src : O.dst;
-      const last = new Map([...mine].map(([k, m]) => [k, m.r2.out && m.r2.out[dstNow + k.slice(O.src.length)]]).filter(([, v]) => v));
-      for (const [k, e] of edited) if (e.ext) { const m = mine.get(k), to = dstNow + k.slice(O.src.length).replace(/\.[a-z0-9]+$/i, '') + '.' + e.ext; if (m && m.r2.out && m.r2.out[to]) last.set(k, m.r2.out[to]); }
-      rows = planDeploy({ mode: O.mode, only: O.mode === 'over' ? 'all' : O.only, src: O.src, dst: O.dst, objects, edited, held, notes, existing: new Map(there.map(o => [o.key, o])), last, clash: O.only === 'changed' ? 'over' : O.clash, copyRest: O.copyRest, backup: O.mode === 'over' && O.backup ? backupStamp() : '' });
+      const last = new Map([...mine].filter(([, m]) => m.r2.out).map(([k, m]) => [k, m.r2.out]));
+      rows = planDeploy({ mode: O.mode, only: O.mode === 'over' ? 'all' : O.only, src: O.src, dst: O.dst, objects, edited, held, notes, existing: new Map(there.map(o => [o.key, o])), last, clash: O.only === 'changed' ? 'over' : O.clash, copyRest: O.copyRest, noExt: O.noExt, backup: O.mode === 'over' && O.backup ? backupStamp() : '' });
       check = null; pubNote = ''; phase = 'plan';
       const c = planCount(rows);
       tell(O.mode === 'over' ? `고친 그림 ${c.put}장을 원본 자리에 덮어써요.${O.backup ? ' 덮어쓰기 전에 원본을 백업 폴더에 복사해 둬요.' : ' 백업을 꺼 두어서 덮어쓴 원본은 되돌릴 수 없어요.'}` : !(c.put + c.copy) ? '올릴 것이 없어요. 모두 지난번에 올린 그대로이거나 대상에 이미 있어요.' : there.length ? `대상 폴더에 이미 파일 ${there.length}개가 있어요. ${O.only === 'changed' ? '바뀐 것만 올려요.' : O.clash === 'over' ? '같은 이름은 덮어써요.' : '같은 이름은 건너뛰어요.'}` : '대상 폴더는 새로 만들어져요.'); draw();

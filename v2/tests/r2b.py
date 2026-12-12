@@ -149,6 +149,19 @@ def main():
         page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('제자리로 되돌렸어요'))")
         check(m.objs['DH/04.webp']['body'] == before, '백업을 제자리로 되돌려요')
         page.click('.dlg-foot .btn')
+
+
+        print('4-1. 확장자 없이 올리기')
+        page.evaluate("__potato.run('r2.deploy')"); page.wait_for_selector('.r2-dep'); page.fill('.r2-dep [data-k=dst]', 'NX'); page.check('.r2-dep [data-k=noExt]'); page.click('[data-act="go"]'); page.wait_for_selector('.r2-rows')
+        page.click('[data-act="go"]'); page.wait_for_function("document.querySelector('.r2-status[role=status]')?.textContent.includes('다 올렸어요')")
+        nx = m.keys('NX/'); check('NX/01' in nx and 'NX/sub/a' in nx and 'NX/note.txt' in nx and not any(k.endswith(('.webp', '.png')) for k in nx), f'그림은 확장자 없이, 다른 파일은 그대로 올라가요 {nx[:4]}')
+        check(m.objs['NX/01']['type'] == 'image/webp' and m.objs['NX/04']['type'] == 'image/webp' and m.objs['NX/sub/a']['type'] == 'image/png' and m.objs['NX/04']['body'][:4] == b'RIFF', '확장자가 없어도 파일 종류는 그림으로 붙어요 (복사본·처리본 모두)')
+        ct = page.inner_text('[data-k=check]'); check('1개가 없어요' in ct and ct.rstrip().endswith('06.webp') and 'NX/06' not in nx and '모두 열려요' in page.inner_text('[data-k=pub]'), f'맞춰 보기와 공개 주소 확인도 바뀐 이름으로 해요 (그사이 바뀌어 보류한 06만 빠져요) {ct}')
+        page.click('.dlg-foot .btn:first-child'); page.wait_for_selector('.r2-dep', state='detached')
+        page.evaluate("__potato.run('r2.deploy')"); page.wait_for_selector('.r2-dep'); page.fill('.r2-dep [data-k=dst]', 'NX'); page.select_option('.r2-dep [data-k=only]', 'changed'); page.click('[data-act="go"]'); page.wait_for_selector('.r2-rows')
+        check('배포 시작 (0개)' in page.inner_text('[data-act=go]'), '바뀐 것만: 확장자 없이 올린 폴더도 그대로면 건너뛰어요')
+        page.click('.dlg-foot .btn:first-child'); page.wait_for_selector('.r2-dep', state='detached'); page.evaluate("() => __potato.settings.set('r2DeployOpt', {})")
+
         check(not errs, f'화면 오류 없음 {errs[:3]}'); page.context.close()
 
         print('5. 설치판 길: 키는 보안 저장소로, 통신은 앱의 길로')
