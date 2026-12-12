@@ -22,6 +22,13 @@ tauri-plugin-http = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# R2 키를 OS 보안 저장소에 (윈도우 자격 증명 관리자 / 맥 키체인)
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
 [profile.release]
 codegen-units = 1
 lto = true

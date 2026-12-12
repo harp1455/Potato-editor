@@ -15,6 +15,7 @@ import { cutRoom, registerCutCmds, renderPage } from './rooms/cut.js';
 import { registerBinCmds, importInto } from './ui/bin.js';
 import { askLeave } from './ui/leave.js';
 import { batchRoom, registerBatchCmds } from './rooms/batch.js';
+import { registerR2Cmds } from './ui/r2.js';
 import { videoRoom, registerVideoCmds, addScenes } from './rooms/video.js';
 import { registerGeminiCmds } from './ui/geminitools.js';
 import { registerVsubCmds } from './ui/vsub.js';
@@ -57,6 +58,7 @@ function registerCmds() {
   registerVideoCmds();
   registerCutCmds();
   registerBatchCmds();
+  registerR2Cmds();
   // 작업을 파일로: 백업 ZIP(그림까지 통째로)으로 남기고, 다른 컴퓨터나 나중에 들여와요. 8.x 작업 파일은 새 작업으로 가져와요
   addCmd({ id: 'file.backup', title: '이 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 작업 파일', run: () => backup([state.project.id]) });
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
@@ -1034,6 +1036,7 @@ async function start() {
   import('./ui/geminitools.js').then(f => { window.__potato.gem = f; });
   import('./rooms/cut.js').then(f => { window.__potato.cut = f; });
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
+  Promise.all([import('./ui/r2.js'), import('./core/r2.js'), import('./core/r2vault.js'), import('./core/r2deploy.js'), import('./core/r2cache.js')]).then(([ui, api, vault, deploy, cache]) => { window.__potato.r2 = { ui, api, vault, deploy, cache }; });   // R2 (시험용)
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)

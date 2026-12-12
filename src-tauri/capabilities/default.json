@@ -54,6 +54,12 @@
         },
         {
           "url": "http://localhost:*/*"
+        },
+        {
+          "url": "https://*.r2.cloudflarestorage.com"
+        },
+        {
+          "url": "https://*.r2.cloudflarestorage.com/*"
         }
       ]
     }
