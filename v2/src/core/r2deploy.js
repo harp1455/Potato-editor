@@ -8,7 +8,7 @@
 // - 처리 실패·검수 대기 그림은 보류해요. 모르는 사이에 원본 그대로 나가지 않아요.
 // - 여러 파일이 '한 번에 모두' 올라간다고 믿지 않아요: 파일마다 됐는지 따로 적고, 안 된 것만 다시 할 수 있어요.
 // - ETag는 내용 지문(MD5)과 같다고 믿지 않아요: '그대로인지' 견줄 때만 쓰고, 내용 지문은 SHA-256으로 따로 적어요.
-import { pool, extOfKey, TYPES, R2Error, blobHash } from './r2.js';
+import { pool, extOfKey, TYPES, R2Error, blobHash, IMG_EXT } from './r2.js';
 
 export const MANIFEST = 'pote-manifest.json';   // 대상 폴더에 같이 올리는 목록 파일 (원하면). 에셋 수를 셀 때는 빼요
 export const BACKUP_ROOT = '_pote_backup/';
@@ -45,30 +45,36 @@ const CAN = /^(png|jpe?g|webp)$/;
 //   notes    = Map(원본 key → 알림) 그대로 복사하지만 알려 둘 것 (흰칠할 곳을 못 찾음 등)
 //   existing = Map(대상 key → { etag }) 대상 폴더에 이미 있는 것, clash = 'over' 덮어쓰기 | 'skip' 건너뛰기
 //   last     = Map(원본 key → { et, srcEt, sig }) 이 대상에 지난번 올린 기록 (바뀐 것만 올릴 때 봐요)
+//   last     값은 그 그림의 배포 기록 모두 { 대상 key: { et, srcEt, sig } }
+//   noExt    = 그림 파일의 확장자를 떼고 올리기 (DH/01.webp → DH2/01). 새 폴더로 올릴 때만. 파일 종류(Content-Type)는 그대로 붙어요
 //   copyRest = 손대지 않은 것도 복사해서 폴더를 빠짐없이 만들기 (new일 때)
 // 결과 rows = [{ key, to, how: 'put' | 'copy' | 'hold', clash, state: 'wait' | 'skip' | 'hold', etag, size, why, note }]
-export function planDeploy({ mode = 'new', only = 'all', src, dst, objects, edited = new Map(), held = new Map(), notes = new Map(), existing = new Map(), last = new Map(), clash = 'skip', copyRest = true, backup = '' }) {
+export function planDeploy({ mode = 'new', only = 'all', src, dst, objects, edited = new Map(), held = new Map(), notes = new Map(), existing = new Map(), last = new Map(), clash = 'skip', copyRest = true, backup = '', noExt = false }) {
   src = normPrefix(src); dst = mode === 'over' ? src : normPrefix(dst); backup = mode === 'over' ? normPrefix(backup) : '';
   if (mode !== 'over') { const bad = clashWithSource(src, dst); if (bad) throw new Error(bad); }
   else { if (!src) throw new Error('원본 폴더가 없어요.'); if (backup && (backup.startsWith(src) || src.startsWith(backup))) throw new Error('백업 폴더는 원본 폴더 밖에 있어야 해요.'); }
-  const rows = [];
+  const rows = [], taken = new Set(), strip = noExt && mode !== 'over';
   for (const o of objects) {
     if (!o.key.startsWith(src)) continue;
     const rel = o.key.slice(src.length); if (rel === MANIFEST || o.key.startsWith(BACKUP_ROOT)) continue;
     const e = edited.get(o.key), isHeld = held.has(o.key);
     if (mode === 'over' && !e && !isHeld) continue;                 // 덮어쓰기는 고친 그림만
     if (mode !== 'over' && !e && !isHeld && !copyRest) continue;    // 고친 그림만 올리기
-    const to = dst + (e && !isHeld ? swapExt(rel, e.ext) : rel);
+    const ext = (e && !isHeld && e.ext) || extOfKey(rel), bare = strip && IMG_EXT.test(rel);
+    const to = dst + (bare ? rel.replace(/\.[a-z0-9]+$/i, '') : e && !isHeld ? swapExt(rel, e.ext) : rel);
     const row = { key: o.key, to, etag: o.etag || '', size: o.size || 0, how: e ? 'put' : 'copy', clash: mode === 'over' ? true : existing.has(to), state: 'wait', why: '', note: notes.get(o.key) || '', tries: 0 };
     if (isHeld) { row.state = 'hold'; row.how = 'hold'; row.why = held.get(o.key); }
     else if (e) {
       row.make = e.make; row.name = e.name || ''; row.sig = e.sig || '';
-      if (!CAN.test(extOfKey(to))) { row.state = 'hold'; row.how = 'hold'; row.why = '이 형식은 고친 그림을 같은 이름으로 만들 수 없어요 (PNG·JPG·WebP만)'; }
+      row.type = TYPES[ext] || '';
+      if (!CAN.test(ext)) { row.state = 'hold'; row.how = 'hold'; row.why = '이 형식은 고친 그림을 같은 이름으로 만들 수 없어요 (PNG·JPG·WebP만)'; }
       else if (mode === 'over' && to !== o.key) { row.state = 'hold'; row.how = 'hold'; row.why = '덮어쓰기에서는 파일 형식을 바꿀 수 없어요 (이름이 달라져요)'; }
       else if (mode === 'over') row.backup = backup ? backup + o.key : '';
     }
+    if (row.state === 'wait' && taken.has(to)) { row.state = 'hold'; row.how = 'hold'; row.why = '확장자를 떼면 이름이 같아지는 파일이 있어요'; }
+    taken.add(to);
     if (row.state === 'wait' && only === 'changed' && existing.has(to)) {
-      const was = last.get(o.key), now = existing.get(to).etag;
+      const was = (last.get(o.key) || {})[to], now = existing.get(to).etag;
       row.mine = !!(was && was.et && was.et === now);   // 대상 파일이 지난번에 내가 올린 그대로인지 (남이 바꾼 파일을 모르고 덮지 않게)
       const same = row.how === 'copy' ? (now && now === o.etag) || (was && was.et === now && was.srcEt === o.etag) : was && was.et && was.et === now && was.srcEt === o.etag && was.sig && was.sig === row.sig;
       if (same) { row.state = 'skip'; row.why = '지난번에 올린 그대로예요'; }
@@ -103,7 +109,7 @@ export async function runDeploy(client, rows, { mode = 'new', src, signal, onSte
           if (info && r.etag && info.etag && info.etag !== r.etag) throw new R2Error('changed', '');
           if (r.backup && !r.backed) { await client.copy(r.key, r.backup, { ifMatch: r.etag, signal }); r.backed = true; }   // 덮어쓰기 전에 원본을 백업 폴더로
         }
-        const x = await client.put(r.to, blob, { type: TYPES[extOfKey(r.to)] || blob.type, meta: info ? info.meta : {}, cache: cache || (info && info.cache) || '', ifNone: !r.clash, ifMatch: mode === 'over' ? r.etag : '', signal });
+        const x = await client.put(r.to, blob, { type: r.type || TYPES[extOfKey(r.to)] || blob.type, meta: info ? info.meta : {}, cache: cache || (info && info.cache) || '', ifNone: !r.clash, ifMatch: mode === 'over' ? r.etag : '', signal });
         r.outEtag = x.etag; r.outSize = blob.size; r.hash = await blobHash(blob);
       }
       r.state = 'ok'; r.why = ''; r.at = Date.now();
@@ -121,7 +127,7 @@ export function fillEtags(rows, listed) { const by = new Map(listed.map(o => [o.
 // 다 올린 뒤 맞춰 보기: 원본의 파일 수·이름이 대상과 맞는지 (형식을 바꾼 것은 바뀐 이름으로). 결과 { missing: [대상에 없는 것], extra: [원본에 없는데 대상에 있는 것], listed }
 export async function verifyDeploy(client, { src, dst, rows = [], signal }) {
   src = normPrefix(src); dst = normPrefix(dst);
-  const renamed = new Map(rows.filter(r => r.how === 'put').map(r => [r.key.slice(src.length), r.to.slice(dst.length)]));
+  const renamed = new Map(rows.filter(r => r.how !== 'hold').map(r => [r.key.slice(src.length), r.to.slice(dst.length)]));
   const [a, b] = [await client.listAll(src, { signal }), await client.listAll(dst, { signal })];
   const A = new Set(a.map(o => o.key.slice(src.length)).filter(k => k !== MANIFEST).map(k => renamed.get(k) || k)), B = new Set(b.map(o => o.key.slice(dst.length)).filter(k => k !== MANIFEST));
   return { src: A.size, dst: B.size, missing: [...A].filter(k => !B.has(k)), extra: [...B].filter(k => !A.has(k)), listed: b };
