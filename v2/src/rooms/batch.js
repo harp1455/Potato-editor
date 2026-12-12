@@ -156,19 +156,19 @@ let RUN = null;   // 도는 일 { job, phase: find | review | make, at, of }
 const stopRun = () => { if (!RUN) return; RUN.stop = true; if (RUN.job && RUN.job.state === 'run') { RUN.job.stop = true; RUN.job.text = '멈추는 중'; } emit(); };   // AI 팩을 준비하는 중에 눌러도 멈춰요
 // 한 바퀴: 그림마다 fn. 한 장이 안 돼도 다음 그림으로. 결과 { got, fails, stopped } (전체가 안 되면 null)
 async function pass(title, list, fn) {
-  const got = []; let fails = 0, job = null;
+  const got = [], failed = []; let fails = 0, job = null;
   try {
     await runJob(`${title} (${list.length}장)`, async (j, say) => {
       job = RUN.job = j; RUN.of = list.length; if (RUN.stop) j.stop = true;
       for (let i = 0; i < list.length; i++) {
         check(j); const m = list[i], line = `${i + 1} / ${list.length}: ${m.name}`; RUN.at = i; say(line, i / list.length);
         try { const r = await fn(m, j, (t, p) => say(`${line} (${t})`, (i + (p || 0)) / list.length)); if (r) got.push(r); }
-        catch (e) { if (j.stop || e.message === 'stop') throw e; fails++; logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }
+        catch (e) { if (j.stop || e.message === 'stop') throw e; fails++; failed.push(m); logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }
       }
       say('마무리하는 중', 1);
     });
   } catch (e) { toast('일괄 처리를 끝내지 못했어요. ' + (e.message || ''), 'err'); return null; }
-  return { got, fails, stopped: !!job && job.state === 'stop' };
+  return { got, fails, failed, stopped: !!job && job.state === 'stop' };
 }
 // 멈췄을 때: 처리한 것만 이어서 할지 물어요
 const askPart = (title, text, ok) => new Promise(res => dialog({ title, body: h('p.dlg-text', null, text), onClose: v => res(!!v), buttons: [{ label: '버리기' }, { label: ok, primary: true, value: true }] }));
@@ -214,14 +214,14 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
     const base = nameOf(o, m, n); let file = base + '.' + x.ext;
     for (let k = 2; taken.has(dir + '/' + file.toLowerCase()); k++) file = `${base} (${k}).${x.ext}`;   // 같은 이름이면 (2), (3)
     taken.add(dir + '/' + file.toLowerCase());
-    return { dir, name: file, blob: x.blob, found: pc ? pc.layers.some(isAuto) : x.found, missed: x.missed || 0 };
+    return { dir, name: file, blob: x.blob, ext: x.ext, m, found: pc ? pc.layers.some(isAuto) : x.found, missed: x.missed || 0 };
   });
   if (!r) return false;
   if (!r.got.length && !r.stopped) { toast(`하나도 처리하지 못했어요. 오류 기록을 봐 주세요.`, 'err'); return false; }
-  if (r.stopped && !(r.got.length && await askPart('일괄 처리를 멈췄어요', `${list.length}장 가운데 ${r.got.length}장을 처리했어요. 처리한 ${r.got.length}장만 ${o.out === 'bin' ? '보관함에 넣을' : '저장할'}까요?`, `${r.got.length}장만 ${o.out === 'bin' ? '넣기' : '저장'}`))) { if (!r.got.length) toast('멈췄어요. 저장한 그림은 없어요.'); return false; }
+  if (r.stopped && !(r.got.length && await askPart('일괄 처리를 멈췄어요', `${list.length}장 가운데 ${r.got.length}장을 처리했어요. 처리한 ${r.got.length}장만 ${o.out === 'r2' ? 'R2로 배포할' : o.out === 'bin' ? '보관함에 넣을' : '저장할'}까요?`, `${r.got.length}장만 ${o.out === 'r2' ? '배포' : o.out === 'bin' ? '넣기' : '저장'}`))) { if (!r.got.length) toast('멈췄어요. 저장한 그림은 없어요.'); return false; }
   // 검토를 끈 경우에도 윤곽 실패를 이미 아는 그림은 내보내기 전에 알려요.
   if (!covers && !pres && !await confirmMissed(r.got)) return false;
-  await deliver(pres ? { ...o, cz: true } : o, r.got, { pid, name, fails: r.fails });
+  await deliver(pres ? { ...o, cz: true } : o, r.got, { pid, name, fails: r.fails, failed: r.failed, left: r.stopped ? list.filter(m => !r.got.some(x => x.m === m) && !r.failed.includes(m)) : [], touched: !!(pres || o.follow || o.bg || o.line || o.up || sized(o) || o.fmt !== 'same') });
   return true;
 }
 
@@ -279,9 +279,14 @@ async function finishTabs() {
   }
 }
 // 결과를 내보내요: 파일로(ZIP·폴더) / 보관함의 새 폴더에(원래 폴더 모양 그대로) / 둘 다
-async function deliver(o, out, { pid, name, fails }) {
+async function deliver(o, out, { pid, name, fails, failed = [], left = [], touched = true }) {
   const n = out.length, hits = out.filter(x => x.found).length, msg = [];
   let to = o.out;
+  if (to === 'r2') {   // R2로 배포: 처리본은 올리고, 손대지 않은 것은 R2 안에서 복사해요. 실패한 그림은 보류돼요 (ui/r2.js)
+    if (state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서 R2로 배포하지 못했어요. 그 작업에서 다시 해 주세요.', 'err'); return; }
+    (await import('../ui/r2.js')).deployBatch({ out, failed, left, name, preset: o.r2Preset || '', plain: x => !touched && !x.found });   // plain = 흰칠할 곳이 없어서 원본 그대로인 그림
+    return;
+  }
   if (to !== 'file' && state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서, 보관함 대신 파일로 저장해요.', 'err'); to = 'file'; }
   if (to !== 'file') { const f = await toBin(out, name); msg.push(`보관함의 '${f}' 폴더에 ${n}장을 넣었어요.`); }
   if (to !== 'bin') {
@@ -512,7 +517,7 @@ function parkRow() {
 // 화면 읽기 프로그램이 읽는 칸 이름 (data-k는 시험이 칸을 찾는 이름)
 const ARIA = { from: '대상', src: '따라 할 그림판', line: '선화', lineM: '선 종류', up: '화질 키우기', fmt: '파일 형식', meta: 'NAI 정보', out: '받을 곳', revIn: '확인하는 곳' };
 const FMT = [['same', '원래대로'], ['image/png', 'PNG'], ['image/jpeg', 'JPG'], ['image/webp', 'WebP']];
-const OUT = [['file', '파일로 저장 (ZIP이나 폴더)'], ['bin', '보관함의 새 폴더에 넣기'], ['both', '파일로 저장하고 보관함에도 넣기']];
+const OUT = [['file', '파일로 저장 (ZIP이나 폴더)'], ['bin', '보관함의 새 폴더에 넣기'], ['both', '파일로 저장하고 보관함에도 넣기'], ['r2', 'R2로 배포 (R2에서 가져온 그림)']];
 // 할 일을 차례대로 한 줄로
 function flowText(o) {
   const R = o.follow && (o.src === 'snap' && o.snap ? o.snap : o === B ? refOf(o) : null), out = [];
@@ -521,7 +526,7 @@ function flowText(o) {
   if (sized(o)) out.push(o.size === 'pct' ? `크기 ${o.sv}%` : `${SIZE[o.size][0].replace(' 맞추기', '')} ${o.sv}`);
   out.push((FMT.find(x => x[0] === o.fmt) || FMT[0])[1] + (o.fmt === 'image/jpeg' || o.fmt === 'image/webp' ? ` 화질 ${o.q}` : ''));
   out.push(o.meta === 'keep' ? 'NAI 정보 남기기' : 'NAI 정보 지우기'); if (o.name) out.push(`이름 ${o.name}`);
-  out.push(o.out === 'bin' ? '보관함 새 폴더로' : o.out === 'both' ? '파일·보관함으로' : '파일로');
+  out.push(o.out === 'r2' ? 'R2로 배포' : o.out === 'bin' ? '보관함 새 폴더로' : o.out === 'both' ? '파일·보관함으로' : '파일로');
   return out.join(' → ');
 }
 const progText = () => !RUN ? '' : RUN.phase === 'prep' ? 'AI 팩을 준비하는 중이에요.' : RUN.phase === 'review' ? '자동 흰칠 확인 창에서 보는 중이에요.' : `${RUN.phase === 'find' ? '자동 흰칠을 찾는 중' : '만드는 중'}: ${RUN.at + 1} / ${RUN.of}장. 오른쪽 AI 작업 칸에서도 보고 멈출 수 있어요.`;
@@ -541,7 +546,7 @@ export const batchRoom = {
       const custom = B.custom || !NAMES.some(x => x[0] === B.name);
       const sizeCtl = [h('select.text', { 'aria-label': '크기 맞추는 법', 'data-k': 'size', onchange: e => { const v = e.target.value; B.sv = SIZE[v] ? (v === B.size ? B.sv : SIZE[v][2]) : 0; set('size', v); } }, [['', '그대로'], ...Object.entries(SIZE).map(([v, [t]]) => [v, t])].map(([v, t]) => h('option', { value: v, selected: B.size === v }, t))),
         SIZE[B.size] && h('input.num.batch-num', { type: 'number', min: 1, max: B.size === 'pct' ? 400 : 16384, value: B.sv || '', 'aria-label': '크기 값', 'data-k': 'sv', oninput: e => { B.sv = Math.max(0, Math.round(+e.target.value || 0)); }, onchange: () => { keep(); update(); } })];
-      const doneTo = B.out === 'bin' ? '보관함에 넣기' : B.out === 'both' ? '저장하고 보관함에 넣기' : '저장';
+      const doneTo = B.out === 'r2' ? 'R2로 배포' : B.out === 'bin' ? '보관함에 넣기' : B.out === 'both' ? '저장하고 보관함에 넣기' : '저장';
       box.replaceChildren(
         h('h2', null, '일괄 처리'),
         h('p.lead', null, '보관함의 그림 여러 장에 같은 처리를 해요. 결과는 폴더 모양 그대로 파일로 저장하거나 보관함의 새 폴더에 넣어요. 원래 그림은 바뀌지 않아요.'),
@@ -582,7 +587,7 @@ export const batchRoom = {
               NAMES.map(([v, t]) => h('option', { value: v, selected: !custom && B.name === v }, t)), h('option', { value: '*', selected: custom }, '직접 정하기…'))),
           custom && row('이름 규칙', '{이름} 원래 이름, {폴더} 폴더 이름, {번호} 번호({번호:03}은 001처럼 세 자리)를 써요.',
             h('input.text.batch-name', { type: 'text', value: B.name, spellcheck: 'false', 'aria-label': '이름 규칙', 'data-k': 'namePattern', oninput: e => { B.name = e.target.value; }, onchange: () => { keep(); update(); } })),
-          row('받을 곳', B.out === 'file' ? '보관함은 그대로예요.' : `보관함 맨 위에 '${(label(B) || '일괄 처리')} 결과' 폴더를 새로 만들어 원래 폴더 모양 그대로 넣어요. 되돌리기로 뺄 수 있어요.`, pick('out', OUT)),
+          row('받을 곳', B.out === 'r2' ? '처리가 끝나면 R2 배포 창이 떠요. 무엇이 올라가는지 보고 시작해요. 파일 이름은 R2의 원래 이름 그대로예요 (이름 규칙은 쓰지 않아요). 처리하지 못한 그림은 보류돼요.' : B.out === 'file' ? '보관함은 그대로예요.' : `보관함 맨 위에 '${(label(B) || '일괄 처리')} 결과' 폴더를 새로 만들어 원래 폴더 모양 그대로 넣어요. 되돌리기로 뺄 수 있어요.`, pick('out', OUT)),
           chk('flat', '폴더 나누지 않고 한곳에 모으기', '하위 폴더 없이 한 폴더에 모아요. 이름이 같으면 뒤에 (2)가 붙어요.')),
         h('p.lead', null, '진행 상황은 AI 작업 칸에서도 보고 멈출 수 있어요. 멈추면 처리한 것만 저장할지 물어봐요.'),
         parkRow() || '',   // 기다리는 일이 없으면 빈 칸 ('null' 글자가 찍히지 않게)

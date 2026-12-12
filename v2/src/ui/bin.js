@@ -425,6 +425,7 @@ export const binPanel = {
       h('button.icon-btn', { title: '그림 넣기', 'aria-label': '그림 넣기', onclick: () => pick(false) }, icon('imagePlus')),
       h('button.icon-btn', { title: '폴더째 넣기 (하위 폴더까지 그대로)', 'aria-label': '폴더째 넣기', onclick: () => pick(true) }, icon('folderIn')),
       h('button.icon-btn', { title: '새 폴더', 'aria-label': '새 폴더', onclick: () => run('bin.newFolder') }, icon('folderPlus')),
+      h('button.icon-btn', { title: 'R2에서 그림 가져오기 (Cloudflare R2)', 'aria-label': 'R2에서 그림 가져오기', onclick: () => run('r2.open') }, icon('cloud')),
       h('span.grow'),
       h('button.icon-btn', { title: '보관함 전체를 폴더째 저장', 'aria-label': '폴더째 저장', disabled: !all.length, onclick: () => run('bin.saveAll') }, icon('folderOut')),
       findRow(all.length), hitsRow(all.length));
