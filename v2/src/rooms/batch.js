@@ -319,7 +319,7 @@ function reviewTag(it) {
 async function findOne(R, m, job) {
   const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
   const c = await prep(R, m, src), r = await AI.cz(c, job), mask = r.found ? await toBlob(r.canvas) : null;
-  return { m, found: r.found, missed: r.missed || 0, checked: false, mw: r.canvas.width, mh: r.canvas.height, mask, orig: mask, thumb: await thumbOf(c, mask && r.canvas), edited: false, skip: false };
+  return { m, found: r.found, missed: r.missed || 0, spots: r.spots || [], checked: false, mw: r.canvas.width, mh: r.canvas.height, mask, orig: mask, thumb: await thumbOf(c, mask && r.canvas), edited: false, skip: false };
 }
 async function thumbOf(c, M) {
   const k = Math.min(1, 240 / Math.max(c.width, c.height)), t = mk(Math.max(1, Math.round(c.width * k)), Math.max(1, Math.round(c.height * k))), g = t.getContext('2d');
@@ -336,7 +336,7 @@ function review(items, R) {
     const tb = (id, t, k) => h('button.btn.small', { 'data-tool': id, title: `${t} (${k})`, onclick: () => setTool(id) }, t);
     const sizeIn = h('input', { type: 'range', min: 4, max: 160, value: size, 'aria-label': '붓 굵기', title: '붓 굵기 ([ ])', oninput: e => { size = +e.target.value; } });
     const skipIn = h('input', { type: 'checkbox', onchange: e => { items[at].skip = e.target.checked; drawList(); } });
-    const checked = h('input', { type: 'checkbox', onchange: () => { items[at].checked = checked.checked; drawList(); } });
+    const checked = h('input', { type: 'checkbox', onchange: () => { items[at].checked = checked.checked; drawList(); draw(); } });
     const checkLabel = h('label.check', { title: 'AI가 칠하지 못한 곳을 직접 살펴본 뒤 표시해요.' }, checked, '직접 확인함');
     const nextMiss = h('button.btn.small', { onclick: () => {
       const i = items.findIndex((x, i) => i > at && needsCheck(x));
@@ -380,6 +380,8 @@ function review(items, R) {
       g.clearRect(0, 0, W, H); g.drawImage(cur.bd, 0, 0);
       if (tint) { const t = cur.tt || (cur.tt = mk(W, H)), tg = t.getContext('2d'); tg.globalCompositeOperation = 'copy'; tg.drawImage(cur.mk, 0, 0, W, H); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = '#ff3fa4'; tg.fillRect(0, 0, W, H); g.globalAlpha = 0.6; g.drawImage(t, 0, 0); g.globalAlpha = 1; }
       else g.drawImage(cur.mk, 0, 0, W, H);
+      // 윤곽을 못 딴 자리: 주황 점선 네모 (직접 확인함을 누르기 전까지)
+      if (cur.it.spots && cur.it.spots.length && !cur.it.checked) { g.save(); g.setLineDash([6, 4]); g.lineWidth = 2 * (devicePixelRatio || 1); g.strokeStyle = '#ff8a1f'; for (const [x, y, w, hh] of cur.it.spots) g.strokeRect(x * W - 4, y * H - 4, w * W + 8, hh * H + 8); g.restore(); }
       if (hover) { const k = W / cur.dw; g.beginPath(); g.arc(hover.x * k, hover.y * k, size * k / 2, 0, Math.PI * 2); g.strokeStyle = tool === 'erase' ? '#19c3d6' : '#ffd25a'; g.lineWidth = 1.5; g.stroke(); }
     }
     function fit() {
@@ -408,7 +410,7 @@ function review(items, R) {
     }
     const mg = () => cur.mk.getContext('2d', { willReadFrequently: true });
     // 붓질 자체는 검토 완료가 아니에요. 확인 후 수정하거나 되돌리면 다시 확인해요.
-    function uncheck() { if (cur.it.checked) { cur.it.checked = false; drawList(); } }
+    function uncheck() { if (cur.it.checked) { cur.it.checked = false; drawList(); draw(); } }
     const snap = () => { uncheck(); cur.undo.push(mg().getImageData(0, 0, cur.mk.width, cur.mk.height)); while (cur.undo.length > Math.max(2, Math.min(12, 160e6 / (cur.mk.width * cur.mk.height * 4)))) cur.undo.shift(); cur.dirty = true; };   // 큰 그림은 되돌리기 칸을 줄여요 (메모리)
     function undoStep() { if (!cur || !cur.undo.length) return; uncheck(); mg().putImageData(cur.undo.pop(), 0, 0); cur.dirty = true; draw(); }
     async function restore() { if (!cur) return; snap(); const g = mg(); g.clearRect(0, 0, cur.mk.width, cur.mk.height); if (cur.it.orig) { const b = await createImageBitmap(cur.it.orig); g.drawImage(b, 0, 0); b.close(); } draw(); await flush(); cur.it.edited = false; drawList(); }

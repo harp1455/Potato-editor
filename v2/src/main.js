@@ -2,7 +2,7 @@ import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
 import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn } from './core/cmd.js';
-import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, saveSure, setSaveErrHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
+import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, saveSure, setSaveErrHandler, setHeavyHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
 import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
 import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText } from './ui/overlay.js';
@@ -970,6 +970,7 @@ async function start() {
   addEventListener('error', e => logErr('알 수 없는 오류', e.message, `${e.filename || ''}:${e.lineno || ''} ${e.error && e.error.stack ? String(e.error.stack).split('\n').slice(0, 4).join(' | ') : ''}`));
   addEventListener('unhandledrejection', e => { const r = e.reason || {}; logErr('알 수 없는 오류', r.message || String(r), (r.code ? r.code + ' / ' : '') + (r.detail ? r.detail + ' / ' : '') + String(r.stack || '').split('\n').slice(0, 4).join(' | ')); });
   registerCmds(); build();
+  setHeavyHandler(n => toast(`저장하지 못한 그림이 메모리에 ${mbText(n)}쯤 쌓였어요. 더 그리면 앱이 느려질 수 있어요. 지금 '이 작업 백업'으로 파일을 남기고 저장 공간을 비워 주세요.`, 'err'));
   setSaveErrHandler(why => toast('작업을 저장하지 못하고 있어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + why + ')', 'err'));
   setHeldHandler(() => { const w = heldWhat().filter(Boolean)[0], j = w && jobs.find(x => x.state === 'run' && x.title === w && x.canStop); toast(w ? `'${w}' 일이 끝난 뒤에 되돌릴 수 있어요.${j ? ' 아래 상태 줄의 멈추기로 멈출 수도 있어요.' : ''}` : '지금 하는 작업이 끝난 뒤에 되돌릴 수 있어요.'); });
   setTellHandler(t => toast(t));   // 컷·영상 작업실의 되돌리기가 알릴 것 (다른 작업실에서 한 일이라 여기서는 안 되돌리는 것 등)

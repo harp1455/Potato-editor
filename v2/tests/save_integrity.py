@@ -41,6 +41,7 @@ def blank(page):
 
 def stroke(page):
     old = page.evaluate(ID)
+    page.evaluate("document.querySelectorAll('.toast').forEach(t => t.remove())")   # 쌓인 오류 알림을 누르면 오류 기록이 열려요. 붓질이 알림을 누르지 않게 치워요
     page.keyboard.press('p')
     x, y = page.evaluate("""() => {
       const v = __potato.image.view, r = document.querySelector('.viewport').getBoundingClientRect();
@@ -90,8 +91,11 @@ def exercise(browser, path):
         return put(s, k, v);
       };
     }""")
+    ev("window.__poteHeavy = 1000")   # 저장 못 한 그림이 조금만 쌓여도 알리게 (시험용)
     new = stroke(page)
     assert ev('__potato.store.saveNow()') is False, '필수 PNG 쓰기 실패를 저장 성공으로 처리함'
+    page.wait_for_selector('.toast.err:has-text("저장하지 못한 그림이 메모리에")')   # 지우지 않고 백업하라고 알려요
+    assert ev('__potato.store.failedHeld()') > 1000
     assert ev('!__potato.state.saved && !!__potato.state.saveErr')
     assert page.locator('.st-save').inner_text() == '저장 못 함'
     assert ev(DISK) == old and ev(PIXEL) == [17, 17, 17, 255]
@@ -162,8 +166,8 @@ def one_shot(browser):
     newer = stroke(page)
     page.wait_for_function('!__potato.state.saved && __potato.state.saveErr')
     assert ev('rejected') == [newer] and ev(DISK) == before
-    ev("__potato.run('file.save')")
-    page.wait_for_function('__potato.state.saved && !__potato.state.saveErr')
+    # 아무것도 누르지 않아도 잠시 뒤 스스로 다시 저장해요 (5초 뒤 첫 재시도)
+    page.wait_for_function('__potato.state.saved && !__potato.state.saveErr', timeout=15000)
     assert ev(DISK) == newer
     page.reload()
     page.wait_for_function(READY + ' && __potato.state.project.canvases.length === 1')

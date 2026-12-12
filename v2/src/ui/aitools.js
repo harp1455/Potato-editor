@@ -540,18 +540,19 @@ export async function censorMask(src, job, say) {
     const st = A.czNewState(W, Hh, k.pad * Math.max(W, Hh) / 1000);
     await A.czAnalyze(cv, st, job, t => say && say(String(t).replace('…', ''), 0.5));
     let M = A.czComposeMask(st); const pad = Math.round(k.pad * Math.max(W, Hh) / 1000); if (pad > 0) M = A.czDilate(M, W, Hh, pad);
-    last = st; missed = A.czMissed(st).length; return M;
+    last = st; const ms = A.czMissed(st); missed = ms.length; spots = ms.map(b => [b.x / W, b.y / Hh, b.w / W, b.h / Hh].map(v => Math.round(v * 1e4) / 1e4)); return M;
   };
   const any = M => { for (let i = 0; i < M.length; i++) if (M[i]) return true; return false; };
   // 못 찾으면 한 번 더: 작게 나온 것까지 잘게 나눠 보고, 민감도도 올려서 찾아요 (손에 가려졌거나 멀리 그려진 것)
-  let last = null, missed = 0, M = await pass(k.sens, !!k.small), retried = false;
+  let last = null, missed = 0, spots = [], M = await pass(k.sens, !!k.small), retried = false;
   if (!any(M) && !(job && job.stop) && (k.sens < 85 || !k.small)) { if (say) say('더 꼼꼼히 찾는 중', 0.6); M = await pass(Math.max(k.sens, 85), true); retried = any(M); }
   const out = mk(W, Hh), og = out.getContext('2d'), id = og.createImageData(W, Hh), col = [1, 3, 5].map(i => parseInt(k.color.slice(i, i + 2), 16)); let found = 0;
   for (let i = 0; i < M.length; i++) if (M[i]) { id.data[i * 4] = col[0]; id.data[i * 4 + 1] = col[1]; id.data[i * 4 + 2] = col[2]; id.data[i * 4 + 3] = 255; found++; }
   og.putImageData(id, 0, 0);
   // parts: 흰칠 덩어리마다 어느 부위로 찾았는지 ({ c, u, v }: 덩어리 안의 한 점, 그림 비율). 흰칠 모델 가르치기의 학습 자료에 써요 (czlearn.js)
   // missed: 찾기는 했는데 크기·자리를 바꿔 다시 봐도 윤곽을 못 따서 칠하지 않은 곳 수 (도형으로 대신 칠하지 않아요)
-  return { canvas: out, found, retried, missed, parts: found && last ? czParts(M, W, Hh, last, k) : [] };
+  // spots: 그 자리들 [x, y, w, h] (그림 비율 0~1). 검토할 때 그 자리를 보여 줘요
+  return { canvas: out, found, retried, missed, spots, parts: found && last ? czParts(M, W, Hh, last, k) : [] };
 }
 // 흰칠 덩어리(4방향으로 이어진 곳)마다 부위 정하기: 분할 모델이 딴 조각과 겹친 만큼(점수를 곱해) 표를 주고, 가장 많은 부위로.
 // 분할 조각과 안 겹치면 찾기 모델 상자(덩어리 가운데를 품은 것)의 부위 점수로. 그래도 모르면 남성 성기만 찾는 설정일 때만 남성 성기, 아니면 null (내보낼 때 고른 기본 부위로)

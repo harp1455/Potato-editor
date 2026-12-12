@@ -8,7 +8,7 @@ import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { runJob, check, jobs } from '../core/ai.js';
 import { toast, dialog, showMenu } from './overlay.js';
-import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, exportGuard, originOf, setUndoPre, picked } from '../rooms/image.js';
+import { flatten, layerPic, layerFromBlob, view, draw, showCanvas, showRect, exportGuard, originOf, setUndoPre, picked } from '../rooms/image.js';
 import { setPaint } from '../rooms/paint.js';
 import { censorMask, censorCfg, ensurePacks, overlay, showJobs, job, ready, layerOf as picLayer } from './aitools.js';
 import { toLayerFrac, fromLayerFrac } from './czlearn.js';
@@ -88,7 +88,13 @@ export async function putCz(c, l, r) {
 const handEdited = c => autoIn(c).some(x => x.czAi && x.mediaId !== x.czAi);
 const EDITED = '예전 흰칠에 손으로 고친 곳이 있었는데 새 결과에는 들어 있지 않아요. 모자란 곳이 없는지 꼭 봐 주세요.';
 export const MISSED = n => `가릴 곳 ${n}군데는 크기와 자리를 바꿔 다시 봐도 윤곽을 따지 못해서 칠하지 않았어요. 그곳은 가리기 붓으로 직접 칠해 주세요.`;
-const reviewResult = r => ({ ok: false, hit: !!r.found, ...(r.missed > 0 ? { missed: r.missed } : {}) });
+// spots: 못 딴 곳의 자리 (그림판 좌표 [x, y, w, h]). 레이어만 보고 찾았으면 레이어 비율을 그림판 자리로 옮겨요 (돌린 레이어는 네 귀퉁이를 감싸는 네모)
+const spotsOf = (r, c, l) => (r.spots || []).map(([u, v, w, hh]) => {
+  const pts = r.space === 'layer' && l ? [[u, v], [u + w, v], [u, v + hh], [u + w, v + hh]].map(([a, b]) => fromLayerFrac(l, a, b)) : [[u * c.w, v * c.h], [(u + w) * c.w, (v + hh) * c.h]];
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+  return [x, y, Math.max(...xs) - x, Math.max(...ys) - y].map(Math.round);
+});
+const reviewResult = (r, c, l) => ({ ok: false, hit: !!r.found, ...(r.missed > 0 ? { missed: r.missed, ...(c && r.spots && r.spots.length ? { spots: spotsOf(r, c, l) } : {}) } : {}) });
 const srcText = l => (l ? `'${l.name}' 레이어에서` : '보이는 그대로(모든 레이어를 합친 그림)에서');
 // 자동 흰칠 하나 (AI 메뉴, Alt+W): 설정의 '찾을 그림'에 따라 보이는 그대로 또는 고른 레이어에서 찾아요
 export function censorHere() {
@@ -97,14 +103,14 @@ export function censorHere() {
     const r = await findCz(c, one ? l : null, j, say); ready(j, c, one ? l : null);
     const had = autoIn(c).length, rv = !!c.czr;
     if (!r.found) {
-      if (rv || r.missed) { c.czr = reviewResult(r); commit('자동 흰칠 · ' + c.name); }
+      if (rv || r.missed) { c.czr = reviewResult(r, c, one ? l : null); commit('자동 흰칠 · ' + c.name); }
       if (r.missed) { toast(MISSED(r.missed) + (had ? ' 예전 자동 흰칠은 그대로 두었어요.' : ''), 'err'); return; }
       toast(had ? '이번에는 가릴 곳을 찾지 못해서 예전 자동 흰칠을 그대로 두었어요. 직접 보고 모자란 곳은 가리기 붓으로 칠해 주세요.' : '가릴 곳을 찾지 못했어요. 수동 흰칠(가리기 붓)로 직접 가릴 수 있어요. 다른 레이어에 그려진 곳까지 보려면 자동 흰칠 설정에서 \'보이는 그대로\'를 골라요.');
       return;
     }
     if (r.retried) toast('처음에는 못 찾아서 더 꼼꼼히 찾았어요. 가린 자리가 맞는지 확인해 주세요.');
     if (r.missed) toast(MISSED(r.missed), 'err');
-    const ed = handEdited(c), n = await putCz(c, one ? l : null, r); if (rv || r.missed) c.czr = reviewResult(r);
+    const ed = handEdited(c), n = await putCz(c, one ? l : null, r); if (rv || r.missed) c.czr = reviewResult(r, c, one ? l : null);
     commit('자동 흰칠'); toast(had ? `예전 자동 흰칠 레이어를 새 결과로 바꿨어요.${ed ? ' ' + EDITED : ''} 예전 것이 나으면 Ctrl+Z로 되돌려요.` : `${srcText(one && l)} 찾아 '${n.name}' 레이어로 가렸어요. ${n.link ? '원래 그림을 옮기거나 뒤집으면 흰칠도 함께 따라가요.' : ''}`);
   });
 }
@@ -139,7 +145,7 @@ export async function censorTabs(ids, o = {}) {
         check(j); if (!P0.canvases.includes(c) || (l && !c.layers.includes(l))) continue;
         if (f.found) { if (handEdited(c)) eds.push(c.name); await putCz(c, l, f); hit.push(c.name); } else { (autoIn(c).length ? kept : miss).push(c.name); }
         if (f.missed) failed.push(c.name);
-        c.czr = reviewResult(f); czWait.delete(id); commit('자동 흰칠 · ' + c.name);
+        c.czr = reviewResult(f, c, l); czWait.delete(id); commit('자동 흰칠 · ' + c.name);
       }
     }, { key: RUNKEY, ai: true });
   } catch (e) { err = e; } finally { ids.forEach(id => czWait.delete(id)); }
@@ -181,11 +187,11 @@ const foldOf = c => { const m = originOf(c); return (m && m.folder) || null; };
 const sameFold = () => { const c = canvasOf(), f = c && foldOf(c); if (!f) return []; const set = folderDesc(f); return state.project.canvases.filter(x => set.has(foldOf(x))); };
 // 이 그림판의 자동 흰칠 지우기 (8.x의 '이 그림 흰칠 지우기'): 손으로 칠한 그리기 레이어는 그대로예요
 // 흰칠을 지워도 '윤곽을 못 딴 곳'(missed)은 그대로 남은 일이라 표시를 지우지 않아요
-function clearHere() { const c = canvasOf(), a = autoIn(c); if (!a.length) { toast('이 그림판에 자동 흰칠이 없어요.'); return; } c.layers = c.layers.filter(l => !a.includes(l)); if (c.czr) c.czr = { ok: false, hit: false, ...(c.czr.missed > 0 ? { missed: c.czr.missed } : {}) }; if (a.some(l => l.id === state.project.sel)) state.project.sel = null; commit('자동 흰칠 지우기'); toast(`자동 흰칠 레이어 ${a.length}개를 지웠어요. Ctrl+Z로 되돌려요.`); }
+function clearHere() { const c = canvasOf(), a = autoIn(c); if (!a.length) { toast('이 그림판에 자동 흰칠이 없어요.'); return; } c.layers = c.layers.filter(l => !a.includes(l)); if (c.czr) c.czr = { ok: false, hit: false, ...(c.czr.missed > 0 ? { missed: c.czr.missed, ...(c.czr.spots ? { spots: c.czr.spots } : {}) } : {}) }; if (a.some(l => l.id === state.project.sel)) state.project.sel = null; commit('자동 흰칠 지우기'); toast(`자동 흰칠 레이어 ${a.length}개를 지웠어요. Ctrl+Z로 되돌려요.`); }
 const running = () => jobs.find(x => x.state === 'run' && x.key === RUNKEY);
 export const czRunning = () => !!running();   // 열린 그림판 모두 자동 흰칠이 도는 중인지 (일괄 처리가 그림판을 열기 전에 봐요)
 // 그림판으로 가서 그 그림판의 자동 흰칠 레이어를 골라 둬요 (B·E로 바로 고치게)
-function goTo(c) { peek(false); showCanvas(c.id); const a = autoIn(c)[0]; if (a) state.project.sel = a.id; emit(); }
+function goTo(c) { RV.spot = -1; peek(false); showCanvas(c.id); const a = autoIn(c)[0]; if (a) state.project.sel = a.id; emit(); }
 function step(d) {
   const L = revTabs(), c = canvasOf(), i = L.indexOf(c); if (!L.length) return;
   const t = i < 0 ? L[d > 0 ? 0 : L.length - 1] : L[i + d];
@@ -277,7 +283,7 @@ const BTN = 'white-space:nowrap';
 function renderBar(force) {
   const host = document.querySelector('main.center[data-room="image"] .doc'), L = revTabs();
   if (!RV.on || !inImg() || !host || !L.length) { if (bar) { bar.remove(); bar = null; barKey = ''; } return; }
-  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit, x.czr.missed, !!x.czr.none, czWait.has(x.id)]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel(), shapeNow(), picked().map(l => l.id)]);
+  const c = canvasOf(), job0 = running(), key = JSON.stringify([c && c.id, L.map(x => [x.id, x.name, x.czr.ok, x.czr.hit, x.czr.missed, (x.czr.spots || []).length, !!x.czr.none, czWait.has(x.id)]), autoIn(c).map(x => x.id), RV.peek, view.tool, job0 && job0.text, finLabel(), shapeNow(), picked().map(l => l.id)]);
   if (!force && bar && bar.isConnected && bar.parentNode === host && key === barKey) return;
   barKey = key;
   const i = L.indexOf(c), n = L.length, ok = L.filter(x => x.czr.ok).length, cur = c && c.czr, miss = L.filter(x => !x.czr.ok && !x.czr.hit && !x.czr.missed && !czWait.has(x.id)), all = ok === n, nn = miss.filter(x => x.czr.none).length;
@@ -292,6 +298,7 @@ function renderBar(force) {
     b(`${ok} / ${n} 확인`, '검토할 그림판 목록 (눌러서 바로 가기)', listMenu, { ev: { 'aria-label': `그림판 ${n}개 가운데 ${ok}개 확인 끝. 눌러서 목록 보기` } }),
     b(icon('chevron', 12), '다음 그림판 (→)', () => step(1), { off: i >= n - 1, ev: { 'aria-label': '다음 그림판' } }),
     h('span', { role: 'status', style: `font-size:12px;color:${status[1]};${BTN}` }, status[0]),
+    cur && !cur.ok && cur.spots && cur.spots.length ? b(`못 딴 곳 보기${cur.spots.length > 1 ? ` (${cur.spots.length})` : ''}`, '윤곽을 못 딴 자리를 크게 보여 줘요. 다시 누르면 다음 자리로 가요', () => { const S = cur.spots, k = (RV.spot = ((RV.spot ?? -1) + 1) % S.length); showRect(...S[k]); }) : null,
     failed.length ? b(`미처리 ${failed.length}개`, '윤곽을 못 딴 곳이 있는 다음 그림판으로 가요', () => goTo(failed.find(x => L.indexOf(x) > i) || failed[0])) : null,
     miss.length ? b(nn ? `못 찾음·안 찾음 ${miss.length}개` : `못 찾음 ${miss.length}개`, '가릴 곳을 못 찾았거나 찾기 전에 멈춘 그림판으로 가요. 손에 가렸거나 작게 그려진 것은 AI가 놓칠 수 있어요', () => goTo(miss.find(x => L.indexOf(x) > i) || miss[0])) : null,
     job0 ? h('span', { style: `font-size:12px;color:var(--dim);${BTN}` }, `찾는 중 ${Math.round(job0.p * 100)}%`) : null,

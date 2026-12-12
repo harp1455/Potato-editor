@@ -17,7 +17,8 @@ LOAD = """async () => {
     const k = i++ % 4, mask = document.createElement('canvas');
     mask.width = src.width; mask.height = src.height;
     if (k < 2) mask.getContext('2d').fillRect(40,40,45,45);
-    return {canvas: mask, found: k < 2 ? 2025 : 0, missed: [0,1,2,0][k]};
+    const spots = [[], [[0.6, 0.6, 0.2, 0.2]], [[0.1, 0.5, 0.2, 0.25], [0.6, 0.1, 0.25, 0.2]], []][k];   // 못 딴 곳의 자리 (그림 비율)
+    return {canvas: mask, found: k < 2 ? 2025 : 0, missed: [0,1,2,0][k], spots};
   };
 }"""
 IDLE = """n => {
@@ -63,6 +64,10 @@ def dialog(br):
     assert '미처리 2장' in p.locator('.czr-info').inner_text()
     p.click('.czr-nav >> text=다음 미처리')
     p.wait_for_function(IDLE, arg=2)
+    ORANGE = """() => { const c = document.querySelector('.czr-canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i+1] > 120 && d[i+1] < 150 && d[i+2] < 50) n++; return n; }"""
+    p.wait_for_function('(' + ORANGE + ')() > 50')   # 못 딴 자리를 주황 점선 네모로 보여요
+    p.click('.czr-nav >> text=앞 그림'); p.wait_for_function(IDLE, arg=1); assert p.evaluate('(' + ORANGE + ')()') == 0   # 다 딴 그림에는 없어요
+    p.click('.czr-nav >> text=다음 그림'); p.wait_for_function(IDLE, arg=2)
     p.click('.czr-bar >> text=모두 지우기')
     p.click('.czr-nav >> text=다음 그림')
     p.wait_for_function(IDLE, arg=3)
@@ -93,6 +98,13 @@ def tabs(br):
     assert p.locator('.tab-cz').all_inner_texts() == ['•','!','!','!']
     p.click('.czr-strip >> text=미처리 2개')
     assert '일부 미처리 1곳' in p.locator('.czr-strip').inner_text()
+    # 못 딴 자리는 그림판 좌표로 남고, '못 딴 곳 보기'를 누르면 그 자리를 크게 보여 줘요
+    assert p.evaluate('__potato.state.project.canvases[1].czr.spots') == [[144, 144, 48, 48]], p.evaluate('__potato.state.project.canvases[1].czr')
+    z0 = p.evaluate('__potato.image.view.zoom'); p.click('.czr-strip >> text=못 딴 곳 보기')
+    v = p.evaluate('(() => { const v = __potato.image.view, r = document.querySelector(".viewport-wrap").getBoundingClientRect(); return [v.zoom, v.ox + 168 * v.zoom - r.width / 2, v.oy + 168 * v.zoom - r.height / 2]; })()')
+    assert v[0] > z0 and abs(v[1]) < 2 and abs(v[2]) < 2, (z0, v)   # 자리 가운데가 화면 가운데
+    p.evaluate("__potato.image.showCanvas(__potato.state.project.canvases[2].id)"); p.wait_for_selector('.czr-strip >> text=못 딴 곳 보기 (2)')
+    p.evaluate("__potato.image.showCanvas(__potato.state.project.canvases[1].id)"); p.wait_for_selector('.czr-strip >> text=일부 미처리 1곳')
     assert p.evaluate('__potato.store.saveNow()')
     p.reload()
     p.wait_for_function(READY)
@@ -107,7 +119,7 @@ def tabs(br):
     # 반례: 흰칠을 지워도 '윤곽을 못 딴 곳' 표시는 남아요 (지웠다고 문제가 없어진 게 아니라서)
     p.evaluate("(() => { const c = __potato.state.project.canvases[1]; c.czr = { ...c.czr, ok: false }; __potato.image.showCanvas(c.id); __potato.store.commit('시험'); })()")
     p.evaluate("__potato.run('ai.censorClear')")
-    assert p.evaluate('__potato.state.project.canvases[1].czr') == {'ok': False, 'hit': False, 'missed': 1}, p.evaluate('__potato.state.project.canvases[1].czr')
+    assert p.evaluate('__potato.state.project.canvases[1].czr') == {'ok': False, 'hit': False, 'missed': 1, 'spots': [[144, 144, 48, 48]]}, p.evaluate('__potato.state.project.canvases[1].czr')
     p.context.close()
     print('통과 · 탭별 상태, 다시 열기, 내보내기 경고, 확인 완료')
 

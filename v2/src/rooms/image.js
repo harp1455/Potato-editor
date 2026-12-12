@@ -118,6 +118,23 @@ export function fit() {
   view.ox = (W - c.w * view.zoom) / 2; view.oy = (H - c.h * view.zoom) / 2;
   view.fitted = c.id; view.fitSize = c.w + 'x' + c.h; draw();
 }
+// 그림판의 한 자리(x, y, w, h)를 화면 가운데에 크게 보여 줘요 (자동 흰칠이 못 딴 곳 보기)
+export function showRect(x, y, w, h) {
+  if (!wrap) return; const W = wrap.clientWidth, H = wrap.clientHeight; if (!W || !H) return;
+  view.zoom = clamp(Math.min(W * 0.4 / Math.max(1, w), H * 0.4 / Math.max(1, h)), 0.02, 8);
+  view.ox = W / 2 - (x + w / 2) * view.zoom; view.oy = H / 2 - (y + h / 2) * view.zoom; draw(); tick();
+}
+// 자동 흰칠이 윤곽을 못 따서 칠하지 않은 자리: 확인 끝 전까지 주황 점선 네모로 보여요
+function spotOverlay(c) {
+  const S = c.czr && !c.czr.ok && c.czr.spots; if (!S || !S.length || view.bare) return;
+  ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#ff8a1f'; ctx.font = '600 12px sans-serif'; ctx.textBaseline = 'bottom';
+  for (const [x, y, w, h] of S) {
+    const sx = view.ox + x * view.zoom, sy = view.oy + y * view.zoom, sw = Math.max(8, w * view.zoom), sh = Math.max(8, h * view.zoom);
+    ctx.strokeRect(sx - 3, sy - 3, sw + 6, sh + 6);
+    const t = '못 딴 곳', tw = ctx.measureText(t).width; ctx.fillStyle = '#ff8a1f'; ctx.fillRect(sx - 3, sy - 21, tw + 10, 18); ctx.fillStyle = '#1a1a1a'; ctx.fillText(t, sx + 2, sy - 5);
+  }
+  ctx.restore();
+}
 export function zoomAt(f, px, py) {
   if (!wrap) return;
   if (px == null) { px = wrap.clientWidth / 2; py = wrap.clientHeight / 2; }
@@ -466,7 +483,7 @@ export function draw() {
   drawSel(dpr);
   ctx.save(); ctx.translate(view.ox, view.oy); ctx.scale(view.zoom, view.zoom); drawLines(ctx); guides(ctx); drawDraft(ctx); ctx.restore();
   drawCrop(c);
-  warpOverlay(ctx); aidOverlay(ctx, c, view);   // 자유 변형 손잡이, 좌우 대칭 거울 선
+  warpOverlay(ctx); aidOverlay(ctx, c, view); spotOverlay(c);   // 자유 변형 손잡이, 좌우 대칭 거울 선
   if (view.bare) { ctx.save(); ctx.font = '600 12px sans-serif'; const t = '보정 전 원본', tw = ctx.measureText(t).width; ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(12, 24, tw + 16, 22); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(t, 20, 35); ctx.restore(); }   // 원본 비교 중이라고 알려요
   drawRulers(cv.width / dpr, cv.height / dpr); drawRing();
 }

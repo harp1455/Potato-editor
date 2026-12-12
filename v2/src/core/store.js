@@ -326,9 +326,16 @@ const areaRedoable = () => { const r = settings.get('room'); return !!(AREA[r] &
 
 // ---- 저장 ----
 let saveT = 0, revision = 0, saveLine = Promise.resolve();
+// 저장이 실패하면 스스로 다시 해 봐요: 5초 → 15초 → 45초 → 2분마다 (저장 공간이 잠깐 막혔다 풀리는 경우). 성공하면 처음부터
+let retryT = 0, retries = 0;
+const RETRY = [5000, 15000, 45000, 120000];
+// 저장 못 한 그림이 메모리에 이만큼 쌓일 때마다 한 번 알려요 (시험은 window.__poteHeavy로 바꿔요)
+const HEAVY = () => (typeof window !== 'undefined' && window.__poteHeavy) || 512e6;
+let heavyNext = 0;
+export const failedHeld = () => { let n = 0; for (const it of failedBlobs.values()) n += it.file ? it.file.size : it.canvas ? it.canvas.width * it.canvas.height * 4 : 0; return n; };
 function scheduleSave() { revision++; clearTimeout(saveT); saveT = setTimeout(saveNow, 600); }
 export function saveNow() {
-  clearTimeout(saveT);
+  clearTimeout(saveT); clearTimeout(retryT);
   // 저장 요청끼리 추월하지 않게 해요. 기다리는 동안 작업을 바꿨으면 새 작업을 대신 저장하지 않아요.
   const pid = state.project.id;
   const next = saveLine.then(() => saveProject(pid));
@@ -359,7 +366,7 @@ async function saveProject(pid) {
     p.at = Date.now();
     await idb.put('projects', p.id, clone(p));
     if (state.project !== p || revision !== at) return false;
-    state.saved = true; state.saveErr = '';
+    state.saved = true; state.saveErr = ''; retries = 0; heavyNext = 0;
     try { localStorage.setItem(NS + '.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ }
     say({ type: 'saved', id: p.id });
   } catch (e) {
@@ -368,6 +375,10 @@ async function saveProject(pid) {
     const first = !state.saveErr;
     state.saveErr = (e && e.message) || '알 수 없는 까닭';
     if (first) onSaveErr(state.saveErr);
+    retryT = setTimeout(() => { if (state.saveErr) saveNow(); }, RETRY[Math.min(retries++, RETRY.length - 1)]);
+    // 저장 못 한 그림이 많이 쌓이면 지우지 않고(지우면 그림을 잃어요) 백업부터 하라고 알려요
+    const held = failedHeld(); if (!heavyNext) heavyNext = HEAVY();
+    if (held >= heavyNext) { heavyNext = held + HEAVY(); onHeavy(held); }
   }
   emit(); return state.saved;
 }
@@ -394,7 +405,8 @@ try {
   };
 } catch (_) { /* 이 환경에는 탭끼리 알리는 길이 없어요 */ }
 // 저장이 안 될 때 한 번 알려요 (다시 저장되면 다음 실패 때 또 알려요)
-let onSaveErr = () => {};
+let onSaveErr = () => {}, onHeavy = () => {};
+export const setHeavyHandler = f => { onHeavy = f; };
 export const setSaveErrHandler = f => { onSaveErr = f; };
 
 // 큰 그림은 그림판에 올라갔을 때만 풀어 두고, 보관함에는 작은 미리보기만 써요 (폴더째 수백 장을 넣어도 가볍게)
