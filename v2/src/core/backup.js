@@ -1,19 +1,41 @@
 // 백업: 작업(설정, 레이어, 페이지, 영상)과 그 안의 그림·소리를 ZIP 하나로 내보내고, 다시 들여와요.
 // 그림이 수천 장이어도 파일 내용을 한꺼번에 메모리에 올리지 않아요 (4GB가 넘으면 ZIP64로 만들고, 들여올 때도 필요한 조각만 읽어요)
-import { idb, state, saveNow, blobKeys, uid, announce, guardRefs } from './store.js';
+import { idb, state, saveSure, mediaBlob, blobKeys, uid, announce, guardRefs } from './store.js';
 import { makeZip, zipList, sniff } from './files.js';
 
 // ids가 없으면 모든 작업. onStep(끝난 수, 전체, 무엇을)
-export async function backupZip(ids, onStep) {
-  await saveNow();
-  const all = await idb.all('projects'), ps = ids ? all.filter(p => ids.includes(p.id)) : all, files = [{ name: 'potato2-backup.json', blob: new Blob([JSON.stringify({ kind: 'potato2-backup', v: 1, at: Date.now(), projects: ps.map(p => ({ id: p.id, name: p.name })) })]) }];
-  let done = 0; const seen = new Set();
-  for (const p of ps) {
-    files.push({ name: `projects/${p.id}.json`, blob: new Blob([JSON.stringify(p)]) });
-    for (const k of blobKeys(p)) { if (seen.has(k)) continue; seen.add(k); const b = await idb.get('blobs', k); if (b) files.push({ name: 'blobs/' + encodeURIComponent(k), blob: b }); }
-    if (onStep) onStep(++done, ps.length, 'project');
-  }
-  return { blob: await makeZip(files, (a, n) => onStep && onStep(a, n, 'zip')), count: ps.length };
+// allowMissing: 없는 필수 파일을 빼고라도 묶기 (사용자가 그러자고 했을 때만). 아니면 없는 파일 목록을 e.missing에 담아 멈춰요
+export async function backupZip(ids, onStep, allowMissing = false) {
+  const active = state.project.id, include = !ids || ids.includes(active);
+  const recovery = include && !await saveSure();
+  if (include && state.project.id !== active) throw new Error('작업이 바뀌었어요. 다시 백업해 주세요.');
+  // 저장이 실패해도 마지막 저장본 대신 현재 작업 정보와 메모리에 남은 PNG를 함께 묶어요.
+  const current = include ? structuredClone(state.project) : null;
+  const ps = !ids || ids.some(id => id !== active)
+    ? (await idb.all('projects')).filter(p => p.id !== active && (!ids || ids.includes(p.id))) : [];
+  if (current) ps.push(current);
+  if (ids && ids.some(id => !ps.some(p => p.id === id))) throw new Error('백업할 작업을 찾지 못했어요.');
+  const files = [{ name: 'potato2-backup.json', blob: new Blob([JSON.stringify({ kind: 'potato2-backup', v: 1, at: Date.now(), projects: ps.map(p => ({ id: p.id, name: p.name })) })]) }];
+  const seen = new Set(), free = guardRefs(ps), missing = [];
+  let done = 0;
+  try {
+    for (const p of ps) {
+      files.push({ name: `projects/${p.id}.json`, blob: new Blob([JSON.stringify(p)]) });
+      for (const k of blobKeys(p)) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const b = await mediaBlob(k);
+        if (b) files.push({ name: 'blobs/' + encodeURIComponent(k), blob: b });
+        else if (!k.startsWith('t:')) missing.push({ project: p.name, name: p.media?.find(m => m.id === k)?.name || k, key: k });
+      }
+      if (onStep) onStep(++done, ps.length, 'project');
+    }
+    if (missing.length && !allowMissing) {
+      const e = new Error(`'${missing[0].project}' 작업의 필수 파일 '${missing[0].name}'${missing.length > 1 ? ` 등 ${missing.length}개` : ''}이 없어요. 창을 닫지 말고 원본을 확인해 주세요.`);
+      e.missing = missing; throw e;
+    }
+    return { missing, blob: await makeZip(files, (a, n) => onStep && onStep(a, n, 'zip')), count: ps.length, recovery };
+  } finally { free(); }
 }
 
 // 백업 ZIP을 먼저 훑어요: 어떤 작업이 들었고, 이미 있는 것은 무엇인지. 결과: { at, projects: [{ p, exists }], entries }

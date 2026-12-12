@@ -2,7 +2,7 @@ import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
 import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn } from './core/cmd.js';
-import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, setSaveErrHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
+import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, saveSure, setSaveErrHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
 import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
 import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText } from './ui/overlay.js';
@@ -62,7 +62,7 @@ function registerCmds() {
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
   addCmd({ id: 'file.restore', title: '백업 들여오기…', menu: '파일', group: 'import', words: '불러오기 열기 zip 옮기기 되살리기 복원', run: () => pickJobs('.zip,application/zip') });
   // 작업(보관함·그림판·페이지·장면)을 이 컴퓨터에 저장해요. 이미지 작업실에서 그림판이 있으면 Ctrl+S는 '고친 그림판 모두 저장'(그림 파일)이 먼저라 메뉴에 키를 적지 않아요
-  addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
+  addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else if (!state.saveErr) toast('저장하는 동안 내용이 바뀌었어요. 자동 저장이 끝날 때까지 기다려 주세요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
   addCmd({ id: 'edit.undo', title: '되돌리기', menu: '편집', keys: 'Ctrl+Z', enabled: canUndo, run: undo });
   addCmd({ id: 'edit.redo', title: '다시 하기', menu: '편집', keys: 'Ctrl+Shift+Z', enabled: canRedo, run: redo });
   addCmd({ id: 'app.settings', title: '설정…', menu: '편집', keys: 'Ctrl+,', run: () => settingsDialog() });
@@ -645,10 +645,20 @@ async function projectsDialog() {
 async function backup(ids, name) {
   const b = busy('백업 파일을 만드는 중이에요.');
   try {
-    const { backupZip } = await import('./core/backup.js'), r = await backupZip(ids, (a, n, k) => b.set(k === 'zip' ? `파일을 묶는 중이에요. ${a} / ${n}` : `백업 파일을 만드는 중이에요. 작업 ${a} / ${n}`));
+    const { backupZip } = await import('./core/backup.js'), step = (a, n, k) => b.set(k === 'zip' ? `파일을 묶는 중이에요. ${a} / ${n}` : `백업 파일을 만드는 중이에요. 작업 ${a} / ${n}`);
+    let r;
+    try { r = await backupZip(ids, step); }
+    catch (e) {
+      // 필수 파일이 없으면 멈추고 알려요. 그래도 나머지를 건지고 싶으면 사용자가 골라서 빼고 묶어요 (하나가 없다고 작업 전체를 못 옮기면 안 되니까요)
+      if (!e.missing) throw e;
+      const names = e.missing.slice(0, 5).map(x => `'${x.name}'`).join(', ') + (e.missing.length > 5 ? ` 외 ${e.missing.length - 5}개` : '');
+      if (!await confirmBox('없는 파일이 있어요', `백업에 꼭 들어가야 할 파일 ${e.missing.length}개(${names})를 이 컴퓨터에서 찾지 못했어요. 이대로 묶으면 그 그림·소리는 백업에 빠져요. 없는 파일은 빼고 나머지만 백업할까요?`, '빼고 백업', true)) { b.done('백업하지 못했어요. ' + e.message, 'err'); return; }
+      r = await backupZip(ids, step, true);
+    }
     b.set('저장하는 중이에요.');
     const ok = await download(r.blob, `${APP_NAME} 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
-    b.done(ok ? `작업 ${r.count}개를 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.` : '');
+    const lost = r.missing && r.missing.length ? ` 없는 파일 ${r.missing.length}개는 빠졌어요.` : '';
+    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `작업 ${r.count}개를 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.` + lost : '', ok && lost ? 'err' : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
 // 파일 고르기 → 작업 파일 열기 (백업 ZIP)
@@ -683,7 +693,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   if (dup.length) { how = await askHow(dup, info.projects.length - dup.length); if (!how) return; }
   const b = busy('백업을 들여오는 중이에요.');
   try {
-    await saveNow();
+    if (!await saveSure()) throw new Error('현재 작업을 먼저 저장하거나 백업해 주세요.');
     const r = await restoreBackup(info, how, (a, n) => b.set(`백업을 들여오는 중이에요. 작업 ${a} / ${n}`));
     b.done([r.added && `작업 ${r.added}개를 들여왔어요.`, r.copied && `${r.copied}개는 사본으로 넣었어요.`, r.replaced && `${r.replaced}개는 백업 때 모습으로 덮어썼어요.`, r.skipped && `이미 있는 ${r.skipped}개는 그대로 뒀어요.`].filter(Boolean).join(' ') || '들여올 작업이 없었어요.');
     if (r.ids.includes(state.project.id)) await openProject(state.project.id, true);   // 덮어쓴 것이 지금 작업이면 다시 읽어요
@@ -778,7 +788,8 @@ async function selfUpdate() {
   const go = async () => {
     if (busyNow) return; busyNow = true;
     try {
-      await saveNow(); let total = 0, got = 0;
+      if (!await saveSure()) throw new Error('현재 작업을 저장하지 못했어요.');
+      let total = 0, got = 0;
       await up.downloadAndInstall(ev => {
         if (ev.event === 'Started') total = (ev.data && ev.data.contentLength) || 0;
         else if (ev.event === 'Progress') got += (ev.data && ev.data.chunkLength) || 0;
@@ -990,7 +1001,11 @@ async function start() {
   document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.viewport, canvas, .tl, .vid-tl')) document.body.setAttribute('data-busy-hand', ''); }, true);
   for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => document.body.removeAttribute('data-busy-hand'), true);
   document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) { if (down) addEventListener('pointerup', () => setTimeout(() => updatePanels()), { once: true }); else setTimeout(() => updatePanels()); } });
-  addEventListener('beforeunload', () => { if (!state.saved) saveNow(); });
+  addEventListener('beforeunload', e => {
+    if (state.saved) return;
+    if (state.saveErr) { e.preventDefault(); e.returnValue = true; }
+    saveNow();
+  });
   // 끌어 놓기: 작업 파일(백업 ZIP·8.x .json)과 ZIP은 어느 작업실에 놓든 여기서 받아요 (보관함 안에 놓으면 그 폴더로 보관함이 받아요).
   // 받는 곳이 따로 없는 자리(패널, 위쪽 줄)에 놓은 그림은 보관함으로. 브라우저가 그 파일을 열어 편집기를 떠나 버리지 않게 해요
   setOpener(fs => openJobs(fs));

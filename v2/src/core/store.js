@@ -325,16 +325,57 @@ function areaUndo(dir) {
 const areaRedoable = () => { const r = settings.get('room'); return !!(AREA[r] && areaStack(r).redo.length); };
 
 // ---- 저장 ----
-let saveT = 0;
-function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(saveNow, 600); }
-export async function saveNow() {
+let saveT = 0, revision = 0, saveLine = Promise.resolve();
+function scheduleSave() { revision++; clearTimeout(saveT); saveT = setTimeout(saveNow, 600); }
+export function saveNow() {
   clearTimeout(saveT);
-  try { await flushBlobs(); } catch (_) { /* 아래에서 저장을 해 봐요 */ }   // 뒤에서 굽던 붓질 그림이 먼저 저장된 뒤에 작업을 저장해요 (작업이 아직 없는 그림 파일을 가리키지 않게)
-  const p = state.project; p.at = Date.now();
-  try { await idb.put('projects', p.id, clone(p)); state.saved = true; state.saveErr = ''; try { localStorage.setItem(NS + '.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ } }
-  catch (e) { console.error(e); state.saved = false; const first = !state.saveErr; state.saveErr = (e && e.message) || '알 수 없는 까닭'; if (first) onSaveErr(state.saveErr); }
-  if (state.saved) say({ type: 'saved', id: p.id });
+  // 저장 요청끼리 추월하지 않게 해요. 기다리는 동안 작업을 바꿨으면 새 작업을 대신 저장하지 않아요.
+  const pid = state.project.id;
+  const next = saveLine.then(() => saveProject(pid));
+  saveLine = next.catch(() => {});
+  return next;
+}
+async function saveProject(pid) {
+  if (state.project.id !== pid) return false;
+  try {
+    // 처음 실패한 저장은 실패로 알리고, 다음 저장부터 남겨 둔 그림을 다시 써요.
+    if (failedBlobs.size) {
+      const refs = refsOf(state.project);
+      for (const [id, item] of failedBlobs) if (item.reported && refs.has(id)) queueBlob(item);
+    }
+    while (pendBlobs.size) await flushBlobs();
+    const p = state.project;
+    if (p.id !== pid) return false;
+    if (failedBlobs.size) {
+      const refs = refsOf(p), live = liveIds();
+      let bad = null;
+      for (const [id, item] of failedBlobs) {
+        if (refs.has(id)) { item.reported = true; bad = item; }
+        else if (!live.has(id)) failedBlobs.delete(id);
+      }
+      if (bad) throw new Error(`'${bad.name}' 그림을 저장하지 못했어요. ${bad.error}`);
+    }
+    const at = revision;
+    p.at = Date.now();
+    await idb.put('projects', p.id, clone(p));
+    if (state.project !== p || revision !== at) return false;
+    state.saved = true; state.saveErr = '';
+    try { localStorage.setItem(NS + '.last', p.id); } catch (_) { /* 마지막 작업 기억만 못 해요 */ }
+    say({ type: 'saved', id: p.id });
+  } catch (e) {
+    if (state.project.id !== pid) return false;
+    console.error(e); state.saved = false;
+    const first = !state.saveErr;
+    state.saveErr = (e && e.message) || '알 수 없는 까닭';
+    if (first) onSaveErr(state.saveErr);
+  }
   emit(); return state.saved;
+}
+// 꼭 저장된 뒤에 해야 하는 일(작업 바꾸기·복제·정리·백업·들여오기·업데이트)이 써요: 저장하는 사이에 새 편집이 들어와 saveNow가 false로 끝난 것은
+// 저장 실패가 아니에요 (state.saveErr가 비어 있어요). 그때는 최신 내용으로 몇 번 더 저장해 보고, 진짜 실패일 때만 false를 돌려줘요
+export async function saveSure() {
+  for (let i = 0; i < 6; i++) { if (await saveNow()) return true; if (state.saveErr) return false; }
+  return false;
 }
 // 탭끼리 알리기: 같은 작업을 두 탭에서 열면 알려 주고, 한쪽이 저장하면 다른 쪽은 그 내용을 다시 읽어요 (서로 덮어쓰지 않게)
 const TAB = Math.random().toString(36).slice(2); let chan = null, onOther = () => {};
@@ -397,7 +438,7 @@ export function trimBitmaps(budget = BMP_BUDGET) {
   let rest = null, n = 0;
   for (const [id, b] of [...state.bitmaps]) {
     if (px <= budget * 0.6) break;
-    if (!far.has(id) || near.has(id) || fresh.includes(id) || oldPics.includes(id) || pendBlobs.has(id) || !b.close) continue;
+    if (!far.has(id) || near.has(id) || fresh.includes(id) || oldPics.includes(id) || pendBlobs.has(id) || failedBlobs.has(id) || !b.close) continue;
     if (rest === null) rest = JSON.stringify({ ...p, media: [], canvases: [] });
     if (rest.includes('"' + id + '"')) continue;
     px -= b.width * b.height; b.close(); state.bitmaps.delete(id); n++;
@@ -413,7 +454,7 @@ function loadBitmap(id, tell) {
   if (state.bitmaps.has(id)) return Promise.resolve(state.bitmaps.get(id));
   if (tell) loud.add(id);
   if (!loading.has(id)) loading.set(id, (async () => {
-    try { await blobReady(id); const blob = await idb.get('blobs', id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); fresh.push(id); if (fresh.length > 16) fresh.shift(); trimBitmaps(); if (loud.has(id)) emit(); return b; }
+    try { const blob = await mediaBlob(id); if (!blob) return null; const b = await createImageBitmap(blob); state.bitmaps.set(id, b); fresh.push(id); if (fresh.length > 16) fresh.shift(); trimBitmaps(); if (loud.has(id)) emit(); return b; }
     catch (_) { return null; } finally { loading.delete(id); loud.delete(id); }
   })());
   return loading.get(id);
@@ -450,7 +491,7 @@ async function leave() {
   await settle(); const p = state.project;
   if (isBlank(p) && plainName(p.name) && !keepsFor(p.id)) { stash.delete(p.id); touchRecent(p.id, true); await idb.del('projects', p.id).catch(() => {}); return; }
   // 저장하지 못했으면 떠나지 않아요 (떠나면 저장 못 한 내용이 사라져요)
-  if (!await saveNow()) throw new Error('지금 작업을 저장하지 못해서 다른 작업으로 바꾸지 않았어요. 저장 공간을 비우거나 파일 메뉴의 \'이 작업 백업\'으로 먼저 파일로 남겨 두세요.');
+  if (!await saveSure()) throw new Error('지금 작업을 저장하지 못해서 다른 작업으로 바꾸지 않았어요. 저장 공간을 비우거나 파일 메뉴의 \'이 작업 백업\'으로 먼저 파일로 남겨 두세요.');
   stashHist();
 }
 // 새 작업. 지금 작업이 비어 있으면 새로 만들지 않고 그 자리를 써요. init(p)으로 처음 모양(페이지 크기 등)을 정해요. 결과: { reused }
@@ -522,7 +563,7 @@ export async function renameProject(id, name) {
 }
 // 작업 복제 (번역판·수정판 만들기). 그림 파일은 두 작업이 함께 써서 저장 공간을 더 쓰지 않아요
 export async function copyProject(id, name) {
-  if (id === state.project.id) await saveNow();
+  if (id === state.project.id && !await saveSure()) return null;
   const p = await idb.get('projects', id); if (!p) return null;
   const q = { ...p, id: uid('p'), name: name || p.name + ' 사본', at: Date.now() };
   await idb.put('projects', q.id, q); return q;
@@ -536,6 +577,8 @@ export async function tidyMedia() {
   const ids = new Set(dead.map(m => m.id)); let bytes = 0;
   const fm = new Map(); p.media = p.media.filter(m => !ids.has(m.id)); for (const x of hist.items) { const a = x.snap.media; if (!fm.has(a)) fm.set(a, a.filter(m => !ids.has(m.id))); x.snap.media = fm.get(a); delete x.ms; }   // 같이 쓰던 목록은 고친 뒤에도 같이 써요
   state.saved = false; scheduleSave();
+  // 마지막으로 저장된 작업이 참조하는 그림은 새 작업 정보가 저장된 다음에만 지워요.
+  if (!await saveSure()) return { n: 0, bytes: 0 };
   // 복제한 작업·다른 탭·맡겨 둔 되돌리기가 함께 쓰는 그림 파일은 남겨요
   const keep = new Set(); for (const q of await idb.all('projects')) if (q.id !== p.id) refsOf(q, keep);
   for (const s of stash.values()) for (const x of s.hist.items) refsOf(x.snap, keep); for (const id of await askTabs()) keep.add(id); for (const g of guards) for (const id of g) keep.add(id);
@@ -633,13 +676,48 @@ export function ensureFolder(path, base = null) {
   }
   return parent;
 }
-export const mediaBlob = async id => { await blobReady(id); return idb.get('blobs', id); };
+// 저장 공간이 막혀도 현재 작업을 백업하거나 되돌릴 수 있게, 실패한 PNG는 메모리에 남겨요.
+const failedBlobs = new Map();
+export const mediaBlob = async id => {
+  await blobReady(id);
+  return failedBlobs.get(id)?.file || idb.get('blobs', id);
+};
 // 붓질처럼 손으로 그린 그림: 그린 캔버스를 곧바로 그림으로 쓰고, 파일로 굽고 저장하는 일은 뒤에서 차례로 해요.
 // (예전에는 손을 뗄 때마다 PNG로 굽고 다시 풀 때까지 기다려서, 빨리 여러 번 그으면 밀리고 앞의 획이 깜빡였어요)
 // 저장이 끝나기 전에 그 그림 파일이 필요한 곳(되돌리기로 다시 읽기, 내보내기, 작업 저장, 백업)은 blobReady·flushBlobs로 기다려요
 const pendBlobs = new Map(); let blobQ = Promise.resolve();
 export const blobReady = id => pendBlobs.get(id) || Promise.resolve();
 export const flushBlobs = async () => { while (pendBlobs.size) await Promise.all([...pendBlobs.values()]); };
+function queueBlob(item) {
+  const { id, pid, name } = item;
+  if (pendBlobs.has(id)) return;
+  const job = blobQ = blobQ.then(async () => {
+    try {
+      if (!item.file) {
+        const blob = await new Promise(r => item.canvas.toBlob(r, 'image/png'));
+        if (!blob || !blob.size) throw new Error('PNG 변환에 실패했어요.');
+        item.file = new File([blob], name, { type: 'image/png' });
+        item.canvas = null;
+      }
+      await idb.put('blobs', id, item.file);
+      failedBlobs.delete(id);
+      if (state.project.id === pid) {
+        const cur = state.project.media.find(x => x.id === id);
+        if (cur) cur.size = item.file.size;
+      }
+    } catch (e) {
+      item.error = e?.message || '그림 쓰기 실패';
+      failedBlobs.set(id, item);
+      return;
+    }
+    // 미리보기는 다시 만들 수 있어요. 원본 저장 실패와 구분해요.
+    try {
+      const tb = await new Promise(r => item.thumb.toBlob(r, 'image/webp', 0.8));
+      if (tb) await idb.put('blobs', 't:' + id, tb);
+    } catch (e) { console.warn('미리보기 저장 실패', e); }
+  }).finally(() => pendBlobs.delete(id));
+  pendBlobs.set(id, job);
+}
 export function addMediaFast(canvas, name, info = {}) {
   const m = { id: uid('m'), name: name || '그림', type: 'image', w: canvas.width, h: canvas.height, size: 0, folder: null, ...info };
   // 작은 미리보기는 바로 (레이어 목록에 곧장 보이게)
@@ -649,17 +727,7 @@ export function addMediaFast(canvas, name, info = {}) {
   state.bitmaps.set(m.id, canvas); state.project.media.push(m);
   // 잠깐 뒤에는 캔버스 대신 굳힌 그림으로 바꿔 둬요 (다른 곳이 여느 그림처럼 다루게)
   createImageBitmap(canvas).then(b => { if (state.bitmaps.get(m.id) === canvas) state.bitmaps.set(m.id, b); else b.close(); }).catch(() => {});
-  const pid = state.project.id;
-  const job = blobQ = blobQ.then(async () => {
-    try {
-      const blob = await new Promise(r => canvas.toBlob(r, 'image/png')); if (!blob) return;
-      await idb.put('blobs', m.id, new File([blob], m.name, { type: 'image/png' }));
-      const tb = await new Promise(r => t.toBlob(r, 'image/webp', 0.8)); if (tb) await idb.put('blobs', 't:' + m.id, tb);
-      if (state.project && state.project.id === pid) { const cur = state.project.media.find(x => x.id === m.id); if (cur) cur.size = blob.size; }
-    } catch (e) { console.error(e); }
-    finally { pendBlobs.delete(m.id); }
-  });
-  pendBlobs.set(m.id, job);
+  queueBlob({ id: m.id, name: m.name, pid: state.project.id, canvas, thumb: t });
   return m;
 }
 
