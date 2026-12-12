@@ -273,6 +273,8 @@ with sync_playwright() as pw:
     # 그림·선화·흰칠·글자 차례에서 글자를 고른 채 배경 지우기: 바로 아래 선화가 아니라 원래 그림에 해요
     ML = AC + ".layers.map(l => l.mediaId)"; m4 = P(page, ML)
     P(page, "__potato.state.project.sel = %s.layers[3].id; __potato.emit(); __potato.run('ai.bgCut')" % AC); page.wait_for_function("%s.layers[0].mediaId !== '%s'" % (AC, m4[0]))
+    # swapImage는 mediaId를 바꾼 다음 비트맵을 기다려요. 기록은 작업이 끝난 다음에 검사해요.
+    page.wait_for_function("__potato.ai.jobs[0]?.title === '배경 지우기' && __potato.ai.jobs[0].state === 'done'")
     assert P(page, ML)[1:] == m4[1:] and P(page, "__potato.store.history.items.at(-1).label") == '배경 지우기', (m4, P(page, ML))
     P(page, "__potato.store.undo()"); page.wait_for_function("%s.layers[0].mediaId === '%s'" % (AC, m4[0]))
     P(page, "__potato.store.undo(); __potato.store.undo(); __potato.store.undo()"); page.wait_for_timeout(150); assert P(page, KS) == ['pic', 'text'], P(page, KS)
