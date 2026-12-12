@@ -136,8 +136,8 @@ export function buildManifest({ bucket, src, dst, rows, listed, app = '', preset
   }).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { schema: 'pote-r2-manifest', version: 1, generatedAt: new Date().toISOString(), generator: app, bucket, prefix: dst, source: { bucket, prefix: src }, ...(preset ? { preset } : {}), count: items.length, items };
 }
-// 백업 폴더 이름: _pote_backup/20261212-153000/
-export const backupStamp = (d = new Date()) => { const p = n => String(n).padStart(2, '0'); return `${BACKUP_ROOT}${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}/`; };
+// 백업 폴더 이름: _pote_backup/20261212-153000-123/
+export const backupStamp = (d = new Date()) => { const p = n => String(n).padStart(2, '0'); return `${BACKUP_ROOT}${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, '0')}/`; };   // 같은 초에 두 번 해도 서로 덮지 않게 밀리초까지
 // 백업 되돌리기 계획: 백업 폴더의 파일을 제자리로 복사해요 (지금 파일을 덮어써요)
 export const restoreRows = (stamp, objects) => objects.filter(o => o.key.startsWith(stamp)).map(o => ({ key: o.key, to: o.key.slice(stamp.length), etag: o.etag, size: o.size, how: 'copy', clash: true, state: 'wait', why: '', note: '', tries: 0 }));
 export async function runRestore(client, rows, { signal, onStep, conc = 3 } = {}) {

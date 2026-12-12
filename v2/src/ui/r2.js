@@ -667,7 +667,7 @@ export function r2Status() {
     client = client || await getClient(pfId); if (!client) return;
     let stamps; try { stamps = (await client.list({ prefix: BACKUP_ROOT })).folders.sort().reverse(); } catch (e) { toast(say(e), 'err'); return; }
     if (!stamps.length) { toast('R2에 백업 폴더가 없어요. 백업은 \'원본 덮어쓰기\'로 배포할 때 만들어져요.'); return; }
-    const pick = h('select.text', { 'aria-label': '백업', 'data-k': 'stamp' }, stamps.map(s => h('option', { value: s }, s.slice(BACKUP_ROOT.length, -1).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/, '$1-$2-$3 $4:$5:$6'))));
+    const pick = h('select.text', { 'aria-label': '백업', 'data-k': 'stamp' }, stamps.map(s => h('option', { value: s }, s.slice(BACKUP_ROOT.length, -1).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(-\d+)?$/, '$1-$2-$3 $4:$5:$6'))));
     const ok = await new Promise(res => dialog({ title: '백업 되돌리기', body: h('div.r2-form', null, h('p.dlg-text', null, '덮어쓰기 전에 복사해 둔 원본을 제자리로 되돌려요. 지금 R2에 있는 그 파일들은 백업 때 모습으로 바뀌어요.'), h('label.field', null, h('span.field-name.r2-w', null, '백업한 때'), pick)), onClose: v => res(!!v), buttons: [{ label: '취소' }, { label: '무엇이 바뀌는지 보기', primary: true, value: true }] }));
     if (!ok) return;
     const stamp = pick.value; let rows;
