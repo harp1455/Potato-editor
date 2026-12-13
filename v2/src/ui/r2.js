@@ -9,7 +9,7 @@ import { addCmd } from '../core/cmd.js';
 import { addFile, usedIds } from '../core/library.js';
 import { byName } from '../core/files.js';
 import { logErr } from '../core/errlog.js';
-import { r2Client, pool, IMG_EXT, extOfKey, TYPES, endpointOf, blobHash } from '../core/r2.js';
+import { r2Client, pool, IMG_EXT, extOfKey, TYPES, endpointOf, blobHash, isPic, picExt, isBare, sniff } from '../core/r2.js';
 import { profiles, profileById, currentProfile, setCurrent, saveProfile, removeProfile, setSecret, getSecret, hasVault, clientOf } from '../core/r2vault.js';
 import { cacheKey, cacheGet, cachePut, cacheUsage, cacheClear, cacheTrim, limitMB } from '../core/r2cache.js';
 import { normPrefix, clashWithSource, freeTarget, planDeploy, planCount, runDeploy, retryFailed, verifyDeploy, fillEtags, buildManifest, backupStamp, restoreRows, runRestore, MANIFEST, BACKUP_ROOT } from '../core/r2deploy.js';
@@ -132,7 +132,7 @@ export const r2Media = () => state.project.media.filter(m => !m.hidden && m.r2);
 export async function importObjects(pfId, objects, { signal, onStep, client } = {}) {
   const pf = profileById(pfId); client = client || await clientOf(pfId);
   const have = new Map(r2Media().filter(m => m.r2.pf === pfId && m.r2.b === client.bucket).map(m => [m.r2.k, m]));
-  const list = objects.filter(o => IMG_EXT.test(o.key)).sort((a, b) => byName(a.key, b.key)), todo = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
+  const list = objects.filter(isPic).sort((a, b) => byName(a.key, b.key)), todo = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
   const made = [], failed = [], free = hold('R2에서 가져오기'); let done = 0, fresh = 0;
   try {
     for (let i = 0; i < todo.length && !(signal && signal.aborted); i += 6) {   // 여섯 장씩 같이 받고, 이름 차례대로 넣어요 (받아 둔 그림이 메모리에 쌓이지 않게)
@@ -141,8 +141,8 @@ export async function importObjects(pfId, objects, { signal, onStep, client } = 
       for (let j = 0; j < part.length; j++) {
         const o = part[j], r = got[j]; if (!r) continue;
         try {
-          const ext = extOfKey(o.key), file = new File([r.blob], baseOf(o.key), { type: TYPES[ext] || r.blob.type || 'image/png' });
-          const m = await addFile(file, ensureFolder(dirOf(o.key)), { r2: { pf: pfId, b: client.bucket, k: o.key, et: r.etag || o.etag || '', lm: o.lastModified || r.lastModified || '', sz: o.size || r.size || 0, at: Date.now() } });
+          const ext = extOfKey(o.key) || sniff(new Uint8Array(await r.blob.slice(0, 32).arrayBuffer())) || o.pic || '', file = new File([r.blob], baseOf(o.key), { type: TYPES[ext] || r.blob.type || 'image/png' });
+          const m = await addFile(file, ensureFolder(dirOf(o.key)), { r2: { pf: pfId, b: client.bucket, k: o.key, et: r.etag || o.etag || '', lm: o.lastModified || r.lastModified || '', sz: o.size || r.size || 0, at: Date.now(), ...(isBare(o.key) && ext ? { x: ext } : {}) } });
           try { m.r2.h = await blobHash(r.blob); } catch (_) { /* 지문 없이 */ }   // 원본 내용 지문 (ETag와 따로)
           const old = have.get(o.key); if (old) { swapOld(old, m); fresh++; }
           made.push(m);
@@ -218,7 +218,7 @@ export function r2Explorer() {
   };
   let shownNow = [];
   function tile(o, i) {
-    const img = IMG_EXT.test(o.key), name = baseOf(o.key), info = `${extOfKey(o.key).toUpperCase() || '파일'} · ${fmtSize(o.size)} · ${fmtDate(o.lastModified)}`;
+    const img = isPic(o), name = baseOf(o.key), info = `${picExt(o).toUpperCase() || '파일'} · ${fmtSize(o.size)} · ${fmtDate(o.lastModified)}`;
     const pic = img ? h('img.r2-thumb', { alt: '', draggable: 'false' }) : h('span.r2-file', null, extOfKey(o.key).toUpperCase() || '파일');
     if (img) { pic.r2o = o; io.observe(pic); }
     return h('button.r2-item' + (sel.has(o.key) ? '.on' : '') + (img ? '' : '.other'), { role: 'option', 'aria-selected': String(sel.has(o.key)), 'data-key': o.key, title: `${name}\n${info}` + (img ? '' : '\n그림이 아니라서 가져오지 않아요 (배포할 때는 그대로 복사해요)'), onclick: e => pick(o, i, e) },
@@ -237,17 +237,17 @@ export function r2Explorer() {
   }
   function mark() {
     for (const b of grid.querySelectorAll('.r2-item[data-key]')) { const on = sel.has(b.dataset.key); b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
-    const n = [...sel.values()].filter(o => IMG_EXT.test(o.key)).length, imgs = items.filter(o => IMG_EXT.test(o.key)).length;
+    const n = [...sel.values()].filter(isPic).length, imgs = items.filter(isPic).length;
     importBtn.textContent = n ? `그림 ${n}장 가져오기` : '가져오기'; importBtn.disabled = !n || !!work;
     if (!work) foot.textContent = loading ? '목록을 불러오는 중이에요.' : `이 폴더: 폴더 ${subs.length}개, 그림 ${imgs}장${items.length > imgs ? `, 다른 파일 ${items.length - imgs}개` : ''}${next ? ' (더 있어요)' : ''}${n ? ` · ${n}장 고름 (${fmtSize([...sel.values()].reduce((a, o) => a + o.size, 0))})` : ''}`;
   }
   function pick(o, i, e) {
-    if (!IMG_EXT.test(o.key)) return;
-    if (e.shiftKey && lastAt >= 0) { const [a, b] = [Math.min(lastAt, i), Math.max(lastAt, i)]; for (const x of shownNow.slice(a, b + 1)) if (IMG_EXT.test(x.key)) sel.set(x.key, x); }
+    if (!isPic(o)) return;
+    if (e.shiftKey && lastAt >= 0) { const [a, b] = [Math.min(lastAt, i), Math.max(lastAt, i)]; for (const x of shownNow.slice(a, b + 1)) if (isPic(x)) sel.set(x.key, x); }
     else { if (sel.has(o.key)) sel.delete(o.key); else sel.set(o.key, o); lastAt = i; }
     mark();
   }
-  const pickAll = () => { for (const o of shownNow) if (IMG_EXT.test(o.key)) sel.set(o.key, o); mark(); };
+  const pickAll = () => { for (const o of shownNow) if (isPic(o)) sel.set(o.key, o); mark(); };
   function drawCrumbs() {
     const parts = prefix.split('/').filter(Boolean), out = [h('button.r2-crumb', { onclick: () => go('') }, client ? client.bucket : '버킷')];
     parts.forEach((p, i) => out.push(h('span.r2-sep', null, '›'), h('button.r2-crumb', { onclick: () => go(parts.slice(0, i + 1).join('/') + '/') }, p)));
@@ -287,7 +287,7 @@ export function r2Explorer() {
     if (fresh) { items = []; subs = []; next = ''; }
     draw();
     try {
-      const r = await client.list({ prefix, token: fresh ? '' : next, max: PAGE, signal: ac.signal });
+      const r = await client.list({ prefix, token: fresh ? '' : next, max: PAGE, signal: ac.signal }); await client.probe(r.items, { signal: ac.signal });
       if (my !== seq) return;
       items.push(...r.items); for (const f of r.folders) if (!subs.includes(f)) subs.push(f); next = r.next;
       if (fresh) { const n = tree.get(prefix) || { open: false, kids: null }; tree.set(prefix, n); if (!r.next) n.kids = subs.slice().sort(byName); drawTree(); }
@@ -304,13 +304,13 @@ export function r2Explorer() {
   async function importFolder() {
     if (!prefix) { if (!await confirmBox('버킷 통째로 가져오기', '맨 위에서 누르면 버킷의 그림을 모두 가져와요. 그림이 많으면 오래 걸려요. 계속할까요?', '모두 가져오기')) return; }
     foot.textContent = '이 폴더 아래의 그림을 세는 중이에요.';
-    let all; try { all = (await client.listAll(prefix, { signal: ac.signal, onPage: n => { foot.textContent = `이 폴더 아래의 그림을 세는 중이에요. ${n}개`; } })).filter(o => IMG_EXT.test(o.key)); } catch (e) { if (e.kind !== 'stop') toast(say(e), 'err'); mark(); return; }
+    let all; try { all = (await client.probe(await client.listAll(prefix, { signal: ac.signal, onPage: n => { foot.textContent = `이 폴더 아래의 그림을 세는 중이에요. ${n}개`; } }), { signal: ac.signal, onStep: (n, all) => { foot.textContent = `확장자 없는 파일이 그림인지 보는 중이에요. ${n}/${all}`; } })).filter(isPic); } catch (e) { if (e.kind !== 'stop') toast(say(e), 'err'); mark(); return; }
     if (!all.length) { toast('이 폴더 아래에 그림이 없어요.'); mark(); return; }
     if (all.length > 300 && !await confirmBox('많은 그림 가져오기', `그림 ${all.length}장(${fmtSize(all.reduce((a, o) => a + o.size, 0))})을 보관함에 가져와요. 계속할까요?`, `${all.length}장 가져오기`)) { mark(); return; }
     doImport(all);
   }
   async function doImport(list) {
-    list = list.filter(o => IMG_EXT.test(o.key)); if (!list.length || work) return;
+    list = list.filter(isPic); if (!list.length || work) return;
     work = new AbortController(); const stopBtn = h('button.btn.small', { onclick: () => work && work.abort() }, '멈추기');
     const line = h('span', null, `그림 ${list.length}장을 가져오는 중이에요.`); foot.replaceChildren(line, ' ', stopBtn); importBtn.disabled = true;
     let r = null;
@@ -375,7 +375,7 @@ async function checkPublic(client, rows, signal, onStep) {
         let res; try { res = await f(u, { method: 'GET', signal, cache: 'no-store' }); } catch (_) { r.pub = '?'; if (onStep) onStep(r); return; }   // 주소에 닿지도 못했으면 '확인 못 함' (안 열린다고 단정하지 않아요)
         if (!res.ok) r.pub = 'no'; else { const b = await res.blob(); r.pub = r.how === 'put' && r.outSize && b.size !== r.outSize ? 'stale' : 'ok'; }
       }
-      else if (IMG_EXT.test(r.to)) r.pub = await new Promise(res => { const i = new Image(); i.onload = () => res('ok'); i.onerror = () => res('no'); i.src = u + '?pote=' + Date.now(); });
+      else if (IMG_EXT.test(r.to) || r.img) r.pub = await new Promise(res => { const i = new Image(); i.onload = () => res('ok'); i.onerror = () => res('no'); i.src = u + '?pote=' + Date.now(); });
       else r.pub = '?';
     } catch (_) { r.pub = 'no'; }
     if (onStep) onStep(r);
@@ -538,6 +538,7 @@ export function r2Deploy(init = {}) {
       if (!objects.length) { tell('원본 폴더가 R2에 없거나 비어 있어요.', 'err'); goBtn.disabled = false; auto = false; return; }
       const edited = new Map(), held = new Map(), notes = new Map(B ? [...B.notes].filter(([k]) => k.startsWith(O.src)) : []), nowTag = new Map(objects.map(o => [o.key, o.etag]));
       const mine = new Map(r2Media().filter(m => m.r2.pf === O.pf && m.r2.b === O.bucket).map(m => [m.r2.k, m]));
+      for (const o of objects) if (o.pic === undefined && mine.has(o.key) && mine.get(o.key).r2.x) o.pic = mine.get(o.key).r2.x;   // 가져올 때 알아 둔 형식 (확장자 없는 그림)
       const stale = key => { const m = mine.get(key); return m && nowTag.has(key) && !sameAsRemote(m, nowTag.get(key)); };
       if (B) {
         for (const [key, why] of B.held) if (key.startsWith(O.src)) held.set(key, why);
@@ -547,7 +548,7 @@ export function r2Deploy(init = {}) {
         for (const [key, { c }] of editedCanvases(O.pf, O.bucket, O.src)) {
           if (stale(key)) held.set(key, 'R2의 원본이 가져온 뒤에 바뀌었어요. 다시 가져와서 고쳐 주세요');   // 옛 원본으로 만든 처리본이 새 원본 자리에 나가지 않게
           else if (c.czr && !c.czr.ok) held.set(key, `그림판 '${c.name}'의 자동 흰칠을 아직 확인하지 않았어요 (검수 대기)`);
-          edited.set(key, { name: `그림판 '${c.name}'`, sig: `c:${sigOf(c)}:${O.q}:${O.meta}`, make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), extOfKey(key), 1, O.q, O.meta === 'keep')).blob; } });
+          edited.set(key, { name: `그림판 '${c.name}'`, ext: extOfKey(key) ? '' : (mine.get(key) || { r2: {} }).r2.x || '', sig: `c:${sigOf(c)}:${O.q}:${O.meta}`, make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), extOfKey(key) || (mine.get(key) || { r2: {} }).r2.x || '', 1, O.q, O.meta === 'keep')).blob; } });
         }
       }
       const dstNow = O.mode === 'over' ? O.src : O.dst;
@@ -643,7 +644,7 @@ export function r2Status() {
     if (busyNow) return; busyNow = true; tell('R2를 살펴보는 중이에요.');
     try {
       client = client || await getClient(pfId); if (!client) { busyNow = false; return; }
-      const remote = (await client.listAll(src, { onPage: n => tell(`R2를 살펴보는 중이에요. ${n}개`) })).filter(o => IMG_EXT.test(o.key)), by = new Map(remote.map(o => [o.key, o]));
+      const remote = (await client.probe(await client.listAll(src, { onPage: n => tell(`R2를 살펴보는 중이에요. ${n}개`) }))).filter(isPic), by = new Map(remote.map(o => [o.key, o]));
       const mine = r2Media().filter(m => m.r2.pf === pfId && m.r2.b === bucket && m.r2.k.startsWith(src)), have = new Map(mine.map(m => [m.r2.k, m])), ed = editedCanvases(pfId, bucket, src);
       list = [...remote.map(o => { const m = have.get(o.key); return { key: o.key, o, m, st: !m ? 'fresh' : sameAsRemote(m, o.etag) ? 'same' : 'changed' }; }), ...mine.filter(m => !by.has(m.r2.k)).map(m => ({ key: m.r2.k, o: null, m, st: 'gone' }))];
       for (const x of list) {
