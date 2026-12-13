@@ -67,6 +67,8 @@ class Mock:
                     if self.command in ('GET', 'HEAD'):
                         mock.log.append((self.command, key, ''))
                         if not o: return self._err(404, 'NoSuchKey')
+                        rg = re.match(r'bytes=(\d+)-(\d*)$', self.headers.get('Range') or ''); body = o['body']
+                        if rg and self.command == 'GET': a, b = int(rg[1]), int(rg[2] or len(body) - 1); mock.log[-1] = ('PEEK', key, ''); return self._send(206, body[a:b + 1], {'ETag': f'"{o["etag"]}"', 'Content-Type': o['type'], 'Content-Range': f'bytes {a}-{min(b, len(body) - 1)}/{len(body)}'})
                         return self._send(200, o['body'], {'ETag': f'"{o["etag"]}"', 'Content-Type': o['type'], 'Last-Modified': o['lm'].strftime('%a, %d %b %Y %H:%M:%S GMT'), **({'Cache-Control': o['cache']} if o.get('cache') else {}), **{'x-amz-meta-' + k: v for k, v in o['meta'].items()}})
                     if self.command == 'DELETE':
                         mock.log.append(('DELETE', key, '')); mock.objs.pop(key, None); return self._send(204)

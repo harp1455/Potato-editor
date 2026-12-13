@@ -36,10 +36,10 @@ export async function freeTarget(client, src, signal) {
   for (let n = 2; n < 1000; n++) { const c = numbered(s, n); if (c !== s && !await client.any(c, signal)) return c; }
   throw new Error('빈 번호 폴더를 찾지 못했어요. 대상 폴더 이름을 직접 적어 주세요.');
 }
-const swapExt = (key, ext) => (ext && extOfKey(key) !== ext ? key.replace(/\.[a-z0-9]+$/i, '') + '.' + ext : key);
+const swapExt = (key, ext) => (ext && extOfKey(key) && extOfKey(key) !== ext ? key.replace(/\.[a-z0-9]+$/i, '') + '.' + ext : key);
 const CAN = /^(png|jpe?g|webp)$/;
 // 계획 세우기.
-//   objects  = 원본 폴더 아래 R2의 모든 파일 [{ key, etag, size }]
+//   objects  = 원본 폴더 아래 R2의 모든 파일 [{ key, etag, size, pic(확장자 없는 그림이면 그 형식) }]
 //   edited   = Map(원본 key → { make(): Promise<Blob>, name, sig(처리본이 같은지 견줄 표시), ext(형식을 바꿨으면) }) 고친 그림
 //   held     = Map(원본 key → 까닭) 올리면 안 되는 그림 (처리 실패·검수 대기·원본이 바뀜)
 //   notes    = Map(원본 key → 알림) 그대로 복사하지만 알려 둘 것 (흰칠할 곳을 못 찾음 등)
@@ -60,9 +60,9 @@ export function planDeploy({ mode = 'new', only = 'all', src, dst, objects, edit
     const e = edited.get(o.key), isHeld = held.has(o.key);
     if (mode === 'over' && !e && !isHeld) continue;                 // 덮어쓰기는 고친 그림만
     if (mode !== 'over' && !e && !isHeld && !copyRest) continue;    // 고친 그림만 올리기
-    const ext = (e && !isHeld && e.ext) || extOfKey(rel), bare = strip && IMG_EXT.test(rel);
+    const ext = (e && !isHeld && e.ext) || extOfKey(rel) || o.pic || '', bare = strip && IMG_EXT.test(rel);
     const to = dst + (bare ? rel.replace(/\.[a-z0-9]+$/i, '') : e && !isHeld ? swapExt(rel, e.ext) : rel);
-    const row = { key: o.key, to, etag: o.etag || '', size: o.size || 0, how: e ? 'put' : 'copy', clash: mode === 'over' ? true : existing.has(to), state: 'wait', why: '', note: notes.get(o.key) || '', tries: 0 };
+    const row = { key: o.key, to, etag: o.etag || '', size: o.size || 0, how: e ? 'put' : 'copy', clash: mode === 'over' ? true : existing.has(to), state: 'wait', why: '', note: notes.get(o.key) || '', tries: 0, img: IMG_EXT.test(rel) || !!o.pic };
     if (isHeld) { row.state = 'hold'; row.how = 'hold'; row.why = held.get(o.key); }
     else if (e) {
       row.make = e.make; row.name = e.name || ''; row.sig = e.sig || '';

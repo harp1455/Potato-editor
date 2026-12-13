@@ -127,6 +127,25 @@ export function r2Client(cfg, secret, opt = {}) {
         return { ...info, size: blob.size, blob: info.type && blob.type !== info.type ? new Blob([blob], { type: info.type }) : blob };
       }, signal);
     },
+    // 확장자 없는 파일이 그림인지 보기: 파일 앞부분만 조금 받아서 내용으로 알아봐요 (R2에 붙은 파일 종류도 같이). 결과 'png'·'webp'… 또는 '' (그림 아님)
+    async peek(key, signal) {
+      return again(async () => {
+        const res = await send('GET', key, { headers: { range: 'bytes=0-31' }, signal }), type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        let b; try { b = new Uint8Array(await res.arrayBuffer()).subarray(0, 32); } catch (e) { if (signal && signal.aborted) throw new R2Error('stop', SAY.stop); throw new R2Error('net', '받는 도중에 끊겼어요.', { retry: true }); }
+        return sniff(b) || TYPE_EXT[type] || '';
+      }, signal);
+    },
+    // 목록에서 확장자 없는 파일마다 그림인지 알아봐서 o.pic에 적어요 ('webp' 등, 그림이 아니면 ''). 같은 파일(같은 ETag)은 한 번만 물어요
+    async probe(items, { signal, conc = 6, onStep } = {}) {
+      const todo = items.filter(o => o.pic === undefined && isBare(o.key) && o.size > 0); let n = 0;
+      await pool(todo, conc, async o => {
+        const id = bucket + '|' + o.key + '|' + (o.etag || '');
+        if (PEEKED.has(id)) o.pic = PEEKED.get(id);
+        else { try { o.pic = await api.peek(o.key, signal); if (PEEKED.size > 50000) PEEKED.clear(); PEEKED.set(id, o.pic); } catch (e) { if (e.kind === 'stop') return; o.pic = ''; } }
+        if (onStep) onStep(++n, todo.length);
+      }, signal);
+      return items;
+    },
     // 올리기. ifNone = 같은 이름이 없을 때만, ifMatch = 그 파일이 이 ETag 그대로일 때만. 결과 { etag }
     async put(key, blob, { type, meta = {}, cache, ifNone = false, ifMatch = '', signal } = {}) {
       const headers = { 'content-type': type || blob.type || 'application/octet-stream', 'cache-control': cache || null, 'if-none-match': ifNone ? '*' : null, 'if-match': ifMatch ? `"${ifMatch}"` : null };
@@ -172,4 +191,23 @@ export async function pool(items, n, f, signal) {
 }
 export const IMG_EXT = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
 export const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', bmp: 'image/bmp' };
+const TYPE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp' };
+const PEEKED = new Map();
+// 이름에 확장자가 없는 파일인지 (01, DH/sub/a). 에셋 목록 파일 같은 것은 확장자가 있어서 빠져요
+export const isBare = key => { const n = String(key).split('/').pop(); return !!n && !n.includes('.'); };
+// 그림인지: 확장자로, 확장자가 없으면 probe가 알아본 것으로
+export const isPic = o => IMG_EXT.test(o.key) || !!o.pic;
+export const picExt = o => extOfKey(o.key) || o.pic || '';
+// 파일 앞부분으로 그림 형식 알아보기
+export function sniff(b) {
+  const at = (i, ...v) => v.every((x, j) => b[i + j] === x), str = (i, s) => [...s].every((c, j) => b[i + j] === c.charCodeAt(0));
+  if (b.length < 12) return '';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'jpg';
+  if (str(0, 'RIFF') && str(8, 'WEBP')) return 'webp';
+  if (str(0, 'GIF8')) return 'gif';
+  if (str(4, 'ftyp') && (str(8, 'avif') || str(8, 'avis'))) return 'avif';
+  if (str(0, 'BM')) return 'bmp';
+  return '';
+}
 export const extOfKey = k => ((String(k).match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
