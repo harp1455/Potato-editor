@@ -34,7 +34,7 @@ const STEPS = [['edit', '① 폴더 나누기'], ['files', '② 그림 맞추기
 
 // init = { pf(연결 id), dir(작품 폴더), id(열 작품) }
 export function codesDialog(init = {}) {
-  let T = null, tab = 'edit', filter = '', client = null, rows = null, run = null, phase = 'form', notes = [], errs = [], fixOff = new Set(), skipMissing = false, swapOut = '', lastPaste = '';
+  let T = null, tab = 'edit', filter = '', client = null, rows = null, run = null, phase = 'form', notes = [], errs = [], fixOff = new Set(), skipMissing = false, swapOut = '', lastPaste = '', dragId = '';
   const sel = new Set();          // 체크한 에셋
   const F = new Map();            // 에셋 id → [그림 { name, dir, get(), media, url }]
   const P = new Map();            // 에셋 id → 겹쳤을 때 고른 차례
@@ -54,11 +54,11 @@ export function codesDialog(init = {}) {
     T = t; sel.clear(); F.clear(); P.clear(); lost = []; rows = null; phase = 'form'; notes = []; errs = []; filter = ''; fixOff = new Set();
     if (first && init.pf && !T.r2.pf) T.r2.pf = init.pf; if (first && init.dir && !T.r2.dir) T.r2.dir = normPrefix(init.dir);
     if (!T.r2.pf && currentProfile()) T.r2.pf = currentProfile().id;
-    autoPrefix(false); tab = 'edit'; draw();
+    autoPrefix(false); tab = 'edit'; noExt = !T.suffix; draw();
   }
 
   // ---- 프롬프트 읽기 ----
-  function readPrompt(text) {
+  function readPrompt(text, how = null) {
     const p = C.parsePrompt(text); notes = []; errs = [];
     if (p.kind === 'none') { errs = ['코드 목록(01=무표정 같은 줄)을 찾지 못했어요.']; return draw(); }
     const dup = p.errors.filter(e => e.includes('두 번')); if (dup.length) { errs = dup; return draw(); }
@@ -67,14 +67,25 @@ export function codesDialog(init = {}) {
       const nt = C.fromFlat(p, { rules: rulesNow(), emo: emoNow(), name: T.name }); nt.id = T.id; nt.r2 = T.r2; nt.src = text; if (!nt.prefix) nt.prefix = T.prefix; T = nt;
       notes = ['자동 제안이에요. 폴더 코드와 이름을 확인하고 고쳐 주세요. \'확정\'을 누르기 전까지는 번호가 고정되지 않아요.'];
     } else {
-      const had = T.assets.length > 0, s = C.syncTidy(p, had ? clone(T) : null, T.name);
+      const had = T.assets.length > 0, s = C.syncTidy(p, had ? clone(T) : null, T.name, how || {});
       if (s.errors.length) { errs = s.errors; return draw(); }
+      if (had && !how && (s.diff.labels.length || s.diff.lost.length)) return askSync(text, s.diff);   // 이름이 다르거나 프롬프트에 없는 에셋이 있으면 먼저 물어요
       if (!had) { s.table.id = T.id; s.table.r2 = T.r2; if (!s.table.prefix) s.table.prefix = T.prefix; }
       T = s.table; T.src = text; notes = s.notes.length ? s.notes : [had ? '코드표와 프롬프트가 같아요. 바뀐 것은 0건이에요.' : ''];
     }
     if (!p.addr) notes.push('주소 형식 줄을 찾지 못했어요. \'③ R2에 올리기\'에서 주소 앞부분을 직접 적어 주세요.');
     if (!T.r2.dir && T.prefix) T.r2.dir = C.dirOfPrefix(T.prefix);
     sel.clear(); keep(); draw();
+  }
+
+  function askSync(text, diff) {
+    const few = (l, f) => l.slice(0, 6).map(f).join(', ') + (l.length > 6 ? ' …' : '');
+    const lab = h('select.text', { 'aria-label': '이름이 다를 때', 'data-k': 'syncLabels' }, [['prompt', '프롬프트의 이름으로 고치기'], ['table', '코드표의 이름 그대로 두기']].map(([v, x]) => h('option', { value: v }, x)));
+    const mis = h('select.text', { 'aria-label': '프롬프트에 없을 때', 'data-k': 'syncMissing' }, [['keep', '그대로 두기 (목록에 다시 넣어요)'], ['drop', '삭제 예정으로 두기 (확정하면 번호가 비어요)']].map(([v, x]) => h('option', { value: v }, x)));
+    dialog({ title: '코드표와 프롬프트가 달라요', body: h('div.r2-form.ic-ask', null,
+      diff.labels.length ? h('p.dlg-text', null, `이름이 다른 에셋 ${diff.labels.length}개: ${few(diff.labels, x => `${x.addr} ${x.was} → ${x.now}`)}`) : null, diff.labels.length ? lab : null,
+      diff.lost.length ? h('p.dlg-text', null, `코드표에는 있는데 프롬프트에 없는 에셋 ${diff.lost.length}개: ${few(diff.lost, x => `${x.addr} ${x.label}`)}`) : null, diff.lost.length ? mis : null),
+      buttons: [{ label: '취소' }, { label: '이대로 읽기', primary: true, run: () => { readPrompt(text, { labels: lab.value, missing: mis.value }); } }] });
   }
 
   // ---- 그림 넣기 ----
@@ -145,7 +156,8 @@ export function codesDialog(init = {}) {
       h('span.ic-fn', { title: '에셋 수 · 다음에 줄 번호' }, `${n}개 · 다음 ${C.pad(Math.max(f.last, ...[...pv.values()].filter(x => x.code === f.code).map(x => x.n), 0) + 1)}`),
       h('button.btn.small', { title: '위로', 'aria-label': '위로', disabled: i === 0, onclick: () => { T.folders.splice(i - 1, 0, T.folders.splice(i, 1)[0]); keep(); draw(); } }, '▲'),
       h('button.btn.small', { title: '아래로', 'aria-label': '아래로', disabled: i === T.folders.length - 1, onclick: () => { T.folders.splice(i + 1, 0, T.folders.splice(i, 1)[0]); keep(); draw(); } }, '▼'),
-      h('button.btn.small', { title: '폴더 지우기', 'aria-label': '폴더 지우기', 'data-act': 'delFolder', disabled: T.folders.length < 2, onclick: () => delFolder(f) }, '✕'));
+      f.drop ? h('button.btn.small', { title: '지우려던 폴더를 되살려요', 'data-act': 'undelFolder', onclick: () => { f.drop = false; keep(); draw(); } }, '되살리기')
+        : h('button.btn.small', { title: '폴더 지우기', 'aria-label': '폴더 지우기', 'data-act': 'delFolder', disabled: T.folders.filter(x => !x.drop).length < 2, onclick: () => delFolder(f) }, '✕'));
   }
   function delFolder(f) {
     const inside = T.assets.filter(a => a.folder === f.id && !a.gone), others = T.folders.filter(x => x !== f && !x.drop);
@@ -162,15 +174,25 @@ export function codesDialog(init = {}) {
       const f = C.addFolder(T, c, name.value.trim());
       if (from.value) for (const a of T.assets.filter(x => x.folder === from.value && !x.gone)) C.addAsset(T, f.id, a.label);
       filter = f.id; keep(); draw();
-    } }, '폴더 추가'));
+    } }, '폴더 추가'),
+    (T.gone || []).length ? h('select.text.ic-back', { 'aria-label': '지운 폴더 되살리기', 'data-k': 'restore', title: '확정한 뒤 지운 폴더를 같은 코드로 되살려요. 번호는 쓰던 다음부터 이어져요', onchange: e => { const f = C.restoreFolder(T, e.target.value); if (f) { filter = f.id; toast(`'${f.code}' 폴더를 되살렸어요. 다음 번호는 ${C.pad(f.last + 1)}이에요.`); keep(); draw(); } } }, [h('option', { value: '' }, '지운 폴더 되살리기…'), ...T.gone.map(g => h('option', { value: g.code }, `${g.code} ${g.name}`))]) : null);
   }
   function assetRow(a, pv, uses) {
     const p = pv.get(a.id), f = C.folderOf(T, a.folder), was = a.hist.at(-1) || (a.old ? C.pad(a.old) : ''), moved = a.cur && f && a.cur.code !== (f.ok || f.code);
     const st = a.gone ? '삭제 예정' : !a.cur ? '추가' : moved ? '이동 예정' : f && f.ok && f.ok !== f.code ? '코드 바뀜' : '';
     const nf = (F.get(a.id) || []).length;
-    return h('div.ic-arow' + (a.gone ? '.gone' : ''), { 'data-asset': a.label, 'data-id': a.id },
+    const canDrag = !a.cur && !a.gone;
+    return h('div.ic-arow' + (a.gone ? '.gone' : ''), { 'data-asset': a.label, 'data-id': a.id,
+      ondragover: e => { if (dragId || [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.currentTarget.classList.add('over'); } },
+      ondragleave: e => e.currentTarget.classList.remove('over'),
+      ondrop: e => {
+        e.currentTarget.classList.remove('over');
+        if (dragId) { e.preventDefault(); e.stopPropagation(); const id = dragId; dragId = ''; if (C.reorder(T, id, a.id)) { keep(); draw(); } return; }
+        const fs = [...(e.dataTransfer.files || [])].filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(f.name)); if (!fs.length || a.gone) return;
+        e.preventDefault(); e.stopPropagation(); F.set(a.id, [...(F.get(a.id) || []), ...fs.map(f => srcOfFile({ file: f, dir: '' }))]); toast(`'${a.label || '이름 없는 에셋'}'에 그림 ${fs.length}장을 맞췄어요.`); draw();
+      } },
       h('input', { type: 'checkbox', checked: sel.has(a.id), 'aria-label': '고르기', onchange: e => { e.target.checked ? sel.add(a.id) : sel.delete(a.id); foot(); } }),
-      h('span.ic-was', { title: '지난 주소' }, moved ? C.addrOf(T, a) : was),
+      h('span.ic-was', { title: '지난 주소' }, canDrag ? h('span.ic-grip', { draggable: 'true', title: '끌어서 순서를 바꿔요 (확정 전인 에셋만)', 'data-grip': a.label, ondragstart: e => { dragId = a.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id); }, ondragend: () => { dragId = ''; } }, '⠿') : null, moved ? C.addrOf(T, a) : was),
       h('input.text.ic-label' + (!a.label ? '.bad' : ''), { type: 'text', value: a.label, 'aria-label': '이름', placeholder: '이름 필요', disabled: a.gone, onchange: e => { a.label = e.target.value.trim(); e.target.classList.toggle('bad', !a.label); keep(); foot(); } }),
       h('select.text', { 'aria-label': '폴더', disabled: a.gone, onchange: e => { if (a.cur && e.target.value !== a.folder) toast('확정하면 주소가 바뀌고 원래 번호는 비게 돼요.'); a.folder = e.target.value; keep(); draw(); } }, uses.map(x => h('option', { value: x.id, selected: x.id === a.folder }, x.code))),
       h('span.ic-addr' + (p && p.temp ? '.temp' : ''), { 'data-k': 'addr', title: p && p.temp ? '예상 번호예요. 확정하면 고정돼요' : '확정된 주소' }, a.gone ? (a.cur ? C.addrOf(T, a) : '') : p ? p.code + '/' + C.pad(p.n) : ''),
@@ -231,6 +253,13 @@ export function codesDialog(init = {}) {
     return pane;
   }
 
+  // 넣은 그림의 확장자가 섞였거나 작품의 확장자와 다르면 알려요 (바꿔 주지는 않아요)
+  function extWarn() {
+    const names = T.assets.filter(a => !a.gone).map(a => chosen(a.id)).filter(Boolean).map(s => s.name), kinds = C.extKinds(names), want = T.suffix.replace(/^\./, '').toLowerCase().replace('jpeg', 'jpg');
+    const msg = kinds.length > 1 ? `넣은 그림의 확장자가 섞여 있어요 (${kinds.join(', ')}). 형식을 바꿔 주지는 않으니 한 가지로 맞춰 넣는 것이 좋아요.` : want && kinds.length && kinds[0] !== want ? `작품의 확장자는 .${want}인데 넣은 그림은 .${kinds[0]}이에요. 이름만 .${want}로 올라가고 형식은 바뀌지 않아요.` : '';
+    return msg ? h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, msg) : null;
+  }
+
   // ② 그림 맞추기
   function filesPane() {
     const live = T.assets.filter(a => !a.gone), have = live.filter(a => (F.get(a.id) || []).length), dup = live.filter(a => (F.get(a.id) || []).length > 1), none = live.filter(a => !(F.get(a.id) || []).length);
@@ -240,6 +269,7 @@ export function codesDialog(init = {}) {
       h('div.r2-row', null, h('button.btn', { 'data-act': 'pickFiles', onclick: () => pickFiles(false) }, '그림 고르기…'), h('button.btn', { 'data-act': 'pickDir', onclick: () => pickFiles(true) }, '폴더 고르기…'), h('button.btn', { 'data-act': 'fromBin', onclick: fromBin }, `보관함에서 고른 그림 ${picked.size}장`), h('button.btn', { 'data-act': 'fromR2', title: '이 작품 폴더에서 가져와 고친 그림을 보관함에서 찾아 넣어요', onclick: fromR2Media }, '보관함의 이 작품 그림'),
         h('span.grow'), h('button.btn.small', { 'data-act': 'clearFiles', disabled: !F.size && !lost.length, onclick: () => { F.clear(); P.clear(); lost = []; draw(); } }, '넣은 그림 비우기')),
       h('p.dlg-text.r2-sum', { 'data-k': 'fsum' }, h('span', null, `맞춘 에셋 ${have.length}개`), h('span' + (lost.length ? '.err' : ''), null, `못 맞춘 그림 ${lost.length}장`), h('span' + (dup.some(a => !P.has(a.id)) ? '.err' : ''), null, `겹친 에셋 ${dup.length}개`), h('span', null, `그림 없는 에셋 ${none.length}개`)),
+      extWarn(),
       dup.length ? h('div.ic-box', null, h('h3.ic-h', null, '같은 에셋에 맞는 그림이 여러 개예요. 하나를 골라 주세요.'), dup.map(a => h('div.ic-dup', { 'data-dup': a.label }, h('b', null, `${C.addrOf(T, a) || '임시'} ${a.label}`), F.get(a.id).map((s, i) => h('label.check', null, h('input', { type: 'radio', name: 'dup' + a.id, checked: P.get(a.id) === i, onchange: () => { P.set(a.id, i); draw(); } }), thumb(s), s.name))))) : null,
       lost.length ? h('div.ic-box', null, h('h3.ic-h', null, '못 맞춘 그림'),
         h('div.r2-row', null, toFolder, h('button.btn.small', { 'data-act': 'lostNew', title: '파일 이름을 에셋 이름 초안으로 써요', onclick: () => { for (const s of lost) { const st = C.stem(s.name), a = C.addAsset(T, toFolder.value, /^\d+$/.test(st) ? '' : st); F.set(a.id, [s]); } lost = []; keep(); tab = 'edit'; notes = ['그림으로 새 에셋을 만들었어요. 이름을 확인하고 확정해 주세요.']; draw(); } }, `이 그림 ${lost.length}장으로 새 에셋 만들기`)),
@@ -298,6 +328,13 @@ export function codesDialog(init = {}) {
     const how = appApi() ? await saveFiles(files, `${T.name}.zip`) : (await download(await makeZip(files), `${T.name}.zip`), 'zip');
     if (how) { for (const rd of T.rounds) rd.out = true; keep(); toast(`그림 ${plan.length}장과 대응표, 변경 안내문을 내보냈어요.`); }
   }
+  let noExt = true;
+  async function setSuffix(v) {
+    if (v === T.suffix) return draw();
+    const n = T.assets.filter(a => a.cur && !a.gone && a.up === 'yes').length;
+    if (n && !await confirmBox('확장자 바꾸기', `이미 올린 에셋 ${n}개의 주소가 전부 바뀌어요. 모두 다시 올려야 해요.`, '바꾸기', true)) return draw();
+    T.suffix = v; noExt = !v; if (n) for (const a of T.assets) if (a.up === 'yes') a.up = 'redo'; keep(); draw();
+  }
   function upPane() {
     const pend = C.pending(T).length, p = pfNow(), left = T.assets.filter(a => a.cur && !a.gone && a.up !== 'yes').length;
     const field = (label, el, ...more) => h('label.field', null, h('span.field-name.r2-w', null, label), el, ...more);
@@ -308,7 +345,9 @@ export function codesDialog(init = {}) {
         field('R2 연결', h('select.text', { 'aria-label': 'R2 연결', 'data-k': 'pf', onchange: e => { T.r2.pf = e.target.value; autoPrefix(false); keep(); draw(); } }, [h('option', { value: '' }, profiles().length ? '고르지 않음' : '연결이 없어요 (파일 → R2 연결 설정)'), ...profiles().map(x => h('option', { value: x.id, selected: x.id === T.r2.pf }, `${x.name} (${x.bucket})`))])),
         field('작품 폴더', h('input.text', { type: 'text', value: T.r2.dir.replace(/\/$/, ''), placeholder: '예: DH', 'aria-label': '작품 폴더', 'data-k': 'dir', spellcheck: 'false', onchange: e => { T.r2.dir = normPrefix(e.target.value); autoPrefix(false); keep(); draw(); } })),
         field('주소 앞부분', h('input.text', { type: 'text', value: T.prefix, placeholder: '예: https://k7m.kr/DH/', 'aria-label': '주소 앞부분', 'data-k': 'prefix', spellcheck: 'false', onchange: e => { T.prefix = e.target.value.trim(); keep(); draw(); } }), h('button.btn.small', { 'data-act': 'autoPrefix', disabled: !(p && p.publicUrl && T.r2.dir), title: '연결의 공개 주소와 작품 폴더로 채워요', onclick: () => { autoPrefix(true); keep(); draw(); } }, '연결의 공개 주소로')),
-        field('확장자', h('input.text', { type: 'text', value: T.suffix, placeholder: '비우면 확장자 없이 (DH/A/01)', 'aria-label': '확장자', 'data-k': 'suffix', spellcheck: 'false', onchange: async e => { const v = e.target.value.trim(), n = T.assets.filter(a => a.cur && !a.gone && a.up === 'yes').length; if (n && !await confirmBox('확장자 바꾸기', `이미 올린 에셋 ${n}개의 주소가 전부 바뀌어요. 모두 다시 올려야 해요.`, '바꾸기', true)) return draw(); T.suffix = v; if (n) for (const a of T.assets) if (a.up === 'yes') a.up = 'redo'; keep(); draw(); } })),
+        field('확장자', h('input.text', { type: 'text', value: T.suffix, placeholder: '예: .webp', 'aria-label': '확장자', 'data-k': 'suffix', spellcheck: 'false', disabled: !T.suffix && noExt, onchange: e => setSuffix(e.target.value.trim().replace(/^(?=[A-Za-z0-9])/, '.')) }),
+          h('label.check', { title: '그림 이름에 확장자를 붙이지 않고 올려요 (DH/A/01). 파일 종류 정보는 그대로 붙어서 주소를 열면 그림으로 보여요' }, h('input', { type: 'checkbox', 'data-k': 'noExt', checked: !T.suffix && noExt, onchange: e => { noExt = e.target.checked; if (noExt) setSuffix(''); else draw(); } }), '확장자 없이 올리기')),
+        extWarn(),
         field('올릴 것', h('select.text', { 'aria-label': '올릴 것', 'data-k': 'only', onchange: e => { U.only = /^\d+$/.test(e.target.value) ? +e.target.value : e.target.value; keepU(); } }, [['changed', `바뀐 것만 (아직 안 올린 ${left}개)`], ['all', '전체'], ...T.rounds.map((r, i) => [String(i + 1), `${i + 1}회차 분 (${r.changes.length}건)`])].map(([v, t]) => h('option', { value: v, selected: String(U.only) === v }, t)))),
         field('같은 이름이 있으면', h('select.text', { 'aria-label': '같은 이름이 있으면', 'data-k': 'clash', onchange: e => { U.clash = e.target.value; keepU(); } }, [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']].map(([v, t]) => h('option', { value: v, selected: U.clash === v }, t)))),
         h('div.r2-row', null,

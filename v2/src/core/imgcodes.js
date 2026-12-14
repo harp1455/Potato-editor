@@ -100,10 +100,26 @@ export function confirm(t) {
     changes.push({ type: from && a.hist.length && a.hist.at(-1).includes('/') ? 'move' : 'add', id: a.id, label: a.label, from, to: addrOf(t, a) });
   }
   t.assets = t.assets.filter(a => !(a.gone && !a.cur));   // 확정 전에 만들었다 지운 것은 흔적 없이
-  for (const f of [...t.folders]) if (f.drop && !t.assets.some(a => a.folder === f.id && !a.gone)) { if (f.ok) t.dead.push(f.ok); t.folders.splice(t.folders.indexOf(f), 1); }
+  for (const f of [...t.folders]) if (f.drop && !t.assets.some(a => a.folder === f.id && !a.gone)) { if (f.ok) { t.dead.push(f.ok); (t.gone = t.gone || []).push({ code: f.ok, name: f.name, last: f.last }); } t.folders.splice(t.folders.indexOf(f), 1); }
   if (!changes.length) return null;
   const round = { at: Date.now(), changes, out: false }; t.rounds.push(round); return round;
 }
+// 확정한 뒤 지운 폴더 되살리기: 같은 코드로, 쓰던 번호 다음부터 이어서 (빈 번호는 그대로 비어 있어요)
+export function restoreFolder(t, code) {
+  const g = (t.gone || []).find(x => x.code === code); if (!g || t.folders.some(f => f.code === code)) return null;
+  t.gone = t.gone.filter(x => x !== g); t.dead = t.dead.filter(c => c !== code);
+  const f = addFolder(t, g.code, g.name); f.last = g.last; f.ok = g.code; return f;
+}
+// 임시 에셋의 순서 바꾸기: id를 before 앞으로 (before가 없으면 맨 뒤). 확정된 에셋은 번호가 고정이라 옮기지 않아요
+export function reorder(t, id, before) {
+  const a = t.assets.find(x => x.id === id); if (!a || a.cur || id === before) return false;
+  t.assets.splice(t.assets.indexOf(a), 1);
+  const i = before ? t.assets.findIndex(x => x.id === before) : -1;
+  if (i < 0) t.assets.push(a); else t.assets.splice(i, 0, a);
+  return true;
+}
+// 그림들의 확장자 종류 (섞였는지 알리려고). names = 파일 이름들 → ['png', 'webp']
+export const extKinds = names => [...new Set(names.map(n => ((String(n).match(/\.([A-Za-z0-9]{1,5})$/) || [])[1] || '').toLowerCase().replace('jpeg', 'jpg')).filter(Boolean))].sort();
 // 에셋 옮기기·지우기·되살리기 (확정 전까지는 임시)
 export function moveAssets(t, ids, folderId) { const s = new Set(ids); for (const a of t.assets) if (s.has(a.id) && !a.gone) a.folder = folderId; }
 export function dropAssets(t, ids) { const s = new Set(ids); for (const a of t.assets) if (s.has(a.id)) a.gone = true; t.assets = t.assets.filter(a => !(a.gone && !a.cur)); }
@@ -194,20 +210,21 @@ export function fromFlat(p, { rules = RULES0, emo = EMO0, name = '' } = {}) {
   return t;
 }
 // 이어서 작업: 정리된 프롬프트를 코드표와 맞춰요. t가 없으면 프롬프트만으로 코드표를 되살려요.
-// 결과 { table, notes: [알릴 것], errors: [막을 것], fresh(코드표를 새로 되살렸는지) }
-export function syncTidy(p, t = null, name = '') {
+// opt.labels: 이름이 다를 때 'prompt'(프롬프트 쪽을 따름, 기본) | 'table'(코드표 그대로), opt.missing: 프롬프트에 없는 에셋을 'keep'(그대로, 기본) | 'drop'(삭제 예정으로)
+// 결과 { table, notes: [알릴 것], errors: [막을 것], fresh(코드표를 새로 되살렸는지), diff: { labels: [{ addr, was, now }], lost: [{ addr, label }] } }
+export function syncTidy(p, t = null, name = '', opt = {}) {
   const notes = [], errors = [], fresh = !t;
   if (!t) { t = newTable(name || '새 작품'); }
   if (p.addr) { if (fresh || !t.prefix) t.prefix = p.addr.prefix; if (fresh) t.suffix = p.addr.suffix; t.slot = p.addr.slot || t.slot; t.ph = p.addr.ph || t.ph; }
   const hm = p.lines.map(l => l.match(HEAD_RE) && l.match(/^#+/)[0]).find(Boolean); if (hm) t.head = hm;
-  const added = [];
+  const added = [], diff = { labels: [], lost: [] };
   for (const g of p.groups) {
     let f = t.folders.find(x => x.code === g.code);
     if (!f) { const bad = codeProblem(t, g.code); if (bad && !fresh) { errors.push(`폴더 '${g.code}': ${bad}`); continue; } f = addFolder(t, g.code, g.name); f.ok = g.code; if (!fresh) notes.push(`새 폴더 '${g.code} 코드(${g.name})'를 받아들였어요.`); }
     else if (g.name && f.name !== g.name) { notes.push(`폴더 ${f.code}의 이름을 '${g.name}'(으)로 고쳤어요.`); f.name = g.name; }
     for (const it of g.items) {
       const a = t.assets.find(x => x.cur && !x.gone && x.cur.code === f.code && x.cur.n === it.n);
-      if (a) { if (a.label !== it.label) { notes.push(`${f.code}/${pad(it.n)}의 이름을 '${a.label}'에서 '${it.label}'(으)로 고쳤어요.`); a.label = it.label; } continue; }
+      if (a) { if (a.label !== it.label) { diff.labels.push({ addr: f.code + '/' + pad(it.n), was: a.label, now: it.label }); if (opt.labels === 'table') notes.push(`${f.code}/${pad(it.n)}의 이름은 코드표의 '${a.label}' 그대로 뒀어요.`); else { notes.push(`${f.code}/${pad(it.n)}의 이름을 '${a.label}'에서 '${it.label}'(으)로 고쳤어요.`); a.label = it.label; } } continue; }
       if (!fresh && it.n <= f.last) { errors.push(`${f.code}/${pad(it.n)}=${it.label}: 예전에 쓰였던 빈 번호예요. 빈 번호는 다시 쓰지 않아요. 이 줄을 빼고, 화면에서 새 에셋으로 추가하면 ${pad(f.last + 1)}번을 받아요.`); continue; }
       const x = addAsset(t, f.id, it.label, { cur: { code: f.code, n: it.n }, up: fresh ? 'yes' : 'no' }); added.push(x);
     }
@@ -216,12 +233,14 @@ export function syncTidy(p, t = null, name = '') {
   if (!fresh) {
     const inP = new Set(p.groups.flatMap(g => g.items.map(it => g.code + '/' + it.n)));
     const lost = t.assets.filter(a => a.cur && !a.gone && !inP.has(a.cur.code + '/' + a.cur.n));
-    if (lost.length) notes.push(`코드표에는 있는데 붙여넣은 프롬프트에 없는 에셋 ${lost.length}개는 그대로 뒀어요 (${lost.slice(0, 5).map(a => addrOf(t, a) + '=' + a.label).join(', ')}${lost.length > 5 ? ' …' : ''}). 지우려면 화면에서 지워 주세요.`);
+    diff.lost = lost.map(a => ({ addr: addrOf(t, a), label: a.label }));
+    if (lost.length && opt.missing === 'drop') { for (const a of lost) a.gone = true; notes.push(`프롬프트에 없는 에셋 ${lost.length}개를 삭제 예정으로 뒀어요. 확정하면 목록에서 빠지고 번호는 비게 돼요.`); }
+    else if (lost.length) notes.push(`코드표에는 있는데 붙여넣은 프롬프트에 없는 에셋 ${lost.length}개는 그대로 뒀어요 (${lost.slice(0, 5).map(a => addrOf(t, a) + '=' + a.label).join(', ')}${lost.length > 5 ? ' …' : ''}). 지우려면 화면에서 지워 주세요.`);
     if (added.length) { t.rounds.push({ at: Date.now(), out: false, changes: added.map(a => ({ type: 'add', id: a.id, label: a.label, from: '', to: addrOf(t, a) })) }); notes.push(`프롬프트에 손으로 더한 에셋 ${added.length}개를 새 에셋으로 받아들였어요.`); }
   } else {
     const h = holes(t); notes.push('저장된 코드표가 없어서 프롬프트에서 되살렸어요. 예전에 지운 번호는 알 수 없어요. 빈 번호가 있었다면 코드표 파일을 가져와 주세요.' + (h.length ? ` 목록에서 건너뛴 번호 ${h.length}개는 빈 번호로 적어 뒀어요.` : ''));
   }
-  return { table: t, notes, errors, fresh };
+  return { table: t, notes, errors, fresh, diff };
 }
 
 // ---- 프롬프트 쓰기 ----
