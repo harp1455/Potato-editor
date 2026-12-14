@@ -1037,6 +1037,7 @@ async function start() {
   import('./rooms/cut.js').then(f => { window.__potato.cut = f; });
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
   Promise.all([import('./ui/r2.js'), import('./core/r2.js'), import('./core/r2vault.js'), import('./core/r2deploy.js'), import('./core/r2cache.js')]).then(([ui, api, vault, deploy, cache]) => { window.__potato.r2 = { ui, api, vault, deploy, cache }; });   // R2 (시험용)
+  Promise.all([import('./core/imgcodes.js'), import('./ui/imgcodes.js')]).then(([core, ui]) => { window.__potato.codes = { core, ui }; });   // 이미지 코드 폴더 정리 (시험용)
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)

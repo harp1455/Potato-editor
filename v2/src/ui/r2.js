@@ -14,13 +14,20 @@ import { profiles, profileById, currentProfile, setCurrent, saveProfile, removeP
 import { cacheKey, cacheGet, cachePut, cacheUsage, cacheClear, cacheTrim, limitMB } from '../core/r2cache.js';
 import { normPrefix, clashWithSource, freeTarget, planDeploy, planCount, runDeploy, retryFailed, verifyDeploy, fillEtags, buildManifest, backupStamp, restoreRows, runRestore, MANIFEST, BACKUP_ROOT } from '../core/r2deploy.js';
 import { sigOf } from '../rooms/imgsave.js';
-import { APP_NAME_EN } from '../core/brand.js';
+import { APP_NAME_EN, NS } from '../core/brand.js';
 
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
 const fmtDate = s => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const baseOf = k => k.split('/').pop(), dirOf = k => k.split('/').slice(0, -1).join('/');
 const say = e => (e && e.message) || 'R2와 이야기하지 못했어요.';
 const copyText = async t => { try { await navigator.clipboard.writeText(t); return true; } catch (_) { const a = h('textarea', { style: 'position:fixed;opacity:0' }); a.value = t; document.body.append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* 못 함 */ } a.remove(); return ok; } };
+
+// 이미지 코드 폴더 정리(ui/imgcodes.js)의 코드표에서, 이 연결·폴더의 작품에 아직 안 올린 에셋 수
+function codesLeft(pfId, dir) {
+  let n = 0;
+  try { for (const x of JSON.parse(localStorage.getItem(NS + '.codes') || '[]')) { const t = JSON.parse(localStorage.getItem(NS + '.codes.' + x.id) || 'null'); if (t && t.r2 && t.r2.pf === pfId && normPrefix(t.r2.dir) === normPrefix(dir)) n += t.assets.filter(a => a.cur && !a.gone && a.up !== 'yes').length; } } catch (_) { /* 코드표가 없으면 0 */ }
+  return n;
+}
 
 // ---- 연결 설정 ----
 export function r2Settings(onDone) {
@@ -192,6 +199,7 @@ export function r2Explorer() {
     h('button.btn.small', { 'data-act': 'none', onclick: () => { sel.clear(); mark(); } }, '고르기 풀기'),
     h('button.btn.small', { 'data-act': 'folder', title: '이 폴더와 그 아래 폴더의 그림을 모두 가져와요', onclick: () => importFolder() }, '이 폴더 통째로 가져오기'),
     h('button.btn.small', { 'data-act': 'url', title: '고른 그림의 공개 주소를 복사해요', onclick: () => copyUrls() }, '공개 주소 복사'),
+    h('button.btn.small', { 'data-act': 'codes', title: '한 폴더에 몰려 있는 이미지 코드를 폴더(영문 코드)로 나누고, 프롬프트도 함께 맞춰요', onclick: async () => { if (!prefix) { toast('먼저 작품 폴더를 열어 주세요.'); return; } const dir = prefix, id = pf.id; d.close(); (await import('./imgcodes.js')).codesDialog({ pf: id, dir }); } }, '이 폴더 코드별로 정리…'),
     h('span.grow'), h('label.check', { title: '가져온 그림마다 이미지 작업실의 그림판(탭)으로 바로 열어요' }, openChk, '가져온 뒤 그림판으로 열기'));
   const body = h('div.r2-ex', null, bar, crumbs, h('div.r2-main', null, treeEl, h('div.r2-pane', null, grid, more)), acts, foot);
   const d = dialog({ title: 'R2에서 그림 가져오기', wide: true, body, buttons: [{ label: '닫기' }, { label: '', run: () => false }], onClose: () => { ac.abort(); if (work) work.abort(); io.disconnect(); urls.forEach(u => URL.revokeObjectURL(u)); document.removeEventListener('keydown', onKey, true); } });
@@ -357,6 +365,15 @@ function editedCanvases(pfId, bucket, src) {
   }
   return out;
 }
+// 보관함 그림 하나를 올릴 때 쓸 것 (폴더 나눠 올리기에서 써요): 고친 그림판이 있으면 처리본, 자동 흰칠을 확인하기 전이면 보류 까닭
+export async function mediaOut(m) {
+  const c = [...state.project.canvases].reverse().find(x => x.src === m.id && !pristine(x, m));
+  if (!c) return { edited: false, held: '', make: () => mediaBlob(m.id) };
+  if (c.czr && !c.czr.ok) return { edited: true, held: `그림판 '${c.name}'의 자동 흰칠을 아직 확인하지 않았어요 (검수 대기)`, make: null };
+  const { flatten, bake } = await import('../rooms/image.js'), o = settings.get('r2DeployOpt') || {}, ext = extOfKey(m.name || '') || (m.r2 && m.r2.x) || 'png';
+  if (!/^(png|jpe?g|webp)$/.test(ext)) return { edited: true, held: '이 형식은 고친 그림을 올릴 수 없어요 (PNG·JPG·WebP만)', make: null };
+  return { edited: true, held: '', make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), ext, 1, o.q || 92, o.meta === 'keep')).blob; } };
+}
 // 배포할 수 있는 원본 폴더들: 가져온 그림이 든 맨 위 폴더와 그 아래 폴더
 function sourceChoices(pfId, bucket) {
   const count = new Map();
@@ -493,6 +510,7 @@ export function r2Deploy(init = {}) {
             over && chk('backup', '덮어쓰기 전에 원본을 백업 폴더에 복사해 두기', `R2의 ${BACKUP_ROOT} 아래에 날짜 폴더로 남겨요. 'R2 현황'에서 되돌릴 수 있어요`),
             !over && chk('manifest', `목록 파일(${MANIFEST})도 올리기`, '대상 폴더의 파일 목록·지문을 적은 JSON이에요. 키는 들어가지 않아요'),
             pf() && pf().publicUrl ? chk('checkUrl', '올린 뒤 공개 주소로 열리는지 확인하기') : null),
+          !B && h('div.r2-row', null, h('button.btn.small', { 'data-act': 'codes', title: '그림을 폴더(영문 코드)로 나눠 올리고, 그 구조에 맞는 프롬프트를 함께 만들어 복사해요', onclick: async () => { d.close(); (await import('./imgcodes.js')).codesDialog({ pf: O.pf, dir: O.src }); } }, '폴더 나눠 올리기 (프롬프트 함께)…'), h('span.r2-note', null, '이미지 코드를 폴더로 나누고 프롬프트까지 맞춰요')),
           h('div.r2-row', null, h('span.dlg-text', null, '프리셋'), h('select.text', { 'aria-label': '프리셋', 'data-k': 'preset', onchange: e => { const p = presets().find(x => x.id === e.target.value); presetId = p ? p.id : ''; if (p) { Object.assign(O, Object.fromEntries(PRESET_KEYS.map(k => [k, p[k]]))); dstTouched = !!p.dst; setPair(O.pf, O.bucket, true); } } }, [h('option', { value: '' }, '고르지 않음'), ...presets().map(p => h('option', { value: p.id, selected: p.id === presetId }, p.name))]),
             h('button.btn.small', { 'data-act': 'savePreset', onclick: savePreset }, '프리셋으로 저장…'))),
         h('p.dlg-text', { 'data-k': 'edn' }, B ? `일괄 처리 결과 가운데 이 폴더의 처리본은 ${ed.size}장이에요.${B.held.size ? ` 처리하지 못한 ${B.held.size}장은 보류돼요.` : ''}` : `이 폴더에서 고친 그림은 지금 ${ed.size}장이에요 (그 그림에서 연 그림판을 손본 것).` + (over ? '' : ' 고친 그림은 처리본을, 나머지는 R2 안에서 원본을 그대로 복사해요.')),
@@ -699,7 +717,8 @@ export function r2Status() {
         : h('p.dlg-text', null, 'R2의 지금 파일과 가져온 그림을 견줘서, 원본이 바뀐 그림·새로 생긴 그림을 찾아요. 그림마다 고쳤는지, 자동 흰칠을 확인했는지, 어디로 배포했는지도 같이 보여요.'),
       list ? h('div.r2-row', null,
         h('button.btn.small', { 'data-act': 'pullChanged', disabled: !n('changed'), title: '원본이 바뀐 그림만 다시 받아서 새 원본으로 바꿔 끼워요. 고친 그림판은 남아요', onclick: () => pull('changed') }, `바뀐 ${n('changed')}장 다시 가져오기`),
-        h('button.btn.small', { 'data-act': 'pullFresh', disabled: !n('fresh'), onclick: () => pull('fresh') }, `새 그림 ${n('fresh')}장 가져오기`), h('span.grow'),
+        h('button.btn.small', { 'data-act': 'pullFresh', disabled: !n('fresh'), onclick: () => pull('fresh') }, `새 그림 ${n('fresh')}장 가져오기`),
+        codesLeft(pfId, src) ? h('button.btn.small', { 'data-act': 'codesLeft', title: '폴더로 나눠 확정했지만 아직 R2에 올리지 않은 에셋이에요', onclick: async () => { d.close(); (await import('./imgcodes.js')).codesDialog({ pf: pfId, dir: src }); } }, `아직 안 올린 에셋 ${codesLeft(pfId, src)}개 올리기…`) : null, h('span.grow'),
         h('button.btn.small', { 'data-act': 'redeploy', disabled: !lastDst, title: lastDst ? `지난번에 올린 '${lastDst}' 폴더에, 그 뒤로 바뀐 것만 올려요` : '아직 배포한 적이 없어요', onclick: () => { d.close(); r2Deploy({ src, dst: lastDst, only: 'changed' }); } }, `바뀐 것만 다시 배포…${need ? ` (갱신 필요 ${need}장)` : ''}`)) : null,
       stat);
   }
@@ -710,6 +729,7 @@ export function r2Status() {
 export function registerR2Cmds() {
   addCmd({ id: 'r2.open', title: 'R2에서 그림 가져오기…', menu: '파일', group: 'r2', words: 'cloudflare 클라우드플레어 원격 버킷 불러오기 탐색 naip 에셋', run: () => r2Explorer() });
   addCmd({ id: 'r2.deploy', title: 'R2로 배포…', menu: '파일', group: 'r2', words: 'cloudflare 클라우드플레어 원격 버킷 올리기 업로드 재배포 덮어쓰기 naip 에셋', enabled: () => r2Media().length > 0, run: () => r2Deploy() });
+  addCmd({ id: 'codes.open', title: '이미지 코드 폴더 정리… (폴더 나눠 올리기·프롬프트)', menu: '파일', group: 'r2', words: 'cloudflare 에셋 코드 폴더 분류 번호 넘버링 프롬프트 프로토콜 상황코드 감정 업로드 올리기', run: async () => (await import('./imgcodes.js')).codesDialog() });
   addCmd({ id: 'r2.status', title: 'R2 현황… (바뀐 원본·검수·배포 상태)', menu: '파일', group: 'r2', words: 'cloudflare 동기화 변경 감지 갱신 백업 되돌리기 복원 상태', enabled: () => r2Media().length > 0, run: () => r2Status() });
   addCmd({ id: 'r2.presets', title: 'R2 배포 프리셋…', menu: '파일', group: 'r2', words: 'cloudflare 반복 자동 설정 묶음 preset', run: () => r2Presets() });
   addCmd({ id: 'r2.settings', title: 'R2 연결 설정…', menu: '파일', group: 'r2', words: 'cloudflare 클라우드플레어 키 버킷 계정 access key secret', run: () => r2Settings() });
@@ -717,3 +737,4 @@ export function registerR2Cmds() {
 }
 // 시험용
 export const _t = { pristine, editedCanvases, sourceChoices, fetchObject, checkPublic };
+export { checkPublic, getClient };
