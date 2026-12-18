@@ -6,7 +6,7 @@ const near=(a,b,e=1e-3)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 import {MOVES,ENDS,ORDERS,rank,maxRank,moveLength,letterMove,punchScale,beatScale,stampScale,strobeOn} from '../src/core/mvmoves.js';
 const close=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 test('새 연출은 이름이 겹치지 않고 목록 끝에 이어진다',()=>{
- assert.equal(MOVES.length,40);assert.equal(CUES.length,53);
+ assert.equal(MOVES.length,47);assert.equal(CUES.length,60);
  assert.equal(new Set(CUES.map(r=>r[0])).size,CUES.length);
  for(const r of CUES){assert.equal(r.length,6);assert.ok(['text','image','both'].includes(r[3]));assert.match(r[5],/^[apcsoLS]*$/);}
 });
@@ -111,7 +111,14 @@ test('정지가 꼭 필요한 연출이 아니면 끝난 뒤에도 멈추지 않
   }
   // The drift is small, depends only on time, and can be switched off.
   const c = B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), b = B.alive(geo, c, 1280, 720);
-  assert.ok(Math.abs(b.cx - 640) < 5 && Math.abs(b.cy - 360) < 4 && Math.abs(b.hw - 200) < 2);
+  assert.ok(Math.abs(b.cx - 640) < 30 && b.cy < 360 && 360 - b.cy < .08 * 720 && b.hw > 200 && b.hw < 206);
+  // one direction only: always moving up, a little slower every frame, never zero
+  let prevY = 1e9, prevV = 1e9;
+  for (let fr = 24; fr < 24 * 20; fr++) {
+    const y = B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, fr / 24, 24), 1280, 720).cy;
+    if (prevY < 1e9) { const v = prevY - y; assert.ok(v > 0 && v <= prevV + 1e-9, 'frame ' + fr); prevV = v; }
+    prevY = y;
+  }
   assert.deepEqual(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), 1280, 720), b);
   assert.equal(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', mvAlive: 0, t0: 0, dur: 30 }, 9, 24), 1280, 720), geo);
   assert.equal(B.cueAt({ id: 'L1', text: '가', mvCue: 'paper', t0: 0, dur: 30 }, 9, 24).live, 0);
@@ -134,4 +141,27 @@ test('장면 단위로 잰 고급 연출 값', async () => {
   assert.ok(H.shiftSplit(0) > 2.5 * H.shiftSplit(1));
   // the new cues know their own lengths and are listed once
   for (const r of H.HD) assert.ok(H.hdLength(r[0], 5) > 0, r[0]);
+});
+
+test('곡선 보간과 프레임 드랍', async () => {
+  const C = await import('../src/core/mvcurve.js');
+  const keys = [[0, 0], [2, 10], [4, 14], [8, 15]];
+  for (const [x, y] of keys) near(C.curve(keys, x), y, 1e-9);           // passes every measured value
+  let prev = -1; for (let f = 0; f <= 8; f += .25) { const v = C.curve(keys, f); assert.ok(v >= prev - 1e-9 && v <= 15 + 1e-9); prev = v; }   // no overshoot
+  near(C.curve(keys, 1), 5.5, .8);
+  near(C.curve([[0, 3], [4, 3], [6, 9]], 2), 3, 1e-9);                   // flat stays flat
+  const o = { mvDrop: 2 };
+  near(C.dropTime(o, 3 / 24), 2 / 24, 1e-9); near(C.dropTime(o, 4 / 24), 4 / 24, 1e-9); near(C.dropTime({}, 3 / 24), 3 / 24, 1e-9);
+  const B = await import('../src/core/mvbeats.js');
+  const a = B.cueAt({ text: '가', mvCue: 'stairs', mvDrop: 3, t0: 0, dur: 5 }, 4 / 24, 24), b = B.cueAt({ text: '가', mvCue: 'stairs', mvDrop: 3, t0: 0, dur: 5 }, 5 / 24, 24);
+  assert.equal(a.f, b.f); assert.equal(a.f, 3);
+});
+
+test('남은 장면 연출 값', async () => {
+  const H = await import('../src/core/mvhd.js');
+  near(H.snapPitch(0), 1.85); near(H.snapPitch(2), 1.04); near(H.snapPitch(6), 1);
+  near(H.underLength(0), .124); near(H.underLength(10), .712); near(H.underLength(38), 1);
+  near(H.breathePitch(0), 1.6); near(H.breathePitch(6), .94); assert.ok(H.breathePitch(30) > H.breathePitch(20));   // keeps opening
+  near(H.columnK(0), 1); near(H.stackK(2), .46); near(H.bendIn(1), .14); near(H.bendOut(0), 1);
+  for (const id of ['lead', 'framestack', 'snap', 'underline', 'bend', 'halo', 'breathe']) assert.ok(H.hdIds.has(id), id);
 });

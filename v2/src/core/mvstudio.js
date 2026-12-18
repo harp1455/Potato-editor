@@ -13,7 +13,7 @@ export const PARTS = [
   ['camera','카메라'],['color','색감'],['frame','화면 장식'],['face','글꼴·굵기'],['layout','글자 방향·간격'],['ink','채움·외곽선·후광'],['motion','글자 움직임'],
 ];
 export const SCENE_PARTS = { camera:['mvCam'], color:['mvLook','mvGrade'], frame:['mvFrame'] };
-export const TEXT_PARTS = { face:FONT_GROUP, layout:['mvFlow','mvSpacing','mvLeading'], ink:['color','sw','sc','glow','glowColor','mvFill','mvPattern','box','boxColor','boxA'], motion:['ain','aloop','aout','gap','per','tfx','order','mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'] };
+export const TEXT_PARTS = { face:FONT_GROUP, layout:['mvFlow','mvSpacing','mvLeading'], ink:['color','sw','sc','glow','glowColor','mvFill','mvPattern','box','boxColor','boxA'], motion:['ain','aloop','aout','gap','per','tfx','order','mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive','mvDrop'] };
 export const FRAME_KINDS = [['','없음'],['etch','판화 테두리'],['card','네 모서리 눈금'],['diptych','두 패널 매트'],['dots','망점 포인트']];
 export const STUDIO = [
   { id:'paper', name:'판화와 세로 가사', note:'고정 장식 속으로 위로 이동하는 화면. 세로 명조가 글자별로 들어옵니다.',

@@ -50,6 +50,10 @@ with sync_playwright() as pw:
         assert P(R,1.5)!=P(R,2.9), '다 나온 뒤에도 천천히 움직여야 해요'
         edit('잔움직임',0);assert P(T+'.mvAlive')==0 and P(R,1.5)==P(R,2.9), '잔움직임을 0으로 두면 멈춰요'
         held=[P(R,1.5),P(R,2.9)]
+        # 프레임 드랍: 2프레임마다 한 번만 바뀌어요
+        pick('프레임 드랍','2');assert P(T+'.mvDrop')==2
+        assert P(R,10/24)==P(R,11/24) and P(R,10/24)!=P(R,12/24), '프레임 드랍은 2프레임씩 같은 그림이어야 해요'
+        pick('프레임 드랍','');assert P(T+'.mvDrop === undefined')
         pick('글자 순서','back');edit('글자 간격',200)
         assert P(T+'.mvOrder')=='back' and P(T+'.mvStep')==200
         a=P(R,.3);pick('글자 순서','');assert P(T+'.mvOrder === undefined') and P(R,.3)!=a

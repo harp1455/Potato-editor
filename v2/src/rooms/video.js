@@ -2,7 +2,7 @@
 // 장면 = 보관함 그림 + 보여 줄 시간. 글자·넘김 효과·소리·AI 중간 장면은 다음에 옮겨 와요.
 import { PLANES, planeOf, CAM_FIELDS, SHOTS, shot, cameraAt, cameraPoint, cameraSlice, projectPlane, worldDelta, LOOKS as MV_LOOKS, paintLook } from '../core/mvcamera.js';
 import { STUDIO, FONT_PRESETS, PARTS, SCENE_PARTS, TEXT_PARTS, FRAME_KINDS, GRADE_KINDS, recipeValue, captureParts, applyParts, paintGrade, paintFrame, textPhase } from '../core/mvstudio.js';
-import { CUES, cueAt, cueBox, drawCue, paperColor, accentColor, cueLength, rateForBeats } from '../core/mvbeats.js';
+import {dropTime, CUES, cueAt, cueBox, drawCue, paperColor, accentColor, cueLength, rateForBeats } from '../core/mvbeats.js';
 import { ENDS, ORDERS } from '../core/mvmoves.js';
 import { customLayout, textLayout } from '../core/mvline.js';
 import { hosts } from '../ui/hosts.js';
@@ -374,7 +374,7 @@ export function renderSeq(g, s, t, w, h) {
     const phase=o.text!=null ? textPhase(o,t-o.t0,fpsOf(s)) : null, ink=phase?.ink||o;
     const b = o.text != null ? textPic(ink) : o.clip ? overClipPic(o, t) : state.bitmaps.get(o.mediaId); if (!b) { if (!o.clip) ensureBitmap(o.mediaId); continue; }
     // 움직임 점이 있으면 처음 값에서 점마다의 값으로 바뀌어요
-    const K = keysOf(o), lt = t - o.t0, at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
+    const K = keysOf(o), lt = dropTime(o, t - o.t0), at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
     const cue=o.mvCue ? cueAt(o,lt,fpsOf(s)) : null;
     const box=cueBox({cx:w*at('x',50)/100,cy:h*at('y',50)/100,hw:dw/2,hh:dh/2,rot:r},cue,w,h);
     const G = projectPlane(box, camera, planeOf(o), w, h);
@@ -776,6 +776,7 @@ function mvSceneRows(PU,s,x) {
 }
 
 const CUE_KEYS=['mvDelay','mvRate','mvPaper','mvAmount','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'];
+const DROP_CHOICES=[['','끔 · 매끄럽게'],['2','1초 12장 (2프레임씩)'],['3','1초 8장 (3프레임씩)'],['4','1초 6장 (4프레임씩)']];
 const cueChoices=o=>CUES.filter(r=>r[3]==='both'||r[3]===(o.text!=null?'text':'image'));
 function pickCue(o,v) {
   if(v) o.mvCue=v; else delete o.mvCue;
@@ -796,6 +797,8 @@ function beatRows(PU,s,o) {
   return fold('beat','프레임 연출 · 객체와 글자',[
     pickOne('프레임 연출',id||'',[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))],select),
     h('div.btn-row',null,btn('연출 둘러보기…',()=>cueGallery(s,o),'움직이는 미리보기를 보면서 골라요')),
+    pickOne('프레임 드랍',o.mvDrop?String(o.mvDrop):'',DROP_CHOICES,v=>set('mvDrop',v?+v:'')),
+    o.mvDrop?h('p.panel-note',null,'움직임(연출·움직임 점)을 '+o.mvDrop+'프레임마다 한 번씩만 바꿔 손으로 그린 애니메이션처럼 끊어 보여요.'):null,
     ...(row ? [
       h('p.panel-note',null,row[4]),
       h('div.field-row',null,
@@ -1058,7 +1061,7 @@ function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] 
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
-const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
+const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive','mvDrop'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
 pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
 export function wearLook(o, L) {
   const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }

@@ -1,3 +1,4 @@
+import {curve,dropTime} from './mvcurve.js';
 import { MOVES, moveBox, drawMove, moveLength, rank } from './mvmoves.js';
 // Motion studies. Local time is seconds, annotated cues use frames in the 24 Hz recordings.
 // Only continuous channels interpolate. Times of text replacements and cuts are discrete.
@@ -38,25 +39,20 @@ export function rateForBeats(o,bpm,beats){
 const bound=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const mix=(a,b,k)=>a+(b-a)*k;
 const deg=Math.PI/180;
+const sampleKeys=new WeakMap();
 export function sample(a,f){
-  const x=bound(f,0,a.length-1),i=Math.floor(x);
-  return mix(a[i],a[Math.min(i+1,a.length-1)],x-i);
+  let k=sampleKeys.get(a);if(!k){k=a.map((v,i)=>[i,v]);sampleKeys.set(a,k);}
+  return curve(k,bound(f,0,a.length-1));
 }
-export function track(keys,f) {
-  if(f<=keys[0][0])return keys[0][1];
-  for(let i=1;i<keys.length;i++){
-    const [x,y]=keys[i], [a,b]=keys[i-1];
-    if(f<=x)return mix(b,y,(f-a)/(x-a));
-  }
-  return keys[keys.length-1][1];
-}
+export {dropTime};
+export function track(keys,f) { return curve(keys,f); }
 export function cueAt(o,age,fps){
   const row=cueMap.get(o.mvCue);
   if(!row || row[3]===(o.text==null?'text':'image'))return null;
   // Snap the local playhead to the project clock, avoiding floating-point underflow at boundaries.
   const hz=bound(Number(fps)||24,1,240);
   const start=Number(o.t0)||0;
-  const seconds=Math.max(0,Math.floor((age+start)*hz+1e-6)/hz-start);
+  const seconds=dropTime(o,Math.max(0,Math.floor((age+start)*hz+1e-6)/hz-start));
   const rate=bound(Number(o.mvRate)||100,10,400)/100;
   let f=(seconds*24-(Number(o.mvDelay)||0))*rate;
   // End modes remap the same clock. Endless cues are periodic on their own.
@@ -79,8 +75,11 @@ const TAU=Math.PI*2;
 // Three slow waves with unrelated periods, so position and size never rest at the same moment.
 export function alive(geo,cue,w,h){
   if(!cue.live)return geo;
-  const t=cue.clock||0,s=cue.seed||0,k=cue.live,z=1+.007*k*Math.sin(TAU*t/211+3.3*s);
-  return {...geo,cx:geo.cx+w*.0034*k*Math.sin(TAU*t/173+s),cy:geo.cy+h*.0048*k*Math.sin(TAU*t/131+2.1*s),hw:geo.hw*z,hh:geo.hh*z};
+  // One slow push in one direction that keeps easing off but never reaches zero (the captures still creep 1–3 px
+  // per step at 1080p when the cut comes). No back-and-forth: that read as floating.
+  const u=Math.max(0,cue.clock||0),s=cue.seed||0,k=cue.live,p=Math.pow(u,.6),side=Math.cos(s*2.4);
+  const z=1+.0007*k*p;
+  return {...geo,cx:geo.cx+w*.0009*k*p*side,cy:geo.cy-h*.0028*k*p,hw:geo.hw*z,hh:geo.hh*z};
 }
 export function cueBox(geo,cue,w,h){
   if(!cue || cue.f<0)return geo;

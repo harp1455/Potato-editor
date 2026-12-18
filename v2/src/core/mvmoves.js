@@ -1,3 +1,4 @@
+import { curve } from './mvcurve.js';
 // Designed frame motions (not measured from captures). Same clock as mvbeats: f is 24 Hz frames,
 // fractional at 30/60 fps. Everything is a pure function of f: no per-frame state, no changing seeds.
 // Row: [id, name, nominal length, target, note, flags]
@@ -80,11 +81,7 @@ export const maxRank = (n, mode) => n < 2 ? 0 : mode === 'center' || mode === 'e
 // Per-letter cues: [delay between letters, time one letter needs]
 const LETTER = { rise:[1.2,10], type:[2,20], pop:[1.5,12], drop:[1.3,15], flip:[1.4,9], swing:[1.2,30], gather:[.5,16], popleave:[1.5,8] };
 // --- Measured channels (24 Hz frames; the captures step every 2 frames, values between are interpolated) ---
-const line = (keys, f) => {
-  if (f <= keys[0][0]) return keys[0][1];
-  for (let i = 1; i < keys.length; i++) if (f <= keys[i][0]) return mix(keys[i - 1][1], keys[i][1], (f - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]));
-  return keys[keys.length - 1][1];
-};
+const line = curve;
 // Clip 2 f612–635: onsets 0,4,6,10,12; drop in em above the resting place (glyph height 324–344 px).
 export const stairsOnset = j => 6 * Math.floor(j / 2) + 4 * (j % 2);
 export const stairsDrop = t => line([[0,-.22],[2,-.125],[4,-.09],[6,-.064],[8,-.047],[10,-.034],[12,-.024],[14,-.016],[16,-.009],[18,-.005],[22,0]], t);
