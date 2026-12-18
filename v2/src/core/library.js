@@ -1,6 +1,6 @@
 // 보관함에서 하는 일: 넣기, 폴더 옮기기, 지우기, 폴더째 꺼내기, NAI 정보 지우기
-import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
-import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor } from './files.js';
+import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, addAvMedia, isAvMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
+import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor, isAvFile, avKind } from './files.js';
 import { settings } from './settings.js';
 import { naiPrompt } from './naimeta.js';
 
@@ -14,6 +14,7 @@ export async function fileInfo(file) {
 }
 // 파일 하나를 보관함에 넣어요 (extra = 더 적어 둘 것). 투명도 끝 비트에서 NAI 정보를 알게 된 그림도 프롬프트를 바로 적어요 (넣자마자 찾을 수 있게)
 export async function addFile(file, folder, extra = {}) {
+  if (isAvFile(file) && !/^image\//.test(file.type || '')) return addAvMedia(file, folder, avKind(file), extra);   // 영상·소리는 미리보기만 만들어 넣어요
   const m = await addMedia(file, folder, { ...await fileInfo(file), ...extra });
   if (m.meta && m.prompt == null) { const t = await naiPrompt(file).catch(() => null); if (t != null) m.prompt = t; }
   return m;
@@ -167,10 +168,10 @@ export async function collectFiles(list, { strip = true, root = null, onStep } =
 // 살펴본 결과는 그림 id마다 기억해요 (복제한 작업도 같은 파일을 쓰니 그 작업을 열 때 다시 풀지 않고 결과를 그대로 써요).
 // 찾은 표시는 몇십 장씩 모아 한 번에 고쳐요 (그림이 수천 장이어도 한 장마다 보관함을 다시 그리지 않게)
 const seen = new Map();   // 그림 id → NAI 정보가 들었는지 (이번에 켠 동안)
-const metaOf = async id => { if (!seen.has(id)) { const b = await mediaBlob(id).catch(() => null); seen.set(id, !!(b && await hasMeta(b).catch(() => false))); } return seen.get(id); };
+const metaOf = async id => { if (!seen.has(id) && isAvMedia(state.project.media.find(x => x.id === id))) seen.set(id, false); if (!seen.has(id)) { const b = await mediaBlob(id).catch(() => null); seen.set(id, !!(b && await hasMeta(b).catch(() => false))); } return seen.get(id); };
 export const metaChecked = () => state.project.metaV === 2;
 // 보관함에 보이는 그림을 모두 살펴봤는지 (숨긴 그림은 보관함에서 꺼내 저장하지 않아요. 내보낼 때는 늘 지워요)
-const allSeen = () => state.project.media.every(m => m.meta || m.hidden || seen.has(m.id));
+const allSeen = () => state.project.media.every(m => m.meta || m.hidden || isAvMedia(m) || seen.has(m.id));
 const idle = ms => new Promise(r => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: ms }) : setTimeout(r, 30)));
 // list 가운데 아직 살펴보지 않은 그림을 지금 살펴요 (저장 창·NAI 정보 지우기 앞에서). onStep(끝난 수, 전체). 결과: 새로 찾은 장 수
 export async function checkMeta(list, onStep) {

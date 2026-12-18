@@ -47,7 +47,8 @@ const mk = (w, hh) => { const c = document.createElement('canvas'); c.width = w;
 const toBlob = (c, type = 'image/png', q) => new Promise(r => c.toBlob(r, type, q));
 const clone = x => JSON.parse(JSON.stringify(x));
 
-function targets(o = B) {
+function targets(o = B) { return targets0(o).filter(m => m.type !== 'video' && m.type !== 'audio'); }   // 영상·소리 파일은 일괄 처리에서 빼요
+function targets0(o) {
   const P = state.project;
   if (o.from !== 'all' && o.from !== 'picked' && !folderById(o.from)) o.from = 'all';   // 다른 작업의 폴더나 지운 폴더를 가리키면 전체로
   if (o.from === 'picked') return [...picked].map(id => P.media.find(m => m.id === id)).filter(m => m && !m.hidden);   // 고른 차례 (썸네일의 번호)

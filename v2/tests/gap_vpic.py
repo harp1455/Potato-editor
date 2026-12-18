@@ -199,7 +199,7 @@ with sync_playwright() as pw:
         undo(page); page.wait_for_function("!%s.scenes[3].adj" % SQ); assert isGray(frame(page, C0 + 1.05)[0], 10)
         # 서서히 빨라지기 (0.5배 → 1배 → 2배): 길이 = 2 ÷ 1.125, 소리는 꺼 둬요
         scene(page, 3); page.select_option('.vid-side select[aria-label="빠르기 모양"]', label='서서히 빨라지기')
-        x = P(page, SQ + ".scenes[3]"); d = x['dur']; assert abs(d - cd / 1.125) < 0.003 and x['vol'] == 0 and x['rampVol'] == 1, x
+        x = P(page, SQ + ".scenes[3]"); d = x['dur']; assert abs(d - cd / 1.125) < 0.003 and 'vol' not in x and 'rampVol' not in x, x   # 소리를 끄지 않고 빠르기를 따라가요
         assert '소리' in page.locator('.vid-side').inner_text()
         # 영상 길이가 딱 2초면 p=0.3 → 원본 0.347초(3번 장), p=0.5 → 0.667초(6번 장), p=0.75 → 1.222초(12번 장). 보통 빠르기였다면 p=0.5는 10번 장
         MF = midFrames(d, (0.5, 1, 2)); assert MF[1][1] in (6, 7) and MF[2][1] - MF[1][1] >= 5 and MF[1][1] - MF[0][1] <= 4, MF   # 뒤로 갈수록 장이 빨리 넘어가요

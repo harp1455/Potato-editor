@@ -2,6 +2,11 @@
 
 const IMG = /\.(png|jpe?g|webp|gif|bmp|avif|ps[db])$/i;   // psd: 이미지 작업실이 레이어째 열어요, psb는 못 연다고 알려요 (rooms/imgpsd.js)
 export const isImage = f => /^image\//.test(f.type) || IMG.test(f.name);
+// 영상·소리 파일: 보관함에 넣어 두었다가 영상 작업실에서 클립·소리로 써요
+const AVX = /\.(mp4|m4v|mov|webm|mkv|avi|mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i;
+export const isAvFile = f => !!f && (/^(video|audio)\//.test(f.type || '') || AVX.test(f.name || ''));
+export const avKind = f => (/^audio\//.test(f.type || '') || /\.(mp3|wav|m4a|aac|oga|opus|flac)$/i.test(f.name || '') || (/\.ogg$/i.test(f.name || '') && !/^video\//.test(f.type || '')) ? 'audio' : 'video');
+const canTake = f => isImage(f) || isAvFile(f);
 
 // ---- 읽기 ----
 // 이름은 숫자 차례로 견줘요 (1, 2, 10 / ep1, ep2, ep10). 8.x와 같아요
@@ -15,17 +20,17 @@ export function sortItems(items) {
   });
 }
 // 폴더 고르기 창(webkitdirectory)에서 온 파일들 → [{ file, dir }]
-export const fromPicker = files => [...files].filter(isImage).map(f => ({ file: f, dir: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') }));
+export const fromPicker = files => [...files].filter(canTake).map(f => ({ file: f, dir: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') }));
 
 async function walkHandle(h, dir, out) {
   for await (const [name, child] of h.entries()) {
     if (child.kind === 'directory') await walkHandle(child, dir ? dir + '/' + name : name, out);
-    else { const f = await child.getFile(); if (isImage(f) || isZip(f)) out.push({ file: f, dir }); }
+    else { const f = await child.getFile(); if (canTake(f) || isZip(f)) out.push({ file: f, dir }); }
   }
 }
 function walkEntry(en, dir, out) {
   return new Promise(res => {
-    if (en.isFile) return en.file(f => { if (isImage(f) || isZip(f)) out.push({ file: f, dir }); res(); }, () => res());
+    if (en.isFile) return en.file(f => { if (canTake(f) || isZip(f)) out.push({ file: f, dir }); res(); }, () => res());
     const rd = en.createReader(), sub = dir ? dir + '/' + en.name : en.name;
     const more = () => rd.readEntries(async list => { if (!list.length) return res(); for (const e of list) await walkEntry(e, sub, out); more(); }, () => res());
     more();
@@ -42,7 +47,7 @@ export function fromDrop(dt) {
       const h = g.h ? await g.h : null;
       if (h && h.kind === 'directory') { await walkHandle(h, h.name, out); continue; }   // 파일로 연 편집기(file://)에서도 되는 방식
       if (g.en && g.en.isDirectory) { await walkEntry(g.en, '', out); continue; }
-      if (g.file && (isImage(g.file) || isZip(g.file) || isJob(g.file))) out.push({ file: g.file, dir: '' });
+      if (g.file && (canTake(g.file) || isZip(g.file) || isJob(g.file))) out.push({ file: g.file, dir: '' });
     }
     return expandItems(out);
   })();
@@ -74,7 +79,7 @@ export async function expandItems(items) {
       let list = null; try { list = await zipList(f); } catch (_) { bad++; continue; }
       if (list.some(e => e.name === 'potato2-backup.json')) jobs.push(f); else out.push(...await zipImages(f, it.dir, list).catch(() => { bad++; return []; }));
     } else if (isJob(f)) { if (!it.dir) jobs.push(f); }
-    else if (isImage(f)) out.push(it);
+    else if (canTake(f)) out.push(it);
   }
   if (jobs.length && opener) opener(jobs);
   return Object.assign(sortItems(out), { jobs: jobs.length, bad });

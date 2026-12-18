@@ -667,6 +667,38 @@ export async function addMedia(file, folder = null, info = {}) {
   state.project.media.push(m);
   return m;
 }
+// 보관함의 영상·소리 파일 (type 'video' | 'audio'): 그림판·컷에는 못 쓰고 영상 작업실에서 클립·소리로 써요. 미리보기는 영상의 한 장면, 소리는 파형이에요
+export const isAvMedia = m => !!m && (m.type === 'video' || m.type === 'audio');
+const avWait = (el, ev, ms) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('열 수 없는 파일이에요.')), ms); el.addEventListener(ev, () => { clearTimeout(t); res(); }, { once: true }); el.addEventListener('error', () => { clearTimeout(t); rej(new Error('열 수 없는 파일이에요.')); }, { once: true }); });
+async function videoThumb(file) {
+  const url = URL.createObjectURL(file), v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await avWait(v, 'loadeddata', 30000); if (!v.videoWidth) throw new Error('열 수 없는 영상이에요.');
+    const D = isFinite(v.duration) ? v.duration : 0, at = Math.min(1, D / 3);
+    if (at > 0.05) { const p = avWait(v, 'seeked', 8000).catch(() => {}); v.currentTime = at; await p; }
+    const k = Math.min(1, 192 / Math.max(v.videoWidth, v.videoHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    return { w: v.videoWidth, h: v.videoHeight, dur: +D.toFixed(3), thumb: await new Promise(r => c.toBlob(r, 'image/webp', 0.8)) };
+  } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+}
+async function audioThumb(file) {
+  const c = document.createElement('canvas'); c.width = 192; c.height = 108; const g = c.getContext('2d'); g.fillStyle = '#1d2230'; g.fillRect(0, 0, 192, 108);
+  let D = 0, peaks = null;
+  try { if (file.size < 80 * 1048576) { const ac = new (window.AudioContext || window.webkitAudioContext)(), b = await ac.decodeAudioData(await file.arrayBuffer()); ac.close(); D = b.duration; const d = b.getChannelData(0), N = 96, st = Math.max(1, Math.floor(d.length / N)); peaks = []; for (let k = 0; k < N; k++) { let m = 0; for (let q = k * st, e = Math.min(d.length, q + st); q < e; q += 16) m = Math.max(m, Math.abs(d[q])); peaks.push(m); } } } catch (_) { peaks = null; }
+  if (!D) { const url = URL.createObjectURL(file), a = new Audio(); a.preload = 'metadata'; a.src = url; try { await avWait(a, 'loadedmetadata', 15000); D = isFinite(a.duration) ? a.duration : 0; } finally { a.removeAttribute('src'); URL.revokeObjectURL(url); } if (!D) throw new Error('열 수 없는 소리예요.'); }
+  g.fillStyle = '#f0b44c'; const top = Math.max(1e-3, ...(peaks || [0.5]));
+  for (let k = 0; k < 96; k++) { const v = peaks ? peaks[k] / top : 0.25 + 0.2 * Math.abs(Math.sin(k * 0.7)), hh = Math.max(2, v * 80); g.fillRect(k * 2, 54 - hh / 2, 1.4, hh); }
+  return { w: 0, h: 0, dur: +D.toFixed(3), thumb: await new Promise(r => c.toBlob(r, 'image/webp', 0.85)) };
+}
+export async function addAvMedia(file, folder = null, kind = 'video', info = {}) {
+  const r = kind === 'audio' ? await audioThumb(file) : await videoThumb(file);
+  const m = { id: uid('m'), name: file.name || (kind === 'audio' ? '소리' : '영상'), type: kind, w: r.w, h: r.h, dur: r.dur, size: file.size, folder, meta: false, ...info };
+  await idb.put('blobs', m.id, file);
+  if (r.thumb) await idb.put('blobs', 't:' + m.id, r.thumb);
+  state.thumbs.set(m.id, URL.createObjectURL(r.thumb || new Blob()));
+  state.project.media.push(m);
+  return m;
+}
 // 보관함 그림의 파일을 바꿔요 (NAI 정보 지우기 등). 크기는 그대로라 미리보기는 안 바뀌어요
 export async function replaceMediaBlob(id, blob) {
   await idb.put('blobs', id, blob);

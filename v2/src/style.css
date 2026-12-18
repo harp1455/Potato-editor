@@ -629,3 +629,45 @@ label.batch-row { cursor: pointer; } .batch-row input[type=checkbox] { accent-co
 .tsl-dups { display: grid; gap: 6px; max-height: 60vh; overflow: auto; } .tsl-dup { display: grid; grid-template-columns: 72px 1fr auto auto; gap: 8px; align-items: center; } .tsl-dup img { width: 72px; height: 72px; object-fit: contain; background: var(--well); border-radius: 3px; } .tsl-dup small { display: block; color: var(--dim); }
 .tsl-report { max-height: 38vh; overflow: auto; display: grid; gap: 6px; font-size: 12px; line-height: 1.5; } .tsl-report ul { margin: 2px 0 0; padding-left: 18px; } .tsl-lv.err b { color: var(--bad); } .tsl-lv.warn b { color: var(--warn, #f2b33d); } .tsl-lv.info b { color: var(--dim); }
 .tsl-report button.link { background: none; border: 0; padding: 0; color: var(--potato); font: inherit; cursor: pointer; text-decoration: underline; }
+
+/* 영상 작업실 레이어 (애프터 이펙트·프리미어처럼): 왼쪽 이름표 + 오른쪽 막대, 레이어 하나에 한 줄. 위 줄이 화면 앞, 아래로 장면 줄과 소리 줄 */
+.vid-split { flex: none; height: 6px; margin: -3px 0; position: relative; z-index: 5; cursor: ns-resize; touch-action: none; }
+.vid-split::after { content: ''; position: absolute; left: 50%; top: 2px; width: 36px; height: 2px; margin-left: -18px; border-radius: 1px; background: var(--edge); opacity: .7; }
+.vid-split:hover::after { background: var(--potato); opacity: 1; }
+.vid-tl { flex: none; display: flex; flex-direction: column; min-height: 150px; min-width: 0; background: var(--strip); }
+.vid-tl .vid-rulerbox { display: flex; }
+.vid-hcorner { width: var(--vhw, 176px); flex: none; height: 20px; padding: 0 8px; font-size: 11px; line-height: 20px; color: var(--faint); background: var(--panel); border-right: 1px solid var(--line); box-sizing: border-box; }
+.vid-rulerin { position: relative; flex: 1; min-width: 0; }
+.vid-rulerin .vid-zoom { position: absolute; top: 0; right: 0; height: 20px; padding: 0 4px; background: var(--strip); box-shadow: -6px 0 6px var(--strip); }
+.vid-tbody { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.vid-row { display: flex; min-width: 0; border-top: 1px solid var(--line); }
+.vid-row > .vid-lane, .vid-row > .vid-strip { flex: 1; min-width: 0; }
+.vid-row > .vid-lane { border-top: 0; height: auto; }
+.vid-row.vmain > .vid-strip { height: 80px; }
+.vid-hdr { width: var(--vhw, 176px); flex: none; background: var(--panel); border-right: 1px solid var(--line); position: relative; box-sizing: border-box; user-select: none; }
+.vid-hdr[hidden], .vid-lane[hidden] { display: none; }
+.vid-hdr.main { display: flex; align-items: stretch; }
+.vid-hdr.moving { cursor: grabbing; }
+.vid-hrow { height: 24px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; font-size: 11px; color: var(--dim); cursor: pointer; border-bottom: 1px solid rgba(0,0,0,.18); box-sizing: border-box; }
+.vid-hrow:hover { background: var(--hover); color: var(--text); }
+.vid-hrow.on { background: var(--sel); color: var(--text); box-shadow: inset 2px 0 0 var(--potato); }
+.vid-hrow.group { cursor: default; } .vid-hrow.group:hover { background: none; }
+.vid-hrow.main { height: auto; flex: 1; cursor: default; border-bottom: 0; } .vid-hrow.main:hover { background: none; }
+.vid-hrow.hid .vid-hn, .vid-hrow.hid .vid-hk { opacity: .45; text-decoration: line-through; }
+.vid-hk { width: 16px; flex: none; text-align: center; font-weight: 600; color: var(--faint); }
+.vid-hrow[data-k="over"] .vid-hk { cursor: grab; }
+.vid-hn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .vid-hn.dim { color: var(--faint); }
+.vid-hb { width: 20px; height: 20px; flex: none; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--faint); cursor: pointer; }
+.vid-hb:hover { background: var(--raise); color: var(--text); }
+.vid-hb.on { color: var(--text); } .vid-hb.lock { opacity: .35; } .vid-hb.lock.on { opacity: 1; color: var(--potato); }
+.vid-hb svg { width: 14px; height: 14px; }
+.vid-hmark { position: absolute; left: 0; right: 0; height: 2px; background: var(--potato); pointer-events: none; z-index: 3; }
+.vid-lane-empty { position: absolute; top: 5px; font-size: 11px; color: var(--faint); pointer-events: none; white-space: nowrap; }
+.vid-lane .vid-chip { height: 18px; line-height: 18px; }
+.vid-lane .vid-chip.cap, .vid-lane .vid-chip.fx { height: 18px; line-height: 18px; }
+.vid-lane .vid-chip.aud { height: 18px; line-height: 18px; font-size: 11px; }
+.vid-chip.hid { opacity: .4; background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255,255,255,.07) 5px 10px); }
+.vid-chip.lk { cursor: not-allowed; box-shadow: inset 0 0 0 1px var(--edge); }
+.vid-chip.over.vclip { background: color-mix(in srgb, var(--sel) 70%, #2a6db0); }
+.vid-alane .vid-chip.aud { background: color-mix(in srgb, var(--hover) 60%, #2c8f5a); color: var(--text); box-shadow: none; }
+.media-tag.av { background: rgba(40, 110, 200, .85); color: #fff; }

@@ -12,7 +12,7 @@ export const soundInit = api => { R = api; };
 // 장면 x.mute = 이 영상 장면의 소리를 꺼요 (크기 값은 그대로 남겨서 다시 켜면 예전 크기로). 소리 a.mute = 이 소리를 꺼요. 영상 s.mvol = 전체 소리 크기 (없으면 1)
 export const masterOf = s => clamp((s && s.mvol) ?? 1, 0, 2);
 const sceneOfTrack = (s, a) => (String(a.id).startsWith('ca:') ? (s.scenes || []).find(x => 'ca:' + x.id === a.id) : null);
-export function soundOff(s, a) { if (a.mute) return true; const x = s && sceneOfTrack(s, a); return !!(x && x.mute); }
+export function soundOff(s, a) { if (a.mute) return true; const x = s && sceneOfTrack(s, a); return !!(x && (x.mute || s.smute)); }   // s.smute = 장면 줄 이름표의 '장면 소리 모두 끄기'
 // 미리 볼 때의 크기: 소리 크기 × 서서히(0~1) × 전체 크기. 브라우저는 1보다 크게 틀지 못해서 1에서 멈춰요 (내보낼 때는 그대로 곱해요)
 export const liveVol = (s, a, fade) => (soundOff(s, a) ? 0 : clamp((a.vol ?? 1) * clamp(fade, 0, 1) * masterOf(s), 0, 1));
 // 내보낼 때: 다 섞은 소리에 전체 크기를 곱해요
@@ -181,7 +181,7 @@ export function laneSound(lane, s, items, xOf) {
     if (a.fin > 0) { chip.classList.add('fin'); chip.style.setProperty('--fin', Math.min(w, a.fin * pps).toFixed(1) + 'px'); }
     if (a.fout > 0) { chip.classList.add('fout'); chip.style.setProperty('--fout', Math.min(w, a.fout * pps).toFixed(1) + 'px'); chip.style.setProperty('--fend', Math.max(0, (it.b - it.a - L) * pps).toFixed(1) + 'px'); }
     if (a.mute) chip.classList.add('off');
-    for (const t of beatTimes(a, T)) { if (t > T || left-- <= 0) break; marks.push(h('i.vid-beat', { style: `left:${xOf(t).toFixed(1)}px;top:${it.row * 20 + 2}px` })); }
+    for (const t of beatTimes(a, T)) { if (t > T || left-- <= 0) break; marks.push(h('i.vid-beat', { style: `left:${xOf(t).toFixed(1)}px;top:${(it.y ?? it.row * 20) + 2}px` })); }
   }
   if (marks.length) box.append(...marks);
 }

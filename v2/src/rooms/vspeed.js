@@ -25,12 +25,13 @@ const tidy = r => { const f = v => +clamp(+v || 1, MIN, MAX).toFixed(3), o = { a
 const flat = r => Math.abs(r.a - 1) < 1e-3 && Math.abs(r.m - 1) < 1e-3 && Math.abs(r.b - 1) < 1e-3;
 // 길이가 바뀌면 움직임 점도 같은 비율로 옮겨요 (장면 안에서 같은 때에 같은 모습이 되게)
 function stretch(x, d) { const f = d / x.dur; for (const q of x.keys || []) q.t = +(q.t * f).toFixed(3); x.dur = +d.toFixed(3); }
-// 빠르기 넣기·바꾸기·빼기(r 없이). 쓰는 원본 구간은 그대로 두고 장면 길이를 맞춰요. 영상 클립의 소리는 빠르기를 따라가지 못해서 꺼 두고, 빼면 되돌려요
+// 빠르기 넣기·바꾸기·빼기(r 없이). 쓰는 원본 구간은 그대로 두고 장면 길이를 맞춰요. 영상 클립의 소리도 빠르기를 따라가요(미리보기·내보내기 모두)
 export function setRamp(x, r) {
   if (!canRamp(x)) return false;
   const src = x.dur * (rampOn(x) ? rampAvg(x.ramp) : 1), R = r && !flat(tidy(r)) ? tidy(r) : null;
-  if (R) { x.ramp = R; if (x.clip && x.rampVol == null) { x.rampVol = x.vol ?? 1; x.vol = 0; } }
-  else { delete x.ramp; if (x.rampVol != null) { if (x.rampVol === 1) delete x.vol; else x.vol = x.rampVol; delete x.rampVol; } }
+  if (R) x.ramp = R; else delete x.ramp;
+  if (x.rampVol != null) {   // 예전 판이 빠르기 때문에 꺼 둔 클립 소리는 되살려요 (이제 소리도 빠르기를 따라가요)
+    if (x.vol === 0) { if (x.rampVol === 1) delete x.vol; else x.vol = x.rampVol; } delete x.rampVol; }
   stretch(x, clamp(src / (R ? rampAvg(R) : 1), 0.02, 36000)); return true;
 }
 // 장면을 d1초에서 나눌 때: 두 조각이 이어서 틀면 나누기 전과 똑같이 나오게 빠르기 그래프와 원본 자리를 나눠 가져요 (x.dur은 아직 나누기 전 길이)
@@ -77,7 +78,7 @@ export function speedRows(U, s, one, many) {
     U.pickOne('빠르기 모양', cur, [['', '일정하게 (보통)'], ...RAMPS.map(([v, n]) => [v, n]), ...(cur === 'own' ? [['own', '직접 정한 빠르기']] : [])], v => { const P = RAMPS.find(q => q[0] === v); apply(R, P ? P[2] : null, P ? '빠르기: ' + P[1] : '빠르기 일정하게'); }),
     h('div.field-row.k3', null, U.num('처음', Math.round((r ? r.a : 1) * 100), 10, MIN * 100, v => put('a', v), '%', '처음 빠르기'), U.num('가운데', Math.round((r ? r.m : 1) * 100), 10, MIN * 100, v => put('m', v), '%', '가운데 빠르기'), U.num('끝', Math.round((r ? r.b : 1) * 100), 10, MIN * 100, v => put('b', v), '%', '끝 빠르기')),
     r ? graph(r) : null,
-    h('p.panel-note', null, r ? `100%가 보통 빠르기예요. 지금 평균 ${Math.round(rampAvg(r) * 100)}%라서 장면 길이가 ${x0.dur.toFixed(2)}초로 맞춰졌어요.${x0.clip ? ' 빠르기가 바뀌는 동안은 영상 소리가 맞지 않아서 꺼 뒀어요. 일정하게로 돌리면 소리도 돌아와요.' : ''}` : '장면 안에서 빠르기가 서서히 바뀌어요. 모양을 고르거나 처음·가운데·끝 빠르기를 적어 주세요. 장면 길이는 빠르기에 맞춰 저절로 바뀌어요.')];
+    h('p.panel-note', null, r ? `100%가 보통 빠르기예요. 지금 평균 ${Math.round(rampAvg(r) * 100)}%라서 장면 길이가 ${x0.dur.toFixed(2)}초로 맞춰졌어요.${x0.clip ? ' 영상 소리도 빠르기를 따라 빨라지고 느려져요 (높낮이도 같이 바뀌어요).' : ''}` : '장면 안에서 빠르기가 서서히 바뀌어요. 모양을 고르거나 처음·가운데·끝 빠르기를 적어 주세요. 장면 길이는 빠르기에 맞춰 저절로 바뀌어요.')];
 }
 // 명령 찾기·오른쪽 단추 메뉴에서: 모양을 골라 넣는 창
 function rampDialog() {
