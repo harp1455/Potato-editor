@@ -58,7 +58,7 @@ test('기존 조합의 다른 부분만 적용할 때 새 연출·키·원문은
  assert.equal(saved.text.text,undefined);
 });
 
-import {filmScale} from '../src/core/mvbeats.js';
+import {filmScale,dustDelay} from '../src/core/mvbeats.js';
 test('필름은 되감김이나 정지 없이 축소하며 경계에서 속도가 이어진다',()=>{
  for(let i=1;i<=440;i++){
   const f=i/10;
@@ -71,7 +71,11 @@ test('필름은 되감김이나 정지 없이 축소하며 경계에서 속도�
  close(filmScale(34),.758);
 });
 test('획의 점등, 두 글자의 수렴, 빛의 세로 확대는 소수 프레임에서도 이어진다',()=>{
- assert.ok(letterAt('dust',0,8,.7).a>letterAt('dust',0,8,.3).a);
+ const first=[0,1,2,3,4,5,6,7].find(i=>dustDelay(i,8)===0);
+ assert.ok(letterAt('dust',first,8,.7).a>letterAt('dust',first,8,.3).a);
+ assert.deepEqual([0,1,2,3,4,5,6,7].map(i=>Math.round(dustDelay(i,8)*7/11)).sort(),[0,1,2,3,4,5,6,7]);
+ assert.notDeepEqual([0,1,2,3,4,5,6,7].map(i=>dustDelay(i,8)),[0,1,2,3,4,5,6,7].map(i=>i*11/7));
+ for(let i=0;i<8;i++){close(letterAt('dust',i,8,15).a,1);assert.equal(dustDelay(i,8),dustDelay(i,8));}
  for(let i=0;i<2;i++){
    assert.ok(letterAt('duet',i,2,15.5).z<letterAt('duet',i,2,15).z);
    close(letterAt('duet',i,2,18).a,0);

@@ -124,7 +124,7 @@ export const filmScale=f=>spline([[-1,1,0],[0,.969,-.008],[6,.926,-.009],[11,.87
 let gate,filmSum;
 function drawFilm(g,o,pic,dw,dh,f,amount){
   if(!(dw>0&&dh>0))return;
-  const r=filmScale(f),y=filmOffset(f)*amount,exposure=1-ease((f-31)/10);
+  const r=filmScale(f),y=filmOffset(f)*amount,exposure=1-ease((f-36.5)/7.5);
   // Blur the moving emulsion alone. An extra margin prevents seams near the shutter edges.
   gate??=document.createElement('canvas');
   const W=Math.max(1,Math.ceil(Math.min(dw,1920))),H=Math.max(1,Math.ceil(Math.min(dh,1080)));
@@ -162,12 +162,35 @@ function drawFilm(g,o,pic,dw,dh,f,amount){
       c.globalAlpha=ease((f-29)/10)*(.016+.064*hash(i,71));
       c.fillRect(0,H*((hash(i,33)+f*.039)%1),W,1+H*.004*hash(i,5));
     }
+    // A few wide bright streaks, held for one capture frame each like tape noise.
+    const q=Math.floor(f+1e-6),hot=ease((f-31)/5);
+    c.globalCompositeOperation='lighter';
+    for(let i=0;i<14;i++){
+      c.fillStyle=i%3?'#c9a2ff':'#ffd9f2';c.globalAlpha=hot*.34*hash(i+2,q)**2;
+      const x0=W*(hash(i,q+7)-.25);
+      c.fillRect(x0,H*hash(i+9,q+1),W*(.3+.9*hash(i+4,q)),1+H*.011*hash(i+6,q+2));
+    }
   }
-  c.restore();g.drawImage(sum,-dw/2,-dh/2,dw,dh);
+  c.restore();
+  // Horizontal tearing near the end: bands of the finished frame slip sideways, one pose per capture frame.
+  const tear=ease((f-31)/6)*amount;
+  if(tear<.004){g.drawImage(sum,-dw/2,-dh/2,dw,dh);return;}
+  const bands=26,q=Math.floor(f+1e-6);
+  for(let i=0;i<bands;i++){
+    const y0=Math.round(H*i/bands),y1=Math.round(H*(i+1)/bands);
+    const slip=hash(i+1,q)<.5?(hash(i+5,q+3)-.5)*.2*tear:(hash(i+2,q+8)-.5)*.02*tear;
+    g.drawImage(sum,0,y0,W,y1-y0,-dw/2+slip*dw,-dh/2+dh*y0/H,dw,dh*(y1-y0)/H+.6);
+  }
 }
 export function remains(f){
   return f<=25 ? track([[18,693],[25,541]],f)/693 :
     sample([541,502,446,406,358,319,285,216,171,121,69,33,14,4,1,0],f-25)/693;
+}
+// Start frame of each letter in 'dust': a fixed shuffle inside the same window as before.
+export function dustDelay(i,n){
+  const span=Math.min(11,1.65*Math.max(0,n-1));
+  let place=0;for(let k=0;k<n;k++)if(hash(k+3,n+11)<hash(i+3,n+11))place++;
+  return n>1?span*place/(n-1):0;
 }
 export function letterAt(id,i,n,f){
   if(id==='letters'){
@@ -182,9 +205,10 @@ export function letterAt(id,i,n,f){
     return {a:t<0?0:1,z:sample([96,44,37,34,34,32,29,28,28,28,27],t)/27,x:x/30};
   }
   if(id==='dust'){
-    const t=f-i*Math.min(1.65,14/Math.max(1,n-1)),u=1-bound(t/6),drift=ease((f-17)/23);
+    // The capture lights its letters out of order (some later ones first), each with a soft fade.
+    const t=f-dustDelay(i,n),u=1-bound(t/6),drift=ease((f-17)/23);
     const sign=i%2?-1:1;
-    return {a:ease((t+.65)/2.15),z:1+u*u*.13+drift*.095,
+    return {a:ease((t+.65)/3.4),z:1+u*u*.13+drift*.095,
       y:sign*u*u*.22+.082*Math.sin(i*4.7)+drift*(.23*Math.cos(2.3*i)-.1),
       x:drift*drift*.25,angle:sign*8*u*u+drift*drift*sign*12};
   }
@@ -224,10 +248,28 @@ function inkMap(src){
   const c=document.createElement('canvas');c.width=src.width;c.height=src.height;
   const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(src,0,0);
   const im=g.getImageData(0,0,c.width,c.height),idx=[],rank=[],alpha=[],counts=new Float64Array(1024);
+  // Depth inside the stroke (3-4 chamfer). Edges go first, so strokes thin to a brush line before they vanish.
+  const W=c.width,H=c.height,depth=new Float32Array(W*H);let deepest=1;
+  for(let p=0;p<W*H;p++)depth[p]=im.data[4*p+3]>96?1e6:0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const p=y*W+x;if(!depth[p])continue;
+    let v=depth[p];
+    if(x>0)v=Math.min(v,depth[p-1]+3);else v=Math.min(v,3);
+    if(y>0){v=Math.min(v,depth[p-W]+3);if(x>0)v=Math.min(v,depth[p-W-1]+4);if(x<W-1)v=Math.min(v,depth[p-W+1]+4);}else v=Math.min(v,3);
+    depth[p]=v;
+  }
+  for(let y=H-1;y>=0;y--)for(let x=W-1;x>=0;x--){
+    const p=y*W+x;if(!depth[p])continue;
+    let v=depth[p];
+    if(x<W-1)v=Math.min(v,depth[p+1]+3);else v=Math.min(v,3);
+    if(y<H-1){v=Math.min(v,depth[p+W]+3);if(x<W-1)v=Math.min(v,depth[p+W+1]+4);if(x>0)v=Math.min(v,depth[p+W-1]+4);}else v=Math.min(v,3);
+    depth[p]=v;if(v>deepest)deepest=v;
+  }
   let sum=0;
   for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
     const p=4*(y*c.width+x)+3,a=im.data[p];if(!a)continue;
-    const s=Math.floor(1023*(.78*field((x+.38*y)/29,y/21)+.22*field(x/9,y/8)));
+    const core=Math.sqrt(depth[y*W+x]/deepest);
+    const s=Math.floor(1023*bound(.5*(1-core)+.38*field((x+.38*y)/29,y/21)+.12*field(x/9,y/8)));
     idx.push(p);rank.push(s);alpha.push(a);counts[s]+=a;sum+=a;
   }
   for(let i=1;i<counts.length;i++)counts[i]+=counts[i-1];
@@ -243,18 +285,19 @@ function scatter(g,src,keep,k,i,amount,color){
   g.drawImage(c,-c.width*k/2,-c.height*k/2,c.width*k,c.height*k);
   // Each tapered filament starts on its own disappearing stroke.
   g.save();g.scale(k,k);g.fillStyle=color;
-  for(let j=0;idx.length&&j<34;j++){
+  // Few and long: they should read as the tail of a brush stroke, not as powder.
+  for(let j=0;idx.length&&j<15;j++){
     const s=hash(j+3,i+4),a=Math.floor(hash(i+81,j+1)*idx.length);
-    const t=(rank[a]-keep)/(.29+.35*s);
+    const t=(rank[a]-keep)/(.24+.3*s);
     if(t<=0||t>=1)continue;
     const p=(idx[a]-3)/4,side=hash(j,i+9)-.5;
-    const x=p%c.width-c.width/2+(48+144*s)*amount*t*t;
-    const y=Math.floor(p/c.width)-c.height/2+amount*(side*148*t-50*t*t);
-    const length=3+Math.sin(t*Math.PI)*(6+15*s);
-    g.save();g.globalAlpha*=Math.sin(t*Math.PI)*.84*alpha[a]/255;
-    g.translate(x,y);g.rotate(Math.atan2(side*148-100*t,18+(96+288*s)*t));
-    g.beginPath();g.moveTo(-length,0);g.quadraticCurveTo(1,-2-3*s,3,0);
-    g.quadraticCurveTo(1,3*s,-length,0);g.fill();g.restore();
+    const x=p%c.width-c.width/2+(22+64*s)*amount*t*t;
+    const y=Math.floor(p/c.width)-c.height/2+amount*(side*58*t-24*t*t);
+    const length=7+Math.sin(t*Math.PI)*(14+24*s);
+    g.save();g.globalAlpha*=Math.sin(t*Math.PI)*.7*alpha[a]/255;
+    g.translate(x,y);g.rotate(Math.atan2(side*58-48*t,10+(44+128*s)*t));
+    g.beginPath();g.moveTo(-length,0);g.quadraticCurveTo(-length*.3,-1.2-1.6*s,3,0);
+    g.quadraticCurveTo(-length*.3,1.1*s,-length,0);g.fill();g.restore();
   }
   g.restore();
 }
