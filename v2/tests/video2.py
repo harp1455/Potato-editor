@@ -248,9 +248,9 @@ with sync_playwright() as pw:
     one = P(page, SQ + ".overs[0]"); ch = page.locator('.vid-chip[data-id="%s"]' % one['id']).bounding_box(); page.mouse.click(ch['x'] + ch['width'] / 2, ch['y'] + 6)
     assert VW()['focus']['id'] == one['id'] and '하나' in page.locator('.vid-fhead').inner_text() and page.locator('.vid-side textarea[aria-label="얹는 글자"]').count() == 1 and page.locator('.vid-chip.on').count() == 1
     ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + ch['width'] / 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + ch['width'] / 2 + 80, ch['y'] + 6, steps=6)
-    assert '1.50 ~ 4.50' in page.locator('.vid-lane .vid-tip').inner_text(); page.mouse.up(); assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.5, 3)
+    assert '1.50 ~ 4.50' in page.locator('.vid-lane .vid-tip:not([hidden])').inner_text(); page.mouse.up(); assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.5, 3)
     P(page, "__potato.video.seek(4)"); ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + ch['width'] - 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + ch['width'] - 38, ch['y'] + 6, steps=4)
-    assert '붙음' in page.locator('.vid-lane .vid-tip').inner_text(); page.mouse.up(); assert P(page, SQ + ".overs[0].dur") == 2.5   # 4초(재생 막대)에 붙어요
+    assert '붙음' in page.locator('.vid-lane .vid-tip:not([hidden])').inner_text(); page.mouse.up(); assert P(page, SQ + ".overs[0].dur") == 2.5   # 4초(재생 막대)에 붙어요
     ch = page.locator('.vid-chip.on').bounding_box(); page.mouse.move(ch['x'] + 2, ch['y'] + 6); page.mouse.down(); page.mouse.move(ch['x'] + 42, ch['y'] + 6, steps=4); page.keyboard.down('Alt'); page.mouse.move(ch['x'] + 41, ch['y'] + 6); page.keyboard.up('Alt'); page.mouse.up()
     assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.99, 2.01), P(page, SQ + ".overs[0]")
     page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert (P(page, SQ + ".overs[0].t0"), P(page, SQ + ".overs[0].dur")) == (1.5, 3)

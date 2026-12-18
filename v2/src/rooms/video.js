@@ -11,7 +11,7 @@ import { makeFx } from '../legacy/fx.gen.js';
 import { mergeFx, fxOn, lookOf as fxLook, rankOf, maxRank, drawFx, cpForGlyph } from '../core/motionfx.js';   // 내 움직임의 새 칸(흐림·드러내기·자간·후광·색·색 번짐)과 글자 순서
 import { registerMotions, myAt, isMy, keepInProject, myMotions, nameOf as motionName, KINDS as MKINDS, SLOT as MSLOT, liveName, lookFile, readLookFile, takeMotions, LOOK_EXT, looksUsing, dropMotion, updateMotion } from '../core/motion.js';   // 내 움직임 (바깥에서 만든 움직임, 꾸밈 파일)
 import { h, icon, drag, clamp } from '../ui/dom.js';
-import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs } from '../core/store.js';
+import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, idb, hold, canvasOf, onChange, pendRec, history, pinRefs, isAvMedia, mediaBlob } from '../core/store.js';
 import { runJob, aiLoad } from '../core/ai.js';
 import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
@@ -19,7 +19,7 @@ import { addCmd, run, cmd, canRun, keysOf as keyOf } from '../core/cmd.js';
 import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/encode.js';
 import { download, canvasBlob, byName } from '../core/files.js';
 import { importItems } from '../core/library.js';
-import { picked } from '../ui/bin.js';
+import { picked, pics } from '../ui/bin.js';
 import { dialog, toast, busy, showMenu, confirmBox, askText, cmdItem } from '../ui/overlay.js';
 import { settings } from '../core/settings.js';
 import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
@@ -29,7 +29,7 @@ import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
 import { registerCloneCmds } from '../ui/vclone.js';   // 영상에서 움직임 따오기
 export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
-import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
+import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows, addOverClip, rampOn, rampV, setRamp } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
 export * as vpic from './vpic.js';
 
 const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
@@ -367,10 +367,10 @@ export function renderSeq(g, s, t, w, h) {
   else drawScene(g, x, w, h, Math.min(1, (t - a) / x.dur));
   // 얹는 그림: 장면 위, 자막 아래. 자리는 가운데 기준 %, 크기는 글자면 글자 높이(짧은 쪽 %), 그림이면 영상 너비의 %
   const camera = cameraAt(x.mvCam, Math.min(1, (t - a) / x.dur));
-  const live = (s.fx || []).filter(f => t >= (f.t0 || 0) && t <= (f.t1 == null ? 1e9 : f.t1) + 1e-6), kindOf = f => (fxLib().FXK[f.kind] || [])[2];
+  const live = (s.fxOff ? [] : s.fx || []).filter(f => t >= (f.t0 || 0) && t <= (f.t1 == null ? 1e9 : f.t1) + 1e-6), kindOf = f => (fxLib().FXK[f.kind] || [])[2];
   for (const f of live) if (kindOf(f) === 'p') fxLib().fxParticles(g, f, t, w, h);
   for (const o of s.overs || []) {
-    if (t + 1e-9 < o.t0 || t + 1e-9 >= o.t0 + o.dur) continue;
+    if (o.hide || t + 1e-9 < o.t0 || t + 1e-9 >= o.t0 + o.dur) continue;   // 숨긴 레이어는 미리보기·내보내기 모두 빠져요
     const phase=o.text!=null ? textPhase(o,t-o.t0,fpsOf(s)) : null, ink=phase?.ink||o;
     const b = o.text != null ? textPic(ink) : o.clip ? overClipPic(o, t) : state.bitmaps.get(o.mediaId); if (!b) { if (!o.clip) ensureBitmap(o.mediaId); continue; }
     // 움직임 점이 있으면 처음 값에서 점마다의 값으로 바뀌어요
@@ -400,7 +400,7 @@ export function renderSeq(g, s, t, w, h) {
   for (const f of live) if (kindOf(f) === 's') fxLib().fxScreen(g, f, t, w, h);
   paintFrame(g, x.mvFrame, w, h);   // 화면에 고정. 자막·녹화 HUD 아래.
   // 자막: 영상 높이에 맞춰 크기를 정해요
-  for (const c of s.caps || []) {
+  for (const c of s.capOff ? [] : s.caps || []) {
     if (t < c.t0 || t >= c.t0 + c.dur || !String(c.text || '').trim()) continue;
     const L = capLay(c, w, h); fontReady(c); g.font = L.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
     if (c.box) L.lines.forEach((ln, k) => { const tw = g.measureText(ln).width; g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(w / 2 - tw / 2 - L.size * 0.35, L.y0 + k * L.lh - L.lh / 2, tw + L.size * 0.7, L.lh); });
@@ -437,6 +437,25 @@ export function placeScenes(ids, at = insAt()) {
   showMade(); const w = placeWord(n0);
   if (n > 1 || (w && w !== '맨 끝에 ')) toast(`${n > 1 ? `장면 ${n}개를` : '장면을'} ${w}넣었어요.`);   // 한 장을 맨 끝에 붙이면 보이는 그대로라 알리지 않아요
   return n;
+}
+// 보관함에서 고른 것들을 차례대로: 그림은 장면, 영상 파일은 클립 하나, 소리 파일은 소리 줄(t초, 없으면 재생 막대 자리)에
+// 보관함의 파일은 그대로 두고 영상 쪽에 한 벌 담아요 (보관함에서 빼도 영상에서는 그대로 나와요)
+const binFile = async m => { const b = await mediaBlob(m.id); return b ? new File([b], m.name, { type: b.type || (m.type === 'audio' ? 'audio/mpeg' : 'video/mp4') }) : null; };
+export async function placeFromBin(ids, at = insAt(), t) {
+  const L = [].concat(ids).map(id => state.project.media.find(m => m.id === id)).filter(Boolean); if (!L.length) return 0;
+  if (!L.some(isAvMedia)) return placeScenes(L.map(m => m.id), at);
+  const n0 = seqOf() ? seqOf().scenes.length : 0; let pos = at, n = 0, a = 0, bad = 0;
+  for (let i = 0; i < L.length; i++) {
+    const m = L[i];
+    if (!isAvMedia(m)) { const run = []; while (i < L.length && !isAvMedia(L[i])) run.push(L[i++].id); i--; const k = addScenes(run, undefined, undefined, pos); n += k; if (pos != null) pos += k; continue; }
+    const f = await binFile(m); if (!f) { bad++; continue; }
+    if (m.type === 'audio') { await addSounds([{ blob: f, name: m.name, t0: t ?? V.t }], '소리 넣기'); a++; }
+    else { const k = await clipToScenes(f, false, pos) || 0; n += k; if (pos != null) pos += k; }
+  }
+  if (bad) toast(`보관함 파일 ${bad}개를 찾지 못했어요.`, 'err');
+  if (n) { showMade(); const w = placeWord(n0); if (n > 1 || a) toast(`${n ? `장면 ${n}개를 ${w}` : ''}${n && a ? ', ' : ''}${a ? `소리 ${a}개를 소리 줄에` : ''} 넣었어요.`); }
+  else if (a) toast(a > 1 ? `소리 ${a}개를 재생 막대 자리에 넣었어요.` : '소리를 재생 막대 자리에 넣었어요. 재생하면 같이 들려요.');
+  return n + a;
 }
 // 넣은(골라 둔) 장면이 들어간 자리: '맨 끝에 ', '맨 앞에 ', '3번째 자리에 ', 빈 영상에 처음 넣었으면 ''. n0 = 넣기 전 장면 수
 let lastWhere = '';
@@ -490,17 +509,27 @@ const frameDur = (us, gif) => (!us || (gif && us <= 10000) ? 0.1 : Math.max(0.02
 export const tracksOf = s => s.audios || (s.audio ? [{ t0: 0, from: 0, ...s.audio }] : []);
 // 영상 클립에 들어 있는 소리: 장면 자리에서 저절로 나와요 (장면을 옮기거나 나누거나 지우면 소리도 같이)
 const startOf0 = (s, id) => { let a = 0; for (const x of s.scenes) { if (x.id === id) return a; a += x.dur; } return 0; };
-const clipTracks = s => s.scenes.filter(x => x.clip && (x.vol ?? 1) > 0).map(x => ({ id: 'ca:' + x.id, clip: x.clip, name: x.name, vol: x.vol ?? 1, t0: startOf0(s, x.id), from: x.from || 0, dur: x.dur }));
-const allTracks = s => [...tracksOf(s), ...clipTracks(s)];
+// 예전 판은 빠르기를 바꾼 영상 클립의 소리를 저절로 껐어요(vol 0, 끄기 전 크기는 rampVol). 이제는 소리도 빠르기를 따라가서 그 크기로 되살려요
+const clipVol = x => (x.rampVol != null && x.vol === 0 ? x.rampVol : x.vol ?? 1);
+// 빠르기가 바뀌는 장면(sc)의 소리: 원본에서 쓰는 길이는 rampSrc가, 그때그때 빠르기는 rampV가 알려 줘요
+const clipTracks = s => s.scenes.filter(x => x.clip && clipVol(x) > 0).map(x => ({ id: 'ca:' + x.id, clip: x.clip, name: x.name, vol: clipVol(x), t0: startOf0(s, x.id), from: x.from || 0, dur: x.dur, ...(rampOn(x) ? { sc: x } : {}) }));
+// 위 레이어에 얹은 영상의 소리 (예전에는 나오지 않았어요). 짧아서 되풀이하면 소리도 되풀이해요
+const overTracks = s => (s.overs || []).filter(o => o.clip && !o.hide && (o.vol ?? 1) > 0).map(o => { const f = o.from || 0, L = Math.max(0.05, (o.cd || 36000) - f);
+  return { id: 'oa:' + o.id, clip: o.clip, name: o.name, vol: o.vol ?? 1, mute: !!o.mute, t0: o.t0, from: f, ...(o.loop && o.dur > L + 0.01 ? { dur: L, loop: true, span: o.dur } : { dur: Math.min(o.dur, L) }) }; });
+const allTracks = s => [...tracksOf(s), ...clipTracks(s), ...overTracks(s)];
 function ownTracks(s) { if (!s.audios) { s.audios = tracksOf(s).map(a => ({ ...a })); delete s.audio; } return s.audios; }
 const AUD = new Map();   // id → { el, len, peaks }
 const AUDBAD = new Set();   // 파일을 찾지 못한 소리
 const AUDP = new Map();   // 불러오는 중인 것 (같은 소리를 두 번 만들지 않게: 겹쳐 만들면 먼저 튼 것이 멈추지 않아요)
 function audOf(a) { let p = AUDP.get(a.id); if (!p) { p = audLoad(a); AUDP.set(a.id, p); } return p; }
+// 소리를 못 불러왔거나 소리 요소가 고장 나면(저장 공간이 잠깐 막힘, 브라우저가 쉬던 요소를 놓아 버림 등) 잊고 조금 뒤 다시 불러요 (예전에는 한 번 실패하면 그 작업을 닫을 때까지 소리가 사라졌어요)
+const AUDTRY = new Map();   // 소리 id → 다시 해 볼 수 있는 때
+function audForget(id) { const o = AUD.get(id); if (o) { try { letGo(o.el); } catch (_) { /* 이미 놓았어요 */ } } AUD.delete(id); AUDP.delete(id); AUDBAD.delete(id); AUDTRY.set(id, performance.now() + 1500); }
 async function audLoad(a) {
   let o = AUD.get(a.id); if (o) return o; const gen = cacheGen;
-  const b = await idb.get('blobs', a.clip ? 'clip:' + a.clip : 'aud:' + a.id); if (!b || gen !== cacheGen) return null;
-  o = { el: new Audio(URL.createObjectURL(b)), len: 0, peaks: null }; AUD.set(a.id, o);
+  let b = null; for (let k = 0; k < 3 && !b; k++) { b = await idb.get('blobs', a.clip ? 'clip:' + a.clip : 'aud:' + a.id).catch(() => null); if (!b && k < 2) await new Promise(r => setTimeout(r, 300)); }   // 저장 공간이 잠깐 막혀도 두 번 더 해 봐요
+  if (!b || gen !== cacheGen) return null;
+  o = { el: new Audio(URL.createObjectURL(b)), len: 0, peaks: null }; o.el.preservesPitch = false; AUD.set(a.id, o);   // 빠르기를 바꾸면 테이프처럼 높낮이도 같이 (내보낼 때와 같게)
   o.el.addEventListener('loadedmetadata', () => { if (!o.len && isFinite(o.el.duration)) o.len = o.el.duration; }, { once: true });   // 파형을 못 그리는 파일도 길이는 알아 둬요
   if (a.clip) return o;   // 클립 소리는 파형을 그리지 않아요 (긴 영상을 통째로 풀지 않으려고)
   try {   // 파형: 800칸으로 줄여서 가장 큰 값만 남겨요
@@ -519,7 +548,7 @@ onChange(() => {
   // 앞 작업의 재생 막대·고른 장면·고른 글자는 새 작업에 맞지 않아요 (넣는 자리가 엉뚱한 곳이 되지 않게 처음부터)
   if (V.playing) { V.playing = false; cancelAnimationFrame(V.raf); } V.rate = 1; V.stopAt = null; V.t = 0; V.sel = new Set(); V.focus = null;
   for (const o of CLIP.values()) if (o.el) letGo(o.el); for (const o of AUD.values()) letGo(o.el);
-  CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); warmAt.clear();
+  CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); AUDTRY.clear(); warmAt.clear();
 });
 export const mediaCache = () => ({ clips: CLIP.size, sounds: AUD.size });   // 시험용
 // 파일에서 쓰는 부분의 길이 (양 끝을 자른 것). 되풀이하면 이 부분을 되풀이해요
@@ -531,12 +560,15 @@ const spanOf = (a, o, T) => (loops(a, o) ? Math.max(0.1, a.span ?? (T - (a.t0 ||
 function syncAudio(s, restart) {
   const live = new Set(), T = s ? total(s) : 0;
   for (const a of s ? allTracks(s) : []) {
-    live.add(a.id); const o = AUD.get(a.id); if (!o) { if (!AUDBAD.has(a.id)) audOf(a).then(() => { if (AUD.get(a.id)) syncAudio(seqOf()); else AUDBAD.add(a.id); }).catch(() => AUDBAD.add(a.id)); continue; }   // 소리 파일이 사라졌으면 그 소리만 건너뛰어요 (다시 찾느라 멈추지 않게)
+    live.add(a.id); let o = AUD.get(a.id);
+    if (o && o.el.error) { audForget(a.id); o = null; }   // 고장 난 소리 요소는 새로 만들어요
+    if (!o) { if (AUDBAD.has(a.id) && performance.now() > (AUDTRY.get(a.id) || 0)) { AUDBAD.delete(a.id); AUDP.delete(a.id); } if (!AUDBAD.has(a.id)) audOf(a).then(() => { if (AUD.get(a.id)) syncAudio(seqOf()); else { AUDBAD.add(a.id); AUDP.delete(a.id); AUDTRY.set(a.id, performance.now() + 3000); } }).catch(() => { AUDBAD.add(a.id); AUDP.delete(a.id); AUDTRY.set(a.id, performance.now() + 3000); }); continue; }   // 소리 파일을 못 찾으면 그 소리만 잠깐 건너뛰고 3초 뒤 다시 찾아요
     const L = Math.min(spanOf(a, o, T), T - a.t0), q = V.t - a.t0, on = V.playing && V.rate === 1 && q >= 0 && q < L;   // 거꾸로·빨리 감을 때는 소리를 쉬어요
     o.el.volume = liveVol(s, a, Math.min(1, a.fin ? q / a.fin : 1, a.fout ? (L - q) / a.fout : 1));   // 꺼 둔 소리·전체 소리 크기까지 (vsound.js)
-    const lp = loops(a, o), want = (a.from || 0) + (lp ? q % lenOf(a, o) : q);
+    const lp = loops(a, o), sc = a.sc, p = sc ? clamp(q / sc.dur, 0, 1) : 0, want = sc ? rampSrc(sc, p) : (a.from || 0) + (lp ? q % lenOf(a, o) : q);
+    const rate = sc ? clamp(rampV(sc.ramp, p), 0.0625, 16) : 1; if (Math.abs(o.el.playbackRate - rate) > 0.01) o.el.playbackRate = rate;   // 빠르기가 바뀌는 영상 클립은 소리도 같이 빨라지고 느려져요
     if (on && (o.el.paused || restart)) { o.el.currentTime = want; o.el.play().catch(() => {}); }
-    else if (on && !o.el.seeking && Math.abs(o.el.currentTime - want) > (lp ? Math.min(0.3, lenOf(a, o) / 3) : 0.3)) o.el.currentTime = want;   // 되풀이할 때 처음으로 돌아가고, 많이 어긋나면 맞춰요
+    else if (on && !o.el.seeking && Math.abs(o.el.currentTime - want) > (lp ? Math.min(0.3, lenOf(a, o) / 3) : 0.3 * Math.max(1, rate))) o.el.currentTime = want;   // 되풀이할 때 처음으로 돌아가고, 많이 어긋나면 맞춰요
     else if (!on && !o.el.paused) o.el.pause();
   }
   for (const [id, o] of AUD) if (!live.has(id)) o.el.pause();
@@ -552,6 +584,11 @@ async function audioBuffer(s, secs) {
     let src = DEC.get(b); if (src === undefined) { try { src = await ac.decodeAudioData(await b.arrayBuffer()); } catch (_) { src = null; /* 소리가 없는 영상 */ } DEC.set(b, src); } if (!src) continue;
     const r = src.sampleRate, f0 = Math.round((a.from || 0) * r), len = Math.round((a.dur ?? (src.duration - (a.from || 0))) * r), o0 = Math.round(a.t0 * 48000), vol = a.vol ?? 1; any = true;
     // 되풀이: 쓰는 부분을 처음부터 다시 이어 붙여 정한 길이(없으면 영상 끝)까지 채워요
+    if (a.sc) {   // 빠르기가 바뀌는 영상 클립: 장면 안 시각마다 원본의 어느 자리인지(rampSrc) 따라가며 읽어요 (빨라지면 높아지고 느려지면 낮아져요)
+      const sc = a.sc, m = Math.min(n - o0, Math.floor(sc.dur * 48000));
+      for (let c = 0; c < 2; c++) { const d = out.getChannelData(c), f = src.getChannelData(Math.min(c, src.numberOfChannels - 1)); for (let q = Math.max(0, -o0); q < m; q++) { const u = rampSrc(sc, q / 48000 / sc.dur) * r, j = Math.floor(u), w = u - j; if (j < 0 || j + 1 >= f.length) continue; d[o0 + q] += (f[j] * (1 - w) + f[j + 1] * w) * vol; } }
+      continue;
+    }
     for (let c = 0; c < 2; c++) { const d = out.getChannelData(c), f = src.getChannelData(Math.min(c, src.numberOfChannels - 1)), k = r / 48000, seg = Math.min(len, f.length - f0); if (seg < 1) continue; const lp = a.loop && seg / r > 0.1, m = Math.min(n - o0, lp ? Math.floor((a.span ?? (secs - a.t0)) * 48000) : Math.floor(seg / k)); const fi = (a.fin || 0) * 48000, fo = (a.fout || 0) * 48000; for (let q = Math.max(0, -o0); q < m; q++) { const g = Math.min(1, fi ? q / fi : 1, fo ? (m - q) / fo : 1), j = Math.floor(q * k); d[o0 + q] += f[f0 + (lp ? j % seg : j)] * vol * g; } }
   }
   masterMix(s, out);   // 전체 소리 크기 (vsound.js)
@@ -938,14 +975,21 @@ export function nameOf(k, o) {
 const kindName = (k, o) => (k === 'over' ? (o.text != null ? '글자' : o.clip ? '얹는 영상' : '얹는 그림') : KINDS[k]);
 const listOf = (s, k) => (k === 'cap' ? s.caps || (s.caps = []) : k === 'over' ? s.overs || (s.overs = []) : k === 'fx' ? s.fx || (s.fx = []) : ownTracks(s));
 // 같은 종류끼리 시간이 겹치면 줄을 나눠요 (서로 가리지 않게). 돌려주는 것: [막대 { k, o, a, b, row }, 줄 수]
+export const ROW = 24;   // 레이어 한 줄 높이(px)
+// 레이어 줄 나누기 (애프터 이펙트·프리미어처럼): 위 레이어 칸은 자막(겹치면 줄을 더) → 얹은 글자·그림·영상(하나에 한 줄, 위 줄이 화면 앞) → 효과,
+// 아래 소리 칸은 소리 하나에 한 줄. 돌려주는 것 = [막대들 { k, o, a, b, row(그 칸 안의 줄), lane('top'|'aud'), y }, 모든 줄 수, { top: 줄 머리들, aud: 줄 머리들 }]
 export function laneRows(s) {
-  const out = []; let base = 0;
-  for (const k of ['over', 'cap', 'fx', 'aud']) {
-    const L = (k === 'aud' ? tracksOf(s) : k === 'over' ? s.overs : k === 'cap' ? s.caps : s.fx) || [], ends = [];
-    for (const it of L.map(o => { const [a, b] = spanItem(s, k, o); return { k, o, a, b }; }).sort((p, q) => p.a - q.a)) { let r = ends.findIndex(e => e <= it.a + 1e-6); if (r < 0) { r = ends.length; ends.push(0); } ends[r] = it.b; it.row = base + r; out.push(it); }
-    base += ends.length;
-  }
-  return [out, base];
+  const out = [], heads = { top: [], aud: [] };
+  const pack = (k, L, label) => { const ends = [], rows = [];
+    for (const it of L.map(o => { const [a, b] = spanItem(s, k, o); return { k, o, a, b }; }).sort((p, q) => p.a - q.a)) { let r = ends.findIndex(e => e <= it.a + 1e-6); if (r < 0) { r = ends.length; ends.push(0); } ends[r] = it.b; it.lr = r; rows.push(it); }
+    const base = heads.top.length; ends.forEach((_, r) => heads.top.push({ k, first: r === 0, label: r ? `${label} ${r + 1}` : label }));
+    for (const it of rows) { it.row = base + it.lr; it.lane = 'top'; it.y = it.row * ROW; out.push(it); } };
+  pack('cap', s.caps || [], '자막');
+  const ov = s.overs || [], b0 = heads.top.length; for (let j = ov.length - 1; j >= 0; j--) heads.top.push({ k: 'over', o: ov[j] });   // 배열 뒤쪽 = 화면 앞 = 위 줄
+  ov.forEach((o, j) => { const [a, b] = spanItem(s, 'over', o), row = b0 + ov.length - 1 - j; out.push({ k: 'over', o, a, b, row, lane: 'top', y: row * ROW }); });   // 막대는 넣은 차례대로 (줄 자리만 거꾸로)
+  pack('fx', s.fx || [], '효과');
+  for (const o of tracksOf(s)) { const [a, b] = spanItem(s, 'aud', o), row = heads.aud.length; heads.aud.push({ k: 'aud', o }); out.push({ k: 'aud', o, a, b, row, lane: 'aud', y: row * ROW }); }
+  return [out, heads.top.length + heads.aud.length, heads];
 }
 // 자막·얹는 것·효과·소리 하나를 골라요. 재생 막대가 그 바깥이면 그것이 보이는 때로 옮겨요 (얹는 것은 다 나타난 때)
 export function focusItem(k, id, seek = true) {
@@ -966,6 +1010,8 @@ async function dupItem() {
   const L = listOf(s, k); L.splice(L.indexOf(o) + 1, 0, y); V.focus = { k, id: y.id }; commit(`${kindName(k, o)} 복제`);
 }
 // 얹는 것 순서: 뒤에 있을수록 화면에서 위에 그려요
+// 고른 얹는 것을 한 칸 앞(d = 1, 위 레이어 쪽)이나 뒤로
+function zStep(d) { const c = curItem(); if (!c || c.k !== 'over') return; const L = c.s.overs, i = L.indexOf(c.o), j = clamp(i + d, 0, L.length - 1); if (i === j) return; L.splice(i, 1); L.splice(j, 0, c.o); commit(d > 0 ? '레이어 한 칸 앞으로' : '레이어 한 칸 뒤로'); }
 function zItem(up) { const c = curItem(); if (!c || c.k !== 'over') return; const L = c.s.overs; L.splice(L.indexOf(c.o), 1); if (up) L.push(c.o); else L.unshift(c.o); commit(up ? '맨 위로' : '맨 아래로'); }
 // 화살표로 고른 얹는 것(글자·그림)을 0.5%씩, Shift와 함께면 5%씩 옮겨요. 움직임 점이 있으면 지금 시각의 점을 옮겨요. 누르기를 멈추면 한 번만 기록해요
 // 기록하기 전에 누른 되돌리기는 옮긴 것을 기록한 뒤에 해요 (pendRec: 앞의 일까지 되돌려지지 않게). 그사이 다른 일이 같이 기록했으면 따로 남기지 않아요
@@ -991,8 +1037,15 @@ function playItem() { const c = curItem(); if (!c) return; const [a, b] = spanIt
 // 꾸민 뒤 보여 주기: 처음부터 다 나타나고 조금 더까지 재생하고, 글자가 보이는 채로 멈춰요
 function showOver(o) { const d = shownAt(o), out = o.aout ? (o.aout.d || 0.6) : 0; playSpan(o.t0, Math.max(d, Math.min(o.t0 + o.dur - out - 0.02, d + 1.2))); }
 const menuItem = (label, id) => ({ label, keys: keyOf(id), run: () => run(id), disabled: !canRun(cmd(id)) });
+// 레이어 이름 바꾸기: 글자·자막은 글자를 바로 고쳐 적고, 그림·영상·소리는 이름만 바꿔요
+async function renameItem(k, o) {
+  if (k === 'cap' || (k === 'over' && o.text != null)) { wantFocus = o.id; focusItem(k, o.id, false); emit(); return; }
+  if (k === 'fx') return;
+  const n = await askText('레이어 이름 바꾸기', nameOf(k, o), '바꾸기'); if (n && n.trim()) { o.name = n.trim(); commit('레이어 이름 바꾸기'); }
+}
 function itemMenu(k, o) {
-  return [{ label: '이 부분 재생', run: playItem }, menuItem('복제', 'video.dupItem'), ...(k === 'over' ? [{ label: '맨 위로', run: () => zItem(true) }, { label: '맨 아래로', run: () => zItem(false) }] : []),
+  return [{ label: '이 부분 재생', run: playItem }, menuItem('복제', 'video.dupItem'), ...(k === 'over' ? [{ label: '맨 앞으로 (맨 위 레이어)', keys: 'Ctrl+Shift+]', run: () => zItem(true) }, { label: '한 칸 앞으로', keys: 'Ctrl+]', run: () => zStep(1) }, { label: '한 칸 뒤로', keys: 'Ctrl+[', run: () => zStep(-1) }, { label: '맨 뒤로 (맨 아래 레이어)', keys: 'Ctrl+Shift+[', run: () => zItem(false) }] : []),
+    ...(k === 'over' || k === 'aud' ? [{ label: o.hide ? '보이기' : '숨기기', run: () => { if (o.hide) delete o.hide; else o.hide = true; commit(o.hide ? '레이어 숨기기' : '레이어 보이기'); }, disabled: k === 'aud' }, { label: o.lock ? '잠금 풀기' : '잠그기', run: () => { if (o.lock) delete o.lock; else o.lock = true; commit(o.lock ? '레이어 잠그기' : '레이어 잠금 풀기'); } }, { label: '이름 바꾸기…', run: () => renameItem(k, o) }].filter(x => !(k === 'aud' && x.disabled)) : []),
     ...(k === 'aud' ? [menuItem('전체 길이에 깔기', 'video.audFit')] : []), ...((k === 'over' && o.text != null) || k === 'cap' ? [{ label: '글자 고치기', run: () => { wantFocus = o.id; emit(); } }, { label: '이 글자를 AI 더빙…', run: () => dubThis(o) }] : []), ...(k === 'over' && o.text != null ? [menuItem('내 꾸밈으로 저장…', 'video.saveLook')] : []), '-', { label: '지우기', keys: 'Delete', run: delItem }];
 }
 
@@ -1359,32 +1412,37 @@ export const videoRoom = {
   mount(el) {
     cv = h('canvas.vid-view', { 'aria-label': '미리보기' });
     wrap = h('div.vid-stage', null, cv);
-    const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side.docked'), lane = h('div.vid-lane', { 'aria-label': '얹는 그림과 자막이 나오는 때' });
+    const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side.docked'), lane = h('div.vid-lane', { 'aria-label': '위 레이어: 자막, 얹는 글자·그림·영상, 효과가 나오는 때' }), alane = h('div.vid-lane.vid-alane', { 'aria-label': '소리 레이어' });
+    const hTop = h('div.vid-hdr', { 'aria-label': '위 레이어 이름표' }), hMain = h('div.vid-hdr.main'), hAud = h('div.vid-hdr', { 'aria-label': '소리 레이어 이름표' }), tbody = h('div.vid-tbody');
     const ruler = h('canvas.vid-ruler', { 'aria-label': '시간 눈금', title: '누르거나 끌면 그 시각으로 가요. Ctrl+휠로 크게·작게 봐요.' });
     // 시간 막대 크기: 눈금 줄 오른쪽 끝에 (재생 줄이 좁아도 내보내기 단추가 가려지지 않게)
     const zb = (d, label, keys, id) => h('button.icon-btn.small', { title: `${label} (${keys})`, 'aria-label': label, onclick: () => run(id) }, typeof d === 'string' ? vicon(d) : d);
     const zoom = h('div.vid-zoom', { role: 'group', 'aria-label': '시간 막대 크기' }, zb(IC.minus, '시간 막대 작게 보기', '-', 'video.zoomOut'), zb(icon('fit', 14), '영상 전체가 한눈에 보이게', '\\', 'video.zoomFit'), zb(IC.plus, '시간 막대 크게 보기', '+, Ctrl+휠', 'video.zoomIn'));
     hosts.vidProps = side; hosts.vn = (hosts.vn || 0) + 1;   // 설정은 오른쪽 '속성' 탭에
-    const room = h('div.vid-room', null, h('div.vid-top', null, wrap), bar, h('div.vid-rulerbox', null, ruler, zoom), lane, strip);
+    tbody.append(h('div.vid-row.vtop', null, hTop, lane), h('div.vid-row.vmain', null, hMain, strip), h('div.vid-row.vaud', null, hAud, alane));
+    const tlH = () => clamp(+settings.get('vidTlH') || 250, 150, 900), tl = h('div.vid-tl', { style: `height:${tlH()}px` }, h('div.vid-rulerbox', null, h('div.vid-hcorner', { title: '위 줄일수록 화면 앞에 보여요. 이름표를 위아래로 끌면 앞뒤 순서가 바뀌어요.' }, '레이어'), h('div.vid-rulerin', null, ruler, zoom)), tbody);
+    // 미리보기와 시간 막대 사이 손잡이: 위아래로 끌면 시간 막대 높이가 바뀌어요 (기억해 둬요). 두 번 누르면 처음 높이로
+    const split = h('div.vid-split', { role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': '시간 막대 높이', title: '위아래로 끌면 시간 막대 높이가 바뀌어요. 두 번 누르면 처음 높이로 돌아가요.', ondblclick: () => { settings.set('vidTlH', 250); tl.style.height = '250px'; draw(); drawRuler(); } });
+    split.addEventListener('pointerdown', e => { if (e.button !== 0) return; e.preventDefault(); const h0 = tl.getBoundingClientRect().height, y0 = e.clientY, max = Math.max(160, room.getBoundingClientRect().height - 160);
+      drag(e, ev => { tl.style.height = clamp(h0 - (ev.clientY - y0), 150, max) + 'px'; draw(); drawRuler(); }, () => { settings.set('vidTlH', Math.round(tl.getBoundingClientRect().height)); }); });
+    const room = h('div.vid-room', null, h('div.vid-top', null, wrap), split, bar, tl);
     el.append(room);
-    strip.addEventListener('scroll', () => { lane.scrollLeft = strip.scrollLeft; drawRuler(); });
+    strip.addEventListener('scroll', () => { lane.scrollLeft = alane.scrollLeft = strip.scrollLeft; drawRuler(); });
     // 창이나 패널 크기가 바뀌면 미리 보기와 눈금을 그 크기에 맞춰 다시 그려요
     const ro = new ResizeObserver(() => { draw(); drawRuler(); }); ro.observe(wrap); ro.observe(ruler);
     // 끌어 놓기: 보관함 그림이나 컴퓨터의 그림·영상·움짤·소리 파일. 장면 줄·둘째 줄에 놓으면 놓은 자리에서 가까운 장면 경계에 끼워 넣고, 소리는 놓은 시각에
     // (미리보기에 놓으면 보관함에서 두 번 누를 때처럼 고른 장면 뒤나 재생 막대 자리에, 소리는 재생 막대 자리에)
-    const onLine = e => strip.contains(e.target) || lane.contains(e.target);
+    const onLine = e => strip.contains(e.target) || lane.contains(e.target) || alane.contains(e.target);
     const dropAt = e => { const s = seqOf(); if (!s || !s.scenes.length) return null; if (!onLine(e)) return insAt(); const st = startsOf(s), t = tAt(e); return st.reduce((b, v, j) => (Math.abs(v - t) < Math.abs(st[b] - t) ? j : b), 0); };
     const dropT = e => { const s = seqOf(); return s && onLine(e) ? clamp(tAt(e), 0, Math.max(0, total(s) - 0.05)) : V.t; };
     const drop = e => { e.preventDefault(); strip.classList.remove('over'); mark(null); const at = dropAt(e), fs = [...(e.dataTransfer.files || [])];
       if (fs.length) { e.stopPropagation(); addFiles(fs, at, dropT(e)); return; }
-      let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) placeScenes(ids, at); };
+      let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || []; } catch (_) { /* 보관함 그림이 아님 */ } if (ids.length) placeFromBin(ids, at, dropT(e)); };
     const sndDrag = e => { const L = [...(e.dataTransfer.items || [])].filter(i => i.kind === 'file'); return L.length > 0 && L.every(i => /^audio\//.test(i.type)); };   // 소리 파일만 끌고 있어요
     strip.addEventListener('dragover', e => { e.preventDefault(); strip.classList.add('over'); const at = dropAt(e), s = seqOf(); mark(!s || !s.scenes.length ? null : sndDrag(e) ? dropT(e) : at == null ? total(s) : startsOf(s)[at]); });
     strip.addEventListener('dragleave', e => { if (!strip.contains(e.relatedTarget)) { strip.classList.remove('over'); mark(null); } }); strip.addEventListener('drop', drop);
     wrap.addEventListener('dragover', e => e.preventDefault()); wrap.addEventListener('drop', drop);
-    lane.addEventListener('dragover', e => { e.preventDefault(); const at = dropAt(e), s = seqOf(); laneMark(!s || !s.scenes.length ? null : sndDrag(e) ? dropT(e) : at == null ? total(s) : startsOf(s)[at]); });   // 소리는 놓는 시각, 그 밖은 끼울 장면 경계를 보여 줘요
-    lane.addEventListener('dragleave', e => { if (!lane.contains(e.relatedTarget)) laneMark(null); }); lane.addEventListener('drop', e => { laneMark(null); drop(e); });
-    UI = { room, strip, lane, side, ruler, clock: null, frame: null, paint: () => { paintStrip(); paintLane(); } };
+    UI = { room, strip, lane, alane, side, ruler, clock: null, frame: null, paint: () => { paintStrip(); paintLane(); } };
 
     // ---- 재생 줄: 처음 · 한 장 뒤 · 재생 · 한 장 앞 · 끝, 시계와 몇 번째 장, 시간 막대 크기 ----
     const paintBar = () => {
@@ -1406,17 +1464,62 @@ export const videoRoom = {
     };
     // ---- 둘째 줄: 얹는 것·자막·효과·소리가 언제 나오는지 막대로 보여요. 누르면 골라요, 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요 ----
     const xOf = tt => X0 + tt * V.pps, laneWait = new Set();
-    const paintLane = () => {
-      const s = seqOf(), [items, n] = s && s.scenes.length ? laneRows(s) : [[], 0];
-      for (const it of items) if (it.k === 'aud' && !AUD.get(it.o.id) && !laneWait.has(it.o.id)) { laneWait.add(it.o.id); audOf(it.o).then(() => { if (UI) paintLane(); }).catch(() => {}); }   // 소리 길이를 알면 막대를 다시 그려요
-      lane.hidden = !items.length; lane.style.height = Math.min(5, Math.max(1, n)) * 20 + 2 + 'px'; lane.style.overflowY = n > 5 ? 'auto' : 'hidden';   // 줄이 많으면 위아래로 넘겨 봐요
-      lane.replaceChildren(h('div.vid-lane-in', { style: `width:${s ? X0 * 2 + Math.ceil(total(s) * V.pps) + 48 : 0}px;height:${n * 20 + 2}px` }, items.map(({ k, o, a, b, row }) => { const on = !!V.focus && V.focus.id === o.id, name = nameOf(k, o);
-        return h('button.vid-chip.' + k + (on ? '.on' : ''), { 'data-k': k, 'data-id': o.id, 'aria-pressed': String(on), style: `top:${row * 20 + 3}px;left:${xOf(a)}px;width:${Math.max(6, (b - a) * V.pps)}px`, title: `${kindName(k, o)}: ${name}, ${a.toFixed(2)}~${b.toFixed(2)}초. 누르면 골라요. 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요.${k === 'cap' || o.text != null ? ' 두 번 누르면 글자를 고쳐 적어요.' : ''}`, onclick: e => { if (!e.detail) focusItem(k, o.id); } }, name); }),
+    const SPK = 'M2.5 6h2.5l3.5-3v10l-3.5-3h-2.5z M11 5.5q2 2.5 0 5', SPKOFF = 'M2.5 6h2.5l3.5-3v10l-3.5-3h-2.5z M10.5 6l4 4 M14.5 6l-4 4';
+    const chipEl = ({ k, o, a, b, y }) => { const on = !!V.focus && V.focus.id === o.id, name = nameOf(k, o);
+      return h('button.vid-chip.' + k + (on ? '.on' : '') + (o.hide ? '.hid' : '') + (o.lock ? '.lk' : '') + (k === 'over' && o.clip ? '.vclip' : ''), { 'data-k': k, 'data-id': o.id, 'aria-pressed': String(on), style: `top:${y + 3}px;left:${xOf(a)}px;width:${Math.max(6, (b - a) * V.pps)}px`, title: `${kindName(k, o)}: ${name}, ${a.toFixed(2)}~${b.toFixed(2)}초. 누르면 골라요.${o.lock ? ' 잠겨 있어서 옮길 수 없어요 (왼쪽 자물쇠로 풀어요).' : ' 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요.'}${k === 'cap' || o.text != null ? ' 두 번 누르면 글자를 고쳐 적어요.' : ''}`, onclick: e => { if (!e.detail) focusItem(k, o.id); } }, name); };
+    const fillLane = (L, s, items, n, empty) => {
+      const H = Math.max(1, n) * ROW + 2; L.style.height = H + 'px';
+      L.replaceChildren(h('div.vid-lane-in', { style: `width:${s ? X0 * 2 + Math.ceil(total(s) * V.pps) + 48 : 0}px;height:${H}px` }, !n && empty ? h('span.vid-lane-empty', { style: `left:${X0 + 4}px` }, empty) : null, items.map(chipEl),
         h('div.vid-head', { style: `left:${headX()}px` }), h('div.vid-ins', { hidden: true }), h('div.vid-tip', { hidden: true })));
-      laneSound(lane, s, items, xOf);   // 소리 막대에 서서히 구간·꺼 둔 표시·박자 눈금 (vsound.js)
-      lane.scrollLeft = strip.scrollLeft;
+      L.scrollLeft = strip.scrollLeft;
     };
-    const laneTip = (ev, text) => { const m = lane.querySelector('.vid-tip'); if (!m) return; m.hidden = !text; if (text) { m.textContent = text; m.style.left = (ev.clientX - lane.getBoundingClientRect().left + lane.scrollLeft + 12) + 'px'; m.style.top = (ev.clientY - lane.getBoundingClientRect().top + lane.scrollTop - 22) + 'px'; } };
+    // 이름표 단추: 보이기(눈) · 잠그기(자물쇠) · 소리(스피커). 누르면 바로 바뀌고 되돌리기로 돌아와요
+    const hb = (on, label, ic, fn, cls = '') => h('button.vid-hb' + cls + (on ? '.on' : ''), { title: label, 'aria-label': label, 'aria-pressed': String(!!on), onpointerdown: e => e.stopPropagation(), onclick: e => { e.stopPropagation(); fn(); } }, typeof ic === 'string' ? vicon(ic) : ic);
+    const flip = (o, key, label) => { if (o[key]) delete o[key]; else o[key] = true; commit(label); };
+    const kIcon = (k, o) => (k === 'cap' ? '자' : k === 'fx' ? '✦' : k === 'aud' ? '♪' : o.text != null ? 'T' : o.clip ? '▶' : '▣');
+    const headEl = (r, s) => {
+      const { k, o } = r, sel = !!o && !!V.focus && V.focus.id === o.id;
+      if (!o) {   // 자막·효과 줄: 첫 줄에 '모두 보이기·숨기기'
+        const key = k === 'cap' ? 'capOff' : 'fxOff', off = !!s[key];
+        return h('div.vid-hrow.group' + (off ? '.hid' : ''), { 'data-k': k }, h('span.vid-hk', null, kIcon(k)), h('span.vid-hn', null, r.label),
+          r.first ? hb(!off, off ? `${r.label} 모두 보이기` : `${r.label} 모두 숨기기 (내보낼 때도 빠져요)`, icon(off ? 'eyeOff' : 'eye', 14), () => flip(s, key, off ? `${r.label} 보이기` : `${r.label} 숨기기`)) : null);
+      }
+      const name = nameOf(k, o), clip = k === 'over' && !!o.clip, snd = k === 'aud' || clip;
+      return h('div.vid-hrow' + (sel ? '.on' : '') + (o.hide ? '.hid' : '') + (o.lock ? '.lk' : ''), { 'data-k': k, 'data-id': o.id, title: `${kindName(k, o)}: ${name}. 누르면 골라요. ${k === 'over' ? '위아래로 끌면 앞뒤 순서가 바뀌어요 (위 줄이 화면 앞). ' : ''}두 번 누르면 이름을 바꿔요.` },
+        h('span.vid-hk', null, kIcon(k, o)), h('span.vid-hn', null, name),
+        k === 'over' ? hb(!o.hide, o.hide ? '보이기' : '숨기기 (내보낼 때도 빠져요)', icon(o.hide ? 'eyeOff' : 'eye', 14), () => flip(o, 'hide', o.hide ? '레이어 보이기' : '레이어 숨기기')) : null,
+        snd ? hb(!o.mute, o.mute ? '소리 켜기' : '소리 끄기', o.mute ? SPKOFF : SPK, () => flip(o, 'mute', o.mute ? '소리 켜기' : '소리 끄기')) : null,
+        hb(!!o.lock, o.lock ? '잠금 풀기' : '잠그기 (실수로 옮기지 않게)', icon('lock', 13), () => flip(o, 'lock', o.lock ? '레이어 잠금 풀기' : '레이어 잠그기'), '.lock'));
+    };
+    const paintLane = () => {
+      const s = seqOf(), on = !!(s && s.scenes.length), [items, , heads] = on ? laneRows(s) : [[], 0, { top: [], aud: [] }];
+      for (const it of items) if (it.k === 'aud' && !AUD.get(it.o.id) && !laneWait.has(it.o.id)) { laneWait.add(it.o.id); audOf(it.o).then(() => { if (UI) paintLane(); }).catch(() => {}); }   // 소리 길이를 알면 막대를 다시 그려요
+      const top = items.filter(it => it.lane === 'top'), aud = items.filter(it => it.lane === 'aud');
+      for (const x of [lane, alane, hTop, hMain, hAud]) x.hidden = !on;
+      if (!on) return;
+      fillLane(lane, s, top, heads.top.length, '글자·그림·영상을 얹거나 자막·효과를 넣으면 여기에 레이어 줄이 생겨요');
+      fillLane(alane, s, aud, heads.aud.length, '소리 파일을 여기에 끌어다 놓으면 놓은 시각에 들어가요');
+      hTop.replaceChildren(...(heads.top.length ? heads.top.map(r => headEl(r, s)) : [h('div.vid-hrow.group', null, h('span.vid-hn.dim', null, '위 레이어'))]));
+      hAud.replaceChildren(...(heads.aud.length ? heads.aud.map(r => headEl(r, s)) : [h('div.vid-hrow.group', null, h('span.vid-hk', null, '♪'), h('span.vid-hn.dim', null, '소리'))]));
+      hMain.replaceChildren(h('div.vid-hrow.main', { title: '장면 줄: 영상의 바탕이에요. 장면을 끌어 순서를, 오른쪽 끝을 끌어 길이를 바꿔요.' }, h('span.vid-hk', null, '▦'), h('span.vid-hn', null, '장면'),
+        s.scenes.some(x => x.clip) ? hb(!s.smute, s.smute ? '장면 소리 모두 켜기' : '장면(영상 클립) 소리 모두 끄기', s.smute ? SPKOFF : SPK, () => flip(s, 'smute', s.smute ? '장면 소리 켜기' : '장면 소리 끄기')) : null));
+      laneSound(alane, s, aud, xOf);   // 소리 막대에 서서히 구간·꺼 둔 표시·박자 눈금 (vsound.js)
+    };
+    // 이름표: 누르면 고르고, 두 번 누르면 이름 바꾸기, 얹은 것의 이름표를 위아래로 끌면 앞뒤 순서 (위 줄 = 화면 앞)
+    const headDown = (H, e) => {
+      const row = e.target.closest('.vid-hrow'); if (!row || e.button !== 0 || !row.dataset.id) return; const s = seqOf(); if (!s) return;
+      const k = row.dataset.k, id = row.dataset.id, o = itemOf(s, k, id); if (!o) return;
+      if (e.detail === 2) { e.preventDefault(); renameItem(k, o); return; }
+      focusItem(k, id, false); if (k !== 'over' || o.lock) return;
+      const rowsNow = () => [...H.querySelectorAll('.vid-hrow[data-k="over"]')], i0 = rowsNow().findIndex(r => r.dataset.id === id); let to = i0, moved = false;   // 고르면 이름표를 새로 그려서, 늘 지금 있는 줄로 재요
+      const mk = h('div.vid-hmark'); H.append(mk); mk.hidden = true;
+      drag(e, ev => { if (!moved && Math.abs(ev.clientY - e.clientY) < 5) return; moved = true; H.classList.add('moving');
+        const rows = rowsNow(), ys = rows.map(r => r.getBoundingClientRect()); to = ys.reduce((b, r, j) => (ev.clientY > r.top + r.height / 2 ? j + 1 : b), 0); to = clamp(to, 0, rows.length);
+        const ref = rows[Math.min(to, rows.length - 1)], hr = H.getBoundingClientRect(), y = to >= rows.length ? ys[rows.length - 1].bottom : ys[to].top; mk.hidden = false; mk.style.top = (y - hr.top + H.scrollTop - 1) + 'px'; void ref; },
+        () => { mk.remove(); H.classList.remove('moving'); if (!moved) return; let d = to > i0 ? to - 1 : to; if (d === i0) return;
+          const L = s.overs, n = L.length, from = n - 1 - i0; L.splice(from, 1); L.splice(n - 1 - d, 0, o); commit('레이어 앞뒤 순서'); });
+    };
+    for (const H of [hTop, hAud]) H.addEventListener('pointerdown', e => headDown(H, e));
     const chipMode = (chip, e) => { const r = chip.getBoundingClientRect(), edge = Math.min(7, r.width / 3); return e.clientX - r.left < edge ? 'l' : r.right - e.clientX < edge ? 'r' : 'm'; };
     // ---- 장면 줄: 장면 폭 = 길이. 누르면 고르고 그 자리로, 끌면 순서, 오른쪽 끝을 끌면 길이 ----
     const pick = (i, e) => { const s = seqOf(), x = s.scenes[i]; V.focus = null; if (e.shiftKey && V.sel.size) { const a = s.scenes.findIndex(y => V.sel.has(y.id)); s.scenes.slice(Math.min(a, i), Math.max(a, i) + 1).forEach(y => V.sel.add(y.id)); } else if (e.ctrlKey || e.metaKey) { if (V.sel.has(x.id)) V.sel.delete(x.id); else V.sel.add(x.id); } else V.sel = new Set([x.id]); };
@@ -1494,14 +1597,18 @@ export const videoRoom = {
     // 둘째 줄 막대: 누르면 고르고, 가운데를 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요. 재생 막대·장면 경계·다른 막대 끝에 붙어요 (Alt를 누르면 안 붙어요)
     // 소리는 왼쪽 끝을 끌면 소리의 시작 자리도 같이 밀려서, 들리는 내용은 제자리에 있어요
     let tap = {};   // 막대를 마지막으로 누른 것 (두 번 누르기)
-    const laneMark = t => { const m = lane.querySelector('.vid-ins'); if (m) { m.hidden = t == null; if (t != null) m.style.left = t * V.pps + 'px'; } };
-    lane.addEventListener('pointerdown', e => {
+    // 위 레이어 칸(lane)과 소리 칸(alane)이 같은 방법으로 움직여요
+    const bindLane = LN => {
+    const laneTip = (ev, text) => { const m = LN.querySelector('.vid-tip'); if (!m) return; m.hidden = !text; if (text) { m.textContent = text; m.style.left = (ev.clientX - LN.getBoundingClientRect().left + LN.scrollLeft + 12) + 'px'; m.style.top = (ev.clientY - LN.getBoundingClientRect().top + LN.scrollTop - 22) + 'px'; } };
+    const laneMark = t => { const m = LN.querySelector('.vid-ins'); if (m) { m.hidden = t == null; if (t != null) m.style.left = t * V.pps + 'px'; } };
+    LN.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       const chip = e.target.closest('.vid-chip'); if (!chip) { scrub(e); return; }
       const s = seqOf(); if (!s) return; const k = chip.dataset.k, id = chip.dataset.id, mode = chipMode(chip, e);
       if (V.playing) play(false);
       focusItem(k, id, false);   // 재생 막대는 그대로 (거기에 붙일 수 있게). 끌지 않고 놓으면 그것이 보이는 때로 가요
       const o = itemOf(s, k, id); if (!o) return;
+      if (o.lock) { toast('잠긴 레이어예요. 왼쪽 이름표의 자물쇠를 눌러 풀면 옮길 수 있어요.'); return; }
       const T = total(s), [a0, b0] = spanItem(s, k, o), len = b0 - a0, A = AUD.get(o.id), file = A && A.len ? A.len : 0, from0 = o.from || 0, dur0 = o.dur, span0 = o.span;
       const pts = [V.t, 0, T, ...startsOf(s), ...laneRows(s)[0].filter(it => it.o !== o).flatMap(it => [it.a, it.b])];
       const snap = (t, ev) => { if (ev.altKey || !snapOn()) return null; let best = null, d = 8 / V.pps; for (const p of pts) if (Math.abs(p - t) < d) { d = Math.abs(p - t); best = p; } return best; };
@@ -1525,25 +1632,29 @@ export const videoRoom = {
           if (mode === 'l') { o.from = Math.max(0, r2(from0 + d)); if (dur0 != null) o.dur = Math.max(0.05, r2(dur0 - d)); if (o.loop && span0 != null) o.span = Math.max(0.1, r2(span0 - d)); }
           else if (mode === 'r') { if (o.loop) { if (b >= T - 0.005) delete o.span; else o.span = r2(b - a); } else o.dur = Math.max(0.05, r2(b - a)); }
         }
-        const el = lane.querySelector(`.vid-chip[data-id="${id}"]`); if (el) { el.style.left = xOf(a) + 'px'; el.style.width = Math.max(6, (b - a) * V.pps) + 'px'; }   // 끄는 동안에는 이 막대만 옮겨요 (자막이 수백 개여도 부드럽게)
+        const el = LN.querySelector(`.vid-chip[data-id="${id}"]`); if (el) { el.style.left = xOf(a) + 'px'; el.style.width = Math.max(6, (b - a) * V.pps) + 'px'; }   // 끄는 동안에는 이 막대만 옮겨요 (자막이 수백 개여도 부드럽게)
         laneMark(sn); laneTip(ev, `${KINDS[k]} ${a.toFixed(2)} ~ ${b.toFixed(2)}초${sn != null ? ' · 붙음' : ''}`); draw();
-        const r = lane.getBoundingClientRect(); if (ev.clientX > r.right - 30) strip.scrollLeft += 16; else if (ev.clientX < r.left + 30) strip.scrollLeft -= 16;
+        const r = LN.getBoundingClientRect(); if (ev.clientX > r.right - 30) strip.scrollLeft += 16; else if (ev.clientX < r.left + 30) strip.scrollLeft -= 16;
       }, () => { laneMark(null); laneTip(); if (moved) { tap = {}; commit(`${KINDS[k]} ${mode === 'm' ? '시각' : '길이'}`); return; }
         const twice = tap.id === id && performance.now() - tap.at < 450; tap = { id, at: performance.now() };   // 두 번 누르면 글자를 바로 고쳐 적게 (끌기 때문에 dblclick이 막대에 오지 않아서 직접 세요)
         if (twice && (k === 'cap' || o.text != null)) { wantFocus = o.id; tap = {}; } focusItem(k, id, !twice); });
     });
-    lane.addEventListener('pointermove', e => { if (e.buttons) return; const c = e.target.closest && e.target.closest('.vid-chip'); if (c) c.style.cursor = chipMode(c, e) === 'm' ? 'grab' : 'ew-resize'; });
-    lane.addEventListener('contextmenu', e => { const c = e.target.closest('.vid-chip'), s = seqOf(); if (!c && s) { e.preventDefault(); const t = Math.max(0, tAt(e)); showMenu([{ label: '재생 막대를 여기로', run: () => seekTo(t) }, { label: '여기에 글자 얹기', run: () => { seekTo(t); run('video.addText'); } }, '-', cmdItemOf('video.open'), cmdItemOf('video.snap')].filter(Boolean), e.clientX, e.clientY); return; }   // 빈 곳: 이 시각에서 할 일
+    LN.addEventListener('pointermove', e => { if (e.buttons) return; const c = e.target.closest && e.target.closest('.vid-chip'); if (c) c.style.cursor = chipMode(c, e) === 'm' ? 'grab' : 'ew-resize'; });
+    LN.addEventListener('contextmenu', e => { const c = e.target.closest('.vid-chip'), s = seqOf(); if (!c && s) { e.preventDefault(); const t = Math.max(0, tAt(e)); showMenu([{ label: '재생 막대를 여기로', run: () => seekTo(t) }, { label: '여기에 글자 얹기', run: () => { seekTo(t); run('video.addText'); } }, '-', cmdItemOf('video.open'), cmdItemOf('video.snap')].filter(Boolean), e.clientX, e.clientY); return; }   // 빈 곳: 이 시각에서 할 일
       if (!c || !s) return; e.preventDefault(); focusItem(c.dataset.k, c.dataset.id, false); const o = itemOf(s, c.dataset.k, c.dataset.id); if (o) showMenu(itemMenu(c.dataset.k, o), e.clientX, e.clientY); });
+    LN.addEventListener('dragover', e => { e.preventDefault(); const at = dropAt(e), s = seqOf(); laneMark(!s || !s.scenes.length ? null : sndDrag(e) || LN === alane ? dropT(e) : at == null ? total(s) : startsOf(s)[at]); });   // 소리는 놓는 시각, 그 밖은 끼울 장면 경계를 보여 줘요
+    LN.addEventListener('dragleave', e => { if (!LN.contains(e.relatedTarget)) laneMark(null); }); LN.addEventListener('drop', e => { laneMark(null); drop(e); });
+    };
+    bindLane(lane); bindLane(alane);
 
     // ---- 미리보기에서 바로 고치기: 글자·그림을 끌어 옮기고, 모서리로 크기, 위 동그라미로 돌려요 (Shift = 15°씩). 빈 곳을 끌면 장면 그림을 옮겨요 ----
     const viewAt = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, cv.width / Math.max(1, r.width)]; };
     // 누른 곳에 있는 것: 고른 것의 손잡이 → 자막 → 얹는 것(위에 그린 것부터) → 장면 그림
     const hitView = (s, px, py, u) => {
       const w = cv.width, hh = cv.height, G = selGeo(s, w, hh);
-      if (G && G.k !== 'scene') { const how = handleAt(G, px, py, u); if (how) return { ...G, how }; }
-      for (const c of [...(s.caps || [])].reverse()) { if (V.t < c.t0 || V.t >= c.t0 + c.dur || !String(c.text || '').trim()) continue; const g = { ...capGeo(c, w, hh), m: 4 * u, fixed: true }; if (handleAt(g, px, py, u)) return { ...g, k: 'cap', o: c, how: 'move' }; }
-      for (const o of [...(s.overs || [])].reverse()) { if (V.t < o.t0 || V.t >= o.t0 + o.dur) continue; const g = overGeo(s, o, V.t, w, hh); if (g && handleAt({ ...g, m: 4 * u, fixed: true }, px, py, u)) return { ...g, m: 4 * u, k: 'over', o, how: 'move' }; }
+      if (G && G.k !== 'scene' && !(G.o && G.o.lock)) { const how = handleAt(G, px, py, u); if (how) return { ...G, how }; }
+      for (const c of [...(s.capOff ? [] : s.caps || [])].reverse()) { if (c.lock || V.t < c.t0 || V.t >= c.t0 + c.dur || !String(c.text || '').trim()) continue; const g = { ...capGeo(c, w, hh), m: 4 * u, fixed: true }; if (handleAt(g, px, py, u)) return { ...g, k: 'cap', o: c, how: 'move' }; }
+      for (const o of [...(s.overs || [])].reverse()) { if (o.hide || o.lock || V.t < o.t0 || V.t >= o.t0 + o.dur) continue; const g = overGeo(s, o, V.t, w, hh); if (g && handleAt({ ...g, m: 4 * u, fixed: true }, px, py, u)) return { ...g, m: 4 * u, k: 'over', o, how: 'move' }; }
       if (G && G.k === 'scene') return { ...G, how: handleAt(G, px, py, u) || 'move' };
       const n = sceneNow(s); if (!n) return null; const b = scenePic(n.x, n.lt / n.x.dur);
       return { ...(b ? sceneGeo(n.x, b, w, hh, n.lt / n.x.dur) : { cx: w / 2, cy: hh / 2 }), k: 'scene', o: n.x, lt: n.lt, m: 0, how: 'move', fresh: true };   // 아직 고르지 않은 장면: 누르면 골라요
@@ -1625,7 +1736,7 @@ export const videoRoom = {
     });
     // 휠: Ctrl과 함께면 확대·축소, 그냥 굴리면 옆으로 넘겨요
     const wheel = e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomTo(V.pps * Math.pow(1.0015, -e.deltaY), e.clientX); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); strip.scrollLeft += e.deltaY; } };
-    for (const x of [strip, lane, ruler]) x.addEventListener('wheel', wheel, { passive: false });
+    for (const x of [strip, lane, alane, ruler]) x.addEventListener('wheel', wheel, { passive: false });
 
     // ---- 오른쪽 칸: 영상·장면·자막·얹는 것·효과·소리 설정 ----
     // 적는 중인 칸은 다시 그리지 않아요 (저장·AI 작업 알림이 와도 초점과 한글 조합이 그대로). 바뀐 것이 있을 때만 다시 그리고, 초점은 같은 칸에 돌려줘요
@@ -2251,12 +2362,12 @@ const fine = v => +(+v).toFixed(6);
 // 빠르기: 장면마다 길이를 f로 나눠요 (서로 다른 길이는 비율대로). 움직임 점·겹쳐 바뀜도 같이 빨라져요. 영상 클립은 길이를 줄이면 뒤가 잘려서 그대로 둬요
 export function speedScenes(f) {
   const s = seqOf(), L = s ? picks(s) : []; if (!L.length || !(f > 0) || f === 1) return 0;
-  const K = L.filter(x => !x.clip);
-  if (!K.length) { toast('영상 클립 장면은 빠르기를 바꿀 수 없어요. 오른쪽 단추 메뉴의 \'한 장씩 풀기\'로 풀면 바꿀 수 있어요.'); return 0; }
+  const K = L.filter(x => !x.clip), CL = L.filter(x => x.clip);
+  for (const x of CL) { const r = x.ramp || { a: 1, m: 1, b: 1 }; setRamp(x, { a: r.a * f, m: r.m * f, b: r.b * f, ...(r.k != null ? { k: r.k } : {}) }); }   // 영상 클립은 빠르기로 (소리도 같이 따라가요)
   for (const x of K) { x.dur = Math.max(0.02, fine(x.dur / f)); if (x.fade) x.fade = fine(x.fade / f); for (const q of x.keys || []) q.t = fine(q.t / f); if (x.seq) { x.sd = Array.isArray(x.sd) ? x.sd.map(d => fine(d / f)) : fine(x.sd / f); if (x.from) x.from = fine(x.from / f); } }   // 움직임 장면은 장 길이도 같이
   commit(f < 1 ? `${f}배 느리게` : `${f}배 빠르게`);
-  toast(`장면 ${K.length}개를 ${f < 1 ? `${f}배 느리게` : `${f}배 빠르게`} 했어요 (모두 ${K.reduce((a, x) => a + x.dur, 0).toFixed(2)}초).` + (K.length < L.length ? ` 영상 클립 장면 ${L.length - K.length}개는 그대로 뒀어요.` : ''));
-  return K.length;
+  toast(`장면 ${L.length}개를 ${f < 1 ? `${f}배 느리게` : `${f}배 빠르게`} 했어요 (모두 ${L.reduce((a, x) => a + x.dur, 0).toFixed(2)}초).` + (CL.length ? ' 영상 클립은 소리도 같이 빨라지고 느려져요 (8배까지).' : ''));
+  return L.length;
 }
 // 거꾸로: 고른 자리끼리 순서를 뒤집어요
 function reverseScenes() {
@@ -2410,7 +2521,12 @@ export function registerVideoCmds() {
   // 컴퓨터 파일·다른 작업실에서 장면으로 (8.x '사진·움짤·영상 넣기', '지금 페이지'처럼)
   const pickFiles = () => { if (settings.get('room') !== 'video') settings.set('room', 'video'); const i = h('input', { type: 'file', multiple: true, accept: 'image/*,video/*,audio/*,.gif,.webp,.mkv,.mov,.m4v,.mp3,.wav,.m4a' }); i.onchange = () => { if (i.files.length) addFiles([...i.files], insAt()); }; i.click(); };
   addCmd({ id: 'video.open', title: '파일을 장면으로 넣기… (그림·영상·움짤·소리)', menu: '영상', group: 'in', keys: 'Ctrl+O', words: '열기 불러오기 추가 png jpg 사진 mp4 gif mp3 소리', run: pickFiles });
-  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 그림을 장면으로', menu: '영상', group: 'in', enabled: () => picked.size > 0, run: () => placeScenes([...picked]) });
+  const overOn = () => inRoom() && !!curItem() && curItem().k === 'over';
+  addCmd({ id: 'video.layerTop', title: '고른 레이어 맨 앞으로', menu: null, group: 'item', keys: 'Ctrl+Shift+]', words: '맨 위 순서 앞으로 가져오기', enabled: overOn, run: () => zItem(true) });
+  addCmd({ id: 'video.layerUp', title: '고른 레이어 한 칸 앞으로', menu: null, group: 'item', keys: 'Ctrl+]', words: '위로 순서', enabled: overOn, run: () => zStep(1) });
+  addCmd({ id: 'video.layerDown', title: '고른 레이어 한 칸 뒤로', menu: null, group: 'item', keys: 'Ctrl+[', words: '아래로 순서', enabled: overOn, run: () => zStep(-1) });
+  addCmd({ id: 'video.layerBottom', title: '고른 레이어 맨 뒤로', menu: null, group: 'item', keys: 'Ctrl+Shift+[', words: '맨 아래 순서 뒤로 보내기', enabled: overOn, run: () => zItem(false) });
+  addCmd({ id: 'video.addPicked', title: '보관함에서 고른 것을 장면으로 (영상은 클립, 소리는 소리 줄)', menu: '영상', group: 'in', enabled: () => picked.size > 0, run: () => placeFromBin([...picked]) });
   addCmd({ id: 'video.import', title: '영상·움짤 파일 불러오기… (영상은 클립 하나로)', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: 'mp4 gif webp 불러오기 클립', run: () => importClip() });
   addCmd({ id: 'video.importFrames', title: '영상을 한 장씩 장면으로 풀어 불러오기…', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: 'mp4 프레임 움짤처럼 장면 나누기', run: () => importClip(true) });
   addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const s = ensureSeq(), id = uid('a'); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
@@ -2422,7 +2538,9 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', group: 'add', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
   addCmd({ id: 'video.addEmoji', title: '지금 시각에 이모지 얹기…', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '스티커 하트 emoji', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const d = dialog({ title: '이모지 얹기', body: h('div.emoji-grid', null, fxLib().EMOJIS.map(em => h('button.emoji', { 'aria-label': em, onclick: () => { d.close(); addTextOver({ text: em, sw: 0, bold: false, y: 40, fs: 14, aloop: { n: 'pulse', d: 1.2 } }, '이모지 얹기'); wantFocus = null; } }, em))), buttons: [{ label: '닫기' }] }); } });
-  addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: () => { const s = seqOf(), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); let last = null; [...picked].forEach((id, i) => { last = { id: uid('o'), mediaId: id, t0, dur: +Math.min(2, Math.max(0.5, T - t0)).toFixed(2), x: 50 + i * 3, y: 50 + i * 3, size: 30, opacity: 1 }; (s.overs || (s.overs = [])).push(last); ensureBitmap(id); }); if (last) V.focus = { k: 'over', id: last.id }; commit('그림 얹기'); } });
+  addCmd({ id: 'video.addOver', title: '보관함에서 고른 그림을 장면 위에 얹기', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '로고 스티커 워터마크 오버레이', enabled: () => picked.size > 0 && !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); let last = null;
+    for (const id of [...picked]) { const m = state.project.media.find(q => q.id === id); if (!isAvMedia(m)) continue; const f = await binFile(m); if (!f) continue; if (m.type === 'audio') await addSounds([{ blob: f, name: m.name, t0: V.t }], '소리 넣기'); else await addOverClip(f); }   // 영상은 위 레이어 영상으로, 소리는 소리 줄로
+    pics().forEach((id, i) => { last = { id: uid('o'), mediaId: id, t0, dur: +Math.min(2, Math.max(0.5, T - t0)).toFixed(2), x: 50 + i * 3, y: 50 + i * 3, size: 30, opacity: 1 }; (s.overs || (s.overs = [])).push(last); ensureBitmap(id); }); if (last) { V.focus = { k: 'over', id: last.id }; commit('그림 얹기'); } } });
   vpicInit({ V, grabbing, draw, inRoom, seqOf, total, picTargets });   // 그림 쪽 더하기의 명령 (영상 얹기·색 보정·서서히 바뀌는 빠르기)
   addCmd({ id: 'video.capsPerScene', title: '장면마다 자막 한 줄씩 만들기', menu: '영상', group: 'cap', sub: '더 얹기·자막', words: '자막 한꺼번에 장면별', enabled: any, run: capsPerScene });
   addCmd({ id: 'video.srtIn', title: 'SRT 자막 파일 불러오기…', menu: '영상', group: 'cap', sub: '더 얹기·자막', words: 'srt vtt 자막 파일 열기', enabled: () => inRoom() || !!seqOf(), run: srtIn });

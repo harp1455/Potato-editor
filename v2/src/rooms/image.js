@@ -6,7 +6,7 @@ import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
 import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
-import { fromDrop, fromPicker, isImage, clearStealth, download, saveFiles } from '../core/files.js';
+import { fromDrop, fromPicker, isImage, isAvFile, clearStealth, download, saveFiles } from '../core/files.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
 import { addCmd, run, keyName, keysOf, baseKey, cmds, roomOf, cmd, canRun } from '../core/cmd.js';
 import { CURVE0, curveAt, advOn, advRun, advCached, keyOf as advKey, preKey, cmOn, cubeWait, glMax, tidyAdv, CM_KEYS } from './adjfx.js';
@@ -519,6 +519,7 @@ export async function importFiles(files, o) { return importList(byName(files).ma
 export const importList = (items, o) => pendRec(importList0(items, o));
 async function importList0(items, { toCanvas = false, asNew = false, lib = false } = {}) {
   items = await psdTake(items, lib); if (!items.length && items.jobs) return;   // PSD는 레이어째 새 그림판으로 (보관함에만 넣을 때는 합친 그림 한 장으로)
+  const av = items.filter(i => isAvFile(i.file) && !isImage(i.file)); if (av.length) { const keep = items.filter(i => !av.includes(i)); const r = await importItems(av); if (r.made.length) { commit(`영상·소리 ${r.made.length}개 넣기`); toast(`영상·소리 파일 ${r.made.length}개는 보관함에 넣었어요. 영상 작업실에서 써요.`); } items = Object.assign(keep, { jobs: items.jobs }); if (!items.length) return; }
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   if (!toCanvas || !canvasOf()) keepRedo(state.project.activeCanvas);   // 새 탭·보관함에만 넣으면 지금 그림판은 그대로라 다시 하기도 남겨요 (보관함에 그림이 들어가기 전에)
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
@@ -532,7 +533,7 @@ async function importList0(items, { toCanvas = false, asNew = false, lib = false
   if (toCanvas) return putLayers(made, label);
   commit(label);
 }
-const mediaById = id => state.project.media.find(m => m.id === id);
+const mediaById = id => state.project.media.find(m => m.id === id && m.type !== 'video' && m.type !== 'audio');   // 보관함의 영상·소리 파일은 그림판에 못 올려요
 const baseName = n => n.replace(/\.[a-z0-9]+$/i, '');
 // 그림마다 새 그림판(탭)으로 열고 첫 그림판을 보여요. c.src = 그 그림판을 연 그림 (내보낼 때 이름·폴더·원래 형식을 따라요)
 function openTabs(ms, label) {

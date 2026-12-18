@@ -1,7 +1,7 @@
 // 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기, 찾기(이름·폴더·프롬프트)와 거르기
 // 두 번 누르기·Enter·우클릭은 지금 작업실에 맞게 해요 (이미지: 레이어로, 컷: 컷으로, 영상: 장면으로)
 import { h, icon, fmtKeys } from './dom.js';
-import { state, emit, onChange, folders, folderById, folderPath, commit } from '../core/store.js';
+import { state, emit, onChange, folders, folderById, folderPath, commit, isAvMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName, keysOf } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
@@ -22,6 +22,11 @@ let pidNow = null;
 onChange(() => { const id = state.project && state.project.id; if (id !== pidNow) { pidNow = id; picked.clear(); anchor = null; lastFold = null; Object.assign(Q, Q0); } });   // 찾기·거르기도 풀어요
 const MEDIA = 'application/x-potato-media', MEDIAS = 'application/x-potato-medias', FOLDER = 'application/x-potato-folder';
 const mediaOf = id => state.project.media.find(m => m.id === id) || null;
+// 고른 것 가운데 그림만 (영상·소리 파일은 그림판·컷·스티커에 못 써요)
+export const picOnly = ids => [].concat(ids).filter(id => { const m = mediaOf(id); return m && !isAvMedia(m); });
+export const pics = () => picOnly([...picked]);
+const avOnly = ids => [].concat(ids).filter(id => isAvMedia(mediaOf(id)));
+const durText = d => (d >= 60 ? `${Math.floor(d / 60)}:${String(Math.floor(d % 60)).padStart(2, '0')}` : `${(+d || 0).toFixed(1)}초`);
 const room = () => settings.get('room');
 let CUT = null, VID = null;   // 컷·영상 작업실 (서로 불러 쓰는 고리를 피해 나중에 붙여요)
 const rooms = () => Promise.all([CUT || import('../rooms/cut.js').then(m => (CUT = m)), VID || import('../rooms/video.js').then(m => (VID = m))]);
@@ -30,18 +35,20 @@ const rooms = () => Promise.all([CUT || import('../rooms/cut.js').then(m => (CUT
 export async function importInto(items, base = null) {
   items = await (await import('../rooms/imgpsd.js')).psdTake(items, room() !== 'image');   // PSD: 이미지 작업실에서는 레이어째 새 그림판으로, 다른 작업실에서는 합친 그림 한 장으로
   if (items.bad) toast(`풀지 못한 ZIP ${items.bad}개는 건너뛰었어요. 망가졌거나 암호가 걸린 ZIP일 수 있어요.`, 'err');
-  if (!items.length) { if (!items.jobs && !items.bad) toast('넣을 그림이 없어요. PNG, JPG, WebP 같은 그림 파일이나 그림이 든 ZIP만 넣을 수 있어요.', 'err'); return []; }
-  const b = items.length > 3 ? busy(`그림을 넣는 중이에요. 0 / ${items.length}`) : null;
-  const { made, failed } = await importItems(items, base, (i, n) => b && b.set(`그림을 넣는 중이에요. ${i} / ${n}`));
-  if (made.length) commit(made.length > 1 ? `그림 ${made.length}장 넣기` : '그림 넣기');
+  if (!items.length) { if (!items.jobs && !items.bad) toast('넣을 파일이 없어요. 그림(PNG, JPG, WebP), 영상(MP4, WebM, MOV), 소리(MP3, WAV, M4A) 파일이나 그림이 든 ZIP을 넣어 주세요.', 'err'); return []; }
+  const b = items.length > 3 ? busy(`파일을 넣는 중이에요. 0 / ${items.length}`) : null;
+  const { made, failed } = await importItems(items, base, (i, n) => b && b.set(`파일을 넣는 중이에요. ${i} / ${n}`));
+  const nv = made.filter(m => m.type === 'video').length, na = made.filter(m => m.type === 'audio').length, np = made.length - nv - na;
+  const what = [np && `그림 ${np}장`, nv && `영상 ${nv}개`, na && `소리 ${na}개`].filter(Boolean).join(', ');
+  if (made.length) commit(made.length > 1 ? `${what} 넣기` : nv ? '영상 넣기' : na ? '소리 넣기' : '그림 넣기');
   const dirs = new Set(items.map(i => i.dir).filter(Boolean)).size;
-  const msg = made.length ? `그림 ${made.length}장을 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') : '';
-  if (b) b.done(msg); else if (failed.length === 0 && made.length > 1) toast(msg);
+  const msg = made.length ? `${what}을 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
+  if (b) b.done(msg); else if (failed.length === 0 && (made.length > 1 || nv || na)) toast(msg);
   if (failed.length) toast(`열 수 없는 파일 ${failed.length}개는 건너뛰었어요.`, 'err');
   return made;
 }
 function pick(dir) {
-  const i = h('input', { type: 'file', accept: 'image/*,.zip', multiple: true });   // ZIP도 골라요 (풀어서 'ZIP 이름' 폴더로)
+  const i = h('input', { type: 'file', accept: 'image/*,video/*,audio/*,.zip,.mkv,.mov,.m4v,.mp3,.wav,.m4a,.flac,.ogg', multiple: true });   // ZIP도 골라요 (풀어서 'ZIP 이름' 폴더로)
   if (dir) { i.webkitdirectory = true; i.removeAttribute('accept'); }
   i.onchange = async () => importInto(dir ? fromPicker(i.files) : await expandItems([...i.files].map(file => ({ file, dir: '' }))));
   i.click();
@@ -118,14 +125,17 @@ async function removeAsk(ids, inBin = false) {
 // 일괄 처리 작업실에서 이 그림들(picked)·폴더·보관함 전체(all)를 대상으로 (일괄 처리가 설정을 따라가요)
 const batchOn = from => { settings.set('batch', { ...(settings.get('batch') || {}), from }); settings.set('room', 'batch'); };
 // 그림마다 새 그림판(탭)으로 열고 이미지 작업실로 가요 (한 번에 열 수 있는 수는 이미지 작업실이 정해요)
-function openNew(ids) { const ms = ids.map(mediaOf).filter(Boolean); if (ms.length) openMedias(ms.map(m => m.id)); return ms.length; }
+function openNew(ids) { const ms = picOnly(ids).map(mediaOf).filter(Boolean); if (!ms.length && avOnly(ids).length) { toast('영상·소리 파일은 이미지 작업실에서 열 수 없어요. 영상 작업실에서 써 주세요.'); return 0; } if (ms.length) openMedias(ms.map(m => m.id)); return ms.length; }
 // 지금 작업실에 놓기: 이미지·캐릭터 → 지금 그림판에 레이어로, 컷 → 페이지에(고른 컷이 있으면 그 컷에), 영상 → 장면으로(고른 장면 뒤나 재생 막대 자리에),
 // 일괄 처리 → 이미지 작업실에서 새 그림판으로
 export async function place(ids) {
   ids = [].concat(ids).filter(mediaOf); if (!ids.length) return;
   const r = room(); await rooms();
+  if (r === 'video') return VID.placeFromBin(ids);   // 고른 장면 뒤나 재생 막대 자리에 끼우고 그 장면으로 가요 (영상은 클립으로, 소리는 소리 줄에)
+  const av = avOnly(ids); ids = picOnly(ids);
+  if (av.length) toast(`영상·소리 파일 ${av.length}개는 영상 작업실에서만 쓸 수 있어요.` + (ids.length ? ' 그림만 놓았어요.' : ' 위쪽 영상 탭으로 가서 두 번 누르거나 아래 줄로 끌어 놓아 주세요.'));
+  if (!ids.length) return;
   if (r === 'cut') return CUT.placeInCut(ids);
-  if (r === 'video') return VID.placeScenes(ids);   // 고른 장면 뒤나 재생 막대 자리에 끼우고 그 장면으로 가요
   if (r === 'batch') { if (openNew(ids) === 1) toast('이미지 작업실에서 열었어요.'); return; }   // 여러 장이면 이미지 작업실이 '그림판 N개를 열었어요'라고 알려 줘요
   placeMedias(ids);   // 한 번에 12장까지는 이미지 작업실이 정하고, 남은 장수도 알려 줘요
 }
@@ -192,10 +202,11 @@ async function alphaWork() {
 // 컷 작업실에서 '한 번 누르면 놓기'(8.x 방식)를 켰는지 (설정 → 화면)
 const quickPlace = () => room() === 'cut' && settings.get('binClick') === 'place';
 function mediaEl(m, siblings) {
-  const on = picked.has(m.id), no = ORDER.get(m.id), used = USED.has(m.id), r = room(), isA = m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
-  const twiceHint = r === 'cut' ? (quickPlace() ? '누르면 컷으로 놓여요' : '두 번 누르면 컷으로 놓여요') : r === 'video' ? '두 번 누르면 장면으로 들어가요' : r === 'batch' ? '두 번 누르면 이미지 작업실에서 열어요' : '두 번 누르면 레이어로 올라가요';
+  const on = picked.has(m.id), no = ORDER.get(m.id), used = USED.has(m.id), r = room(), isA = isAvMedia(m) ? false : m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
+  const av = isAvMedia(m), kindWord = m.type === 'audio' ? '소리' : '영상';
+  const twiceHint = av ? (r === 'video' ? (m.type === 'audio' ? '두 번 누르면 재생 막대 자리에 소리로 들어가요' : '두 번 누르면 영상 클립으로 들어가요') : '영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요') : r === 'cut' ? (quickPlace() ? '누르면 컷으로 놓여요' : '두 번 누르면 컷으로 놓여요') : r === 'video' ? '두 번 누르면 장면으로 들어가요' : r === 'batch' ? '두 번 누르면 이미지 작업실에서 열어요' : '두 번 누르면 레이어로 올라가요';
   return h('button.media' + (on ? '.on' : ''), {
-    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${m.w} × ${m.h}` + (m.meta ? '\nNAI 정보가 들어 있어요' : '') + (used ? '\n그림판·컷·장면에서 쓰는 중이에요' : '') + (isA ? '\n배경이 투명한 그림이라 컷 위에 놓으면 그 컷에 겹쳐져요' : '') + `\n${twiceHint}. F2 이름 바꾸기, Delete 보관함에서 빼기`,
+    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${av ? `${kindWord} ${durText(m.dur)}${m.w ? ` · ${m.w} × ${m.h}` : ''}` : `${m.w} × ${m.h}`}` + (m.meta ? '\nNAI 정보가 들어 있어요' : '') + (used ? '\n그림판·컷·장면에서 쓰는 중이에요' : '') + (isA ? '\n배경이 투명한 그림이라 컷 위에 놓으면 그 컷에 겹쳐져요' : '') + `\n${twiceHint}. F2 이름 바꾸기, Delete 보관함에서 빼기`,
     onclick: e => {
       const twice = lastClick.id === m.id && Date.now() - lastClick.t < 450, mod = e.shiftKey || e.ctrlKey || e.metaKey; lastClick = { id: m.id, t: Date.now() }; lastFold = m.folder || null;
       if (twice && !mod) { lastClick = { id: null, t: 0 }; if (!quickPlace()) place([m.id]); return; }   // 세 번째 누르기는 새로 세요
@@ -217,8 +228,8 @@ function mediaEl(m, siblings) {
         { label: many ? `스티커 ${ids.length}개로 넣기` : '스티커로 넣기', disabled: !cmd('cut.addPic') || !canRun(cmd('cut.addPic')), run: () => run('cut.addPic') },
         many && { label: `고른 ${ids.length}장을 번호 차례로 세로로 쌓기…`, disabled: !cmd('cut.stack') || !canRun(cmd('cut.stack')), run: () => run('cut.stack') },
       ] : r === 'video' ? [
-        { label: many ? `장면 ${ids.length}개로 넣기` : '장면으로 넣기', keys: 'Enter', run: () => place(ids) },
-        { label: '지금 장면 위에 얹기', disabled: !cmd('video.addOver') || !canRun(cmd('video.addOver')), run: () => run('video.addOver') },
+        { label: avOnly(ids).length === ids.length ? (many ? `${ids.length}개를 영상 줄에 넣기` : m.type === 'audio' ? '재생 막대 자리에 소리로 넣기' : '영상 클립으로 넣기') : many ? `장면 ${ids.length}개로 넣기` : '장면으로 넣기', keys: 'Enter', run: () => place(ids) },
+        { label: avOnly(ids).length ? '지금 시각에 위 레이어로 얹기' : '지금 장면 위에 얹기', disabled: !cmd('video.addOver') || !canRun(cmd('video.addOver')), run: () => run('video.addOver') },
       ] : r === 'batch' ? [] : [{ label: many ? `레이어 ${Math.min(12, ids.length)}개로 올리기` : '레이어로 올리기', keys: 'Enter', run: () => place(ids) }];
       const inImage = r === 'image' || r === 'character';
       showMenu([
@@ -240,7 +251,7 @@ function mediaEl(m, siblings) {
     },
   }, h('span.media-pic', null, h('img', { src: state.thumbs.get(m.id) || '', alt: '', loading: 'lazy' }),
     no && h('span.media-order', { 'aria-label': `${no}번째로 고름` }, String(no)),
-    h('span.media-tags', null, used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
+    h('span.media-tags', null, av && tag(`${kindWord} ${durText(m.dur)}`, 'av', `${kindWord} 파일이에요. 영상 작업실에서 써요`), used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), !av && isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
   m.meta && h('span.media-meta', { 'aria-label': 'NAI 정보 있음' }), h('span.media-name', null, m.name));
 }
 const grid = list => { if (HIT) list = list.filter(m => HIT.has(m.id)); return list.length ? h('div.media-grid', null, list.map(m => mediaEl(m, list))) : null; };
@@ -387,7 +398,7 @@ function treeEl() {
     oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '그림 넣기…', run: () => pick(false) }, { label: '폴더째 넣기…', run: () => pick(true) }, { label: '새 폴더…', run: () => run('bin.newFolder') }, '-', { label: '찾기…', keys: keysOf('bin.find'), run: focusFind }, { label: '거르기: NAI 정보 있는 그림만', checked: Q.nai, run: () => run('bin.filterNai') }, { label: '거르기: 안 쓰는 그림만', checked: Q.use === 'unused', run: () => run('bin.filterUnused') }, ...(finding() ? [{ label: '찾기·거르기 풀기', run: clearFind }] : []), '-', { label: finding() ? '찾은 그림 모두 고르기' : '모두 고르기', keys: 'Ctrl+A', disabled: !all.length, run: () => run('bin.pickAll') }, { label: '고르기 풀기', keys: 'Escape', disabled: !picked.size, run: () => run('bin.unpick') }, '-', ...sortItems().map(x => ({ ...x, label: '차례: ' + x.label, disabled: all.length < 2 })), '-', { label: '보관함 전체를 폴더째 저장…', disabled: !all.length, run: () => run('bin.saveAll') }, { label: '보관함 전체 일괄 처리…', disabled: !all.length, run: () => batchOn('all') }, { label: '모든 그림의 NAI 정보 지우기', disabled: !mayMeta(all), run: () => stripAsk(all, '보관함의 모든') }], e.clientX, e.clientY); },
     onclick: e => { if (e.target === tree && picked.size) { picked.clear(); emit(); } },
   }), null);
-  if (!all.length && !roots.length) tree.append(h('p.empty', null, '그림이나 폴더를 여기로 끌어다 놓으세요. 폴더째 넣으면 하위 폴더까지 그 모양 그대로 들어와요.'));
+  if (!all.length && !roots.length) tree.append(h('p.empty', null, '그림이나 폴더를 여기로 끌어다 놓으세요. 폴더째 넣으면 하위 폴더까지 그 모양 그대로 들어와요. 영상·소리 파일도 넣어 두었다가 영상 작업실에서 써요.'));
   else if (HIT && !HIT.size) tree.append(h('p.empty', null, Q.text.trim() ? `'${Q.text.trim()}'${Q.nai || Q.use ? '(거르기와 함께)' : ''}에 맞는 그림이 없어요. ` : '거르기에 맞는 그림이 없어요. ', h('button.btn.small', { onclick: clearFind }, '찾기·거르기 풀기')));
   else tree.append(...roots.map(f => folderEl(f, 0)).filter(Boolean), grid(loose) || '');
   return tree;
@@ -422,7 +433,7 @@ export const binPanel = {
     [...picked].forEach(id => { if (!p.media.some(m => m.id === id && !m.hidden)) picked.delete(id); });
     USED = usedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
     const bar = h('div.bin-bar', { style: 'flex-wrap:wrap' },
-      h('button.icon-btn', { title: '그림 넣기', 'aria-label': '그림 넣기', onclick: () => pick(false) }, icon('imagePlus')),
+      h('button.icon-btn', { title: '파일 넣기 (그림·영상·소리)', 'aria-label': '그림 넣기', onclick: () => pick(false) }, icon('imagePlus')),
       h('button.icon-btn', { title: '폴더째 넣기 (하위 폴더까지 그대로)', 'aria-label': '폴더째 넣기', onclick: () => pick(true) }, icon('folderIn')),
       h('button.icon-btn', { title: '새 폴더', 'aria-label': '새 폴더', onclick: () => run('bin.newFolder') }, icon('folderPlus')),
       h('button.icon-btn', { title: 'R2에서 그림 가져오기 (Cloudflare R2)', 'aria-label': 'R2에서 그림 가져오기', onclick: () => run('r2.open') }, icon('cloud')),

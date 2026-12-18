@@ -331,7 +331,7 @@ function pickPic(title) {
   return new Promise(res => {
     let done = false, d = null; const fin = v => { if (done) return; done = true; if (d) d.close(); res(v); };
     const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': '그림 파일', onchange: async () => { const f = fileIn.files[0]; if (!f) return; try { fin({ pic: toCan(await createImageBitmap(f)), name: f.name.replace(/\.[a-z0-9]+$/i, '') }); } catch (_) { toast('이 그림 파일은 열 수 없어요.', 'err'); } } });
-    const cvs = state.project.canvases || [], media = (state.project.media || []).filter(m => !m.hidden).slice(0, 240);
+    const cvs = state.project.canvases || [], media = (state.project.media || []).filter(m => !m.hidden && m.type !== 'video' && m.type !== 'audio').slice(0, 240);
     d = dialog({ title, wide: true, onClose: () => { if (!done) { done = true; res(null); } }, body: h('div.aiv-pick', null,
       h('h3.sec', null, '열린 그림판'), cvs.length ? h('div.btn-row.wrap', null, cvs.map(x => h('button.btn.small', { onclick: async () => fin({ pic: await flatten(x), name: x.name }) }, x.name))) : h('p.empty', null, '열린 그림판이 없어요.'),
       h('h3.sec', null, '보관함'), media.length ? h('div.aiv-pick-grid', null, media.map(m => h('button.aiv-pick-item', { title: m.name, 'aria-label': `보관함 그림 ${m.name}`, onclick: async () => { const b = await ensureBitmap(m.id); if (b) fin({ pic: toCan(b), name: m.name.replace(/\.[a-z0-9]+$/i, '') }); else toast('그림을 읽지 못했어요.', 'err'); } }, h('img', { src: state.thumbs.get(m.id) || '', alt: '' }), h('span', null, m.name)))) : h('p.empty', null, '보관함이 비어 있어요.'),

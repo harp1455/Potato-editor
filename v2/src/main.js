@@ -16,7 +16,7 @@ import { registerBinCmds, importInto } from './ui/bin.js';
 import { askLeave } from './ui/leave.js';
 import { batchRoom, registerBatchCmds } from './rooms/batch.js';
 import { registerR2Cmds } from './ui/r2.js';
-import { videoRoom, registerVideoCmds, addScenes } from './rooms/video.js';
+import { videoRoom, registerVideoCmds, addScenes, placeFromBin } from './rooms/video.js';
 import { registerGeminiCmds } from './ui/geminitools.js';
 import { registerVsubCmds } from './ui/vsub.js';
 import { characterRoom, registerCharCmds } from './rooms/character.js';
@@ -391,6 +391,8 @@ function helpSections() {
       ['장면', '보관함 그림을 두 번 누르거나 Enter·우클릭으로 넣으면 고른 장면 바로 뒤에, 고른 장면이 없으면 재생 막대에서 가까운 장면 경계에 들어가요. 아래 장면 줄로 끌어 놓으면 놓은 자리에 끼워져요. 넣은 장면은 골라 둬서 다음 것이 그 뒤에 이어 붙어요. 가운데에 끼워도 뒤의 글자·자막·소리 시각은 그대로예요. 장면마다 길이, 겹쳐 바뀜, 화면 움직임을 정해요.'],
       ['되돌리기', `${K('edit.undo')}는 영상 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 이 작업실에서 되돌아가지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 영상 작업실의 다시 하기는 그대로 남아요.`],
       ['파일 넣기', `${K('video.open')}로, 또는 컴퓨터에서 끌어 놓아서 그림·영상·움짤·소리 파일을 바로 넣어요. 장면 줄에 놓으면 놓은 자리에 끼워 넣고, 소리는 놓은 시각의 소리 줄에 들어가요(미리보기에 놓으면 재생 막대 자리에). 메뉴 영상의 맨 위에도 있어요.`],
+      ['레이어', '시간 막대는 애프터 이펙트·프리미어처럼 레이어마다 한 줄이에요. 위 칸은 자막 → 얹은 글자·그림·영상(위 줄일수록 화면 앞) → 효과, 가운데는 장면 줄, 아래는 소리 줄이에요. 왼쪽 이름표의 눈은 숨기기(내보낼 때도 빠져요), 스피커는 소리 끄기, 자물쇠는 잠그기(실수로 옮기거나 미리보기에서 집히지 않게)예요. 얹은 것의 이름표를 위아래로 끌거나 Ctrl+]·Ctrl+[(Shift와 함께면 맨 앞·맨 뒤)로 앞뒤 순서를 바꿔요. 이름표를 두 번 누르면 이름을 바꿔요. 미리보기와 시간 막대 사이 손잡이를 끌면 시간 막대 높이가 바뀌어요.'],
+      ['보관함의 영상·소리', '영상(MP4·WebM·MOV)과 소리(MP3·WAV·M4A) 파일도 보관함에 넣어 둬요. 영상 작업실에서 두 번 누르거나 장면 줄·소리 줄로 끌어 놓으면 영상은 클립으로, 소리는 놓은 시각의 소리 줄로 들어가요. 우클릭의 \'지금 시각에 위 레이어로 얹기\'는 영상을 장면 위 레이어로 얹어요.'],
       ['시간 막대', '장면을 누르면 고르면서 누른 자리로 가요. 장면을 끌면 순서가, 장면 경계를 끌면 길이가 바뀌어요(재생 막대에 붙어요. Alt를 누르면 안 붙어요). 위 눈금을 누르거나 끌면 그 시각으로 가요. Ctrl+휠이나 -·+로 크게·작게, \\로 전체를 봐요.'],
       ['재생', 'Space 재생·멈춤, ←·→ 한 장씩(Shift와 함께면 5장), ↑·↓ 앞뒤 장면 경계, Home·End 처음·끝. J·K·L은 거꾸로·멈춤·빨리 감기예요(또 누르면 더 빨라져요).'],
       ['장면 다루기', `${K('video.selectAll')} 모두 고르기, Esc 고르기 풀기, ${K('video.dup')} 복제, ${K('video.split')} 재생 막대 자리에서 나누기(Ctrl+K는 명령 찾기예요), Delete 지우기, ${K('video.addText')} 글자 얹기. 장면을 오른쪽 단추로 누르면 '누른 자리에서 나누기'도 있어요. 나누거나 복제해도 움직임이 끊기지 않고 따로 고쳐져요.`],
@@ -745,7 +747,7 @@ function newDialog() {
     if (!items || !items.length) { toast(`'${name}'${eul(name)} 시작했어요.` + (r.reused ? ' 비어 있던 작업 자리를 그대로 썼어요.' : '')); return; }
     const made = await importInto(items);
     if (made.length && room === 'image') openMedia(made[0].id);
-    else if (made.length && room === 'video') addScenes(made.map(m => m.id));
+    else if (made.length && room === 'video') placeFromBin(made.map(m => m.id), undefined, 0);
   }
 }
 

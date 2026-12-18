@@ -106,7 +106,7 @@ export function codesDialog(init = {}) {
     keep(); draw();
   }
   const pickFiles = folder => { const i = h('input', { type: 'file', multiple: true, accept: 'image/*', style: 'display:none', ...(folder ? { webkitdirectory: '' } : {}) }); i.onchange = () => { addSources(fromPicker(i.files).map(srcOfFile)); i.remove(); }; document.body.append(i); i.click(); };
-  const fromBin = () => { const ms = state.project.media.filter(m => picked.has(m.id) && !m.hidden); if (!ms.length) { toast('보관함에서 그림을 먼저 골라 주세요.'); return; } addSources(ms.map(srcOfMedia)); };
+  const fromBin = () => { const ms = state.project.media.filter(m => picked.has(m.id) && !m.hidden && m.type !== 'video' && m.type !== 'audio'); if (!ms.length) { toast('보관함에서 그림을 먼저 골라 주세요.'); return; } addSources(ms.map(srcOfMedia)); };
   const fromR2Media = () => { const dir = dirNow(), ms = r2Media().filter(m => m.r2.pf === T.r2.pf && dir && m.r2.k.startsWith(dir)); if (!ms.length) { toast('이 작품 폴더에서 가져온 그림이 보관함에 없어요.'); return; } addSources(ms.map(srcOfMedia)); };
   const chosen = id => { const l = F.get(id) || []; return l.length === 1 ? l[0] : l.length > 1 && P.has(id) ? l[P.get(id)] : null; };
   const thumb = s => { if (!s.file) return null; if (!s.url) { s.url = URL.createObjectURL(s.file); urls.push(s.url); } return h('img.ic-th', { src: s.url, alt: '' }); };
