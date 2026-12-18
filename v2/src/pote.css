@@ -344,3 +344,8 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .ic-done { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; } .ic-dlg .r2-rows.tall { min-height: 140px; } .ic .r2-form select.text, .ic .r2-form input.text { flex: 1; min-width: 0; }
 .ic-dlg .dlg-body { flex: 1; }
 .ic-grip { cursor: grab; color: var(--dim); padding: 0 4px 0 0; user-select: none; } .ic-arow.over { outline: 1px dashed var(--potato); outline-offset: -2px; } .ic-frow.new { grid-template-columns: 58px 1fr 92px auto; } .ic-back { grid-column: 1 / -1; } .ic-ask select.text { width: 100%; }
+
+/* MV scoped preset dialog */
+.mv-preset-dialog { display:grid; gap:10px; }
+.mv-part-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 6px; }
+.mv-part-grid label:has(input:disabled) { opacity:.56; }
