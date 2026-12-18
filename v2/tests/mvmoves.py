@@ -47,7 +47,9 @@ with sync_playwright() as pw:
         page.locator('.vid-chip.over').first.click()
         pick('프레임 연출','rise')
         assert P(T+'.mvCue')=='rise' and P(R,.25)!=plain[1]
-        held=[P(R,1.5),P(R,2.9)];assert held[0]==held[1], '다 나온 뒤에는 멈춰 있어야 해요'
+        assert P(R,1.5)!=P(R,2.9), '다 나온 뒤에도 천천히 움직여야 해요'
+        edit('잔움직임',0);assert P(T+'.mvAlive')==0 and P(R,1.5)==P(R,2.9), '잔움직임을 0으로 두면 멈춰요'
+        held=[P(R,1.5),P(R,2.9)]
         pick('글자 순서','back');edit('글자 간격',200)
         assert P(T+'.mvOrder')=='back' and P(T+'.mvStep')==200
         a=P(R,.3);pick('글자 순서','');assert P(T+'.mvOrder === undefined') and P(R,.3)!=a

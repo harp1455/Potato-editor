@@ -4,12 +4,12 @@ import { MOVES, moveBox, drawMove, moveLength, rank } from './mvmoves.js';
 export const CUES = [
   ['glide','01 · 방향을 바꾸는 시차',48,'both','꽃은 그대로 두고 의자나 중경에 적용해 보세요.','a'],
   ['letters','01 · 교차하는 세 박자',45,'text','앞 세 글자가 0·10·18프레임에 위아래에서 합류해요.','ao'],
-  ['paper','01 · 위에서 여는 띠',19,'text','글자 위치는 고정하고 띠와 글자를 위에서 아래로 열어요.','p'],
+  ['paper','01 · 위에서 여는 띠',19,'text','글자 위치는 고정하고 띠와 글자를 위에서 아래로 열어요.','pS'],
   ['star','02 · 중심에서 네 모서리',38,'both','작은 그림 또는 ✦ 한 글자를 화면 가운데 두세요. 13프레임에 네 개로 나뉘어요.','a'],
   ['settle','02 · 글자별 축소와 밑줄',40,'text','두 프레임씩 늦춰 축소하고 문장과 밑줄이 왼쪽으로 뻗어요.','ao'],
   ['dust','02 · 점등과 획 흩어짐',41,'text','짧은 문장용이에요. 40프레임째 획이 모두 사라져요.','o'],
-  ['film','02 · 가속 필름',45,'image','화면을 채운 얹는 그림을 아래로 반복 이동해요. 별도 자막은 고정됩니다.','ap'],
-  ['tape','02 · 오른쪽으로 여는 띠',29,'text','글자의 위치를 고정하고 왼쪽부터 검은 띠와 함께 열어요.','p'],
+  ['film','02 · 가속 필름',45,'image','화면을 채운 얹는 그림을 아래로 반복 이동해요. 별도 자막은 고정됩니다.','apS'],
+  ['tape','02 · 오른쪽으로 여는 띠',29,'text','글자의 위치를 고정하고 왼쪽부터 검은 띠와 함께 열어요.','pS'],
   ['duet','03 · 양쪽에서 합류',20,'text','왼쪽은 위에서, 오른쪽은 아래에서 모인 뒤 두 획이 교차해요.','a'],
   ['tiles','03 · 어긋난 활자판',17,'text','0·3·4·7·8·11·12·15·16프레임에 판이 하나씩 생겨요.','po'],
   ['bloom','03 · 세로로 펴기',36,'both','폭은 유지한 채 세로로 펼쳐지고 끝에서 아래로 밀려요.',''],
@@ -68,11 +68,25 @@ export function cueAt(o,age,fps){
     else if(mode==='loop'){if(f>=0)f=Math.min(f%span,len);}
     else if(mode==='bounce'&&f>=0){const u=f%(2*span);f=u<span?Math.min(u,len):Math.max(0,len-(u-span));}
   }
-  return {id:row[0],f:Math.round(f*1e6)/1e6,amount:bound(Number(o.mvAmount??100)/100,0,3)};
+  // After a cue has settled nothing stands completely still: a slow drift keeps the object alive.
+  const live=/[SL]/.test(row[5])?0:bound(Number(o.mvAlive??100)/100,0,4);
+  let seed=0;for(const ch of String(o.id||''))seed=(seed*31+ch.charCodeAt(0))%6283;
+  return {id:row[0],f:Math.round(f*1e6)/1e6,amount:bound(Number(o.mvAmount??100)/100,0,3),
+    live,clock:seconds*24,seed:seed/1000,left:o.dur>0?Math.max(0,(Number(o.dur)-seconds)*24*rate):1e9};
 }
 // Spatial tracks are applied before projection, also used by the editor selection box.
+const TAU=Math.PI*2;
+// Three slow waves with unrelated periods, so position and size never rest at the same moment.
+export function alive(geo,cue,w,h){
+  if(!cue.live)return geo;
+  const t=cue.clock||0,s=cue.seed||0,k=cue.live,z=1+.007*k*Math.sin(TAU*t/211+3.3*s);
+  return {...geo,cx:geo.cx+w*.0034*k*Math.sin(TAU*t/173+s),cy:geo.cy+h*.0048*k*Math.sin(TAU*t/131+2.1*s),hw:geo.hw*z,hh:geo.hh*z};
+}
 export function cueBox(geo,cue,w,h){
   if(!cue || cue.f<0)return geo;
+  return alive(cuePose(geo,cue,w,h),cue,w,h);
+}
+function cuePose(geo,cue,w,h){
   const {id,f,amount:k}=cue;
   if(designed.has(id))return moveBox(geo,cue,w,h);
   const res={...geo};
@@ -342,7 +356,7 @@ export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
   const draw=()=>g.drawImage(pic,-dw/2,-dh/2,dw,dh);
   if(designed.has(id)){
     drawMove(g,cue,{o,pic,dw,dh,w,h,em,getGlyphs,color:o.color||'#ffffff',paper:o.mvPaper||'#fffaf3',
-      accent:accentColor(o),order:o.mvOrder,step:stepOf(o)});
+      accent:accentColor(o),order:o.mvOrder,step:stepOf(o),left:cue.left});
     return true;
   }
   if(id==='glide'||id==='fan'||id==='bloom'){draw();return true;}

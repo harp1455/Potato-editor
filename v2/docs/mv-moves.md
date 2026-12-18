@@ -31,3 +31,6 @@
 
 ## 아직 확인하지 못한 것
 Windows 설치판, 사용자 PC의 실시간 재생 속도, 실제 한글 명조·고딕 글꼴(검증 환경에는 대체 글꼴만 있음), 소리가 있는 편집물에서의 박자 맞추기.
+
+## 6차: 고화질 원본에서 직접 잰 연출 8종과 잔움직임
+`stairs, spread, squash, converge, weave, popleave, brush, float`. 값과 재는 방법은 [mv-hd-notes.md](mv-hd-notes.md)에 있다. 모든 연출은 끝난 뒤에도 멈추지 않으며(`mvAlive`), 예외는 띠 두 종과 가속 필름이다.

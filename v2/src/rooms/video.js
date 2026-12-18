@@ -775,7 +775,7 @@ function mvSceneRows(PU,s,x) {
   ],!!g.look||!!f.kind);
 }
 
-const CUE_KEYS=['mvDelay','mvRate','mvPaper','mvAmount','mvEnd','mvRest','mvOrder','mvStep','mvAccent'];
+const CUE_KEYS=['mvDelay','mvRate','mvPaper','mvAmount','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'];
 const cueChoices=o=>CUES.filter(r=>r[3]==='both'||r[3]===(o.text!=null?'text':'image'));
 function pickCue(o,v) {
   if(v) o.mvCue=v; else delete o.mvCue;
@@ -801,7 +801,9 @@ function beatRows(PU,s,o) {
       h('div.field-row',null,
         num('재생 속도',o.mvRate??100,5,10,v=>set('mvRate',clamp(Math.round(v),10,400)),'%'),
         num('시작 지연',o.mvDelay??0,1,0,v=>set('mvDelay',clamp(Math.round(v),0,2400)),'f')),
-      has('a')?num('이동 거리',o.mvAmount??100,5,0,v=>set('mvAmount',clamp(Math.round(v),0,300)),'%'):null,
+      has('a')||!(endless||has('S'))?h('div.field-row',null,
+        has('a')?num('이동 거리',o.mvAmount??100,5,0,v=>set('mvAmount',clamp(Math.round(v),0,300)),'%'):null,
+        endless||has('S')?null:num('잔움직임',o.mvAlive??100,10,0,v=>set('mvAlive',clamp(Math.round(v),0,400)),'%')):null,
       has('s')||has('o')?h('div.field-row',null,
         has('o')?pickOne('글자 순서',o.mvOrder||'',ORDERS,v=>set('mvOrder',v)):null,
         has('s')?num('글자 간격',o.mvStep??100,10,0,v=>set('mvStep',clamp(Math.round(v),0,500)),'%'):null):null,
@@ -817,7 +819,7 @@ function beatRows(PU,s,o) {
       h('p.panel-note',null,endless?'24fps 기준 '+row[2]+'프레임마다 되풀이돼요 · 현재 영상 '+fpsOf(s)+'fps.':
         '24fps 기준 '+(+len.toFixed(1))+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
       h('div.btn-row',null,btn('이 구간 재생',()=>playSpan(o.t0,o.t0+o.dur)),btn('연출 끄기',()=>select(''))),
-      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.')
+      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.'+(endless||has('S')?'':' 연출이 끝난 뒤에도 아주 천천히 움직여요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
     ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
   ],!!row);
 }
@@ -1056,7 +1058,7 @@ function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] 
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
-const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
+const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
 pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
 export function wearLook(o, L) {
   const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }

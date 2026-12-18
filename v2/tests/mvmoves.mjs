@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CUES,cueAt,cueBox,cueLength,rateForBeats,letterAt} from '../src/core/mvbeats.js';
+import * as M from '../src/core/mvmoves.js';
+const near=(a,b,e=1e-3)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 import {MOVES,ENDS,ORDERS,rank,maxRank,moveLength,letterMove,punchScale,beatScale,stampScale,strobeOn} from '../src/core/mvmoves.js';
 const close=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 test('새 연출은 이름이 겹치지 않고 목록 끝에 이어진다',()=>{
- assert.equal(MOVES.length,22);assert.equal(CUES.length,35);
+ assert.equal(MOVES.length,30);assert.equal(CUES.length,43);
  assert.equal(new Set(CUES.map(r=>r[0])).size,CUES.length);
- for(const r of CUES){assert.equal(r.length,6);assert.ok(['text','image','both'].includes(r[3]));assert.match(r[5],/^[apcsoL]*$/);}
+ for(const r of CUES){assert.equal(r.length,6);assert.ok(['text','image','both'].includes(r[3]));assert.match(r[5],/^[apcsoLS]*$/);}
 });
 test('글자 순서는 빠짐없이 한 번씩, 마지막 자리와 길이가 맞는다',()=>{
  for(const [mode] of ORDERS)for(const n of [1,2,5,8,13]){
@@ -70,4 +72,47 @@ test('박자 맞추기: 한 번 도는 길이가 박 수와 같아진다',()=>{
 test('예전 13종은 글자 순서를 고르지 않으면 그대로다',()=>{
  for(let i=0;i<9;i++)assert.equal(rank(i,9,undefined),i);
  assert.equal(letterAt('tiles',3,9,7).a,1);
+});
+
+test('고화질 원본에서 잰 값이 그대로 들어 있다', () => {
+  // 笑止千万 (clip 2 f612–635): onsets 0,4,6,10,12 and a slide that still moves 18 frames in.
+  assert.deepEqual([0, 1, 2, 3, 4].map(M.stairsOnset), [0, 4, 6, 10, 12]);
+  near(M.stairsDrop(0), -.22); near(M.stairsDrop(2), -.125); near(M.stairsDrop(8), -.047);
+  assert.ok(M.stairsDrop(17) < M.stairsDrop(18));
+  // そう (f528–543): 468 px → 606 px from the middle.
+  near(1 - .228 * M.spreadLeft(0), 468 / 606, .004); near(M.spreadLeft(2), .418);
+  // collapse (f406–416): 339 → 181 px tall.
+  near(M.squashY(0), 339 / 181, .002); near(M.squashY(2), 238 / 181, .002); near(M.squashY(8), 1);
+  // 第六感 (clip 1): pops at 1.5×, leaves faster and faster.
+  near(M.popSize(0), 1.5); near(M.popSize(2), 1.1);
+  assert.ok(M.leaveRise(0) - M.leaveRise(1) > M.leaveRise(6) - M.leaveRise(7));
+  // write-on (f730–750) pauses between strokes, then ends full.
+  near(M.brushInk(4), M.brushInk(6)); near(M.brushInk(20), 1);
+  // tall letters (clip 1 f332–364) keep spreading and rising.
+  near(M.floatSpread(32), .083, .002); assert.ok(M.floatRise(400) > M.floatRise(399));
+});
+
+test('정지가 꼭 필요한 연출이 아니면 끝난 뒤에도 멈추지 않는다', async () => {
+  const B = await import('../src/core/mvbeats.js');
+  const geo = { cx: 640, cy: 360, hw: 200, hh: 40, rot: 0 };
+  for (const row of B.CUES) {
+    const o = { id: 'L1', mvCue: row[0], t0: 0, dur: 30 };
+    if (row[3] !== 'image') o.text = '가나다라';
+    const still = /[SL]/.test(row[5]);
+    let stops = 0, prev = null;
+    for (let fr = 0; fr <= 24 * 12; fr++) {
+      const sec = 8 + fr / 24, cue = B.cueAt(o, sec, 24);
+      assert.equal(cue.live, still ? 0 : 1, row[0]);
+      const b = B.alive(geo, cue, 1280, 720), now = [b.cx, b.cy, b.hw];
+      if (prev && now.every((v, i) => Math.abs(v - prev[i]) < 1e-9)) stops++;
+      prev = now;
+    }
+    if (!still) assert.equal(stops, 0, row[0] + ' stood still');
+  }
+  // The drift is small, depends only on time, and can be switched off.
+  const c = B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), b = B.alive(geo, c, 1280, 720);
+  assert.ok(Math.abs(b.cx - 640) < 5 && Math.abs(b.cy - 360) < 4 && Math.abs(b.hw - 200) < 2);
+  assert.deepEqual(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), 1280, 720), b);
+  assert.equal(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', mvAlive: 0, t0: 0, dur: 30 }, 9, 24), 1280, 720), geo);
+  assert.equal(B.cueAt({ id: 'L1', text: '가', mvCue: 'paper', t0: 0, dur: 30 }, 9, 24).live, 0);
 });

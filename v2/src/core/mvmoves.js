@@ -25,6 +25,15 @@ export const MOVES = [
   ['beat','공통 · 박자 맥박',12,'both','반 초마다 한 번 커졌다 돌아와요. 박자 맞추기와 함께 쓰세요.','aL'],
   ['drift','공통 · 느리게 떠다니기',96,'both','아주 천천히 떠다녀요. 배경 소품이나 제목에 숨을 넣어요.','aL'],
   ['polaroid','그림 · 사진처럼 내려놓기',22,'image','흰 틀을 두른 사진이 위에서 내려와 살짝 흔들리다 멈춰요.','ap'],
+  // Measured on the 1080p captures (native 24 Hz, lettering mostly animated on twos). See docs/mv-hd-notes.md.
+  ['stairs','04 · 계단처럼 내려앉기',34,'text','글자가 4·2프레임 간격으로 번갈아 나타나, 아래로 미끄러지며 자리를 잡아요.','ao'],
+  ['spread','04 · 가운데에서 벌어지기',16,'text','글자 크기는 그대로 두고 자리만 가운데에서 바깥으로 벌어져요.','a'],
+  ['squash','04 · 길게 늘었다 눌려 앉기',10,'both','세로로 길게 늘어난 채 나타나 눌리듯 제 모양이 돼요.','a'],
+  ['converge','04 · 흩어진 자리에서 모이기',10,'text','글자마다 다른 방향에서 와서 줄을 맞춰요.','a'],
+  ['weave','04 · 줄마다 엇갈려 흐르기',16,'text','홀수 줄과 짝수 줄이 서로 반대쪽에서 미끄러져 와요. 두 줄 이상에 쓰세요.','a'],
+  ['popleave','04 · 튀어나왔다 위로 떠나기',12,'text','크게 튀어나와 줄어들고, 클립이 끝나기 반 초 전부터 점점 빠르게 위로 떠나요.','ao'],
+  ['brush','04 · 붓으로 써 나가기',22,'text','왼쪽부터 획이 써지듯 드러나요.',''],
+  ['float','04 · 벌어지며 떠오르기',32,'text','글자 사이가 천천히 벌어지면서 위로 떠올라요. 클립 내내 이어져요.','aL'],
 ];
 export const ENDS = [['','끝 모습으로 멈춤'],['mirror','끝에서 거꾸로 나가기'],['exit','나갈 때만 (처음엔 다 보임)'],['loop','처음부터 반복'],['bounce','갔다가 돌아오기 반복']];
 export const ORDERS = [['','앞에서부터'],['back','뒤에서부터'],['center','가운데부터'],['edges','양 끝부터'],['random','섞어서']];
@@ -66,15 +75,56 @@ export function rank(i, n, mode) {
 export const maxRank = (n, mode) => n < 2 ? 0 : mode === 'center' || mode === 'edges' ? Math.floor((n - 1) / 2) : n - 1;
 
 // Per-letter cues: [delay between letters, time one letter needs]
-const LETTER = { rise:[1.2,10], type:[2,20], pop:[1.5,12], drop:[1.3,15], flip:[1.4,9], swing:[1.2,30], gather:[.5,16] };
+const LETTER = { rise:[1.2,10], type:[2,20], pop:[1.5,12], drop:[1.3,15], flip:[1.4,9], swing:[1.2,30], gather:[.5,16], popleave:[1.5,8] };
+// --- Measured channels (24 Hz frames; the captures step every 2 frames, values between are interpolated) ---
+const line = (keys, f) => {
+  if (f <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) if (f <= keys[i][0]) return mix(keys[i - 1][1], keys[i][1], (f - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]));
+  return keys[keys.length - 1][1];
+};
+// Clip 2 f612–635: onsets 0,4,6,10,12; drop in em above the resting place (glyph height 324–344 px).
+export const stairsOnset = j => 6 * Math.floor(j / 2) + 4 * (j % 2);
+export const stairsDrop = t => line([[0,-.22],[2,-.125],[4,-.09],[6,-.064],[8,-.047],[10,-.034],[12,-.024],[14,-.016],[16,-.009],[18,-.005],[22,0]], t);
+// Clip 2 f528–543: part of the final spread still missing. 468 px from the middle at first, about 606 px at rest.
+export const spreadLeft = f => line([[0,1],[2,.418],[4,.261],[6,.168],[8,.107],[10,.065],[12,.037],[14,.02],[18,0]], f);
+// Clip 2 f406–416: height 339,238,197,185,181 px and width 177,175,172,171,170 px.
+export const squashY = f => line([[0,1.873],[2,1.315],[4,1.088],[6,1.022],[8,1]], f);
+export const squashX = f => line([[0,1.041],[2,1.029],[4,1.012],[6,1.006],[8,1]], f);
+// Clip 2 f660–668: distance still to go, 81,29,14.5,7.7,3.5 px.
+export const convergeLeft = f => line([[0,1],[2,.36],[4,.18],[6,.095],[8,.043],[10,0]], f);
+// Clip 2 f596–610: columns 80,49,33,23,15,10,6,3 px away, glyphs about 95 px wide.
+export const weaveLeft = f => line([[0,.84],[2,.52],[4,.35],[6,.24],[8,.16],[10,.105],[12,.063],[14,.03],[16,0]], f);
+// Clip 1 f381–390 (every frame): size of a letter after it pops in.
+export const popSize = t => line([[0,1.5],[1,1.2],[2,1.1],[3,1.055],[4,1.03],[5,1.015],[7,1]], t);
+// Clip 1 f390–402: rise in em, by frames left before the cut (glyph about 110 px).
+export const leaveRise = left => line([[0,1.02],[1,.49],[2,.35],[3,.26],[4,.21],[5,.155],[6,.115],[7,.105],[8,.064],[9,.055],[10,.03],[11,.027],[12,.018],[14,0]], left);
+// Clip 2 f730–750: share of the ink on screen, every 2 frames.
+export const brushInk = f => line([[0,.05],[2,.13],[4,.31],[6,.31],[8,.44],[10,.59],[12,.72],[14,.82],[16,.9],[18,.91],[20,1]], f);
+// Clip 1 f332–364: a steady drift. Past 40 frames the pace eases to about a third so long clips stay on screen.
+const floatClock = f => f <= 40 ? Math.max(0, f) : 40 + .35 * (f - 40) + 13 * (1 - Math.exp(-(f - 40) / 20));
+export const floatSpread = f => .0026 * floatClock(f);   // span 994 → 1076 px in 32 frames
+export const floatRise = f => .0085 * floatClock(f);     // 34 px with 125 px letters
 // Real length in 24 Hz frames for n letters. Used by the end modes and the panel.
 export function moveLength(id, n, step = 1, mode) {
+  if (id === 'stairs') return stairsOnset(maxRank(Math.max(1, n), mode)) * step + 22;
   const q = LETTER[id]; if (!q) return moveMap.get(id)?.[2] ?? 0;
   return q[0] * step * maxRank(Math.max(1, n), mode) + q[1];
 }
 // j is the letter's place in the queue, i its place in the line (keeps the look stable when the order changes).
-export function letterMove(id, j, i, n, f, step = 1) {
+export function letterMove(id, j, i, n, f, step = 1, more = {}) {
   const q = LETTER[id], t = q ? f - j * q[0] * step : f, sign = i % 2 ? -1 : 1;
+  if (id === 'stairs') { const u = f - stairsOnset(j) * step; return { a: u >= 0 ? 1 : 0, y: stairsDrop(u) }; }
+  if (id === 'spread') return { a: f >= 0 ? 1 : 0, fan: -.228 * spreadLeft(f) };
+  if (id === 'converge') {
+    const ang = TAU * hash(i + 2, n + 5), far = .45 + .5 * hash(i + 9, n + 1), k = convergeLeft(f);
+    return { a: f >= 0 ? 1 : 0, x: Math.cos(ang) * far * k, y: Math.sin(ang) * far * .8 * k };
+  }
+  if (id === 'weave') { const d = ((more.li || 0) % 2 ? -1 : 1) * weaveLeft(f); return { a: f >= 0 ? 1 : 0, along: d }; }
+  if (id === 'popleave') {
+    const left = more.left ?? 1e9, speed = .28 + .72 * hash(i + 4, n + 2);
+    return { a: t >= 0 ? 1 : 0, z: popSize(t), y: -leaveRise(left) * speed };
+  }
+  if (id === 'float') return { a: 1, fan: floatSpread(f), y: -floatRise(f) };
   if (id === 'rise') return { a: t > 0 ? 1 : 0, lift: 1 - outQuart(t / 10) };
   if (id === 'type') return { a: t >= 0 ? 1 : 0 };
   if (id === 'pop') {
@@ -150,6 +200,30 @@ function glitch(g, pic, dw, dh, f, amount, accent) {
   bands(pic, 0, hash(s, 77) < .16 * burst ? .35 : 1);
 }
 
+// Ink of one glyph ordered the way a brush would lay it: along the line, a little down the stroke, slightly uneven.
+const pens = new WeakMap();
+function penned(src, part, vertical) {
+  let q = pens.get(src);
+  if (!q) {
+    const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0);
+    const im = g.getImageData(0, 0, c.width, c.height), idx = [], order = [], alpha = [], counts = new Float64Array(512); let sum = 0;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      const p = 4 * (y * c.width + x) + 3, a = im.data[p]; if (!a) continue;
+      const u = vertical ? (y + .3 * x) / (c.height + .3 * c.width) : (x + .3 * y) / (c.width + .3 * c.height);
+      const s = Math.floor(511 * bound(.88 * u + .12 * hash(Math.floor(x / 7), Math.floor(y / 7))));
+      idx.push(p); order.push(s); alpha.push(a); counts[s] += a; sum += a;
+    }
+    for (let i = 1; i < counts.length; i++) counts[i] += counts[i - 1];
+    for (let i = 0; i < order.length; i++) order[i] = counts[order[i]] / sum;
+    q = { c, g, im, idx, order, alpha, part: -1 }; pens.set(src, q);
+  }
+  if (q.part !== part) {
+    for (let i = 0; i < q.idx.length; i++) q.im.data[q.idx[i]] = q.alpha[i] * smooth((part - q.order[i]) / .08 + .5);
+    q.g.putImageData(q.im, 0, 0); q.part = part;
+  }
+  return q.c;
+}
 // Lines (or columns in vertical flow) of the laid-out text, in glyph units.
 function linesOf(glyphs, vertical) {
   const rows = new Map();
@@ -172,6 +246,7 @@ export function drawMove(g, cue, ctx) {
     return;
   }
   if (id === 'beat' || id === 'drift') { whole(); return; }
+  if (id === 'squash') { g.scale(1 + (squashX(f) - 1) * amount, 1 + (squashY(f) - 1) * amount); whole(); return; }
   if (id === 'polaroid') {
     const m = dw * .045, bottom = dw * .15;
     g.save(); g.shadowColor = '#0009'; g.shadowBlur = dw * .05; g.shadowOffsetY = dw * .018;
@@ -265,14 +340,26 @@ export function drawMove(g, cue, ctx) {
     });
     return;
   }
+  if (id === 'brush') {
+    const all = brushInk(f) * n;
+    for (let i = 0; i < n; i++) {
+      const q = list[i], part = bound(all - i); if (part <= 0) continue;
+      g.save(); g.translate(X(q), Y(q));
+      if (part >= 1) put(q); else { const c = penned(q.c, part, vertical); g.drawImage(c, -c.width * k / 2, -c.height * k / 2, c.width * k, c.height * k); }
+      g.restore();
+    }
+    return;
+  }
   let last = null, lastRank = -1;
   for (let i = 0; i < n; i++) {
-    const q = list[i], j = rank(i, n, ctx.order), v = letterMove(id, j, i, n, f, ctx.step);
+    const q = list[i], j = rank(i, n, ctx.order), v = letterMove(id, j, i, n, f, ctx.step, { li: q.li, left: ctx.left });
     if (!v.a) continue;
     if (j > lastRank) { lastRank = j; last = q; }
     const z = v.z ?? 1;
     g.save();
-    g.translate(X(q) * (1 + (v.spread || 0) * .85 * amount) + (v.x || 0) * em * amount, Y(q) + (v.y || 0) * em * amount);
+    const fan = 1 + (v.fan || 0) * amount, slip = (v.along || 0) * em * amount;
+    g.translate(X(q) * (1 + (v.spread || 0) * .85 * amount) * fan + (v.x || 0) * em * amount + (vertical ? 0 : slip),
+      Y(q) * (vertical ? fan : 1) + (v.y || 0) * em * amount + (vertical ? slip : 0));
     if (v.lift != null) {   // 보이지 않는 선 아래에서 올라와요
       const cw = q.c.width * k, ch = q.c.height * k;
       g.beginPath(); g.rect(-cw / 2, -ch / 2, cw, ch); g.clip();
