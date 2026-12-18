@@ -1,21 +1,40 @@
+import { MOVES, moveBox, drawMove, moveLength, rank } from './mvmoves.js';
 // Motion studies. Local time is seconds, annotated cues use frames in the 24 Hz recordings.
 // Only continuous channels interpolate. Times of text replacements and cuts are discrete.
 export const CUES = [
-  ['glide','01 · 방향을 바꾸는 시차',48,'both','꽃은 그대로 두고 의자나 중경에 적용해 보세요.'],
-  ['letters','01 · 교차하는 세 박자',45,'text','앞 세 글자가 0·10·18프레임에 위아래에서 합류해요.'],
-  ['paper','01 · 위에서 여는 띠',19,'text','글자 위치는 고정하고 띠와 글자를 위에서 아래로 열어요.'],
-  ['star','02 · 중심에서 네 모서리',38,'both','작은 그림 또는 ✦ 한 글자를 화면 가운데 두세요. 13프레임에 네 개로 나뉘어요.'],
-  ['settle','02 · 글자별 축소와 밑줄',40,'text','두 프레임씩 늦춰 축소하고 문장과 밑줄이 왼쪽으로 뻗어요.'],
-  ['dust','02 · 점등과 획 흩어짐',41,'text','짧은 문장용이에요. 40프레임째 획이 모두 사라져요.'],
-  ['film','02 · 가속 필름',45,'image','화면을 채운 얹는 그림을 아래로 반복 이동해요. 별도 자막은 고정됩니다.'],
-  ['tape','02 · 오른쪽으로 여는 띠',29,'text','글자의 위치를 고정하고 왼쪽부터 검은 띠와 함께 열어요.'],
-  ['duet','03 · 양쪽에서 합류',20,'text','왼쪽은 위에서, 오른쪽은 아래에서 모인 뒤 두 획이 교차해요.'],
-  ['tiles','03 · 어긋난 활자판',17,'text','0·3·4·7·8·11·12·15·16프레임에 판이 하나씩 생겨요.'],
-  ['bloom','03 · 세로로 펴기',36,'both','폭은 유지한 채 세로로 펼쳐지고 끝에서 아래로 밀려요.'],
-  ['badge','03 · 사각형에서 별로',46,'text','세 줄에 첫 문구, 강조할 한두 글자, 끝 문구를 적으세요. 한 줄이면 같은 문구를 재사용해요.'],
-  ['fan','03 · 가로로 펴기',19,'both','중심은 고정하고 가로폭과 높이를 따로 조절해요.']
+  ['glide','01 · 방향을 바꾸는 시차',48,'both','꽃은 그대로 두고 의자나 중경에 적용해 보세요.','a'],
+  ['letters','01 · 교차하는 세 박자',45,'text','앞 세 글자가 0·10·18프레임에 위아래에서 합류해요.','ao'],
+  ['paper','01 · 위에서 여는 띠',19,'text','글자 위치는 고정하고 띠와 글자를 위에서 아래로 열어요.','p'],
+  ['star','02 · 중심에서 네 모서리',38,'both','작은 그림 또는 ✦ 한 글자를 화면 가운데 두세요. 13프레임에 네 개로 나뉘어요.','a'],
+  ['settle','02 · 글자별 축소와 밑줄',40,'text','두 프레임씩 늦춰 축소하고 문장과 밑줄이 왼쪽으로 뻗어요.','ao'],
+  ['dust','02 · 점등과 획 흩어짐',41,'text','짧은 문장용이에요. 40프레임째 획이 모두 사라져요.','o'],
+  ['film','02 · 가속 필름',45,'image','화면을 채운 얹는 그림을 아래로 반복 이동해요. 별도 자막은 고정됩니다.','ap'],
+  ['tape','02 · 오른쪽으로 여는 띠',29,'text','글자의 위치를 고정하고 왼쪽부터 검은 띠와 함께 열어요.','p'],
+  ['duet','03 · 양쪽에서 합류',20,'text','왼쪽은 위에서, 오른쪽은 아래에서 모인 뒤 두 획이 교차해요.','a'],
+  ['tiles','03 · 어긋난 활자판',17,'text','0·3·4·7·8·11·12·15·16프레임에 판이 하나씩 생겨요.','po'],
+  ['bloom','03 · 세로로 펴기',36,'both','폭은 유지한 채 세로로 펼쳐지고 끝에서 아래로 밀려요.',''],
+  ['badge','03 · 사각형에서 별로',46,'text','세 줄에 첫 문구, 강조할 한두 글자, 끝 문구를 적으세요. 한 줄이면 같은 문구를 재사용해요.','p'],
+  ['fan','03 · 가로로 펴기',19,'both','중심은 고정하고 가로폭과 높이를 따로 조절해요.','']
+,
+  ...MOVES
 ];
 const cueMap=new Map(CUES.map(row=>[row[0],row]));
+const designed=new Set(MOVES.map(row=>row[0]));
+export const cueRow=id=>cueMap.get(id);
+const letterCount=o=>Math.max(1,[...String(o.text||'')].filter(c=>c.trim()).length);
+// Length in 24 Hz cue frames. Per-letter designed cues grow with the text.
+export function cueLength(o){
+  const row=cueMap.get(o.mvCue);if(!row)return 0;
+  return designed.has(row[0])&&o.text!=null?moveLength(row[0],letterCount(o),stepOf(o),o.mvOrder):row[2];
+}
+const stepOf=o=>bound(Number(o.mvStep??100)/100,0,5);
+const restOf=o=>bound(Number(o.mvRest??12),0,2400);
+// Rate (%) that makes one pass (or one period) last the given number of beats.
+export function rateForBeats(o,bpm,beats){
+  const row=cueMap.get(o.mvCue);if(!row||!(bpm>0)||!(beats>0))return 100;
+  const span=row[5].includes('L')?row[2]:cueLength(o)+(o.mvEnd==='loop'||o.mvEnd==='bounce'?restOf(o):0);
+  return bound(Math.round(span/(beats*1440/bpm)*100),10,400);
+}
 const bound=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const mix=(a,b,k)=>a+(b-a)*k;
 const deg=Math.PI/180;
@@ -38,13 +57,24 @@ export function cueAt(o,age,fps){
   const hz=bound(Number(fps)||24,1,240);
   const start=Number(o.t0)||0;
   const seconds=Math.max(0,Math.floor((age+start)*hz+1e-6)/hz-start);
-  const f=(seconds*24-(Number(o.mvDelay)||0))*bound(Number(o.mvRate)||100,10,400)/100;
+  const rate=bound(Number(o.mvRate)||100,10,400)/100;
+  let f=(seconds*24-(Number(o.mvDelay)||0))*rate;
+  // End modes remap the same clock. Endless cues are periodic on their own.
+  const mode=o.mvEnd;
+  if(mode&&!row[5].includes('L')){
+    const len=cueLength(o),left=Math.max(0,(Number(o.dur)||0)-seconds)*24*rate,span=len+restOf(o);
+    if(mode==='exit')f=o.dur>0?Math.min(len,left):len;
+    else if(mode==='mirror'){if(o.dur>0&&f>=0)f=Math.min(f,left);}
+    else if(mode==='loop'){if(f>=0)f=Math.min(f%span,len);}
+    else if(mode==='bounce'&&f>=0){const u=f%(2*span);f=u<span?Math.min(u,len):Math.max(0,len-(u-span));}
+  }
   return {id:row[0],f:Math.round(f*1e6)/1e6,amount:bound(Number(o.mvAmount??100)/100,0,3)};
 }
 // Spatial tracks are applied before projection, also used by the editor selection box.
 export function cueBox(geo,cue,w,h){
   if(!cue || cue.f<0)return geo;
   const {id,f,amount:k}=cue;
+  if(designed.has(id))return moveBox(geo,cue,w,h);
   const res={...geo};
   if(id==='glide'){
     res.cx+=track([[0,0],[2,-1],[10,-6],[20,-11],[24,-11],[30,-8],[38,-2],[47,4]],f)*w/1052*k;
@@ -267,6 +297,11 @@ export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
   const {id,f,amount}=cue;
   if(f<0)return true;
   const draw=()=>g.drawImage(pic,-dw/2,-dh/2,dw,dh);
+  if(designed.has(id)){
+    drawMove(g,cue,{o,pic,dw,dh,w,h,em,getGlyphs,color:o.color||'#ffffff',paper:o.mvPaper||'#fffaf3',
+      accent:accentColor(o),order:o.mvOrder,step:stepOf(o)});
+    return true;
+  }
   if(id==='glide'||id==='fan'||id==='bloom'){draw();return true;}
   if(id==='star'){
     const s=stars(f);
@@ -297,7 +332,7 @@ export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
     g.fillStyle=o.color||'#fff';g.fillRect(lineW/2-lineW*frac,em*.64,lineW*frac,em*.026);
   }
   for(let i=0;i<list.length;i++){
-    const q=list[i],v=letterAt(id,i,list.length,f);
+    const q=list[i],v=letterAt(id,id==='duet'?i:rank(i,list.length,o.mvOrder),list.length,f);
     if(!v.a)continue;
     const scale=v.z??1,src=q.c;
     g.save();
@@ -322,4 +357,9 @@ export function paperColor(o,id) {
   const light=(n>>16)*.299+((n>>8)&255)*.587+(n&255)*.114>139;
   if(!light)return '#fffaf3';
   return id==='tiles'?'#99104b':'#100b17';
+}
+// Second color of a cue (caret, marker, rings) until one is chosen.
+export function accentColor(o){
+  if(/^#[\da-f]{6}$/i.test(o.mvAccent||''))return o.mvAccent;
+  return '#ff4f8b';
 }

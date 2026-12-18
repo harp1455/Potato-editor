@@ -349,3 +349,4 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .mv-preset-dialog { display:grid; gap:10px; }
 .mv-part-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 6px; }
 .mv-part-grid label:has(input:disabled) { opacity:.56; }
+.vid-cueg { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-height: 46vh; } .vid-cueg canvas { width: 100%; height: auto; }

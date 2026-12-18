@@ -2,7 +2,8 @@
 // 장면 = 보관함 그림 + 보여 줄 시간. 글자·넘김 효과·소리·AI 중간 장면은 다음에 옮겨 와요.
 import { PLANES, planeOf, CAM_FIELDS, SHOTS, shot, cameraAt, cameraPoint, cameraSlice, projectPlane, worldDelta, LOOKS as MV_LOOKS, paintLook } from '../core/mvcamera.js';
 import { STUDIO, FONT_PRESETS, PARTS, SCENE_PARTS, TEXT_PARTS, FRAME_KINDS, GRADE_KINDS, recipeValue, captureParts, applyParts, paintGrade, paintFrame, textPhase } from '../core/mvstudio.js';
-import { CUES, cueAt, cueBox, drawCue, paperColor } from '../core/mvbeats.js';
+import { CUES, cueAt, cueBox, drawCue, paperColor, accentColor, cueLength, rateForBeats } from '../core/mvbeats.js';
+import { ENDS, ORDERS } from '../core/mvmoves.js';
 import { customLayout, textLayout } from '../core/mvline.js';
 import { hosts } from '../ui/hosts.js';
 import { logErr } from '../core/errlog.js';
@@ -313,7 +314,7 @@ function glyphsOf(o, color) {
   }
   const rows = lines.map(l => { const seg = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(l)].map(x => x.segment) : Array.from(l); return seg.map(ch => ({ ch, w: m.measureText(ch).width })); });
   const W = Math.ceil(Math.max(1, ...rows.map(r => r.reduce((a, x) => a + x.w, 0))) + pad * 2), H = Math.ceil(lines.length * fs * 1.25 + pad * 2), list = []; let i = 0;
-  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; let j = 0; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++, li, j: j++ }); } x += q.w; } });
+  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; let j = 0; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, w: q.w, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++, li, j: j++ }); } x += q.w; } });
   const cnt = []; for (const q of list) cnt[q.li] = (cnt[q.li] || 0) + 1;
   G = { W, H, list, cnt }; if (ok) { if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); } return G;
 }
@@ -774,34 +775,82 @@ function mvSceneRows(PU,s,x) {
   ],!!g.look||!!f.kind);
 }
 
+const CUE_KEYS=['mvDelay','mvRate','mvPaper','mvAmount','mvEnd','mvRest','mvOrder','mvStep','mvAccent'];
+const cueChoices=o=>CUES.filter(r=>r[3]==='both'||r[3]===(o.text!=null?'text':'image'));
+function pickCue(o,v) {
+  if(v) o.mvCue=v; else delete o.mvCue;
+  for(const k of CUE_KEYS)delete o[k];
+  commit('프레임 연출 선택');
+}
+const songBpm=s=>s.mvBpm||Math.round((tracksOf(s)||[]).find(a=>a.beats&&a.beats.bpm)?.beats.bpm||0)||120;
 function beatRows(PU,s,o) {
-  const {fold,pickOne,num,paint,btn}=PU, text=o.text!=null;
-  const choices=CUES.filter(r=>r[3]==='both'||r[3]===(text?'text':'image'));
-  const row=choices.find(r=>r[0]===o.mvCue), id=row?.[0];
-  const set=(key,val)=>{o[key]=val;commit('프레임 연출 조정');};
-  const select=v=>{
-    if(v) o.mvCue=v; else delete o.mvCue;
-    for(const k of ['mvDelay','mvRate','mvPaper','mvAmount'])delete o[k];
-    commit('프레임 연출 선택');
-  };
-  const seconds=row?((o.mvDelay||0)+row[2]*100/(o.mvRate||100))/24:0;
-  const end=seconds>o.dur+.001;
+  const {fold,pickOne,num,paint,btn}=PU;
+  const choices=cueChoices(o);
+  const row=choices.find(r=>r[0]===o.mvCue), id=row?.[0], has=c=>row[5].includes(c), endless=row&&has('L');
+  const set=(key,val)=>{if(val===''||val==null)delete o[key];else o[key]=val;commit('프레임 연출 조정');};
+  const select=v=>pickCue(o,v);
+  const len=row?cueLength(o):0, again=o.mvEnd==='loop'||o.mvEnd==='bounce';
+  const seconds=row?((o.mvDelay||0)+len*100/(o.mvRate||100))/24:0;
+  const end=!endless&&seconds>o.dur+.001, bpm=songBpm(s);
+  const fit=n=>set('mvRate',rateForBeats(o,bpm,n));
   return fold('beat','프레임 연출 · 객체와 글자',[
     pickOne('프레임 연출',id||'',[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))],select),
+    h('div.btn-row',null,btn('연출 둘러보기…',()=>cueGallery(s,o),'움직이는 미리보기를 보면서 골라요')),
     ...(row ? [
       h('p.panel-note',null,row[4]),
       h('div.field-row',null,
         num('재생 속도',o.mvRate??100,5,10,v=>set('mvRate',clamp(Math.round(v),10,400)),'%'),
         num('시작 지연',o.mvDelay??0,1,0,v=>set('mvDelay',clamp(Math.round(v),0,2400)),'f')),
-      ['glide','star','letters','settle','film','duet'].includes(id)?
-        num('이동 거리',o.mvAmount??100,5,0,v=>set('mvAmount',clamp(Math.round(v),0,300)),'%'):null,
-      ['paper','tape','tiles','badge','film'].includes(id)?
-        paint('바탕 색',paperColor(o,id),v=>set('mvPaper',v)):null,
-      h('p.panel-note',null,'24fps 기준 '+row[2]+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
+      has('a')?num('이동 거리',o.mvAmount??100,5,0,v=>set('mvAmount',clamp(Math.round(v),0,300)),'%'):null,
+      has('s')||has('o')?h('div.field-row',null,
+        has('o')?pickOne('글자 순서',o.mvOrder||'',ORDERS,v=>set('mvOrder',v)):null,
+        has('s')?num('글자 간격',o.mvStep??100,10,0,v=>set('mvStep',clamp(Math.round(v),0,500)),'%'):null):null,
+      has('p')||has('c')?h('div.field-row',null,
+        has('p')?paint('바탕 색',id==='polaroid'?(o.mvPaper||'#fffaf3'):paperColor(o,id),v=>set('mvPaper',v)):null,
+        has('c')?paint('강조 색',accentColor(o),v=>set('mvAccent',v)):null):null,
+      endless?null:pickOne('끝 처리',o.mvEnd||'',ENDS,v=>set('mvEnd',v)),
+      !endless&&again?num('반복 사이 쉼',o.mvRest??12,1,0,v=>set('mvRest',clamp(Math.round(v),0,2400)),'f'):null,
+      h('div.field-row',null,
+        num('곡 빠르기',bpm,1,30,v=>{s.mvBpm=clamp(Math.round(v),30,300);commit('곡 빠르기');},'BPM'),
+        h('div.btn-row',null,[1,2,4].map(n=>btn(n+'박',()=>fit(n),(endless||again?'한 번 도는 길이':'연출 길이')+'를 '+n+'박에 맞춰요')))),
+      endless?null:h('div.btn-row',null,btn('클립 길이에 맞추기',()=>set('mvRate',clamp(Math.round(len/Math.max(1,(o.dur*24-(o.mvDelay||0)))*100),10,400)),'연출이 클립이 끝날 때 딱 끝나도록 속도를 바꿔요')),
+      h('p.panel-note',null,endless?'24fps 기준 '+row[2]+'프레임마다 되풀이돼요 · 현재 영상 '+fpsOf(s)+'fps.':
+        '24fps 기준 '+(+len.toFixed(1))+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
       h('div.btn-row',null,btn('이 구간 재생',()=>playSpan(o.t0,o.t0+o.dur)),btn('연출 끄기',()=>select(''))),
       h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.')
     ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
   ],!!row);
+}
+// 연출 둘러보기: 고른 글자·그림에 연출을 입혀 움직이는 모습으로 보여 줘요. 누르면 바로 들어가요.
+function cueGallery(s,o) {
+  const choices=cueChoices(o), W=224, H=Math.round(W*s.h/s.w), BW=320, BH=Math.round(BW*s.h/s.w);
+  const b=o.text!=null?textPic(o):o.clip?overClipSize(o):state.bitmaps.get(o.mediaId);
+  // 작은 칸: 어두운 바탕 가운데에 알맞은 크기로. 큰 화면: 실제 장면 위 제자리에서.
+  const ar=b?b.height/b.width:1, fitW=Math.min(.74,.5*(s.h/s.w)/ar), mini={...o,t0:0,x:50,y:50,rot:0,opacity:1,mvPlane:0,flip:false,blend:undefined,mask:undefined};
+  delete mini.keys; delete mini.to;
+  if(o.text!=null){ mini.fs=fitW*s.w/(b?b.width:PIC_FS)*PIC_FS/Math.min(s.w,s.h)*100; delete mini.size; } else mini.size=fitW*100;
+  const lay=(base,id)=>{const q={...base,mvCue:id};for(const k of CUE_KEYS)delete q[k];if(id===o.mvCue)for(const k of CUE_KEYS)if(o[k]!=null)q[k]=o[k];return q;};
+  const span=id=>{if(!id)return 1;const q=lay(mini,id),r=CUES.find(x=>x[0]===id);return (r[5].includes('L')?Math.max(48,r[2]):cueLength(q))/24;};
+  const paintMini=(c,id,t)=>{const d=span(id)+.9;renderSeq(c.getContext('2d'),{w:s.w,h:s.h,fps:60,bg:'#17131d',scenes:[{id:'_',dur:d}],overs:id?[{...lay(mini,id),dur:d}]:[{...mini,mvCue:undefined,dur:d}]},t,c.width,c.height);};
+  const paintBig=(c,id,t)=>{const q=id?lay(o,id):{...o,mvCue:undefined};renderSeq(c.getContext('2d'),{...s,fps:60,overs:s.overs.map(x=>x===o?q:x)},clamp(o.t0+t,o.t0,o.t0+o.dur-1e-4),c.width,c.height);};
+  const big=h('canvas.vid-trbig',{width:BW,height:BH}), nameEl=h('p.dlg-text'), noteEl=h('p.panel-note');
+  let cur=o.mvCue||'', hov=null, raf=0, t0=performance.now();
+  const still=id=>id?span(id)*.55:0;
+  const tiles=[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))].map(([id,name])=>h('button.vid-trt',{type:'button','data-v':id,title:id?CUES.find(r=>r[0]===id)[4]:'연출을 쓰지 않아요',onclick:()=>{cur=id;pickCue(o,id);mark();t0=performance.now();}},h('canvas',{width:W,height:H}),h('span',null,name)));
+  const grid=h('div.vid-trg.vid-cueg',null,tiles);
+  const mark=()=>{for(const t of tiles)t.classList.toggle('on',t.dataset.v===cur);const r=CUES.find(x=>x[0]===cur);nameEl.textContent=r?r[1]:'끔 · 기존 움직임';noteEl.textContent=r?r[4]:'연출을 쓰지 않고 기존 등장·반복·퇴장 움직임을 그대로 써요.';};
+  const loop=now=>{ if(!big.isConnected)return; raf=requestAnimationFrame(loop);
+    const show=hov?hov.dataset.v:cur, d=show?span(show)+.9:1;
+    paintBig(big,show,Math.min(((now-t0)/1000)%(Math.min(d,o.dur)+.35),o.dur));
+    if(hov)paintMini(hov.firstChild,hov.dataset.v,((now-t0)/1000)%(span(hov.dataset.v)+.9)); };
+  grid.addEventListener('pointerover',e=>{const t=e.target.closest('.vid-trt');if(t===hov)return;if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=t;t0=performance.now();});
+  grid.addEventListener('pointerleave',()=>{if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=null;t0=performance.now();});
+  const queue=[...tiles], first=()=>{const st=performance.now();while(queue.length&&performance.now()-st<20){const t=queue.shift();paintMini(t.firstChild,t.dataset.v,still(t.dataset.v));}if(queue.length)setTimeout(first,0);};
+  dialog({title:'프레임 연출 둘러보기',wide:true,onClose:()=>cancelAnimationFrame(raf),body:h('div.vid-trd',null,
+    h('div.vid-trtop',null,big,h('div.vid-trside',null,
+      h('p.dlg-text',null,'칸에 마우스를 올리면 움직임을 보여 주고, 누르면 고른 '+(o.text!=null?'글자':'그림')+'에 바로 들어가요. 왼쪽 큰 화면은 실제 장면 위의 모습이에요.'),nameEl,noteEl)),
+    grid),buttons:[{label:'연출 끄기',run:()=>{cur='';pickCue(o,'');mark();return false;}},{label:'닫기',primary:true}]});
+  mark(); first(); raf=requestAnimationFrame(loop);
 }
 
 function mvTextRows(PU,s,o) {
@@ -1007,7 +1056,7 @@ function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] 
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
-const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
+const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
 pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
 export function wearLook(o, L) {
   const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }
@@ -2299,6 +2348,7 @@ function transDialog(ids) {
   mark(); first(); raf = requestAnimationFrame(loop); q.focus();
 }
 
+export const cues = () => CUES;   // 시험용: 프레임 연출 목록
 export const seek = t => { V.t = t; emit(); };   // 재생 막대를 옮겨요
 // 시험용: 지금 시각·고른 장면·고른 것·시간 막대 크기, 미리보기의 고른 테두리(화면 px: 가운데·반폭·반높이·각도·여백)
 export const view = () => { const s = seqOf(), r = cv && cv.getBoundingClientRect(), G = s && cv ? selGeo(s, cv.width, cv.height) : null, k = r ? r.width / cv.width : 1;

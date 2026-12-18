@@ -17,7 +17,7 @@ test('24,30,60fps 실제 초 기준 연속값과 즉시 교체가 일치한다',
  close(cueAt({...layer,mvRate:200,mvDelay:6},.5,60).f,12);
  assert.equal(cueAt({text:'a',mvCue:'film'},0,24),null);
  assert.equal(cueAt({},0,24),null);
- assert.equal(CUES.length,13);
+ assert.equal(CUES.filter(r=>/^0\d · /.test(r[1])).length,13);
 });
 test('235912 · 고정 전경과 분리한 움직임, 가사 세 박자와 띠',()=>{
  const box={cx:640,cy:304,hw:100,hh:100};
