@@ -72,7 +72,7 @@ export function cueAt(o,age,fps){
   const live=/[SL]/.test(row[5])?0:bound(Number(o.mvAlive??100)/100,0,4);
   let seed=0;for(const ch of String(o.id||''))seed=(seed*31+ch.charCodeAt(0))%6283;
   return {id:row[0],f:Math.round(f*1e6)/1e6,amount:bound(Number(o.mvAmount??100)/100,0,3),
-    live,clock:seconds*24,seed:seed/1000,left:o.dur>0?Math.max(0,(Number(o.dur)-seconds)*24*rate):1e9};
+    live,clock:seconds*24,seed:seed/1000,left:o.dur>0?Math.max(0,(Number(o.dur)-seconds)*24*rate-1):1e9};
 }
 // Spatial tracks are applied before projection, also used by the editor selection box.
 const TAU=Math.PI*2;
@@ -355,7 +355,7 @@ export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
   if(f<0)return true;
   const draw=()=>g.drawImage(pic,-dw/2,-dh/2,dw,dh);
   if(designed.has(id)){
-    drawMove(g,cue,{o,pic,dw,dh,w,h,em,getGlyphs,color:o.color||'#ffffff',paper:o.mvPaper||'#fffaf3',
+    drawMove(g,cue,{o,pic,dw,dh,w,h,em,getGlyphs,color:o.color||'#ffffff',paper:o.mvPaper||'#fffaf3',paperSet:!!o.mvPaper,
       accent:accentColor(o),order:o.mvOrder,step:stepOf(o),left:cue.left});
     return true;
   }

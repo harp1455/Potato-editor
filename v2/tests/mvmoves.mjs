@@ -6,7 +6,7 @@ const near=(a,b,e=1e-3)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 import {MOVES,ENDS,ORDERS,rank,maxRank,moveLength,letterMove,punchScale,beatScale,stampScale,strobeOn} from '../src/core/mvmoves.js';
 const close=(a,b,e=1e-5)=>assert.ok(Math.abs(a-b)<e,[a,b].join('/'));
 test('새 연출은 이름이 겹치지 않고 목록 끝에 이어진다',()=>{
- assert.equal(MOVES.length,30);assert.equal(CUES.length,43);
+ assert.equal(MOVES.length,40);assert.equal(CUES.length,53);
  assert.equal(new Set(CUES.map(r=>r[0])).size,CUES.length);
  for(const r of CUES){assert.equal(r.length,6);assert.ok(['text','image','both'].includes(r[3]));assert.match(r[5],/^[apcsoLS]*$/);}
 });
@@ -115,4 +115,23 @@ test('정지가 꼭 필요한 연출이 아니면 끝난 뒤에도 멈추지 않
   assert.deepEqual(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), 1280, 720), b);
   assert.equal(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', mvAlive: 0, t0: 0, dur: 30 }, 9, 24), 1280, 720), geo);
   assert.equal(B.cueAt({ id: 'L1', text: '가', mvCue: 'paper', t0: 0, dur: 30 }, 9, 24).live, 0);
+});
+
+test('장면 단위로 잰 고급 연출 값', async () => {
+  const H = await import('../src/core/mvhd.js');
+  // cross (clip 2 f432–446): + at first, 27° one step later, × (45°) after 12 frames.
+  near(H.crossAngle(0), 0); near(H.crossAngle(2), 27); near(H.crossAngle(12), 45);
+  near(H.crossLeft(2), 84 / 212, .01);
+  // chips (f470–499): 95 → 41 → 19 px above a 150 px chip.
+  near(H.chipDrop(0), -.63); near(H.chipDrop(2), -.27); near(H.chipDrop(10), 0);
+  // typebar (f308–328): 54 → 704 px.
+  near(H.barWidth(0), 54 / 704); near(H.barWidth(.1), 140 / 704); near(H.barWidth(1), 1);
+  // star: box 393 → 614 px, a 45° turn.
+  near(H.starBox(0), .64); near(H.starTurn(18), 45);
+  // mirror (clip 1 f224–262, every frame): pitch 232 → 180 px.
+  near(H.mirrorPitch(0), 1.29); near(H.mirrorPitch(40), 1);
+  // shift (clip 1 f529–532): 3.5, 7.5, 16, 51 px with 110 px letters, the last frame largest.
+  assert.ok(H.shiftSplit(0) > 2.5 * H.shiftSplit(1));
+  // the new cues know their own lengths and are listed once
+  for (const r of H.HD) assert.ok(H.hdLength(r[0], 5) > 0, r[0]);
 });

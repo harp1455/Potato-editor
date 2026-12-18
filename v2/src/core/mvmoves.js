@@ -2,6 +2,7 @@
 // fractional at 30/60 fps. Everything is a pure function of f: no per-frame state, no changing seeds.
 // Row: [id, name, nominal length, target, note, flags]
 // flags: a 이동 거리 · p 바탕 색 · c 강조 색 · s 글자 간격 · o 글자 순서 · L 끝없이 이어지는 동작
+import { HD, hdIds, hdLength, hdBox, drawHd, useRank } from './mvhd.js';
 export const MOVES = [
   ['rise','글자 · 줄 밑에서 올라오기',19,'text','글자가 보이지 않는 선 아래에서 한 자씩 올라와요. 가사 한 줄에 두루 어울려요.','so'],
   ['type','글자 · 타자기와 커서',34,'text','두 프레임에 한 자씩 찍히고 커서가 따라가요. 다 찍으면 커서가 깜빡이다 사라져요.','soc'],
@@ -34,6 +35,7 @@ export const MOVES = [
   ['popleave','04 · 튀어나왔다 위로 떠나기',12,'text','크게 튀어나와 줄어들고, 클립이 끝나기 반 초 전부터 점점 빠르게 위로 떠나요.','ao'],
   ['brush','04 · 붓으로 써 나가기',22,'text','왼쪽부터 획이 써지듯 드러나요.',''],
   ['float','04 · 벌어지며 떠오르기',32,'text','글자 사이가 천천히 벌어지면서 위로 떠올라요. 클립 내내 이어져요.','aL'],
+  ...HD,
 ];
 export const ENDS = [['','끝 모습으로 멈춤'],['mirror','끝에서 거꾸로 나가기'],['exit','나갈 때만 (처음엔 다 보임)'],['loop','처음부터 반복'],['bounce','갔다가 돌아오기 반복']];
 export const ORDERS = [['','앞에서부터'],['back','뒤에서부터'],['center','가운데부터'],['edges','양 끝부터'],['random','섞어서']];
@@ -72,6 +74,7 @@ export function rank(i, n, mode) {
   if (mode === 'random') return shuffled(n)[i];
   return i;
 }
+useRank((i, n, mode) => rank(i, n, mode));
 export const maxRank = (n, mode) => n < 2 ? 0 : mode === 'center' || mode === 'edges' ? Math.floor((n - 1) / 2) : n - 1;
 
 // Per-letter cues: [delay between letters, time one letter needs]
@@ -106,6 +109,7 @@ export const floatSpread = f => .0026 * floatClock(f);   // span 994 → 1076 px
 export const floatRise = f => .0085 * floatClock(f);     // 34 px with 125 px letters
 // Real length in 24 Hz frames for n letters. Used by the end modes and the panel.
 export function moveLength(id, n, step = 1, mode) {
+  if (hdIds.has(id)) return hdLength(id, Math.max(1, n));
   if (id === 'stairs') return stairsOnset(maxRank(Math.max(1, n), mode)) * step + 22;
   const q = LETTER[id]; if (!q) return moveMap.get(id)?.[2] ?? 0;
   return q[0] * step * maxRank(Math.max(1, n), mode) + q[1];
@@ -159,6 +163,7 @@ const settle = f => { const u = Math.max(0, f); return 1 - Math.exp(-u / 3) * Ma
 // Geometry that the selection box should follow.
 export function moveBox(geo, cue, w, h) {
   const { id, f, amount: k } = cue, res = { ...geo };
+  if (hdIds.has(id)) return hdBox(geo, cue);
   if (id === 'punch') { const s = 1 + (punchScale(f) - 1) * k; res.hw *= s; res.hh *= s; }
   else if (id === 'beat') { const s = 1 + (beatScale(f) - 1) * k; res.hw *= s; res.hh *= s; }
   else if (id === 'drift') {
@@ -238,6 +243,7 @@ function linesOf(glyphs, vertical) {
 // ctx: { o, pic, dw, dh, w, h, em, getGlyphs, color, paper, accent, order, step }
 export function drawMove(g, cue, ctx) {
   const { id, f, amount } = cue, { pic, dw, dh, em } = ctx;
+  if (hdIds.has(id)) { drawHd(g, cue, ctx); return; }
   const whole = () => g.drawImage(pic, -dw / 2, -dh / 2, dw, dh);
   if (id === 'punch') {
     g.globalAlpha *= bound(f / 1.2 + .25); whole();
