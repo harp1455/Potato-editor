@@ -1,5 +1,10 @@
 // 영상 작업실 (첫 판): 장면을 이어 붙여 영상·움짤로 내보내요.
 // 장면 = 보관함 그림 + 보여 줄 시간. 글자·넘김 효과·소리·AI 중간 장면은 다음에 옮겨 와요.
+import { PLANES, planeOf, CAM_FIELDS, SHOTS, shot, cameraAt, cameraPoint, cameraSlice, projectPlane, worldDelta, LOOKS as MV_LOOKS, paintLook } from '../core/mvcamera.js';
+import { STUDIO, FONT_PRESETS, PARTS, SCENE_PARTS, TEXT_PARTS, FRAME_KINDS, GRADE_KINDS, recipeValue, captureParts, applyParts, paintGrade, paintFrame, textPhase } from '../core/mvstudio.js';
+import {dropTime, CUES, cueAt, cueBox, drawCue, paperColor, accentColor, cueLength, rateForBeats } from '../core/mvbeats.js';
+import { ENDS, ORDERS } from '../core/mvmoves.js';
+import { customLayout, textLayout } from '../core/mvline.js';
 import { hosts } from '../ui/hosts.js';
 import { logErr } from '../core/errlog.js';
 import { makeFx } from '../legacy/fx.gen.js';
@@ -56,7 +61,7 @@ export function ensureSeq(w, h, fps) {
   return s;
 }
 const total = s => s.scenes.reduce((a, x) => a + x.dur, 0);
-function sceneAt(s, t) { let a = 0; for (const x of s.scenes) { if (t < a + x.dur) return x; a += x.dur; } return s.scenes[s.scenes.length - 1] || null; }
+function sceneAt(s, t) { let a = 0; for (const x of s.scenes) { if (t + 1e-9 < a + x.dur) return x; a += x.dur; } return s.scenes[s.scenes.length - 1] || null; }
 const startOf = (s, id) => { let a = 0; for (const x of s.scenes) { if (x.id === id) return a; a += x.dur; } return 0; };
 let fadeCv = null;
 // 움직임 점: 처음 값(base)에서 시작해, 점마다 적힌 시각(t초)에 그 값이 되도록 부드럽게 이어 가요. 점은 몇 개든 둘 수 있어요
@@ -105,7 +110,7 @@ const clipSeek = (v, t) => new Promise(res => { if (Math.abs(v.currentTime - t) 
 // 내보낼 때: t초에 보이는 클립 장면(겹쳐 바뀌는 중이면 앞 장면도)을 정확히 그 화면에 맞춰 둬요
 async function clipPrep(s, t) {
   await picPrep(s, t);   // 얹은 영상·장면 필터 파일 (vpic.js)
-  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
+  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i], prev = s.scenes[i - 1]; if (!x) return;
   const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); await clipSeek(o.el, clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02))); };
   if (x.clip) await go(x, clamp(t - a, 0, x.dur));
@@ -138,7 +143,7 @@ const picLoad = id => ensureBitmapQuiet(id).then(b => { if (b && !picRaf && !EXP
 // 재생 막대(내보낼 때는 그 시각 t) 다음 장면 n개도 미리 풀어 둬요 (재생하다 장면이 바뀔 때 빈 화면이 끼지 않게, 내보낼 때 장면마다 풀기를 기다리지 않게).
 // span = 그 시각부터 몇 초 안에 시작하는 장면까지만 (긴 장면이면 바로 다음 하나만. 짧은 장면이 많을 때만 여럿을 함께 풀어요)
 function warmAhead(s, t = V.t, n = 2, span = Infinity) {
-  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
+  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   a += (s.scenes[i] || { dur: 0 }).dur;
   for (const x of s.scenes.slice(i + 1, i + 1 + n)) { const id = x.clip ? null : picId(x); if (id && !state.bitmaps.has(id)) picLoad(id); if ((a += x.dur) - t > span) break; }
 }
@@ -175,15 +180,19 @@ function sceneGeo(x, b, w, h, p) {
   const ox = m === 'left' ? sh * w : m === 'right' ? -sh * w : 0, oy = m === 'up' ? sh * h : m === 'down' ? -sh * h : 0;
   // 점으로 직접 정한 움직임이 있으면 그것을 써요 (zoom = 확대 %, x·y = 화면 크기에 견준 밀기 %, rot = 각도)
   const K = keysOf(x), tt = p * x.dur, on = K.length > 0, zz = on ? valAt(B.zoom, K, tt, 'zoom') / 100 : B.zoom / 100 * z;
-  return { cx: w / 2 + (on ? valAt(B.x, K, tt, 'x') : B.x) / 100 * w + (on ? 0 : ox), cy: h / 2 + (on ? valAt(B.y, K, tt, 'y') : B.y) / 100 * h + (on ? 0 : oy), hw: b.width * k * zz / 2, hh: b.height * k * zz / 2, rot: on ? valAt(B.rot, K, tt, 'rot') : B.rot };
+  return projectPlane({ cx: w / 2 + (on ? valAt(B.x, K, tt, 'x') : B.x) / 100 * w + (on ? 0 : ox), cy: h / 2 + (on ? valAt(B.y, K, tt, 'y') : B.y) / 100 * h + (on ? 0 : oy), hw: b.width * k * zz / 2, hh: b.height * k * zz / 2, rot: on ? valAt(B.rot, K, tt, 'rot') : B.rot }, cameraAt(x.mvCam, p), 150, w, h);
 }
 function drawScene(g, x, w, h, p = 0) {
   const b = scenePic(x, p); if (!b) return;
   const G = sceneGeo(x, b, w, h, p);
   g.save(); g.beginPath(); g.rect(0, 0, w, h); g.clip(); g.translate(G.cx, G.cy); if (G.rot) g.rotate(G.rot * DEG); if (x.flip) g.scale(-1, 1);
   if (x.op != null && x.op < 1) g.globalAlpha *= clamp(x.op, 0, 1);
-  if (x.adj && drawAdj(g, x, b, G, w, h)) { g.restore(); return; }   // 장면 색 보정 (vcolor.js)
-  g.imageSmoothingQuality = 'high'; g.drawImage(b.pic || b, -G.hw, -G.hh, G.hw * 2, G.hh * 2); g.restore();
+  if (!x.adj || !drawAdj(g, x, b, G, w, h)) {
+    g.imageSmoothingQuality = 'high'; g.drawImage(b.pic || b, -G.hw, -G.hh, G.hw * 2, G.hh * 2);
+  }
+  g.restore();
+  if (x.mvGrade) paintGrade(g, x.mvGrade, w, h); else paintLook(g, x.mvLook, w, h);   // 장면 넘김 전에 적용. 얹은 그림과 가사는 원래 색으로.
+
 }
 // 움짤 연출(8.x에서 가져온 것): 움직임 97가지, 장면 넘김 196가지, 입자·화면 효과. 처음 쓸 때 한 번 준비해요
 let FXM = null;
@@ -225,7 +234,7 @@ const trWord = x => { const [v, d] = trOf(x); return v === 'none' ? '바로 넘�
 // 글자 얹기: 글자를 그림으로 만들어 두고 얹는 그림처럼 다뤄요
 // 크기(fs) = 글자 높이가 영상 짧은 쪽의 몇 %인지예요. 글자 수가 늘어도 같은 크기로 보여요 (그림 스티커만 폭 %)
 const PIC_FS = 160, BASE_FONT = '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
-const fontStr = (o, fs = PIC_FS) => `${o.bold === false ? 500 : 800} ${fs}px ${o.font || BASE_FONT}`;
+const fontStr = (o, fs = PIC_FS) => `${o.mvWeight || (o.bold === false ? 500 : 800)} ${fs}px ${o.font || BASE_FONT}`;
 // 글꼴 파일이 아직 안 올라왔으면 올라온 뒤 다시 그려요 (그 사이 기본 글꼴로 그린 것은 기억해 두지 않아요)
 const fontWait = new Set();
 function fontReady(o) {
@@ -234,24 +243,40 @@ function fontReady(o) {
   return ok;
 }
 // 글자 한 줄 그리기: 후광 → 테두리 → 글자 (x·y = 줄 가운데)
+const textPattern=new Map();
 function inkText(g, l, x, y, o, color, fs) {
   const sw = fs * (o.sw ?? 12) / 100, gl = fs * (o.glow || 0) / 100;
   if (gl > 0) { g.save(); g.shadowColor = o.glowColor || '#ffe25c'; g.shadowBlur = gl; g.fillStyle = o.glowColor || '#ffe25c'; g.fillText(l, x, y); g.fillText(l, x, y); g.restore(); }
   if (sw > 0) { g.strokeStyle = o.sc || '#000000'; g.lineWidth = sw; g.strokeText(l, x, y); }
-  g.fillStyle = color; g.fillText(l, x, y);
+  const a = clamp(o.mvFill ?? 1, 0, 1);
+  if(a>0){g.save();g.globalAlpha *= a;g.fillStyle = color;g.fillText(l,x,y);g.restore();}
+  if (o.mvPattern==='hatch') {
+    const id=String(color), tile=textPattern.get(id) || document.createElement('canvas');
+    if(!textPattern.has(id)){
+      tile.width=tile.height=13;const pg=tile.getContext('2d');pg.strokeStyle=color;pg.lineWidth=3;pg.beginPath();
+      pg.moveTo(-3,3);pg.lineTo(3,-3);pg.moveTo(-3,16);pg.lineTo(16,-3);pg.moveTo(10,16);pg.lineTo(16,10);pg.stroke();
+      if(textPattern.size>=24)textPattern.clear();textPattern.set(id,tile);
+    }
+    g.fillStyle=g.createPattern(tile,'repeat')||color;g.fillText(l,x,y);
+  }
 }
 const padOf = (o, fs) => fs * (o.sw ?? 12) / 100 + fs * (o.glow || 0) / 100 + (o.box ? fs * 0.3 : 0) + 4;
 const hexA = (c, a) => { const m = /^#?([0-9a-f]{6})$/i.exec(c || ''); if (!m) return c || '#000'; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 // 글자 뒤 상자: 글자를 다 덮는 둥근 네모
 function boxBehind(g, o, x, y, w, h, fs) { if (!o.box) return; const r = fs * 0.22; g.fillStyle = hexA(o.boxColor || '#000000', (o.boxA ?? 60) / 100); g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); g.fill(); }
+const textStyleKey = o => [o.mvFlow,o.mvSpacing,o.mvLeading,o.mvFill,o.mvPattern,o.mvWeight];
 const textCache = new Map();
 function textPic(o) {
-  const key = [o.text, o.color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box, o.boxColor, o.boxA].join('|'); let c = textCache.get(key); if (c) return c;
+  const key = JSON.stringify([o.text, o.color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box, o.boxColor, o.boxA,textStyleKey(o)]); let c = textCache.get(key); if (c) return c;
   const ok = fontReady(o), fs = PIC_FS, lines = String(o.text || ' ').split('\n'), font = fontStr(o), pad = padOf(o, fs), sw = fs * (o.sw ?? 12) / 100;
-  c = document.createElement('canvas'); let g = c.getContext('2d'); g.font = font; const tw = Math.max(1, ...lines.map(l => g.measureText(l).width)); c.width = Math.ceil(tw + pad * 2); c.height = Math.ceil(lines.length * fs * 1.25 + pad * 2);
+  c = document.createElement('canvas'); let g = c.getContext('2d'); g.font = font;
+  const layout=customLayout(o) ? textLayout(o,String(o.text || ' '),fs,pad,l=>g.measureText(l).width) : null;
+  const tw=layout?0:Math.max(1,...lines.map(l=>g.measureText(l).width));
+  c.width=layout?.W||Math.ceil(tw+pad*2); c.height=layout?.H||Math.ceil(lines.length*fs*1.25+pad*2);
   g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
   const bx = pad - fs * 0.3 - sw / 2 - 2; boxBehind(g, o, bx, bx, c.width - bx * 2, c.height - bx * 2, fs);
-  lines.forEach((l, i) => inkText(g, l, c.width / 2, pad + fs * 0.62 + i * fs * 1.25, o, o.color || '#ffffff', fs));
+  if (layout) for (const q of layout.list) inkText(g,q.ch,q.x,q.y,o,o.color || '#ffffff',fs);
+  else lines.forEach((l, i) => inkText(g, l, c.width / 2, pad + fs * 0.62 + i * fs * 1.25, o, o.color || '#ffffff', fs));
   if (ok) { if (textCache.size > 60) textCache.clear(); textCache.set(key, c); } return c;
 }
 // 예전 작업의 글자 크기(영상 폭에 견준 그림 폭 %)를 그때 보이던 글자 높이(짧은 쪽 %)로 바꾸는 배율
@@ -275,11 +300,21 @@ export const PER = [['', '한꺼번에'], ['each', '한 글자씩 (나타날 때
 export const TFX = [['', '없음'], ['wave', '물결'], ['float', '둥실둥실'], ['shiver', '덜덜 떨기'], ['rainbow', '무지개 색'], ['flicker', '깜빡임'], ['neon', '네온 숨쉬기'], ['glitch', '지지직 (글리치)']];
 const glyphCache = new Map(), hash1 = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
 function glyphsOf(o, color) {
-  const key = [o.text, color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box].join('|'); let G = glyphCache.get(key); if (G) return G;
+  const key = JSON.stringify([o.text, color, o.sc, o.sw, o.bold, o.font, o.glow, o.glowColor, o.box,textStyleKey(o)]); let G = glyphCache.get(key); if (G) return G;
   const ok = fontReady(o), fs = PIC_FS, lines = String(o.text || ' ').split('\n'), font = fontStr(o), pad = padOf(o, fs), m = document.createElement('canvas').getContext('2d'); m.font = font;
+  if(customLayout(o)){
+    const {W,H,list:cells}=textLayout(o,String(o.text||' '),fs,pad,l=>m.measureText(l).width), cnt=[];
+    const list=cells.map((q,i)=>{
+      const c=document.createElement('canvas');c.width=Math.ceil(q.w+pad*2);c.height=Math.ceil(fs*1.25+pad*2);
+      const g=c.getContext('2d');g.font=font;g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';
+      inkText(g,q.ch,c.width/2,c.height/2,o,color,fs);cnt[q.li]=(cnt[q.li]||0)+1;
+      return {...q,c,i};
+    });
+    G={W,H,list,cnt};if(ok){if(glyphCache.size>40)glyphCache.clear();glyphCache.set(key,G);}return G;
+  }
   const rows = lines.map(l => { const seg = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(l)].map(x => x.segment) : Array.from(l); return seg.map(ch => ({ ch, w: m.measureText(ch).width })); });
   const W = Math.ceil(Math.max(1, ...rows.map(r => r.reduce((a, x) => a + x.w, 0))) + pad * 2), H = Math.ceil(lines.length * fs * 1.25 + pad * 2), list = []; let i = 0;
-  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; let j = 0; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++, li, j: j++ }); } x += q.w; } });
+  rows.forEach((r, li) => { let x = (W - r.reduce((a, q) => a + q.w, 0)) / 2; let j = 0; for (const q of r) { if (q.ch.trim()) { const c = document.createElement('canvas'); c.width = Math.ceil(q.w + pad * 2); c.height = Math.ceil(fs * 1.25 + pad * 2); const g = c.getContext('2d'); g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; inkText(g, q.ch, c.width / 2, c.height / 2, o, color, fs); list.push({ c, w: q.w, x: x + q.w / 2, y: pad + fs * 0.62 + li * fs * 1.25, i: i++, li, j: j++ }); } x += q.w; } });
   const cnt = []; for (const q of list) cnt[q.li] = (cnt[q.li] || 0) + 1;
   G = { W, H, list, cnt }; if (ok) { if (glyphCache.size > 40) glyphCache.clear(); glyphCache.set(key, G); } return G;
 }
@@ -313,7 +348,7 @@ function capLay(c, w, h) {
 }
 export function renderSeq(g, s, t, w, h) {
   g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, w, h);
-  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
+  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i]; if (!x) return;
   const f = Math.min(x.fade || 0, x.dur), prev = s.scenes[i - 1], on = f > 0 && prev && t - a < f;
   if (on && x.trans && x.trans.startsWith('gl:') && glTrans(g, s, prev, x, (t - a) / f, (t - a) / x.dur, w, h)) { /* 특수 넘김으로 그렸어요 */ }
@@ -331,27 +366,39 @@ export function renderSeq(g, s, t, w, h) {
   }
   else drawScene(g, x, w, h, Math.min(1, (t - a) / x.dur));
   // 얹는 그림: 장면 위, 자막 아래. 자리는 가운데 기준 %, 크기는 글자면 글자 높이(짧은 쪽 %), 그림이면 영상 너비의 %
+  const camera = cameraAt(x.mvCam, Math.min(1, (t - a) / x.dur));
   const live = (s.fx || []).filter(f => t >= (f.t0 || 0) && t <= (f.t1 == null ? 1e9 : f.t1) + 1e-6), kindOf = f => (fxLib().FXK[f.kind] || [])[2];
   for (const f of live) if (kindOf(f) === 'p') fxLib().fxParticles(g, f, t, w, h);
   for (const o of s.overs || []) {
-    if (t < o.t0 || t >= o.t0 + o.dur) continue;
-    const b = o.text != null ? textPic(o) : o.clip ? overClipPic(o, t) : state.bitmaps.get(o.mediaId); if (!b) { if (!o.clip) ensureBitmap(o.mediaId); continue; }
+    if (t + 1e-9 < o.t0 || t + 1e-9 >= o.t0 + o.dur) continue;
+    const phase=o.text!=null ? textPhase(o,t-o.t0,fpsOf(s)) : null, ink=phase?.ink||o;
+    const b = o.text != null ? textPic(ink) : o.clip ? overClipPic(o, t) : state.bitmaps.get(o.mediaId); if (!b) { if (!o.clip) ensureBitmap(o.mediaId); continue; }
     // 움직임 점이 있으면 처음 값에서 점마다의 값으로 바뀌어요
-    const K = keysOf(o), lt = t - o.t0, at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
-    g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high'; g.translate(w * at('x', 50) / 100, h * at('y', 50) / 100); if (r) g.rotate(r * DEG); if (o.flip) g.scale(-1, 1);
+    const K = keysOf(o), lt = dropTime(o, t - o.t0), at = (k, def) => valAt(o[k] ?? def, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h), r = at('rot', 0);
+    const cue=o.mvCue ? cueAt(o,lt,fpsOf(s)) : null;
+    const box=cueBox({cx:w*at('x',50)/100,cy:h*at('y',50)/100,hw:dw/2,hh:dh/2,rot:r},cue,w,h);
+    const G = projectPlane(box, camera, planeOf(o), w, h);
+    g.save(); g.globalAlpha = clamp(at('opacity', 1), 0, 1); g.imageSmoothingQuality = 'high';
+    g.translate(G.cx, G.cy); if (G.rot) g.rotate(G.rot * DEG); if (G.view) g.scale(G.view.k, G.view.k); if (o.flip) g.scale(-1, 1);
     if (o.blend) g.globalCompositeOperation = blendOp(o);   // 섞는 법 (vtrack.js)
+    // Keep the previous animation values stored. One movement path owns each active cue.
+    if (cue && drawCue(g,ink,cue,b,box.hw*2,box.hh*2,w,h,dw/b.width*PIC_FS,
+        ()=>glyphsOf(ink,ink.color||'#ffffff'), text=>textPic({...ink,text,box:false}))) {
+      g.restore();continue;
+    }
     // 나타날 때 · 있는 동안 · 사라질 때의 움직임
     let X = null;   // 내 움직임의 새 칸 (흐림·드러내기·자간·후광·색·색 번짐)
-    if (o.ain || o.aloop || o.aout) { const F = fxLib(), left = o.dur - lt, base = Math.min(w, h) / 1000, on = (n, p) => { if (!F.ANIM_CSS[n]) return; const v = animVal(F, n, clamp(p, 0, 1), dw, dh, base); F.animApply(g, v); X = mergeFx(X, v); };
-      if (o.aloop) on(o.aloop.n, frac(lt / Math.max(0.1, o.aloop.d || 1)));
-      if (o.ain && !o.per && lt < (o.ain.d || 0.6)) on(o.ain.n, lt / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
+    if (o.ain || o.aloop || o.aout) { const F = fxLib(), age=phase?.age??lt, left = o.dur - age, base = Math.min(w, h) / 1000, on = (n, p) => { if (!F.ANIM_CSS[n]) return; const v = animVal(F, n, clamp(p, 0, 1), dw, dh, base); F.animApply(g, v); X = mergeFx(X, v); };
+      if (o.aloop) on(o.aloop.n, frac(age / Math.max(0.1, o.aloop.d || 1)));
+      if (o.ain && !o.per && age < (o.ain.d || 0.6)) on(o.ain.n, age / (o.ain.d || 0.6)); else if (o.aout && left < (o.aout.d || 0.6)) on(o.aout.n, 1 - left / (o.aout.d || 0.6)); }
     if (o.mask && maskDraw(g, o, b, dw, dh)) { g.restore(); continue; }   // 가리기 (vtrack.js)
-    if (o.text != null && (o.per || o.tfx || (X && Math.abs(X.ls || 0) > 1e-3))) drawGlyphs(g, o, lt, dw / b.width, w, h, X);
-    else if (fxOn(X)) { const L = o.text != null ? fxLook(o, X) : o, bb = L !== o ? textPic(L) : b, kk = dw / b.width; drawFx(g, bb, -bb.width * kk / 2, -bb.height * kk / 2, bb.width * kk, bb.height * kk, X); }
+    if (o.text != null && (o.per || o.tfx || (X && Math.abs(X.ls || 0) > 1e-3))) drawGlyphs(g, ink, phase.age, dw / b.width, w, h, X);
+    else if (fxOn(X)) { const L = o.text != null ? fxLook(ink, X) : o, bb = L !== ink ? textPic(L) : b, kk = dw / b.width; drawFx(g, bb, -bb.width * kk / 2, -bb.height * kk / 2, bb.width * kk, bb.height * kk, X); }
     else g.drawImage(b, -dw / 2, -dh / 2, dw, dh);
     g.restore();
   }
   for (const f of live) if (kindOf(f) === 's') fxLib().fxScreen(g, f, t, w, h);
+  paintFrame(g, x.mvFrame, w, h);   // 화면에 고정. 자막·녹화 HUD 아래.
   // 자막: 영상 높이에 맞춰 크기를 정해요
   for (const c of s.caps || []) {
     if (t < c.t0 || t >= c.t0 + c.dur || !String(c.text || '').trim()) continue;
@@ -555,19 +602,22 @@ function shownAt(o) {
 // a부터 b까지만 재생하고 멈춰요 (고른 글자·효과가 어떻게 나오는지 한 번 보기)
 function playSpan(a, b) { const s = seqOf(); if (!s) return; play(false); V.t = clamp(a, 0, Math.max(0, total(s) - 1e-4)); play(true); V.stopAt = Math.min(b, total(s)); }
 // 얹는 것의 자리·크기·각도 (t초에, 나타나기 움직임은 빼고). 미리보기에서 누른 곳과 고른 테두리에 써요
-function overGeo(o, t, w, h) {
+function overGeo(s, o, t, w, h) {
   const b = o.text != null ? textPic(o) : o.clip ? overClipSize(o) : state.bitmaps.get(o.mediaId); if (!b) return null;
   const K = keysOf(o), lt = clamp(t - o.t0, 0, o.dur), at = (k, d) => valAt(o[k] ?? d, K, lt, k), [dw, dh] = overSize(o, b, K, lt, w, h);
-  return { cx: w * at('x', 50) / 100, cy: h * at('y', 50) / 100, hw: dw / 2, hh: dh / 2, rot: at('rot', 0) };
+  const n = sceneNow(s);
+  const box=cueBox({cx:w*at('x',50)/100,cy:h*at('y',50)/100,hw:dw/2,hh:dh/2,rot:at('rot',0)},
+    o.mvCue?cueAt(o,lt,fpsOf(s)):null,w,h);
+  return projectPlane(box,n && cameraAt(n.x.mvCam, n.lt / n.x.dur), planeOf(o), w, h);
 }
 const measure = document.createElement('canvas').getContext('2d');
 function capGeo(c, w, h) { const L = capLay(c, w, h); measure.font = L.font; const tw = Math.max(1, ...L.lines.map(l => measure.measureText(l).width)); return { cx: w / 2, cy: L.y0 + (L.lines.length - 1) * L.lh / 2, hw: tw / 2 + L.size * 0.2, hh: L.lines.length * L.lh / 2, rot: 0 }; }
 // 지금 시각에 보이는 장면과 그 안에서의 시각
-function sceneNow(s) { let a = 0; for (const x of s.scenes) { if (V.t < a + x.dur) return { x, lt: V.t - a }; a += x.dur; } const x = s.scenes[s.scenes.length - 1]; return x ? { x, lt: x.dur } : null; }
+function sceneNow(s) { let a = 0; for (const x of s.scenes) { if (V.t + 1e-9 < a + x.dur) return { x, lt: V.t - a }; a += x.dur; } const x = s.scenes[s.scenes.length - 1]; return x ? { x, lt: x.dur } : null; }
 // 미리보기에 테두리를 그릴 것: 고른 얹는 것·자막, 아니면 고른 장면(지금 보이는 것)의 그림
 function selGeo(s, w, h) {
   const u = w / Math.max(1, cv ? cv.clientWidth : w), f = focusOf(s), k = V.focus && V.focus.k;
-  if (f && k === 'over') { const G = overGeo(f, V.t, w, h); return G && { ...G, k, o: f, m: 4 * u, live: V.t >= f.t0 && V.t < f.t0 + f.dur }; }
+  if (f && k === 'over') { const G = overGeo(s, f, V.t, w, h); return G && { ...G, k, o: f, m: 4 * u, live: V.t >= f.t0 && V.t < f.t0 + f.dur }; }
   if (f && k === 'cap') return { ...capGeo(f, w, h), k, o: f, m: 4 * u, fixed: true, live: V.t >= f.t0 && V.t < f.t0 + f.dur };
   if (V.focus) return null;
   const n = sceneNow(s); if (!n || !V.sel.has(n.x.id)) return null;
@@ -578,7 +628,268 @@ function knobY(G, u, w, h) {
   const e = G.hh + G.m, c = Math.cos((G.rot || 0) * DEG), sn = Math.sin((G.rot || 0) * DEG), inside = ly => { const x = G.cx - ly * sn, y = G.cy + ly * c; return x > 6 * u && x < w - 6 * u && y > 6 * u && y < h - 6 * u; };
   return [-e - 28 * u, e + 28 * u].find(inside) ?? -e + 28 * u;
 }
+// 한 장면에 카메라 한 대. 가로·세로는 화면 크기 대비 %, Z는 중경 거리 100 기준.
+function cameraPanel(PU, s, x) {
+  const { fold, pickOne, tick, btn, num } = PU, points = x.mvCam, a = startOf(s, x.id);
+  const go = t => seekTo(a + Math.min(x.dur - 1e-5, Math.max(0, t * x.dur)));
+  const setPath = id => {
+    if (id) x.mvCam = shot(id); else { delete x.mvCam; V.cameraEdit = null; }
+    commit('MV 카메라 경로');
+    if (id && id !== 'still') playSpan(a, a + x.dur);
+  };
+  const rows = [
+    pickOne('장면 색감', x.mvLook || '', MV_LOOKS, v => { delete x.mvGrade; if (v) x.mvLook = v; else delete x.mvLook; commit('MV 장면 색감'); }),
+    pickOne('카메라 경로', points ? 'loaded' : '', [['', '사용 안 함'], ...(points ? [['loaded', '편집 중 · 경로 교체']] : []),
+      ...SHOTS.map(([k, label]) => [k, label])], v => { if (v !== 'loaded') setPath(v); }),
+    h('p.panel-note', null, '색감은 바탕에만 적용돼요. 카메라를 쓰면 얹은 그림은 더 크게 움직여요. 얹은 글자는 기본으로 고정되고, 각각 ‘카메라 깊이’를 바꿀 수 있어요.'),
+  ];
+  if (points) {
+    const change = () => commit('MV 카메라 점'), add = () => {
+      const n = sceneNow(s);
+      if (n?.x !== x) { toast('먼저 이 장면 안으로 재생 막대를 옮겨 주세요.'); return; }
+      const count = points.length;
+      editPoint(n, s);
+      if (points.length === count) toast('이미 이 시각에 카메라 점이 있어요.'); else change();
+    };
+    rows.push(
+      tick('미리보기에서 카메라 조작', V.cameraEdit === x.id, yes => {
+        V.cameraEdit = yes ? x.id : null;
+        if (yes && sceneNow(s)?.x !== x) go(.5);
+        draw();
+      }),
+      h('p.panel-note', null, '조작을 켜면 드래그로 화면 이동, 휠로 전진·후진, Shift+휠로 회전해요. 현재 시각에 점이 기록돼요. 경로를 다시 고르면 기존 점을 교체해요.'),
+      h('div.btn-row', null, btn('카메라 점 추가', add), btn('한 번 보기', () => playSpan(a, a + x.dur))),
+    );
+    for (const q of points) {
+      const outside = q.t < 0 || q.t > 1;
+      const controls = CAM_FIELDS.map(([k, label, lo, hi, unit]) =>
+        num(label, +q[k].toFixed(2), .5, lo, v => { q[k] = clamp(v, lo, hi); go(q.t); change(); }, unit, '카메라 ' + label));
+      rows.push(h('div.key' + (outside ? '.out' : ''), null,
+        h('div.btn-row', null, btn((q.t * x.dur).toFixed(2) + '초로', () => go(q.t), '이 시각 보기', outside),
+          btn('점 삭제', () => { x.mvCam = points.filter(z => z !== q); change(); }, '이 카메라 점 지우기', points.length <= 1)),
+        outside ? h('p.panel-note', null, '나눈 경로를 이어 주는 장면 밖 점이에요.') :
+          num('때', +(q.t * x.dur).toFixed(3), .01, 0, v => {
+            const t = clamp(v / x.dur, 0, 1);
+            if (points.some(z => z !== q && Math.abs(z.t - t) < 1e-6)) { toast('겹치는 점이 있어요.'); emit(); return; }
+            q.t = t; points.sort((a, b) => a.t - b.t); go(t); change();
+          }, '초', '카메라 점 시각'),
+        h('div.field-row', null, ...controls.slice(0, 2)), h('div.field-row', null, ...controls.slice(2)),
+        pickOne('점까지', q.e || '', EASES, v => { q.e = v; change(); })));
+    }
+  }
+  return fold('mvCam', 'MV 공간 카메라 · 2.5D', rows, !!points);
+}
+
+function activeCamera(s) {
+  const n = V.cameraEdit && !V.focus && V.sel.size === 1 && V.sel.has(V.cameraEdit) && sceneNow(s);
+  return n && n.x.id === V.cameraEdit && n.x.mvCam ? n : null;
+}
+function editPoint(n, s) {
+  return cameraPoint(n.x.mvCam, n.lt / n.x.dur, Math.min(.025, .5 / (fpsOf(s) * n.x.dur)));
+}
+
+// 각 항목에 수치가 남아요. 적용 범위를 고르는 창은 프로젝트를 바꾸지 않아요.
+function mvPresetDialog(s, scene, layer) {
+  const P = state.project, touchScene = scene || sceneNow(s)?.x, lyric = layer?.text != null ? layer : null;
+  if (V.playing) play(false);
+  const catalog = () => [...STUDIO.map(p=>({id:p.id,name:p.name,note:p.note,value:recipeValue(p)})), ...(settings.get('mvStudioPresets') || [])];
+  let options = catalog(), current = options[Math.max(0, options.findIndex(p=>p.id===V.mvPreset))];
+  const box = h('div.mv-preset-dialog'), choose = h('select.text', {'aria-label':'MV 프리셋', onchange:()=>{current=options.find(p=>p.id===choose.value);V.mvPreset=choose.value;refresh();}});
+  const partBox = h('div.mv-part-grid'), note = h('p.dlg-text'), target = h('select.text', {'aria-label':'글자 적용 대상', onchange:()=>refresh(true)},
+    h('option',{value:'skip'},'글자 적용 안 함'),
+    lyric ? h('option',{value:'selected'},'선택한 글자 수정') : null,
+    h('option',{value:'new'},'새 글자 얹기'));
+  // Scene entry defaults to scene-only; text entry defaults to the chosen text only.
+  target.value = lyric ? 'selected' : 'skip';
+  const check = new Set(lyric ? Object.keys(TEXT_PARTS) : Object.keys(SCENE_PARTS));
+  if (!lyric && !touchScene) return;
+  const sceneLabel = touchScene ? (s.scenes.indexOf(touchScene)+1)+'번 장면' : '장면 없음';
+  const rebuild = () => { choose.replaceChildren(...options.map(p=>h('option',{value:p.id,selected:current.id===p.id},p.name))); refresh(); };
+  const available = part => part in SCENE_PARTS ? !!(touchScene && current.value.scene) : !!(target.value!=='skip' && current.value.text);
+  function refresh(activateText=false) {
+    if (activateText) Object.keys(TEXT_PARTS).forEach(p=>target.value==='skip'?check.delete(p):check.add(p));
+    note.textContent=current.note || '저장한 내 프리셋. 글꼴 이름만 재사용하고 파일은 포함하지 않아요.';
+    partBox.replaceChildren(...PARTS.map(([p,label])=>h('label.check', null, h('input',{type:'checkbox',checked:check.has(p)&&available(p),disabled:!available(p),'aria-label':'프리셋 '+label,onchange:e=>e.target.checked?check.add(p):check.delete(p)}),label)));
+  }
+  const safe = () => state.project===P && seqOf()===s && (!touchScene || s.scenes.includes(touchScene)) && (!lyric || (s.overs||[]).includes(lyric));
+  const addMine = async () => {
+    if(!safe()) return toast('작업이 바뀌었어요. 프리셋 창을 다시 열어 주세요.');
+    const name=(await askText('MV 프리셋 이름','내 MV','저장'))?.slice(0,60); if(!name || !safe())return;
+    const value=captureParts(touchScene,lyric);
+    const old=(settings.get('mvStudioPresets')||[]), dup=old.find(p=>p.name===name);
+    if (dup && !await confirmBox('프리셋 교체', name+'의 저장된 설정을 교체할까요?','교체'))return;
+    if(!safe())return;
+    current={id:dup?.id || uid('mvp'),name,value};
+    if(old.length>=50&&!dup){ toast('내 프리셋 50개를 채웠어요. 먼저 일부를 지워 주세요.');current=options[0];return; }
+    settings.set('mvStudioPresets', [...old.filter(p=>p.id!==current.id),current]);
+    options=catalog();V.mvPreset=current.id;rebuild();toast('이 컴퓨터에 MV 프리셋을 저장했어요.');
+  };
+  const del = async () => {
+    const p=current; if(STUDIO.some(x=>x.id===p.id)){toast('기본 프리셋은 지울 수 없어요.');return;}
+    if(!await confirmBox('내 프리셋 지우기',p.name+' 프리셋을 지울까요?','지우기',true))return;
+    settings.set('mvStudioPresets',(settings.get('mvStudioPresets')||[]).filter(x=>x.id!==p.id));
+    options=catalog();current=options[0];V.mvPreset=current.id;rebuild();
+  };
+  box.append(h('label.field',null,'프리셋',choose), note, h('label.field',null,'글자 대상',target),
+    h('p.panel-note',null,'장면 적용 위치: '+sceneLabel+'. 체크한 항목만 교체합니다. 원본 그림·문구·기존 글자의 위치와 크기는 유지합니다.'),
+    partBox, h('div.btn-row',null,
+      h('button.btn.small',{onclick:()=>{PARTS.forEach(([p])=>available(p)&&check.add(p));refresh();}},'가능한 항목 모두'),
+      h('button.btn.small',{onclick:()=>{check.clear();refresh();}},'선택 해제'),
+      h('button.btn.small',{onclick:addMine},'현재 값을 내 프리셋으로…'),
+      h('button.btn.small',{onclick:del},'내 프리셋 지우기…')));
+  rebuild();
+  dialog({title:'MV 프리셋 · 부분 적용',body:box,wide:true,buttons:[{label:'취소'},{label:'선택 항목 적용',primary:true,run:()=>{
+    if(!safe()){toast('대상이 바뀌었어요. 프리셋 창을 다시 열어 주세요.');return;}
+    const selected=new Set([...check].filter(available));if(!selected.size){toast('어떤 항목을 입힐지 골라 주세요.');return false;}
+    const existing=target.value==='selected'?lyric:null;
+    if(existing)upText(existing,s);
+    if(target.value==='new' && [...selected].some(p=>p in TEXT_PARTS)) {
+      seekTo(startOf(s,touchScene.id)); const dur=touchScene.dur;
+      addTextOver({dur,ain:undefined},'MV 프리셋 · 글자 추가',o=>applyParts(current.value,touchScene,o,selected));
+    } else if(applyParts(current.value,touchScene,existing,selected)) {
+      if(!existing && touchScene)seekTo(startOf(s,touchScene.id));
+      commit('MV 프리셋 · 선택 항목 적용');
+    }
+  }}]});
+}
+
+function mvSceneRows(PU,s,x) {
+  const {num,pickOne,paint,fold,btn}=PU, g=x.mvGrade || {}, f=x.mvFrame || {};
+  const set=(key,base,k,v,msg)=>{x[key]={...base,[k]:v};if(key==='mvGrade')delete x.mvLook;commit(msg);};
+  return fold('mvStudio','MV 프리셋 · 장면 편집',[
+    btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,x,null)),
+    pickOne('MV 색감',g.look || '',GRADE_KINDS,v=>set('mvGrade',g,'look',v,'MV 색감')),
+    ...(g.look?[
+      num('색감 강도',Math.round((g.amount??1)*100),1,0,v=>set('mvGrade',g,'amount',clamp(v,0,100)/100,'MV 색감 강도'),'%'),
+      paint('색감 기본색',g.tone||'#222030',v=>set('mvGrade',g,'tone',v,'MV 색감 기본색')),
+      g.look==='split' ? h('div.field-row',null,paint('분할 오른쪽 색',g.other||'#1eae8e',v=>set('mvGrade',g,'other',v,'MV 색감')),
+        num('분할 위치',Math.round((g.split??.5)*100),1,0,v=>set('mvGrade',g,'split',clamp(v,0,100)/100,'MV 분할 위치'),'%')):null,
+      g.look==='iris' ? num('광원 반경',g.radius||10,1,1,v=>set('mvGrade',g,'radius',clamp(v,1,20),'MV 광원 반경'),'%'):null,
+    ]:[]),
+    pickOne('MV 화면 장식',f.kind||'',FRAME_KINDS,v=>set('mvFrame',f,'kind',v,'MV 화면 장식')),
+    ...(f.kind?[
+      h('div.field-row',null,paint('장식 색',f.color||'#ffffff',v=>set('mvFrame',f,'color',v,'MV 장식 색')),
+        num('장식 진하기',Math.round((f.amount??1)*100),1,0,v=>set('mvFrame',f,'amount',clamp(v,0,100)/100,'MV 장식 진하기'),'%')),
+      num(f.kind==='dots'?'오른쪽 여백':'장식 여백',f.margin??5,1,1,v=>set('mvFrame',f,'margin',clamp(v,1,20),'MV 장식 여백'),'%'),
+    ]:[]),
+  ],!!g.look||!!f.kind);
+}
+
+const CUE_KEYS=['mvDelay','mvRate','mvPaper','mvAmount','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive'];
+const DROP_CHOICES=[['','끔 · 매끄럽게'],['2','1초 12장 (2프레임씩)'],['3','1초 8장 (3프레임씩)'],['4','1초 6장 (4프레임씩)']];
+const cueChoices=o=>CUES.filter(r=>r[3]==='both'||r[3]===(o.text!=null?'text':'image'));
+function pickCue(o,v) {
+  if(v) o.mvCue=v; else delete o.mvCue;
+  for(const k of CUE_KEYS)delete o[k];
+  commit('프레임 연출 선택');
+}
+const songBpm=s=>s.mvBpm||Math.round((tracksOf(s)||[]).find(a=>a.beats&&a.beats.bpm)?.beats.bpm||0)||120;
+function beatRows(PU,s,o) {
+  const {fold,pickOne,num,paint,btn}=PU;
+  const choices=cueChoices(o);
+  const row=choices.find(r=>r[0]===o.mvCue), id=row?.[0], has=c=>row[5].includes(c), endless=row&&has('L');
+  const set=(key,val)=>{if(val===''||val==null)delete o[key];else o[key]=val;commit('프레임 연출 조정');};
+  const select=v=>pickCue(o,v);
+  const len=row?cueLength(o):0, again=o.mvEnd==='loop'||o.mvEnd==='bounce';
+  const seconds=row?((o.mvDelay||0)+len*100/(o.mvRate||100))/24:0;
+  const end=!endless&&seconds>o.dur+.001, bpm=songBpm(s);
+  const fit=n=>set('mvRate',rateForBeats(o,bpm,n));
+  return fold('beat','프레임 연출 · 객체와 글자',[
+    pickOne('프레임 연출',id||'',[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))],select),
+    h('div.btn-row',null,btn('연출 둘러보기…',()=>cueGallery(s,o),'움직이는 미리보기를 보면서 골라요')),
+    pickOne('프레임 드랍',o.mvDrop?String(o.mvDrop):'',DROP_CHOICES,v=>set('mvDrop',v?+v:'')),
+    o.mvDrop?h('p.panel-note',null,'움직임(연출·움직임 점)을 '+o.mvDrop+'프레임마다 한 번씩만 바꿔 손으로 그린 애니메이션처럼 끊어 보여요.'):null,
+    ...(row ? [
+      h('p.panel-note',null,row[4]),
+      h('div.field-row',null,
+        num('재생 속도',o.mvRate??100,5,10,v=>set('mvRate',clamp(Math.round(v),10,400)),'%'),
+        num('시작 지연',o.mvDelay??0,1,0,v=>set('mvDelay',clamp(Math.round(v),0,2400)),'f')),
+      has('a')||!(endless||has('S'))?h('div.field-row',null,
+        has('a')?num('이동 거리',o.mvAmount??100,5,0,v=>set('mvAmount',clamp(Math.round(v),0,300)),'%'):null,
+        endless||has('S')?null:num('잔움직임',o.mvAlive??100,10,0,v=>set('mvAlive',clamp(Math.round(v),0,400)),'%')):null,
+      has('s')||has('o')?h('div.field-row',null,
+        has('o')?pickOne('글자 순서',o.mvOrder||'',ORDERS,v=>set('mvOrder',v)):null,
+        has('s')?num('글자 간격',o.mvStep??100,10,0,v=>set('mvStep',clamp(Math.round(v),0,500)),'%'):null):null,
+      has('p')||has('c')?h('div.field-row',null,
+        has('p')?paint('바탕 색',id==='polaroid'?(o.mvPaper||'#fffaf3'):paperColor(o,id),v=>set('mvPaper',v)):null,
+        has('c')?paint('강조 색',accentColor(o),v=>set('mvAccent',v)):null):null,
+      endless?null:pickOne('끝 처리',o.mvEnd||'',ENDS,v=>set('mvEnd',v)),
+      !endless&&again?num('반복 사이 쉼',o.mvRest??12,1,0,v=>set('mvRest',clamp(Math.round(v),0,2400)),'f'):null,
+      h('div.field-row',null,
+        num('곡 빠르기',bpm,1,30,v=>{s.mvBpm=clamp(Math.round(v),30,300);commit('곡 빠르기');},'BPM'),
+        h('div.btn-row',null,[1,2,4].map(n=>btn(n+'박',()=>fit(n),(endless||again?'한 번 도는 길이':'연출 길이')+'를 '+n+'박에 맞춰요')))),
+      endless?null:h('div.btn-row',null,btn('클립 길이에 맞추기',()=>set('mvRate',clamp(Math.round(len/Math.max(1,(o.dur*24-(o.mvDelay||0)))*100),10,400)),'연출이 클립이 끝날 때 딱 끝나도록 속도를 바꿔요')),
+      h('p.panel-note',null,endless?'24fps 기준 '+row[2]+'프레임마다 되풀이돼요 · 현재 영상 '+fpsOf(s)+'fps.':
+        '24fps 기준 '+(+len.toFixed(1))+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
+      h('div.btn-row',null,btn('이 구간 재생',()=>playSpan(o.t0,o.t0+o.dur)),btn('연출 끄기',()=>select(''))),
+      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.'+(endless||has('S')?'':' 연출이 끝난 뒤에도 아주 천천히 움직여요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
+    ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
+  ],!!row);
+}
+// 연출 둘러보기: 고른 글자·그림에 연출을 입혀 움직이는 모습으로 보여 줘요. 누르면 바로 들어가요.
+function cueGallery(s,o) {
+  const choices=cueChoices(o), W=224, H=Math.round(W*s.h/s.w), BW=320, BH=Math.round(BW*s.h/s.w);
+  const b=o.text!=null?textPic(o):o.clip?overClipSize(o):state.bitmaps.get(o.mediaId);
+  // 작은 칸: 어두운 바탕 가운데에 알맞은 크기로. 큰 화면: 실제 장면 위 제자리에서.
+  const ar=b?b.height/b.width:1, fitW=Math.min(.74,.5*(s.h/s.w)/ar), mini={...o,t0:0,x:50,y:50,rot:0,opacity:1,mvPlane:0,flip:false,blend:undefined,mask:undefined};
+  delete mini.keys; delete mini.to;
+  if(o.text!=null){ mini.fs=fitW*s.w/(b?b.width:PIC_FS)*PIC_FS/Math.min(s.w,s.h)*100; delete mini.size; } else mini.size=fitW*100;
+  const lay=(base,id)=>{const q={...base,mvCue:id};for(const k of CUE_KEYS)delete q[k];if(id===o.mvCue)for(const k of CUE_KEYS)if(o[k]!=null)q[k]=o[k];return q;};
+  const span=id=>{if(!id)return 1;const q=lay(mini,id),r=CUES.find(x=>x[0]===id);return (r[5].includes('L')?Math.max(48,r[2]):cueLength(q))/24;};
+  const paintMini=(c,id,t)=>{const d=span(id)+.9;renderSeq(c.getContext('2d'),{w:s.w,h:s.h,fps:60,bg:'#17131d',scenes:[{id:'_',dur:d}],overs:id?[{...lay(mini,id),dur:d}]:[{...mini,mvCue:undefined,dur:d}]},t,c.width,c.height);};
+  const paintBig=(c,id,t)=>{const q=id?lay(o,id):{...o,mvCue:undefined};renderSeq(c.getContext('2d'),{...s,fps:60,overs:s.overs.map(x=>x===o?q:x)},clamp(o.t0+t,o.t0,o.t0+o.dur-1e-4),c.width,c.height);};
+  const big=h('canvas.vid-trbig',{width:BW,height:BH}), nameEl=h('p.dlg-text'), noteEl=h('p.panel-note');
+  let cur=o.mvCue||'', hov=null, raf=0, t0=performance.now();
+  const still=id=>id?span(id)*.55:0;
+  const tiles=[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))].map(([id,name])=>h('button.vid-trt',{type:'button','data-v':id,title:id?CUES.find(r=>r[0]===id)[4]:'연출을 쓰지 않아요',onclick:()=>{cur=id;pickCue(o,id);mark();t0=performance.now();}},h('canvas',{width:W,height:H}),h('span',null,name)));
+  const grid=h('div.vid-trg.vid-cueg',null,tiles);
+  const mark=()=>{for(const t of tiles)t.classList.toggle('on',t.dataset.v===cur);const r=CUES.find(x=>x[0]===cur);nameEl.textContent=r?r[1]:'끔 · 기존 움직임';noteEl.textContent=r?r[4]:'연출을 쓰지 않고 기존 등장·반복·퇴장 움직임을 그대로 써요.';};
+  const loop=now=>{ if(!big.isConnected)return; raf=requestAnimationFrame(loop);
+    const show=hov?hov.dataset.v:cur, d=show?span(show)+.9:1;
+    paintBig(big,show,Math.min(((now-t0)/1000)%(Math.min(d,o.dur)+.35),o.dur));
+    if(hov)paintMini(hov.firstChild,hov.dataset.v,((now-t0)/1000)%(span(hov.dataset.v)+.9)); };
+  grid.addEventListener('pointerover',e=>{const t=e.target.closest('.vid-trt');if(t===hov)return;if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=t;t0=performance.now();});
+  grid.addEventListener('pointerleave',()=>{if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=null;t0=performance.now();});
+  const queue=[...tiles], first=()=>{const st=performance.now();while(queue.length&&performance.now()-st<20){const t=queue.shift();paintMini(t.firstChild,t.dataset.v,still(t.dataset.v));}if(queue.length)setTimeout(first,0);};
+  dialog({title:'프레임 연출 둘러보기',wide:true,onClose:()=>cancelAnimationFrame(raf),body:h('div.vid-trd',null,
+    h('div.vid-trtop',null,big,h('div.vid-trside',null,
+      h('p.dlg-text',null,'칸에 마우스를 올리면 움직임을 보여 주고, 누르면 고른 '+(o.text!=null?'글자':'그림')+'에 바로 들어가요. 왼쪽 큰 화면은 실제 장면 위의 모습이에요.'),nameEl,noteEl)),
+    grid),buttons:[{label:'연출 끄기',run:()=>{cur='';pickCue(o,'');mark();return false;}},{label:'닫기',primary:true}]});
+  mark(); first(); raf=requestAnimationFrame(loop);
+}
+
+function mvTextRows(PU,s,o) {
+  const {num,pickOne,fold,btn}=PU;
+  const set=(k,v)=>{o[k]=v;commit('MV 글자 편집');};
+  const fontPick=FONT_PRESETS.find(row=>row[2]===o.font)?.[0]||'';
+  return fold('mvType','MV 프리셋 · 글자 편집',[
+    btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,null,o)),
+    pickOne('폰트 프리셋',fontPick,[['','바꾸지 않음'],...FONT_PRESETS.map(r=>r.slice(0,2))],v=>{
+      const row=FONT_PRESETS.find(r=>r[0]===v); if(row){o.font=row[2];set('mvWeight',row[3]);}
+    }),
+    h('p.panel-note',null,'설치된 글꼴을 순서대로 사용해요. 다른 컴퓨터에서도 같은 글꼴이 필요하면 글꼴 파일을 직접 넣어 주세요.'),
+    pickOne('글자 굵기',o.mvWeight||'', [['','기존 굵기'],...[300,400,500,600,700,800,900].map(a=>[a,String(a)])],v=>{if(!v){delete o.mvWeight;commit('MV 글자 편집');}else set('mvWeight',+v);}),
+    pickOne('글 쓰는 방향',o.mvFlow||'horizontal',[['horizontal','가로'],['vertical','세로 · 오른쪽 열부터']],v=>set('mvFlow',v)),
+    h('div.field-row',null,num('자간',Math.round((o.mvSpacing??0)*100),1,-18,v=>set('mvSpacing',clamp(v,-18,80)/100),'%'),
+      num('줄·열 간격',Math.round((o.mvLeading??1.25)*100),1,85,v=>set('mvLeading',clamp(v,85,200)/100),'%')),
+    pickOne('글자 채움 무늬',o.mvPattern||'',[['','단색'],['hatch','대각선']],v=>set('mvPattern',v)),
+    num('글자 채움 진하기',Math.round((o.mvFill??1)*100),1,0,v=>set('mvFill',clamp(v,0,100)/100),'%'),
+    num('글자 모션 프레임 간격',o.mvCadence??1,1,1,v=>set('mvCadence',clamp(Math.round(v),1,12)),'프레임'),
+    PU.tick('짧은 채움 강조',o.mvInkBeat,v=>set('mvInkBeat',v),'외곽선·빗금에서 밝은 채움으로 바뀌었다 돌아오는 한 번의 강조입니다.'),
+    o.mvInkBeat?h('div.field-row',null,
+      num('채움 강조 시작',o.mvBeatAt??6,1,0,v=>set('mvBeatAt',clamp(Math.round(v),0,3600)),'장'),
+      num('채움 강조 길이',o.mvBeatFrames??8,1,1,v=>set('mvBeatFrames',clamp(Math.round(v),1,3600)),'장')):null,
+    h('p.panel-note',null,'프레임은 글자 클립 시작과 프로젝트 FPS 기준입니다. 모션 간격은 글자 애니메이션에만 적용됩니다.'),
+  ],!!o.mvFlow||!!o.mvWeight);
+}
+
 function drawSel(g, s, w, h) {
+  if (activeCamera(s)) {
+    const k = w / Math.max(1, cv.clientWidth);
+    g.fillStyle = '#151122d9'; g.fillRect(0, 0, k * 139, k * 24);
+    g.fillStyle = '#fff'; g.font = 'bold ' + (12 * k) + 'px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText('MV · 카메라 조작 중', k * 9, k * 12); return;
+  }
   const G = selGeo(s, w, h); if (!G) return;
   const u = w / Math.max(1, cv.clientWidth), m = G.m, col = G.live === false ? 'rgba(47,123,255,.5)' : '#2f7bff';
   const ky = G.fixed ? 0 : knobY(G, u, w, h);
@@ -726,6 +1037,8 @@ export function addTextOver(extra = {}, label = '글자 얹기', prep) {
 }
 // 빠른 꾸미기 (8.x에서 옮김): 모양과 움직임을 한 번에. [이름, 꾸밈] — 움직임은 [이름, 초]
 export const TPRE = [
+  ['MV · 흰 잔광', { color: '#ffffff', sw: 0, bold: false, glow: 12, glowColor: '#ffe6fb', per: 'blur', gap: .025, aout: ['fadeOut', .35] }],
+  ['MV · 교차 가사', { color: '#ffffff', sc: '#42142e', sw: 3, per: 'each', gap: .035, ain: ['fadeInUp', .25], aout: ['fadeOutDown', .2] }],
   ['예능 자막', { color: '#ffe94d', sc: '#1a1a1a', sw: 12, ain: ['bounceIn', 0.6], aout: ['fadeOut', 0.3] }],
   ['쾅! 충격', { color: '#ff3b3b', sc: '#ffffff', sw: 14, ain: ['zoomIn', 0.35], tfx: 'shiver' }],
   ['타자기 자막', { color: '#ffffff', sw: 0, bold: false, box: true, boxColor: '#000000', boxA: 60, per: 'type', gap: 0.08, aout: ['fadeOut', 0.4] }],
@@ -748,7 +1061,7 @@ function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] 
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요
-const MINE = [...LOOKS, 'font'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
+const MINE = [...LOOKS, 'font', 'mvWeight', 'mvFlow', 'mvSpacing', 'mvLeading', 'mvFill', 'mvPattern', 'mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive','mvDrop'], lookOf = o => { const L = JSON.parse(JSON.stringify(Object.fromEntries(MINE.filter(k => o[k] != null).map(k => [k, o[k]])))), f = (state.project.fonts || []).find(x => `"${x.name}"` === o.font); if (f) L.ff = { id: f.id, name: f.name }; return L; };
 pinRefs(() => JSON.stringify(myLooks()));   // 내 꾸밈이 쓰는 글꼴 파일은 그 작업을 지워도 정리하지 않고 남겨요
 export function wearLook(o, L) {
   const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); }
@@ -951,7 +1264,7 @@ async function fontsLoad(s) {
 // 조용히 풀어요: 부르는 쪽이 바로 그려서, 장면마다 화면 전체(시간 막대 수백 칸)를 다시 그리라고 알리지 않아요 (내보내는 동안 멈칫하지 않게)
 const quietLoad = (x, p) => (x.clip ? clipOf(x.clip).wait : ensureBitmapQuiet(x.seq ? seqAt(x, p) : x.mediaId));
 function loadAt(s, t) {
-  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
+  let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i], L = x ? [[x, clamp((t - a) / x.dur, 0, 1)], ...(i > 0 ? [[s.scenes[i - 1], 1]] : [])] : [];
   return Promise.all([...L.map(([y, p]) => quietLoad(y, p)), ...(s.overs || []).filter(o => o.mediaId && t >= o.t0 && t < o.t0 + o.dur).map(o => ensureBitmapQuiet(o.mediaId)), fontsLoad(s)]);
 }
@@ -1230,7 +1543,7 @@ export const videoRoom = {
       const w = cv.width, hh = cv.height, G = selGeo(s, w, hh);
       if (G && G.k !== 'scene') { const how = handleAt(G, px, py, u); if (how) return { ...G, how }; }
       for (const c of [...(s.caps || [])].reverse()) { if (V.t < c.t0 || V.t >= c.t0 + c.dur || !String(c.text || '').trim()) continue; const g = { ...capGeo(c, w, hh), m: 4 * u, fixed: true }; if (handleAt(g, px, py, u)) return { ...g, k: 'cap', o: c, how: 'move' }; }
-      for (const o of [...(s.overs || [])].reverse()) { if (V.t < o.t0 || V.t >= o.t0 + o.dur) continue; const g = overGeo(o, V.t, w, hh); if (g && handleAt({ ...g, m: 4 * u, fixed: true }, px, py, u)) return { ...g, m: 4 * u, k: 'over', o, how: 'move' }; }
+      for (const o of [...(s.overs || [])].reverse()) { if (V.t < o.t0 || V.t >= o.t0 + o.dur) continue; const g = overGeo(s, o, V.t, w, hh); if (g && handleAt({ ...g, m: 4 * u, fixed: true }, px, py, u)) return { ...g, m: 4 * u, k: 'over', o, how: 'move' }; }
       if (G && G.k === 'scene') return { ...G, how: handleAt(G, px, py, u) || 'move' };
       const n = sceneNow(s); if (!n) return null; const b = scenePic(n.x, n.lt / n.x.dur);
       return { ...(b ? sceneGeo(n.x, b, w, hh, n.lt / n.x.dur) : { cx: w / 2, cy: hh / 2 }), k: 'scene', o: n.x, lt: n.lt, m: 0, how: 'move', fresh: true };   // 아직 고르지 않은 장면: 누르면 골라요
@@ -1240,6 +1553,22 @@ export const videoRoom = {
     cv.addEventListener('pointerdown', e => {
       const s = seqOf(); if (!s || !s.scenes.length || e.button !== 0) return;
       if (V.playing) play(false);
+      const n = activeCamera(s);
+      if (n) {
+        e.preventDefault();
+        const [px, py, u] = viewAt(e), c = cameraAt(n.x.mvCam, n.lt / n.x.dur);
+        const angle = -c.roll * DEG, view = { c: Math.cos(angle), s: Math.sin(angle), k: 150 / (150 - c.z) };
+        let q;
+        drag(e, ev => {
+          const [mx, my] = viewAt(ev); if (!q && Math.hypot(mx - px, my - py) < 2 * u) return;
+          const [dx, dy] = worldDelta(view, mx - px, my - py);
+          q = q || editPoint(n, s);
+          q.x = +clamp(c.x - dx * 150 / cv.width, -50, 50).toFixed(3);
+          q.y = +clamp(c.y - dy * 150 / cv.height, -50, 50).toFixed(3);
+          draw();
+        }, () => { if (q) commit('MV 카메라 이동'); });
+        return;
+      }
       const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return; e.preventDefault();
       const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();   // 막은 누르기 때문에 초점이 보관함 등에 남지 않게 (그 뒤 Delete는 여기서 고른 것 몫이에요)
       if (H.k === 'scene') { if (V.focus || !V.sel.has(H.o.id)) { V.focus = null; if (!V.sel.has(H.o.id)) V.sel = new Set([H.o.id]); emit(); } }
@@ -1255,7 +1584,7 @@ export const videoRoom = {
           if (!moved && !far(ev)) return; moved = true; let v;
           if (H.how === 'rot') v = { rot: turn(ev, P0.rot) };
           else if (H.how === 'scale') v = { [sk]: +clamp(P0.sz * grow(ev), 0.5, sk === 'fs' ? 100 : 400).toFixed(2) };
-          else { const [qx, qy] = viewAt(ev); let nx = P0.x + (qx - px) / w * 100, ny = P0.y + (qy - py) / hh * 100; if (!ev.altKey) { if (Math.abs(nx - 50) < 1.2) nx = 50; if (Math.abs(ny - 50) < 1.2) ny = 50; } v = { x: +clamp(nx, -50, 150).toFixed(2), y: +clamp(ny, -50, 150).toFixed(2) }; }   // 가운데에 붙어요
+          else { const [qx, qy] = viewAt(ev), [dx, dy] = worldDelta(H.view, qx - px, qy - py); let nx = P0.x + dx / w * 100, ny = P0.y + dy / hh * 100; if (!ev.altKey) { if (Math.abs(nx - 50) < 1.2) nx = 50; if (Math.abs(ny - 50) < 1.2) ny = 50; } v = { x: +clamp(nx, -50, 150).toFixed(2), y: +clamp(ny, -50, 150).toFixed(2) }; }   // 가운데에 붙어요
           putPose(o, lt, v, {}, overDefs(o)); draw();
         }, () => { if (moved) commit(H.how === 'rot' ? '얹는 것 돌리기' : H.how === 'scale' ? '얹는 것 크기' : '얹는 것 옮기기'); });
       } else {   // 장면 그림: 여러 장면을 골랐으면 (움직임 점이 없는 것들은) 같이 움직여요
@@ -1264,15 +1593,23 @@ export const videoRoom = {
           if (!moved && !far(ev)) return; moved = true; let v;
           if (H.how === 'rot') { v = { rot: turn(ev, P0.rot) }; others.forEach(([y, B]) => { y.rot = +(B.rot + v.rot - P0.rot).toFixed(1); }); }
           else if (H.how === 'scale') { const f = grow(ev); v = { zoom: +clamp(P0.zoom * f, 5, 2000).toFixed(2) }; others.forEach(([y, B]) => { y.zoom = +clamp(B.zoom * f, 5, 2000).toFixed(2); }); }
-          else { const [qx, qy] = viewAt(ev); let nx = P0.x + (qx - px) / w * 100, ny = P0.y + (qy - py) / hh * 100; if (!ev.altKey) { if (Math.abs(nx) < 1.2) nx = 0; if (Math.abs(ny) < 1.2) ny = 0; } v = { x: +clamp(nx, -200, 200).toFixed(2), y: +clamp(ny, -200, 200).toFixed(2) }; others.forEach(([y, B]) => { y.px = +(B.x + v.x - P0.x).toFixed(2); y.py = +(B.y + v.y - P0.y).toFixed(2); }); }
+          else { const [qx, qy] = viewAt(ev), [dx, dy] = worldDelta(H.view, qx - px, qy - py); let nx = P0.x + dx / w * 100, ny = P0.y + dy / hh * 100; if (!ev.altKey) { if (Math.abs(nx) < 1.2) nx = 0; if (Math.abs(ny) < 1.2) ny = 0; } v = { x: +clamp(nx, -200, 200).toFixed(2), y: +clamp(ny, -200, 200).toFixed(2) }; others.forEach(([y, B]) => { y.px = +(B.x + v.x - P0.x).toFixed(2); y.py = +(B.y + v.y - P0.y).toFixed(2); }); }
           putPose(x, lt, v, SCENE_NAMES, SCENE_DEFS); draw();
         }, () => { if (moved) commit(H.how === 'rot' ? '그림 돌리기' : H.how === 'scale' ? '그림 크기' : '그림 옮기기'); });
       }
     });
-    cv.addEventListener('pointermove', e => { if (e.buttons) return; const s = seqOf(); if (!s || !s.scenes.length || V.playing) { cv.style.cursor = ''; return; } const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); cv.style.cursor = !H || H.fresh ? '' : H.how === 'rot' ? 'grab' : H.how === 'scale' ? 'nwse-resize' : H.k === 'cap' ? 'ns-resize' : 'move'; });
+    cv.addEventListener('pointermove', e => { if (e.buttons) return; const s = seqOf(); if (!s || !s.scenes.length || V.playing) { cv.style.cursor = ''; return; } const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); cv.style.cursor = activeCamera(s) ? 'grab' : !H || H.fresh ? '' : H.how === 'rot' ? 'grab' : H.how === 'scale' ? 'nwse-resize' : H.k === 'cap' ? 'ns-resize' : 'move'; });
     // 휠: 고른 글자·그림 위에서 굴리면 크기, 고른 장면 그림 위에서 굴리면 확대
     cv.addEventListener('wheel', e => {
-      const s = seqOf(); if (!s || !s.scenes.length || V.playing) return; const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return;
+      const s = seqOf(); if (!s || !s.scenes.length || V.playing) return;
+      const n = activeCamera(s);
+      if (n) {
+        e.preventDefault(); const q = editPoint(n, s), step = clamp(e.deltaY / 50, -5, 5);
+        if (e.shiftKey) q.roll = +clamp(q.roll - step, -180, 180).toFixed(2);
+        else q.z = +clamp(q.z - step, -40, 45).toFixed(2);
+        draw(); later('MV 카메라 거리·회전'); return;
+      }
+      const [px, py, u] = viewAt(e), H = hitView(s, px, py, u); if (!H) return;
       const f = Math.pow(1.1, -e.deltaY / 100);
       if (H.k === 'over' && V.focus && V.focus.id === H.o.id) { e.preventDefault(); const o = H.o, lt = clamp(V.t - o.t0, 0, o.dur), k = o.text != null ? 'fs' : 'size'; putPose(o, lt, { [k]: +clamp(valAt(o[k] ?? (k === 'fs' ? 8 : 30), keysOf(o), lt, k) * f, 0.5, k === 'fs' ? 100 : 400).toFixed(2) }, {}, overDefs(o)); draw(); later('얹는 것 크기'); }
       else if (H.k === 'scene' && !V.focus && V.sel.has(H.o.id)) { e.preventDefault(); const x = H.o, lt = H.lt ?? 0; putPose(x, lt, { zoom: +clamp(poseOf(x, lt).zoom * f, 5, 2000).toFixed(2) }, SCENE_NAMES, SCENE_DEFS); draw(); later('그림 크기'); }
@@ -1323,7 +1660,7 @@ export const videoRoom = {
     const cbtn = (label, id) => { const c = cmd(id), k = keyOf(id); if (!c) return null; return btn(label, () => run(id), c ? c.title + (k ? ` (${k})` : '') : '', !canRun(c)); };
     // 접는 칸: 열고 닫은 것을 기억해요 (다시 그려도 그대로)
     const fold = (key, title, kids, open) => { const d = h('details.sec-fold.vid-fold', { open: V.open.has(key) ? V.open.get(key) : open }, h('summary', { onclick: () => setTimeout(() => V.open.set(key, d.open)) }, title), ...kids); return d; };   // 사람이 열고 닫은 것만 기억해요
-    const PU = { num, pickOne, tick, btn, cbtn, fold, draw };   // vpic.js의 칸들이 쓰는 도구
+    const PU = { num, pickOne, tick, btn, cbtn, fold, paint, draw };   // vpic.js의 칸들이 쓰는 도구
     const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);
       return h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: e => { const v = e.target.value; if (v === '\u0000file') { e.target.value = cur; addFontFile(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000load') { e.target.value = cur; loadLocalFonts(); return; } if (v) o.font = v; else delete o.font; commit(what + ' 글꼴'); } },
         FONTS.map(([v, t]) => h('option', { value: v, selected: cur === v }, t)), pf.length ? h('optgroup', { label: '이 작업에 넣은 글꼴' }, pf.map(f => h('option', { value: `"${f.name}"`, selected: cur === `"${f.name}"` }, f.name))) : null,
@@ -1384,6 +1721,8 @@ export const videoRoom = {
         pickOne('맞춤', x0.fit, [['contain', '다 보이게'], ['cover', '꽉 채우게']], v => all(x => { x.fit = v; }, '장면 맞춤')),
         pickOne('화면 움직임', x0.move || '', MOVES, v => all(x => { if (v) x.move = v; else delete x.move; }, '화면 움직임')),
         x0.move ? num('움직이는 정도', x0.moveAmt ?? 12, 1, 1, v => all(x => { x.moveAmt = clamp(v, 1, 60); }, '움직이는 정도'), '%') : null,
+        one ? mvSceneRows(PU, s, one) : null,
+        one ? cameraPanel(PU, s, one) : null,
         ...speedRows(PU, s, one, many),
         ...colorRows(PU, s, one, many),
         // 넘김: 앞 장면에서 이 장면으로 넘어오는 모양 (누르면 움직이는 미리보기로 골라요)
@@ -1423,14 +1762,17 @@ export const videoRoom = {
           h('button.icon-btn', { title: `'${L.name}' 꾸밈 지우기`, 'aria-label': `${L.name} 꾸밈 지우기`, onclick: () => dropLook(L) }, icon('trash'))))),
           h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook'), cbtn('꾸밈 파일 불러오기…', 'video.lookImport')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요. 꾸밈을 우클릭하면 파일로 내보내요.'),
           myMotions().length ? [h('h3.sec', null, `내 움직임 ${myMotions().length}가지`), h('div.vid-pre', null, myMotions().map(m => h('span.btn-row', null, h('span', { style: 'font-size:12px;padding:0 4px', title: `${MKINDS[m.kind]} 목록에 있어요` }, `${m.name} · ${MKINDS[m.kind]}`), h('button.icon-btn', { title: `'${m.name}' 이름 바꾸기`, 'aria-label': `${m.name} 움직임 이름 바꾸기`, onclick: () => motionRename(m), style: 'font-size:11px;width:auto;padding:0 5px' }, '이름'), h('button.icon-btn', { title: `'${m.name}' 움직임 지우기`, 'aria-label': `${m.name} 움직임 지우기`, onclick: () => motionDrop(m) }, icon('trash')))))] : null], false) : null,
+        !o.clip ? beatRows(PU,s,o) : null,
+        T ? mvTextRows(PU,s,o) : null,
         T ? fontSel(o, '글자') : null,
         h('div.field-row', null, T ? num('글자 크기', +(o.fs ?? 8).toFixed(2), 0.5, 0.5, v => { o.fs = clamp(v, 0.5, 100); commit('글자 크기'); }, '%') : num('크기', o.size ?? 30, 1, 1, v => { o.size = clamp(v, 1, 400); commit('얹는 그림 크기'); }, '%'), num('진하기', Math.round((o.opacity ?? 1) * 100), 5, 0, v => { o.opacity = clamp(v, 0, 100) / 100; commit(what + ' 진하기'); }, '%')),
-        T ? h('div.field-row', null, paint('색', o.color || '#ffffff', v => { o.color = v; commit('글자 색'); }), tick('굵게', o.bold !== false, v => { if (v) delete o.bold; else o.bold = false; commit('글자 굵기'); })) : null,
+        T ? h('div.field-row', null, paint('색', o.color || '#ffffff', v => { o.color = v; commit('글자 색'); }), tick('굵게', o.mvWeight ? o.mvWeight >= 700 : o.bold !== false, v => { delete o.mvWeight; if (v) delete o.bold; else o.bold = false; commit('글자 굵기'); })) : null,
         T ? h('div.field-row', null, paint('테두리', o.sc || '#000000', v => { o.sc = v; commit('테두리 색'); }), num('굵기', o.sw ?? 12, 1, 0, v => { o.sw = clamp(v, 0, 40); commit('테두리 굵기'); }, '%')) : null,
         T ? h('div.field-row', null, paint('후광', o.glowColor || '#ffe25c', v => { o.glowColor = v; if (!o.glow) o.glow = 30; commit('후광'); }), num('번짐', o.glow || 0, 5, 0, v => { if (v > 0) o.glow = clamp(v, 0, 150); else delete o.glow; commit('후광'); }, '%')) : null,
         T ? h('div.field-row', null, tick('뒤에 상자', o.box, v => { if (v) o.box = true; else delete o.box; commit('글자 상자'); }), o.box ? paint('상자', o.boxColor || '#000000', v => { o.boxColor = v; commit('글자 상자'); }) : h('span')) : null,
         T && o.box ? num('상자 진하기', o.boxA ?? 60, 5, 0, v => { o.boxA = clamp(v, 0, 100); commit('글자 상자'); }, '%') : null,
         T ? h('p.panel-note', null, '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %예요. 글자 수가 늘어도 크기는 그대로예요.') : null,
+        pickOne('카메라 깊이', planeOf(o), PLANES, v => { o.mvPlane = +v; commit('카메라 깊이'); }),
         ...overRows(PU, s, o),
         h('h3.sec', null, '자리'),
         h('div.field-row', null, num('가로', +(o.x ?? 50).toFixed(1), 1, -50, v => { o.x = clamp(v, -50, 150); commit(what + ' 자리'); }, '%'), num('세로', +(o.y ?? 50).toFixed(1), 1, -50, v => { o.y = clamp(v, -50, 150); commit(what + ' 자리'); }, '%')),
@@ -1676,7 +2018,11 @@ function explodeSeq(x) {
   for (let t = x.from || 0, n = 0; t < end - 1e-6 && n < 5000; n++) {
     const lt = x.loop && L > 0 ? t % L : Math.min(t, L - 1e-6); let a = 0, k = 0; while (k < D.length - 1 && lt >= a + D[k] - 1e-9) { a += D[k]; k++; }
     const d = Math.max(0.001, Math.min(k === D.length - 1 && !x.loop ? end - t : a + D[k] - lt, end - t)), o0 = t - (x.from || 0);
-    out.push({ id: uid('s'), mediaId: x.seq[k], dur: fine(d), grp, ...look, ...(K.length ? { keys: [{ t: fine(-o0), ...B }, ...K.map(q => ({ ...q, t: fine(q.t - o0) }))] } : {}) }); t += d;
+    out.push({ id: uid('s'), mediaId: x.seq[k], dur: fine(d), grp, ...look,
+      ...(x.mvCam ? { mvCam: cameraSlice(x.mvCam, o0 / x.dur, (o0 + d) / x.dur) } : {}),
+      ...(x.mvLook ? { mvLook: x.mvLook } : {}),
+      ...(x.mvGrade ? { mvGrade: {...x.mvGrade} } : {}),
+      ...(x.mvFrame ? { mvFrame: {...x.mvFrame} } : {}), ...(K.length ? { keys: [{ t: fine(-o0), ...B }, ...K.map(q => ({ ...q, t: fine(q.t - o0) }))] } : {}) }); t += d;
   }
   if (!out.length) return 0;
   if (x.fade > 0) setTr(out[0], x.trans || '', x.fade);
@@ -1688,6 +2034,7 @@ function bundleScenes() {
   const s = seqOf(), L = picks(s); if (L.length < 2) { toast('묶을 장면을 두 개 이상 골라 주세요.'); return 0; }
   if (L.some(x => !x.mediaId)) { toast('영상 클립·움직임 장면은 묶을 수 없어요. 그림 장면만 골라 주세요.'); return 0; }
   const i0 = s.scenes.indexOf(L[0]); if (L.some((x, k) => s.scenes[i0 + k] !== x)) { toast('붙어 있는 장면만 묶을 수 있어요. 사이에 다른 장면이 없게 골라 주세요.'); return 0; }
+  if (L.some(x => x.mvCam || x.mvLook || x.mvGrade?.look || x.mvFrame?.kind)) { toast('묶기 전에 MV 카메라·색감·화면 장식을 해제해 주세요.'); return 0; }
   const x0 = L[0], m = state.project.media.find(q => q.id === x0.mediaId), lost = L.slice(1).some(x => x.move || (x.keys && x.keys.length) || x.fade > 0 || PIC_KEYS.some(k => x[k] !== x0[k]));
   const x = { id: uid('s'), seq: L.map(y => y.mediaId), sd: L.map(y => fine(y.dur)), from: 0, dur: fine(L.reduce((a, y) => a + y.dur, 0)), fit: x0.fit || 'contain', loop: true, name: m ? m.name.replace(/(\s*\d+)?\.[a-z0-9]+$/i, '') : '움직임', ...Object.fromEntries(PIC_KEYS.filter(k => x0[k] != null).map(k => [k, x0[k]])) };
   if (x0.fade > 0) setTr(x, x0.trans || '', x0.fade);
@@ -1807,7 +2154,7 @@ function interpPairs(s, kind, x0) {
   return out;
 }
 // 장면 그림을 그대로 써도 되는 사이: 둘 다 같은 크기의 그림이고 자리·크기·움직임을 바꾸지 않았어요. 아니면 영상 화면 그대로 그려서 이어요
-const plainOf = x => !!x.mediaId && !x.move && !x.flip && !x.px && !x.py && !x.rot && (x.zoom ?? 100) === 100 && (x.op ?? 1) === 1 && !(x.keys && x.keys.length);
+const plainOf = x => !!x.mediaId && !x.mvCam && !x.mvLook && !x.mvGrade?.look && !x.mvFrame?.kind && !x.move && !x.flip && !x.px && !x.py && !x.rot && (x.zoom ?? 100) === 100 && (x.op ?? 1) === 1 && !(x.keys && x.keys.length);
 function rawPair(x, y) { const M = mediaMap(), a = M.get(x.mediaId), b = M.get(y.mediaId); return plainOf(x) && plainOf(y) && a && b && a.w === b.w && a.h === b.h && (x.fit || 'contain') === (y.fit || 'contain') ? [a.w, a.h] : null; }
 // 장면의 p(0~1) 때 모습: 그대로 쓰면 그림 자체, 아니면 W×H 화면에 그 순간을 그려요 (영상 클립은 그 화면을 찾은 뒤에)
 async function shotOf(s, x, p, raw, W, H) {
@@ -2006,6 +2353,7 @@ function transDialog(ids) {
   mark(); first(); raf = requestAnimationFrame(loop); q.focus();
 }
 
+export const cues = () => CUES;   // 시험용: 프레임 연출 목록
 export const seek = t => { V.t = t; emit(); };   // 재생 막대를 옮겨요
 // 시험용: 지금 시각·고른 장면·고른 것·시간 막대 크기, 미리보기의 고른 테두리(화면 px: 가운데·반폭·반높이·각도·여백)
 export const view = () => { const s = seqOf(), r = cv && cv.getBoundingClientRect(), G = s && cv ? selGeo(s, cv.width, cv.height) : null, k = r ? r.width / cv.width : 1;
@@ -2031,11 +2379,15 @@ function splitKeys(x, y, d1) {
 function splitAt(t) {
   const s = seqOf(); if (!s) return false; let a = 0;
   for (const x of s.scenes) {
-    if (t < a + x.dur) {
+    if (t + 1e-9 < a + x.dur) {
       const d1 = +(t - a).toFixed(3); if (d1 < 0.05 || x.dur - d1 < 0.05) { toast('장면 경계와 너무 가까워서 나누지 않았어요.'); return false; }
       movesToKeys(x);
       const i = s.scenes.indexOf(x), y = { ...JSON.parse(JSON.stringify(x)), id: uid('s'), dur: +(x.dur - d1).toFixed(3), fade: 0 }; delete y.trans;
       splitKeys(x, y, d1); if (x.clip || x.seq) y.from = +((x.from || 0) + d1).toFixed(3); if (x.seq && x.loop && y.from >= seqLen(x)) y.from = +(y.from % seqLen(x)).toFixed(3);
+      if (x.mvCam) {
+        const at = d1 / x.dur;
+        y.mvCam = cameraSlice(x.mvCam, at, 1); x.mvCam = cameraSlice(x.mvCam, 0, at);
+      }
       if (x.ramp) rampSplit(x, y, d1);   // 빠르기 그래프도 나눠 가져요
       x.dur = d1; s.scenes.splice(i + 1, 0, y); V.sel = new Set([y.id]); commit('장면 나누기'); return true;
     }
@@ -2066,6 +2418,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', group: 'add', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
   addCmd({ id: 'video.addStyled', title: '꾸민 글자 얹기… (빠른 꾸미기 16가지)', menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
+  addCmd({ id:'video.mvStudio',title:'MV 프리셋 불러오기…',menu:'영상',group:'add',words:'부분 프리셋 색감 카메라 글꼴 폰트 세로 조판',enabled:any,run:()=>{const s=seqOf(), f=curItem();if(s)mvPresetDialog(s,picks(s)[0],f?.k==='over'?f.o:null);} });
   addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', group: 'add', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
   addCmd({ id: 'video.addEmoji', title: '지금 시각에 이모지 얹기…', menu: '영상', group: 'add', sub: '더 얹기·자막', words: '스티커 하트 emoji', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => { const d = dialog({ title: '이모지 얹기', body: h('div.emoji-grid', null, fxLib().EMOJIS.map(em => h('button.emoji', { 'aria-label': em, onclick: () => { d.close(); addTextOver({ text: em, sw: 0, bold: false, y: 40, fs: 14, aloop: { n: 'pulse', d: 1.2 } }, '이모지 얹기'); wantFocus = null; } }, em))), buttons: [{ label: '닫기' }] }); } });
