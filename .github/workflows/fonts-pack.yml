@@ -1,0 +1,37 @@
+# 포테 폰트 모음: fonts-pack/fonts.json 의 글꼴을 원래 배포처에서 받아 묶고
+# 사전 릴리스(fonts-N)에 올려요. 프로그램 설치 파일과는 따로예요. 'latest'로는 두지 않아요(8.x 업데이트 자리).
+name: fonts-pack
+on:
+  push:
+    branches: ['claude/**', 'pote']
+    paths: ['fonts-pack/**', '.github/workflows/fonts-pack.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: fonts-pack
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install fonttools brotli
+      - name: 글꼴 받아 묶기
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FONTS_OUT: out/fonts
+        run: python3 fonts-pack/build.py
+      - name: 릴리스에 올리기
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(python3 -c "import json;print(json.load(open('fonts-pack/fonts.json'))['tag'])")
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" --title "포테 폰트 모음 ($TAG)" --notes-file out/fonts/notes.md
+          else
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file out/fonts/notes.md
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber out/fonts/*.zip out/fonts/board.html out/fonts/LICENSES.md out/fonts/index.json
+          python3 -c "import json;d=json.load(open('out/fonts/index.json'));print('실패:',d['failed']);exit(1 if d['failed'] else 0)"
