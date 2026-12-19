@@ -352,6 +352,10 @@ def build_one(m, day):
             by_w.setdefault(f['weight'], b)
     if not by_w:
         by_w[files[0]['weight']] = payload[0][1]
+    if len(by_w) > 5:
+        ws = sorted(by_w)
+        keep = {ws[0], ws[-1], min(ws, key=lambda w: abs(w - 400)), min(ws, key=lambda w: abs(w - 700)), min(ws, key=lambda w: abs(w - 550))}
+        by_w = {w: by_w[w] for w in keep}
     m['preview'] = {str(w): base64.b64encode(woff2_subset(b, text)).decode() for w, b in sorted(by_w.items())}
     m['lang'] = lang
     log(f"  {len(files)}개 파일, 굵기 {m['weights']}, 한글 {m['hangul']}자, {m['size'] / 1e6:.1f}MB")
@@ -387,8 +391,8 @@ def board(fonts, tag, repo):
         bundle = f"{dl}bundle-{g['id']}.zip"
         cards.append(f"<section><h2>{html.escape(g['name'])} <small>{html.escape(g['note'])}</small> <a class=\"bundle\" href=\"{bundle}\">이 묶음 한 번에 받기</a></h2><div class=\"grid\">{''.join(cs)}</div></section>")
     css = """
-:root{--bg:#f6f4ef;--ink:#1d1c1a;--mut:#6b675f;--line:#dcd7cc;--card:#fffdf8;--acc:#b3471d}
-@media (prefers-color-scheme:dark){:root{--bg:#171614;--ink:#eeeae2;--mut:#a29d92;--line:#34312c;--card:#201f1c;--acc:#f08a5d}}
+:root{color-scheme:light dark;--bg:light-dark(#f6f4ef,#171614);--ink:light-dark(#1d1c1a,#eeeae2);--mut:light-dark(#6b675f,#a29d92);--line:light-dark(#dcd7cc,#34312c);--card:light-dark(#fffdf8,#201f1c);--acc:light-dark(#b3471d,#f08a5d);--okb:light-dark(#e3efe2,#23331f);--okf:light-dark(#2f5a2c,#a9d3a2);--nob:light-dark(#f6e2dc,#3b221b);--nof:light-dark(#8a2f16,#f0a48c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
 header{padding:40px 28px 8px;max-width:1280px;margin:auto}header h1{margin:0 0 6px;font-size:26px}header p{margin:4px 0;color:var(--mut)}
 .bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 28px}.bar div{max-width:1280px;margin:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -404,8 +408,7 @@ main{max-width:1280px;margin:auto;padding:0 28px 60px}section h2{font-size:19px;
 .ladder{font-family:var(--f);font-size:26px;letter-spacing:.06em;margin:0;color:var(--ink)}.ladder span{margin-right:4px}
 .why{margin:4px 0 0;color:var(--ink)}.meta{margin:0;color:var(--mut);font-size:13px}
 .badges{margin:2px 0;display:flex;flex-wrap:wrap;gap:4px}.badges b{font-weight:500;font-size:11.5px;padding:1px 7px;border-radius:6px}
-.ok{background:#e3efe2;color:#2f5a2c}.no{background:#f6e2dc;color:#8a2f16}
-@media (prefers-color-scheme:dark){.ok{background:#23331f;color:#a9d3a2}.no{background:#3b221b;color:#f0a48c}}
+.ok{background:var(--okb);color:var(--okf)}.no{background:var(--nob);color:var(--nof)}
 .links{display:flex;gap:14px;margin:6px 0 0}.links a{color:var(--acc);font-weight:600;text-decoration:none}
 footer{max-width:1280px;margin:auto;padding:0 28px 40px;color:var(--mut);font-size:13px}
 """
@@ -417,7 +420,7 @@ document.querySelector('#sz').oninput=e=>document.documentElement.style.setPrope
     secs = ''.join(c.replace('<section>', f'<section data-g="{g["id"]}">', 1) for c, g in zip(cards, [g for g in groups if any(m['group'] == g['id'] for m in fonts)]))
     total = sum(m['size'] for m in fonts)
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>포테 폰트 모음</title><style>{''.join(faces)}{css}</style></head><body>
+<title>포테 폰트 모음</title><meta name="claude:search" content="MV·만화·썸네일 편집용 상업용 무료 한글·일본어·영문 글꼴을 굵기별 미리보기로 둘러보고 글꼴마다 받는 폰트 견본집이에요. 고딕·명조·제목용·도트 글꼴을 묶음별 탭으로 나누어 카드로 보여 주고, 라이선스 배지와 받기 링크가 붙어 있어요."><style>{''.join(faces)}{css}</style></head><body>
 <header><h1>포테 폰트 모음 <small style="font-weight:400;color:var(--mut)">{tag}</small></h1>
 <p>MV·만화·썸네일에 쓰기 좋은 상업용 무료 글꼴 {len(fonts)}종이에요. 모두 파일을 다시 나눠 주는 것까지 허락된 글꼴만 골랐어요.</p>
 <p>필요한 것만 [받기]로 받으세요. 프로그램 설치 파일에는 들어 있지 않아요. 전부 받으면 약 {total / 1e6:.0f}MB예요.</p></header>
