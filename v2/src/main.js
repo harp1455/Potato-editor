@@ -21,6 +21,7 @@ import { registerGeminiCmds } from './ui/geminitools.js';
 import { registerVsubCmds } from './ui/vsub.js';
 import { characterRoom, registerCharCmds } from './rooms/character.js';
 import { registerAiCmds, packsPane, jobChip } from './ui/aitools.js';
+import { openFontStore, loadMyFonts } from './ui/fontstore.js';
 import { registerNaiInfo } from './ui/naiinfo.js';
 import { registerApiCost } from './ui/apicost.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
@@ -50,6 +51,7 @@ function registerCmds() {
   registerImageCmds();
   registerBinCmds();
   registerAiCmds(() => settingsDialog('packs'));
+  addCmd({ id: 'file.fonts', title: '글꼴 모음에서 받기…', menu: '파일', words: '폰트 글꼴 받기 설치 무료 고딕 명조 일본어 영문', run: () => openFontStore() });
   registerNaiInfo(); registerApiCost();
   registerLiquify();
   registerCharCmds();
@@ -979,6 +981,7 @@ async function start() {
   setHeldHandler(() => { const w = heldWhat().filter(Boolean)[0], j = w && jobs.find(x => x.state === 'run' && x.title === w && x.canStop); toast(w ? `'${w}' 일이 끝난 뒤에 되돌릴 수 있어요.${j ? ' 아래 상태 줄의 멈추기로 멈출 수도 있어요.' : ''}` : '지금 하는 작업이 끝난 뒤에 되돌릴 수 있어요.'); });
   setTellHandler(t => toast(t));   // 컷·영상 작업실의 되돌리기가 알릴 것 (다른 작업실에서 한 일이라 여기서는 안 되돌리는 것 등)
   let warned = false; setOtherTabHandler(k => { if (k === 'reloaded') toast('다른 탭에서 고친 내용을 불러왔어요.'); else if (!warned) { warned = true; toast('이 작업이 다른 탭에도 열려 있어요. 한쪽에서 고치면 다른 쪽이 그 내용을 따라가요. 두 탭에서 동시에 고치지는 마세요.'); } });
+  loadMyFonts();   // 받아 둔 글꼴(글꼴 모음)을 글꼴 목록에 올려요. 파일은 쓸 때 읽어요
   const bootErr = await boot(); tidyMedia().catch(() => {}); setTimeout(() => gcBlobs().catch(() => {}), 8000);   // 켤 때 저장 공간 정리: 보관함에서 뺀 그림처럼 어디에도 안 쓰는 조각을 지워요
   loadRecent(); addEventListener('visibilitychange', () => { if (document.hidden) thumbNow(); });   // 창을 내릴 때 작업 목록 미리보기를 새로
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요

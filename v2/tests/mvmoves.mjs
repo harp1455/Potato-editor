@@ -103,18 +103,26 @@ test('정지가 꼭 필요한 연출이 아니면 끝난 뒤에도 멈추지 않
     for (let fr = 0; fr <= 24 * 12; fr++) {
       const sec = 8 + fr / 24, cue = B.cueAt(o, sec, 24);
       assert.equal(cue.live, still ? 0 : 1, row[0]);
-      const b = B.alive(geo, cue, 1280, 720), now = [b.cx, b.cy, b.hw];
+      const b = B.alive(geo, cue, 1280, 720), a = B.afterOf(cue) || {}, now = [b.cx, b.cy, b.hw, b.rot || 0, a.fan || 0, a.fy || 0];
       if (prev && now.every((v, i) => Math.abs(v - prev[i]) < 1e-9)) stops++;
       prev = now;
     }
     if (!still) assert.equal(stops, 0, row[0] + ' stood still');
   }
-  // The drift is small, depends only on time, and can be switched off.
+  // Nothing drifts while the cue itself is playing.
+  const len = B.cueLength({ mvCue: 'glide' });
+  assert.equal(B.afterOf(B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, (len - 1) / 24, 24)), null);
+  // The drift follows the cue's own last movement: glide was heading up and right, spread was opening, punch was shrinking.
+  const at = (id, sec, more = {}) => B.afterOf(B.cueAt({ id: 'L1', text: '가나다', mvCue: id, t0: 0, dur: 30, ...more }, sec, 24));
+  assert.ok(at('glide', 9).y < 0 && at('glide', 9).x > 0);
+  assert.ok(at('drop', 9).y > 0, 'drop keeps sinking, not floating up');
+  assert.ok(at('spread', 9).fan > 0 && at('converge', 9).fan < 0 && at('punch', 9).z < 0 && at('pop', 9).z > 0);
+  assert.ok(at('marker', 9).x > 0 && at('settle', 9).x < 0);
+  // small, one direction, a little slower every frame, never zero
   const c = B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), b = B.alive(geo, c, 1280, 720);
-  assert.ok(Math.abs(b.cx - 640) < 30 && b.cy < 360 && 360 - b.cy < .08 * 720 && b.hw > 200 && b.hw < 206);
-  // one direction only: always moving up, a little slower every frame, never zero
+  assert.ok(Math.abs(b.cx - 640) < 30 && b.cy < 360 && 360 - b.cy < .03 * 720 && b.hw === 200);
   let prevY = 1e9, prevV = 1e9;
-  for (let fr = 24; fr < 24 * 20; fr++) {
+  for (let fr = len + 1; fr < 24 * 20; fr++) {
     const y = B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, fr / 24, 24), 1280, 720).cy;
     if (prevY < 1e9) { const v = prevY - y; assert.ok(v > 0 && v <= prevV + 1e-9, 'frame ' + fr); prevV = v; }
     prevY = y;
@@ -122,6 +130,8 @@ test('정지가 꼭 필요한 연출이 아니면 끝난 뒤에도 멈추지 않
   assert.deepEqual(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', t0: 0, dur: 30 }, 9, 24), 1280, 720), b);
   assert.equal(B.alive(geo, B.cueAt({ id: 'L1', text: '가', mvCue: 'glide', mvAlive: 0, t0: 0, dur: 30 }, 9, 24), 1280, 720), geo);
   assert.equal(B.cueAt({ id: 'L1', text: '가', mvCue: 'paper', t0: 0, dur: 30 }, 9, 24).live, 0);
+  // repeating end modes start over, so they carry no drift
+  assert.equal(at('spread', 9, { mvEnd: 'loop' }), null);
 });
 
 test('장면 단위로 잰 고급 연출 값', async () => {

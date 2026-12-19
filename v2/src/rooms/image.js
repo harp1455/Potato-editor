@@ -2,6 +2,7 @@
 import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, fillAt, fillAll, gradDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
+import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
 import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
@@ -1548,13 +1549,14 @@ export const textEditor = { get: () => editor, set: ta => { editor = ta; } };
 function showProps() { const t = document.querySelector('.zone-tab[data-panel="props"]'); if (t) t.click(); else run('panel.props'); }
 // 글꼴 고르는 칸 (컷 작업실과 같은 목록: 기본 글꼴, 이 작업에 넣은 글꼴, 내 컴퓨터 글꼴, 글꼴 파일 넣기)
 export function fontSel(cur, on, style = '') {
-  const pf = state.project.fonts || [], lf = localFonts(), known = !cur || FONTS.some(f => f[0] === cur) || lf.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);
-  return h('select.text', { 'aria-label': '글꼴', style, onchange: ev => { const v = ev.target.value; if (v === '\u0000load' || v === '\u0000file') { ev.target.value = cur || ''; if (v === '\u0000load') loadLocalFonts(); else addFontFile(on); return; } on(v); } },
+  const pf = state.project.fonts || [], lf = localFonts(), known = !cur || FONTS.some(f => f[0] === cur) || lf.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur) || isMyFont(cur);
+  return h('select.text', { 'aria-label': '글꼴', style, onchange: ev => { const v = ev.target.value; if (v === STORE_OPT) { ev.target.value = cur || ''; openFontStore(on); return; } if (v === '\u0000load' || v === '\u0000file') { ev.target.value = cur || ''; if (v === '\u0000load') loadLocalFonts(); else addFontFile(on); return; } on(v); } },
     ...FONTS.map(([v, t]) => h('option', { value: v, selected: (cur || '') === v }, t)),
     pf.length ? h('optgroup', { label: '이 작업에 넣은 글꼴' }, pf.map(f => h('option', { value: `"${f.name}"`, selected: cur === `"${f.name}"` }, f.name))) : null,
+    ...myFontGroups(cur),
     known ? null : h('option', { value: cur, selected: true }, cur.replace(/"/g, '').split(',')[0]),
     lf.length ? h('optgroup', { label: '내 컴퓨터 글꼴' }, lf.map(n => h('option', { value: `"${n}"`, selected: cur === `"${n}"` }, n))) : null,
-    h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, lf.length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…'));
+    storeOption(), h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, lf.length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…'));
 }
 // 글자 도구의 위쪽 줄: 고른 글자 레이어가 있으면 그 글자를, 없으면 새로 넣을 글자의 모양을 바꿔요
 export const myTextLooks = () => (settings.get('cutStyles') || []).filter(x => x.type === 'text');   // 컷 작업실의 '내 모양'(글자)을 같이 써요
