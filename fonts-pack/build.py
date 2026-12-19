@@ -276,10 +276,12 @@ def build_one(m, day):
         fonts += f
         lics += l
     seen, uniq = set(), []
+    fonts.sort(key=lambda x: not x[0].lower().endswith('.otf'))  # 같은 이름이면 OTF 하나만
     for p, b in fonts:
         base = p.rsplit('/', 1)[-1]
-        if base not in seen:
-            seen.add(base)
+        stem = base.rsplit('.', 1)[0].lower()
+        if stem not in seen:
+            seen.add(stem)
             uniq.append((base, b))
     if not uniq:
         raise RuntimeError(f"{m['id']}: 글꼴 파일을 못 찾았어요")
