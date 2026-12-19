@@ -23,6 +23,7 @@ import { picked, pics } from '../ui/bin.js';
 import { dialog, toast, busy, showMenu, confirmBox, askText, cmdItem } from '../ui/overlay.js';
 import { settings } from '../core/settings.js';
 import { FONTS, addFontFile, loadLocalFonts, loadProjectFonts } from './cut.js';
+import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { srtOf, srtParse } from '../ui/vsub.js';
 import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundRows, masterRow, laneSound } from './vsound.js';   // 소리 끄기·전체 크기·박자 (vsound.js)
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
@@ -343,8 +344,10 @@ function drawGlyphs(g, o, lt, k, w, h, X) {
 }
 // 자막 한 개의 자리: 크기 = 영상 높이의 %, 자리 = 아래·가운데·위
 function capLay(c, w, h) {
-  const size = h * (c.size || 5) / 100, lines = String(c.text || '').split('\n'), lh = size * 1.3, y0 = c.pos === 'top' ? size * 1.2 : c.pos === 'middle' ? h / 2 - (lines.length - 1) * lh / 2 : h - size * 1.2 - (lines.length - 1) * lh;
-  return { size, lines, lh, y0, font: `700 ${size}px ${c.font || BASE_FONT}` };
+  const size = h * (c.size || 5) / 100, lines = String(c.text || '').split('\n'), lh = size * 1.3;
+  // 끌어서 옮긴 자막은 x·y(영상 폭·높이의 %, 글 덩어리의 가운데)를 따르고, 아니면 위·가운데·아래 자리를 따라요
+  const y0 = c.y != null ? h * c.y / 100 - (lines.length - 1) * lh / 2 : c.pos === 'top' ? size * 1.2 : c.pos === 'middle' ? h / 2 - (lines.length - 1) * lh / 2 : h - size * 1.2 - (lines.length - 1) * lh;
+  return { size, lines, lh, y0, cx: c.x != null ? w * c.x / 100 : w / 2, font: `700 ${size}px ${c.font || BASE_FONT}` };
 }
 export function renderSeq(g, s, t, w, h) {
   g.fillStyle = s.bg || '#000'; g.fillRect(0, 0, w, h);
@@ -403,9 +406,9 @@ export function renderSeq(g, s, t, w, h) {
   for (const c of s.capOff ? [] : s.caps || []) {
     if (t < c.t0 || t >= c.t0 + c.dur || !String(c.text || '').trim()) continue;
     const L = capLay(c, w, h); fontReady(c); g.font = L.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-    if (c.box) L.lines.forEach((ln, k) => { const tw = g.measureText(ln).width; g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(w / 2 - tw / 2 - L.size * 0.35, L.y0 + k * L.lh - L.lh / 2, tw + L.size * 0.7, L.lh); });
+    if (c.box) L.lines.forEach((ln, k) => { const tw = g.measureText(ln).width; g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(L.cx - tw / 2 - L.size * 0.35, L.y0 + k * L.lh - L.lh / 2, tw + L.size * 0.7, L.lh); });
     const sw = L.size * (c.sw ?? (c.box ? 0 : 16)) / 100;
-    L.lines.forEach((ln, k) => { if (sw > 0) { g.strokeStyle = c.sc || '#000000'; g.lineWidth = sw; g.strokeText(ln, w / 2, L.y0 + k * L.lh); } g.fillStyle = c.color || '#ffffff'; g.fillText(ln, w / 2, L.y0 + k * L.lh); });
+    L.lines.forEach((ln, k) => { if (sw > 0) { g.strokeStyle = c.sc || '#000000'; g.lineWidth = sw; g.strokeText(ln, L.cx, L.y0 + k * L.lh); } g.fillStyle = c.color || '#ffffff'; g.fillText(ln, L.cx, L.y0 + k * L.lh); });
   }
   for (const f of live) if (kindOf(f) === 'c') fxLib().fxScreen(g, f, t, w, h);   // 카메라 화면은 맨 위에
 }
@@ -648,7 +651,8 @@ function overGeo(s, o, t, w, h) {
   return projectPlane(box,n && cameraAt(n.x.mvCam, n.lt / n.x.dur), planeOf(o), w, h);
 }
 const measure = document.createElement('canvas').getContext('2d');
-function capGeo(c, w, h) { const L = capLay(c, w, h); measure.font = L.font; const tw = Math.max(1, ...L.lines.map(l => measure.measureText(l).width)); return { cx: w / 2, cy: L.y0 + (L.lines.length - 1) * L.lh / 2, hw: tw / 2 + L.size * 0.2, hh: L.lines.length * L.lh / 2, rot: 0 }; }
+export const capBox = c => cv ? capGeo(c, cv.width, cv.height) : null;   // 시험용: 미리보기에서 자막이 차지하는 자리
+function capGeo(c, w, h) { const L = capLay(c, w, h); measure.font = L.font; const tw = Math.max(1, ...L.lines.map(l => measure.measureText(l).width)); return { cx: L.cx, cy: L.y0 + (L.lines.length - 1) * L.lh / 2, hw: tw / 2 + L.size * 0.2, hh: L.lines.length * L.lh / 2, rot: 0 }; }
 // 지금 시각에 보이는 장면과 그 안에서의 시각
 function sceneNow(s) { let a = 0; for (const x of s.scenes) { if (V.t + 1e-9 < a + x.dur) return { x, lt: V.t - a }; a += x.dur; } const x = s.scenes[s.scenes.length - 1]; return x ? { x, lt: x.dur } : null; }
 // 미리보기에 테두리를 그릴 것: 고른 얹는 것·자막, 아니면 고른 장면(지금 보이는 것)의 그림
@@ -1686,9 +1690,17 @@ export const videoRoom = {
       else if (!V.focus || V.focus.id !== H.o.id) focusItem(H.k, H.o.id, false);
       const w = cv.width, hh = cv.height, d0 = Math.max(1, Math.hypot(px - H.cx, py - H.cy)), a0 = Math.atan2(py - H.cy, px - H.cx), far = ev => { const [qx, qy] = viewAt(ev); return Math.hypot(qx - px, qy - py) >= 3 * u; };
       let moved = false; const turn = (ev, r0) => { const [qx, qy] = viewAt(ev); return snapAng(r0 + (Math.atan2(qy - H.cy, qx - H.cx) - a0) / DEG, ev); }, grow = ev => { const [qx, qy] = viewAt(ev); return Math.hypot(qx - H.cx, qy - H.cy) / d0; };
-      if (H.k === 'cap') {   // 자막: 위아래로 끌면 자리(위·가운데·아래)가 바뀌어요
-        const c = H.o, p0 = c.pos || 'bottom';
-        drag(e, ev => { if (!moved && !far(ev)) return; moved = true; const f = viewAt(ev)[1] / hh; c.pos = f < 1 / 3 ? 'top' : f < 2 / 3 ? 'middle' : 'bottom'; draw(); }, () => { if (moved && (c.pos || 'bottom') !== p0) commit('자막 자리'); });
+      if (H.k === 'cap') {   // 자막: 끄는 대로 옮겨요. 가로 가운데와 처음 자리(아래·가운데·위)에 붙고, Alt를 누르면 안 붙어요
+        const c = H.o, x0 = c.x, y0 = c.y, [sx, sy] = viewAt(e), gx = H.cx, gy = H.cy, L0 = capLay(c, w, hh);
+        const homes = [hh - L0.size * 1.2 - (L0.lines.length - 1) * L0.lh / 2, hh / 2, L0.size * 1.2 + (L0.lines.length - 1) * L0.lh / 2];   // 아래·가운데·위에 놓였을 때의 가운데 높이
+        drag(e, ev => {
+          if (!moved && !far(ev)) return; moved = true; const [qx, qy] = viewAt(ev), near = 8 * u;
+          let nx = gx + qx - sx, ny = gy + qy - sy;
+          if (!ev.altKey) { if (Math.abs(nx - w / 2) < near) nx = w / 2; for (const y of homes) if (Math.abs(ny - y) < near) ny = y; }
+          c.x = +clamp(nx / w * 100, -20, 120).toFixed(2); c.y = +clamp(ny / hh * 100, -20, 120).toFixed(2);
+          if (c.x === 50) delete c.x;
+          draw();
+        }, () => { if (moved && (c.x !== x0 || c.y !== y0)) commit('자막 옮기기'); });
       } else if (H.k === 'over') {
         const o = H.o, lt = clamp(V.t - o.t0, 0, o.dur), K = keysOf(o), sk = o.text != null ? 'fs' : 'size', at = (k, d) => valAt(o[k] ?? d, K, lt, k), P0 = { x: at('x', 50), y: at('y', 50), rot: at('rot', 0), sz: at(sk, sk === 'fs' ? 8 : 30) };
         drag(e, ev => {
@@ -1772,11 +1784,11 @@ export const videoRoom = {
     // 접는 칸: 열고 닫은 것을 기억해요 (다시 그려도 그대로)
     const fold = (key, title, kids, open) => { const d = h('details.sec-fold.vid-fold', { open: V.open.has(key) ? V.open.get(key) : open }, h('summary', { onclick: () => setTimeout(() => V.open.set(key, d.open)) }, title), ...kids); return d; };   // 사람이 열고 닫은 것만 기억해요
     const PU = { num, pickOne, tick, btn, cbtn, fold, paint, draw };   // vpic.js의 칸들이 쓰는 도구
-    const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur);
-      return h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: e => { const v = e.target.value; if (v === '\u0000file') { e.target.value = cur; addFontFile(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000load') { e.target.value = cur; loadLocalFonts(); return; } if (v) o.font = v; else delete o.font; commit(what + ' 글꼴'); } },
+    const fontSel = (o, what) => { const loc = settings.get('localFonts') || [], pf = state.project.fonts || [], cur = o.font || '', known = !cur || FONTS.some(f => f[0] === cur) || loc.some(n => `"${n}"` === cur) || pf.some(f => `"${f.name}"` === cur) || isMyFont(cur);
+      return h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: e => { const v = e.target.value; if (v === STORE_OPT) { e.target.value = cur; openFontStore(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000file') { e.target.value = cur; addFontFile(fam => { o.font = fam; commit(what + ' 글꼴'); }); return; } if (v === '\u0000load') { e.target.value = cur; loadLocalFonts(); return; } if (v) o.font = v; else delete o.font; commit(what + ' 글꼴'); } },
         FONTS.map(([v, t]) => h('option', { value: v, selected: cur === v }, t)), pf.length ? h('optgroup', { label: '이 작업에 넣은 글꼴' }, pf.map(f => h('option', { value: `"${f.name}"`, selected: cur === `"${f.name}"` }, f.name))) : null,
-        known ? null : h('option', { value: cur, selected: true }, cur.replace(/"/g, '').split(',')[0]), loc.length ? h('optgroup', { label: '내 컴퓨터 글꼴' }, loc.map(n => h('option', { value: `"${n}"`, selected: cur === `"${n}"` }, n))) : null,
-        h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, loc.length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…'))); };
+        ...myFontGroups(cur), known ? null : h('option', { value: cur, selected: true }, cur.replace(/"/g, '').split(',')[0]), loc.length ? h('optgroup', { label: '내 컴퓨터 글꼴' }, loc.map(n => h('option', { value: `"${n}"`, selected: cur === `"${n}"` }, n))) : null,
+        storeOption(), h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, loc.length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…'))); };
     // 움직임 점 목록: 점마다 시각, 값, 이어지는 방식. '지금 시각에 점 넣기'는 그때의 모습을 그대로 점으로 남겨요
     // fields = [이름, 이름표, 최소, 최대, 기본, 단위], now = 장면(얹는 것) 안에서의 지금 시각, base(k) = 점이 없을 때의 값, prep = 점을 넣기 전에 할 일
     const keyRows = (o, fields, what, now, base, prep) => {
@@ -1860,11 +1872,11 @@ export const videoRoom = {
     const capPanel = (s, c) => [
       h('textarea.text.area', { rows: 2, 'aria-label': '자막', 'data-k': c.id, value: c.text, oninput: e => { c.text = e.target.value; draw(); }, onchange: () => commit('자막 고치기') }),
       ...timeRows(s, c, '자막'),
-      h('div.field-row', null, pickOne('자리', c.pos || 'bottom', [['bottom', '아래'], ['middle', '가운데'], ['top', '위']], v => { c.pos = v; commit('자막 자리'); }), num('크기', c.size || 5, 0.5, 1, v => { c.size = clamp(v, 1, 30); commit('자막 크기'); }, '%')),
+      h('div.field-row', null, pickOne('자리', c.y != null ? 'free' : c.pos || 'bottom', [...(c.y != null ? [['free', '끌어 옮긴 자리']] : []), ['bottom', '아래'], ['middle', '가운데'], ['top', '위']], v => { if (v === 'free') return; c.pos = v; delete c.x; delete c.y; commit('자막 자리'); }), num('크기', c.size || 5, 0.5, 1, v => { c.size = clamp(v, 1, 30); commit('자막 크기'); }, '%')),
       fontSel(c, '자막'),
       h('div.field-row', null, paint('글자', c.color || '#ffffff', v => { c.color = v; commit('자막 색'); }), paint('테두리', c.sc || '#000000', v => { c.sc = v; commit('자막 테두리 색'); })),
       h('div.field-row', null, num('굵기', c.sw ?? (c.box ? 0 : 16), 1, 0, v => { c.sw = clamp(v, 0, 40); commit('자막 테두리 굵기'); }, '%'), tick('뒤에 상자', c.box, v => { if (v) c.box = true; else delete c.box; commit('자막 상자'); }, '글자 뒤에 반투명 검은 상자를 깔아요')),
-      h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리보기에서 자막을 위아래로 끌면 자리가 바뀌어요.')];
+      h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리보기에서 자막을 끌면 원하는 곳으로 옮겨져요(가운데와 아래·위 자리에 붙고, Alt를 누르면 안 붙어요). 자리 단추를 누르면 그 자리로 돌아가요.')];
     const overPanel = (s, o) => { const T = o.text != null, m = !T && (o.clip ? { name: o.name || '영상' } : state.project.media.find(x => x.id === o.mediaId)), what = T ? '글자' : o.clip ? '얹는 영상' : '얹는 그림';
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),

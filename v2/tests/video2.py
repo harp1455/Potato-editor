@@ -273,11 +273,11 @@ with sync_playwright() as pw:
     P(page, "__potato.run('video.addStyled')"); page.click('.dlg .vid-pre >> text=타자기 자막'); o = P(page, SQ + ".overs.at(-1)"); assert o['text'] == '타자기 자막' and o['per'] == 'type' and o['box'] is True
     page.wait_for_function("!__potato.video.view().playing", timeout=8000)
 
-    # 18. 자막: 크기·색·상자, 미리보기에서 위로 끌면 '위'로. 장면마다 자막, SRT 저장·불러오기
+    # 18. 자막: 크기·색·상자, 미리보기에서 위로 끌면 위쪽으로. 장면마다 자막, SRT 저장·불러오기
     P(page, "(() => { const s = __potato.state.project.sequences[0]; s.overs = []; __potato.emit(); })()"); P(page, "__potato.video.seek(0.5)")
     page.click('.vid-side >> text=지금 시각에 자막 넣기'); page.keyboard.type('아래 자막'); page.keyboard.press('Escape'); c0 = P(page, R2 + "(0.6)")
     page.fill('.vid-side input[aria-label="크기"]', '9'); page.keyboard.press('Tab'); page.check('.vid-side input[aria-label="뒤에 상자"]'); c = P(page, SQ + ".caps[0]"); assert c['size'] == 9 and c['box'] is True and diffpx(c0, P(page, R2 + "(0.6)")) > 40
-    B = VW()['box']; page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'], cvb['y'] + 30, steps=6); page.mouse.up(); assert P(page, SQ + ".caps[0].pos") == 'top'
+    B = VW()['box']; page.mouse.move(B['x'], B['y']); page.mouse.down(); page.mouse.move(B['x'], cvb['y'] + 30, steps=6); page.mouse.up(); c = P(page, SQ + ".caps[0]"); assert c.get('pos') == 'top' or (c.get('y') is not None and c['y'] < 30), c   # 끌면 그 자리로(위 기본 자리 근처면 붙음)
     page.click('.vid-side >> text=장면마다 자막'); cs = P(page, SQ + ".caps.map(c => [c.text, c.t0, c.dur, c.size, !!c.box])"); assert cs[1:] == [['자막 1', 0, 2, 9, True], ['자막 2', 2, 2, 9, True], ['자막 3', 4, 2, 9, True]], cs
     with page.expect_download() as dl: page.click('.vid-side >> text=SRT로 저장')
     txt = open(dl.value.path(), encoding='utf-8-sig').read(); assert dl.value.suggested_filename.endswith('.srt') and txt.startswith('1\n00:00:00,000 --> 00:00:02,000\n자막 1\n') and '00:00:00,500 --> 00:00:02,500\n아래 자막' in txt, txt
