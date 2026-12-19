@@ -64,22 +64,39 @@ export function cueAt(o,age,fps){
     else if(mode==='loop'){if(f>=0)f=Math.min(f%span,len);}
     else if(mode==='bounce'&&f>=0){const u=f%(2*span);f=u<span?Math.min(u,len):Math.max(0,len-(u-span));}
   }
-  // After a cue has settled nothing stands completely still: a slow drift keeps the object alive.
+  // After a cue has settled nothing stands completely still: the last movement carries on, slower and slower.
   const live=/[SL]/.test(row[5])?0:bound(Number(o.mvAlive??100)/100,0,4);
-  let seed=0;for(const ch of String(o.id||''))seed=(seed*31+ch.charCodeAt(0))%6283;
+  const free=!mode||mode==='mirror',raw=(seconds*24-(Number(o.mvDelay)||0))*rate;
   return {id:row[0],f:Math.round(f*1e6)/1e6,amount:bound(Number(o.mvAmount??100)/100,0,3),
-    live,clock:seconds*24,seed:seed/1000,left:o.dur>0?Math.max(0,(Number(o.dur)-seconds)*24*rate-1):1e9};
+    live,clock:seconds*24,after:free?Math.max(0,Math.round((raw-cueLength(o))*1e6)/1e6):0,left:o.dur>0?Math.max(0,(Number(o.dur)-seconds)*24*rate-1):1e9};
 }
 // Spatial tracks are applied before projection, also used by the editor selection box.
 const TAU=Math.PI*2;
-// Three slow waves with unrelated periods, so position and size never rest at the same moment.
+// What each cue was doing just before it settled, as directions to keep drifting in.
+//   x, y: whole object (+ right, + down) · fan, fy: room between letters (+ apart, − together)
+//   z: size (+ grow, − shrink) · r: turn (+ clockwise)
+export const AFTER={
+  glide:{x:.5,y:-1},letters:{fy:-1},star:{fan:1},settle:{x:-.6,z:-.6},dust:{fan:1},duet:{fan:-1},tiles:{z:.6},
+  bloom:{y:.8},badge:{r:1},fan:{fan:1,z:.4},
+  rise:{y:-.7},type:{x:.5},pop:{z:1},drop:{y:.7},flip:{x:.5},swing:{y:.5},gather:{fan:-1},marker:{x:.6},stamp:{z:-.8},
+  glitch:{z:.5},slice:{z:.5},wipe:{x:.6},iris:{z:1},blinds:{x:.6},shutter:{z:.5},punch:{z:-1},strobe:{z:.4},polaroid:{y:.7,r:.4},
+  stairs:{y:.8},spread:{fan:1},squash:{z:-.6},converge:{fan:-.8},weave:{fan:.6},popleave:{y:-.8},brush:{x:.6},
+  counter:{z:-.6},cross:{fan:-.8},chips:{y:.7},boxstar:{fan:.8,r:.6},typebar:{x:.6},tag:{x:.6},mirror:{fan:-.8},shift:{z:.5},
+  ring:{z:.6},nibble:{z:.4},lead:{y:.6},framestack:{fy:1,y:.3},snap:{fan:-.8},underline:{x:.6},bend:{z:-.5},halo:{z:.8},breathe:{fan:.6},
+};
+// How far the drift has gone, u frames after the cue ended: never stops, keeps easing off.
+export const afterReach=u=>Math.pow(1+Math.max(0,u)/12,.6)-1;
+export function afterOf(cue){
+  const d=cue&&cue.live&&cue.after>0?AFTER[cue.id]:null;
+  if(!d)return null;
+  const t=afterReach(cue.after)*cue.live;
+  return {x:(d.x||0)*.005*t,y:(d.y||0)*.005*t,fan:(d.fan||0)*.02*t,fy:(d.fy||0)*.02*t,z:(d.z||0)*.007*t,r:(d.r||0)*.6*t};
+}
 export function alive(geo,cue,w,h){
-  if(!cue.live)return geo;
-  // One slow push in one direction that keeps easing off but never reaches zero (the captures still creep 1–3 px
-  // per step at 1080p when the cut comes). No back-and-forth: that read as floating.
-  const u=Math.max(0,cue.clock||0),s=cue.seed||0,k=cue.live,p=Math.pow(u,.6),side=Math.cos(s*2.4);
-  const z=1+.0007*k*p;
-  return {...geo,cx:geo.cx+w*.0009*k*p*side,cy:geo.cy-h*.0028*k*p,hw:geo.hw*z,hh:geo.hh*z};
+  const a=afterOf(cue);
+  if(!a)return geo;
+  const z=1+a.z;
+  return {...geo,cx:geo.cx+w*a.x,cy:geo.cy+h*a.y,hw:geo.hw*z,hh:geo.hh*z,rot:(geo.rot||0)+a.r};
 }
 export function cueBox(geo,cue,w,h){
   if(!cue || cue.f<0)return geo;
@@ -102,6 +119,10 @@ function cuePose(geo,cue,w,h){
     res.hh*=1+(1-bound(f/18))*19/560*k;
   }
   return res;
+}
+// Letters keep their own size; only the room between them changes.
+function spreadGlyphs(G,sx,sy){
+  return {...G,list:G.list.map(q=>({...q,x:G.W/2+(q.x-G.W/2)*sx,y:G.H/2+(q.y-G.H/2)*sy}))};
 }
 export const stars=f=>({
   angle:sample([-47.8,-35.9,-35.9,-27.5,-16.1,-12.6,-12.6,-9.2,-5.1,-3.8,-3.8,-2.5,-1.4],f),
@@ -352,6 +373,12 @@ function drawBadge(g,o,f,em,getText){
 export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
   const {id,f,amount}=cue;
   if(f<0)return true;
+  const aft=afterOf(cue);
+  if(aft){
+    // The box already grew by z (pictures); letters are drawn from em, so scale the whole drawing instead.
+    const z=1+aft.z;if(z!==1){g.scale(z,z);dw/=z;dh/=z;}
+    if(aft.fan||aft.fy){const base=getGlyphs;let memo=null;getGlyphs=()=>memo||(memo=spreadGlyphs(base(),1+aft.fan,1+aft.fy));}
+  }
   const draw=()=>g.drawImage(pic,-dw/2,-dh/2,dw,dh);
   if(designed.has(id)){
     drawMove(g,cue,{o,pic,dw,dh,w,h,em,getGlyphs,color:o.color||'#ffffff',paper:o.mvPaper||'#fffaf3',paperSet:!!o.mvPaper,
@@ -363,7 +390,7 @@ export function drawCue(g,o,cue,pic,dw,dh,w,h,em,getGlyphs,getText){
     const s=stars(f);
     if(f<13){g.rotate(s.angle*deg);g.scale(s.scale,s.scale);draw();}
     else{
-      const dx=(640-s.x)*w/1052*amount,dy=(304-(37.5+(s.x-150.5)*.58))*h/608*amount;
+      const sp=1+(aft?aft.fan:0),dx=sp*(640-s.x)*w/1052*amount,dy=sp*(304-(37.5+(s.x-150.5)*.58))*h/608*amount;
       for(const a of [-1,1])for(const b of [-1,1]){g.save();g.translate(a*dx,b*dy);draw();g.restore();}
     }
     return true;

@@ -859,7 +859,7 @@ function beatRows(PU,s,o) {
       h('p.panel-note',null,endless?'24fps 기준 '+row[2]+'프레임마다 되풀이돼요 · 현재 영상 '+fpsOf(s)+'fps.':
         '24fps 기준 '+(+len.toFixed(1))+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
       h('div.btn-row',null,btn('이 구간 재생',()=>playSpan(o.t0,o.t0+o.dur)),btn('연출 끄기',()=>select(''))),
-      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.'+(endless||has('S')?'':' 연출이 끝난 뒤에도 아주 천천히 움직여요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
+      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.'+(endless||has('S')?'':' 연출이 끝나면 마지막 움직임 그대로(퍼지던 글자는 더 퍼지고, 내려앉던 글자는 아래로) 아주 천천히 이어 가요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
     ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
   ],!!row);
 }
