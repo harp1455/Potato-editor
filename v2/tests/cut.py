@@ -42,7 +42,7 @@ with sync_playwright() as pw:
     # 대사 번역 (흉내 응답): 덧붙이는 안내문 없이 번역 지시만, 안전 설정 5가지 끔, 같은 차례로 바꿔 넣기
     P(page, """(() => { __potato.settings.set('apiKey', 'k'); window.__sent = []; window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push({ u: String(u), b }); const lines = JSON.parse(b.contents[0].parts[0].text);
         return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(lines.map(t => '번역:' + t)) }] }, finishReason: 'STOP' }] }), { status: 200 }); }; })()""")
-    page.mouse.click(X(40), Y(1270)); page.click('.vid-side >> text=대사 번역'); shot(page, '82-translate'); page.click('.dlg-foot >> text=번역하기')
+    page.mouse.click(X(6), Y(640)); page.click('.vid-side >> text=대사 번역'); shot(page, '82-translate'); page.click('.dlg-foot >> text=번역하기')
     page.wait_for_function(ELS + "[3].text === '번역:BANG'")
     assert P(page, ELS + "[2].text") == '번역:Hello!\nLong time no see.'
     b = P(page, "__sent[0].b"); sysT = b['systemInstruction']['parts']
@@ -97,7 +97,7 @@ with sync_playwright() as pw:
     P(page, """(() => { window.__sent = []; window.fetch = async (u, o) => { const b = JSON.parse(o.body); __sent.push(b); const img = b.contents[0].parts.some(p => p.inlineData);
         const text = img ? JSON.stringify([{ box: [100, 100, 200, 400], text: 'こんにちは', translation: '안녕하세요' }, { box: [0, 0, 0, 0], text: 'x', translation: '' }]) : JSON.stringify(JSON.parse(b.contents[0].parts[0].text).map(t => 'T:' + t));
         return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] }), { status: 200 }); }; })()""")
-    n0 = len(P(page, ELS)); page.mouse.click(X(40), Y(1270)); page.click('.vid-side >> text=대사 번역'); page.check('.dlg label:has-text("그림 속에 그려진 글자도") input'); page.click('.dlg-foot >> text=번역하기')
+    n0 = len(P(page, ELS)); page.mouse.click(X(6), Y(640)); page.click('.vid-side >> text=대사 번역'); page.check('.dlg label:has-text("그림 속에 그려진 글자도") input'); page.click('.dlg-foot >> text=번역하기')
     page.wait_for_function(ELS + ".length === %d" % (n0 + 1))
     e = P(page, ELS + ".at(-1)"); assert e['text'] == '안녕하세요' and e['shape'] == 'box' and (e['x'], e['y'], e['w'], e['h']) == (80, 128, 240, 128) and e['from'] == 'こんにちは' and e['fill'].startswith('#'), e
     assert P(page, "__sent[0].contents[0].parts[0].inlineData.mimeType") == 'image/jpeg' and 'CRITICAL' not in json.dumps(P(page, "__sent[0]"))

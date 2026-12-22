@@ -3,6 +3,7 @@ import { state, commit, emit, layerOf, addMedia, addMediaFast, addLayer, ensureB
 import { LOOK_KEYS, textLayout, fontStr, drawLettering, glyphPieces } from '../core/lettering.js';
 import { settings } from '../core/settings.js';
 import { renderEl } from './cut.js';
+import { fillMask, leaked } from '../core/fillmask.js';   // 흰칠 채우기의 셈
 import { fillPlusOn, fillPlus } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
 import { symWrap, aidApi } from './rulers.js';   // 좌우 대칭·자
 import { xWants, xStroke, gradStops } from './paintx.js';   // 붓 종류·부드러운 지우개·여러 색 그라디언트
@@ -28,7 +29,7 @@ const EL_KIND = { rect: 'rect', ellipse: 'ellipse', round: 'round', tri: 'tri', 
 export const shapeAsEl = o => !!EL_KIND[o.shape] && (o.shapeEl !== false || !['rect', 'ellipse'].includes(o.shape));
 const shapeBox = d => ({ x: Math.round(Math.min(d.a.x, d.b.x)), y: Math.round(Math.min(d.a.y, d.b.y)), w: Math.round(Math.abs(d.b.x - d.a.x)), h: Math.round(Math.abs(d.b.y - d.a.y)) });
 const shapeLook = o => ({ fill: o.fill ? o.color : '', bc: o.color, bw: o.fill ? 0 : o.size, op: o.alpha / 100 });
-const P = () => ({ ftol: 20, fcontig: true, smooth: 0, gcolor2: '#ffffff', gclear: false, gshape: 'line', color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
+const P = () => ({ cfmode: 'pic', cftol: 30, cfgap: 2, cfgrow: 2, ftol: 20, fcontig: true, smooth: 0, gcolor2: '#ffffff', gclear: false, gshape: 'line', color: '#111111', size: 12, alpha: 100, shape: 'rect', fill: false, cover: 'white', cshape: 'brush', csize: 40, ccolor: '#ffffff', csoft: 20, cstr: 50, csep: true, ...(settings.get('paint') || {}) });
 export const paintOpt = P, setPaint = (k, v) => settings.set('paint', { ...P(), [k]: v });
 let lastPt = null, strokes = 0;
 
@@ -135,7 +136,7 @@ function smudge(work, pts, size, str, soft) {
 const coverBox = (c, d, pad) => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const q of d.pts) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); } const e = (d.o.cshape === 'brush' ? d.o.csize / 2 : 0) + pad; x0 = Math.max(0, Math.floor(x0 - e)); y0 = Math.max(0, Math.floor(y0 - e)); x1 = Math.min(c.w, Math.ceil(x1 + e)); y1 = Math.min(c.h, Math.ceil(y1 + e)); return d.maskCv ? { x: 0, y: 0, w: c.w, h: c.h } : { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) }; };
 // 가리기·고치기: 모양대로 흰칠·모자이크·흐림·도장·메우기 따위를 만들어 그리기 레이어에 얹어요. 원래 그림은 그대로예요
 async function applyCover(c, d, api) {
-  const o = d.o, kind = o.cover, soft = o.csoft > 0 ? (o.cshape === 'brush' ? o.csize : 60) * o.csoft / 200 : 0;
+  const o = d.o, kind = o.cover, soft = !d.hard && o.csoft > 0 ? (o.cshape === 'brush' ? o.csize : 60) * o.csoft / 200 : 0;   // hard = 흰칠 채우기: 가장자리를 흐리지 않아요
   const maskOf = blur => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); return m; };
   if (kind === 'aierase') {   // 칠한 곳을 고른 곳으로 바꿔서 AI 지우개에 맡겨요
     // AI 작업이 끝날 때까지 칠한 곳을 고른 곳으로 빌려 두고, 끝나면 고르던 곳을 그대로 돌려놔요
@@ -171,8 +172,42 @@ async function applyCover(c, d, api) {
     if (was && c.layers.some(x => x.id === was)) state.project.sel = was;   // 고른 그림은 그대로 (흰칠은 옮기기 도구로 누르면 골라져요)
     commit('흰칠'); return;
   }
-  const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.drawImage(out, 0, 0); S.g.restore();
-  await S.done(COVER_LABEL[kind]);
+  const S = await begin(c); S.g.save(); S.fromCanvas(S.g); if (d.hard) S.g.imageSmoothingEnabled = false; S.g.drawImage(out, 0, 0); S.g.restore();   // 채우기는 옮기거나 돌린 레이어에 얹을 때도 반투명한 가장자리가 생기지 않게
+  await S.done(d.label || COVER_LABEL[kind]);
+}
+// ---- 흰칠 채우기: 테두리 안을 누르면 한 번에 가려요 ----
+// 흰칠로 보는 레이어: 자동 흰칠(그리기 레이어로 표시돼요)·가리기 붓·도형 흰칠·그리기 레이어
+const isWhiteout = l => !!l && (!!l.paint || !!l.cover);
+const FILL_GRID = 2048;   // 이보다 큰 그림판은 줄여서 셈하고, 넘치기를 한 칸 더 해서 원래 크기로 돌려요
+export const fillCover = o => (HIDE_MODES.includes(o.cover) ? o.cover : HIDE_MODES.includes(o.hideMode) ? o.hideMode : 'white');   // 가리는 방식은 가리기 붓에서 마지막에 고른 것 (고치기 붓을 쓰던 중이어도)
+let filling = false;
+// 그림판 c의 p(그림판 좌표)를 누르면: 테두리 안을 메울 모양을 셈하고 가리기 붓과 같은 그리기 레이어에 얹어요 (붓 자국과 한 그림이라 이음매가 없어요)
+// 결과 { ok, ms, area, why } (시험용)
+export const coverFill = (c, p, api) => pendRec(coverFill0(c, p, api));   // 누르자마자 누른 Ctrl+Z는 채운 것이 기록된 뒤에
+async function coverFill0(c, p, api, o = P()) {
+  if (filling) return { ok: false, why: 'busy' };
+  filling = true; const t0 = performance.now();
+  try {
+    const { toast } = await import('../ui/overlay.js');
+    if (p.x < 0 || p.y < 0 || p.x >= c.w || p.y >= c.h) return { ok: false, why: 'out' };
+    const s = Math.min(1, FILL_GRID / Math.max(c.w, c.h)), W = Math.max(1, Math.round(c.w * s)), H = Math.max(1, Math.round(c.h * s)), wo = c.layers.filter(l => l.visible && isWhiteout(l));
+    const read = cv => cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const wd = wo.length ? read(await api.flatten({ ...c, bg: '', adj: undefined, layers: wo.map(l => ({ ...l, opacity: 1, blend: '', adj: undefined, clip: undefined })) }, null, s)) : null, wa = new Uint8Array(W * H);
+    if (wd) for (let i = 0; i < W * H; i++) wa[i] = wd[i * 4 + 3];
+    const pic = o.cfmode === 'white' ? null : read(await api.flatten({ ...c, layers: c.layers.filter(l => !wo.includes(l)) }, null, s));
+    const r = fillMask({ W, H, wa, rgba: pic, x: p.x * s - 0.5, y: p.y * s - 0.5, tol: o.cftol, gap: o.cfgap * s, grow: o.cfgrow * s, extra: s < 1 ? 1 : 0, cap: 48 * s });
+    if (r.why === 'onWhite') { toast('여기는 벌써 흰칠돼 있어요. 테두리 안쪽의 빈 곳을 눌러 주세요.'); return { ok: false, why: r.why }; }
+    if (!r.mask) return { ok: false, why: r.why };
+    if (leaked(r, W, H)) { toast(`테두리에 틈이 있는 것 같아요. 그림 가장자리까지 번져서 채우지 않았어요. 위쪽 줄의 '틈 메우기'를 올리거나, 가리기 붓으로 테두리의 틈을 이어 그린 뒤 다시 눌러 주세요.${o.cfmode === 'white' ? " 그림의 선도 테두리로 쓰려면 '경계로 볼 것'을 '그림 선까지'로 바꿔요." : ''}`, 'err'); return { ok: false, why: 'leak', area: r.area }; }
+    // 0/1 모양 → 그림판 크기의 가림막 (줄여서 셈했으면 칸을 그대로 키워요: 반투명한 가장자리 없이)
+    const m = mkc(W, H), mg = m.getContext('2d'), id = mg.createImageData(W, H), dd = id.data;
+    for (let i = 0; i < W * H; i++) if (r.mask[i]) dd[i * 4 + 3] = 255;
+    mg.putImageData(id, 0, 0);
+    let mask = m; if (W !== c.w || H !== c.h) { mask = mkc(c.w, c.h); const g2 = mask.getContext('2d'); g2.imageSmoothingEnabled = false; g2.drawImage(m, 0, 0, c.w, c.h); }
+    const kind = fillCover(o), calc = Math.round(performance.now() - t0);
+    await applyCover(c, { kind: 'cover', pts: [p], o: { ...o, cover: kind, cshape: 'fill', csoft: 0 }, maskCv: mask, hard: true, label: '흰칠 채우기' }, api);
+    return { ok: true, calc, ms: Math.round(performance.now() - t0), area: Math.round(r.area / s / s), kind };
+  } finally { filling = false; }
 }
 // 채우기(페인트통): 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로. 보이는 그대로에서 찾고, 그리기 레이어에 칠해요 (원래 그림은 그대로)
 export const fillAt = (c, p, api) => pendRec((async () => {

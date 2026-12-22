@@ -10,11 +10,12 @@ const DROP = new Set([
   'char.train', 'char.trainList', 'char.trainExport', 'ai.czLearn', 'ai.czCompare', 'ai.rigBench', 'ai.rigPackIn',   // Training Studio, 흰칠 모델 가르치기, 내 리깅 모델
   'view.rooms', 'view.single', 'view.resetLayout', 'view.foldBottom', 'help.plan',   // '한 화면에 모두', 패널 옮기기, 알파 안내
 ]);
+export const dropped = id => DROP.has(id);   // 뺀 기능의 안내·단추도 함께 감춰요 (목록에서 빼면 안내까지 같이 돌아와요)
 // 실험실: 설정 › 실험실에서 켜야 보이고 들어요. 꺼 두면 화면 어디에도 없어요
 export const LAB = [
   { id: 'omni', title: 'AI 영상 만들기 (제미나이 Omni)', about: '그림 한 장과 글로 몇 초짜리 영상을 만들어요. 유료 키가 필요해요.', ids: ['ai.video', 'video.aiVideo', 'video.aiBridge'] },
   { id: 'dub', title: 'AI 더빙 (제미나이)', about: '대사를 목소리로 읽어 주고 영상에 얹어요.', ids: ['ai.dub', 'ai.dubPick', 'panel.dub'] },
-  { id: 'vsub', title: '영상 자막 번역 (제미나이)', about: '영상의 말소리를 받아 적고 번역해 자막으로 넣어요.', ids: ['ai.vsub'] },
+  { id: 'vsub', title: '영상 자막 번역 (제미나이)', about: '영상 화면에 박힌 자막을 읽고 번역해서, 새 자막으로 넣어요.', ids: ['ai.vsub'] },
   { id: 'character', title: '캐릭터 움직이기', about: '켜면 작업실 줄에 \'캐릭터\'가 생겨요. 부위별·사람별 나누기, 부위 서버, IOPaint 잇기, 입체 움짤도 함께 켜져요.', ids: ['room.character', 'char.rigLayer', 'char.rigCanvas', 'video.rig', 'ai.parts', 'help.parts', 'ai.iopaint', 'help.iopaint', 'ai.parallax'] },
   { id: 'draft', title: '대사 초안 (제미나이)', about: '컷 장면을 보고 대사 초안을 지어 줘요.', ids: ['cut.draft'] },
   { id: 'editByText', title: '말로 그림 고치기 (제미나이)', about: '바꾸고 싶은 것을 글로 적으면 그림을 고쳐 줘요.', ids: ['ai.editByText'] },

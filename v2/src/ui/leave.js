@@ -14,7 +14,7 @@ function running() {
   const named = block.filter(k => k.title && !ai.some(j => j.title === k.title)), unnamed = block.filter(k => !k.title).length;   // AI 일이 제 이름으로 잡은 것은 두 번 세지 않아요
   // 이름 없는 일은 아래에 떠 있는 '…하는 중이에요' 알림 글로 보여 줘요 (번역·내보내기 등). 알림이 없는 일(영상 내보내기 창 등)은 '내보내기·저장 같은 일'로.
   // AI 일과 함께 잡힌 이름 없는 일(그 AI 일 자신, 영상 중간 장면의 저장 등)은 따로 세지 않고, 알림이 떠 있는 일만 더해요
-  const said = [...document.querySelectorAll('.toast.busy')].map(t => t.textContent.trim()).filter(Boolean).slice(0, unnamed), rest = ai.length ? said.length : unnamed, more = rest - said.length;
+  const said = [...document.querySelectorAll('.toast.busy:not(.act)')].map(t => t.textContent.trim()).filter(Boolean).slice(0, unnamed), rest = ai.length ? said.length : unnamed, more = rest - said.length;
   const names = [...ai.map(j => `${j.title} (${j.stop ? '멈추는 중' : Math.round(j.p * 100) + '%'})`), ...named.map(k => k.title), ...said, ...(more > 0 ? [more > 1 ? `내보내기·저장 같은 일 ${more}개` : '내보내기·저장 같은 일'] : [])];
   return { block, keep, ai, named, rest, names, allAi: !rest && !named.length };
 }

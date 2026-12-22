@@ -2,6 +2,7 @@
 // AI가 처음 낸 값(ai)과 사용자가 고친 정답(gt)을 따로 담아요. ai는 한 번 쓰면 다시 바뀌지 않아요(put이 막아요).
 // 작업(pote)과 따로 'pote-train' 저장소에 둬서, 작업을 지워도 학습 데이터는 남아요. 그림과 정답은 이 컴퓨터에만 있어요.
 import { NS } from './brand.js';
+import { askPersist } from './persist.js';
 import * as rle from './rle.js';
 import { N as KN, GROUP_IDS, idsOf, FLIP, GROUPS } from './kp133.js';
 
@@ -165,7 +166,6 @@ export function autoErrors(s) {
 }
 
 // ---- 읽고 쓰기 ----
-let asked = false;
 // 새 샘플: AI 처음 값(trace)과 그림을 저장해요. 같은 그림이 이미 있으면 { code: 'dup', id }인 오류를 던져요 → id
 export async function create(trace, origin = {}, models = {}, pipeline = {}) {
   const c = trace.c, hs = await hashes(c), old = await sget('meta', 'sha:' + hs.sha256);
@@ -181,7 +181,7 @@ export async function create(trace, origin = {}, models = {}, pipeline = {}) {
   const thumb = await blobOf(t, 'image/webp', 0.85);
   await tx(['samples', 'images', 'thumbs', 'meta'], 'readwrite', ([S, I, T, M]) => { S.put(s, id); I.put(png, id); T.put(thumb, id); M.put(id, 'sha:' + hs.sha256); });
   await dupAdd(s);
-  if (!asked) { asked = true; try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) { /* 브라우저가 거절해도 그대로 써요 */ } }
+  askPersist();
   return id;
 }
 export const findBySha = async sha => { const id = await sget('meta', 'sha:' + sha); return id && (await sget('samples', id)) ? id : null; };

@@ -1,7 +1,7 @@
 // 설정 > AI 팩의 '내 리깅 모델' 칸과 명령: 넣기(자리마다 .onnx), 기본/내 모델, 이전 판으로, 판 고르기·지우기, 모델팩 넣기·만들기, 팩 넣기 전으로, 견주기.
 import { h } from './dom.js';
 import { toast, confirmBox } from './overlay.js';
-import { addCmd } from '../core/cmd.js';
+import { addCmd, dropped } from '../core/cmd.js';
 import { runJob, aiErrText } from '../core/ai.js';
 import { download } from '../core/files.js';
 import * as M from '../core/mymodels.js';
@@ -48,7 +48,7 @@ export function rigPane(redraw) {
   const all = M.all(), packs = all.__packs || [];
   return [
     h('b', null, '내 리깅 모델'),
-    h('p.set-note', null, "캐릭터 움직이기·사람별로 나누기가 쓰는 AI를 내 그림으로 더 가르친 모델(.onnx)로 바꿔요. 학습 자료 내보내기 ZIP에 든 학습 도구로 만들어요. 자리마다 3판까지 기억하고, 기본 모델로 언제든 돌릴 수 있어요."),
+    h('p.set-note', null, "캐릭터 움직이기·사람별로 나누기가 쓰는 AI를 내 그림으로 더 가르친 모델(.onnx)로 바꿔요. " + (dropped('char.trainExport') ? '' : '학습 자료 내보내기 ZIP에 든 학습 도구로 만들어요. ') + '자리마다 3판까지 기억하고, 기본 모델로 언제든 돌릴 수 있어요.'),
     h('div.packs.rig-mine', null, M.RIG.map(R => {
       const x = all[R.slot], v = M.curOf(R.slot);
       return h('div.pack' + (x && x.on ? '.on' : ''), { 'data-slot': R.slot },
@@ -63,7 +63,7 @@ export function rigPane(redraw) {
       h('button.btn', { onclick: async () => importPackFile(await pick('.potatomodel,.zip'), redraw) }, '모델팩 넣기…'),
       h('button.btn', { disabled: !M.RIG.some(R => M.curOf(R.slot)), onclick: exportPackFile }, '모델팩 만들기'),
       packs.length ? h('button.btn', { onclick: async () => { if (busyNote()) return; const p = await M.undoPack(); if (p) toast(`'${p.name}'을 넣기 전으로 돌렸어요.`); redraw(); } }, '팩 넣기 전으로') : null,
-      h('button.btn', { disabled: !BENCH_SLOTS.some(s => M.curOf(s)), onclick: () => benchDialog() }, '견주기…')),
+      dropped('ai.rigBench') ? null : h('button.btn', { disabled: !BENCH_SLOTS.some(s => M.curOf(s)), onclick: () => benchDialog() }, '견주기…')),
   ];
 }
 

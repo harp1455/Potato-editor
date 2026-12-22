@@ -185,7 +185,8 @@ with sync_playwright() as pw:
     page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); shot(page, 'k03-help')
     secs = P(page, "[...document.querySelectorAll('.help-sec')].map(s => s.dataset.sec)")
     assert secs[:2] == ['알아 두면 좋은 키', '시작하기'], secs
-    for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '캐릭터 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
+    for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
+    assert '캐릭터 작업실' not in secs   # 실험실에서 켜야 나와요
     rows = P(page, "[...document.querySelectorAll('.help tr')].map(r => [r.closest('.help-sec').dataset.sec, r.querySelector('th').textContent, r.querySelector('td').textContent])")
     assert len(rows) > 80, len(rows)
     assert not [r for r in rows if any(w in r[0] + r[1] + r[2] for w in ('8.x', '알파', '감자 편집기', '2.0에서'))], [r for r in rows if any(w in r[0] + r[1] + r[2] for w in ('8.x', '알파', '감자 편집기', '2.0에서'))]
@@ -208,9 +209,10 @@ with sync_playwright() as pw:
     assert any(s == '이미지 작업실' and a == '되돌리기' and '다른 탭에 다녀와도' in b for s, a, b in rows)   # 이미지 갈래가 고친 줄(옛 줄 대신)
     assert not [r for r in rows if any(w in r[1] + r[2] for w in ('NovelAI', 'NAIS3', 'Anlas'))]   # NovelAI·NAIS3 연동은 뺐어요 (안내도 남지 않게)
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '흰칠'); page.wait_for_timeout(80)
-    vis = P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].filter(s => !s.dataset.sec.includes('흰칠')).flatMap(s => [...s.querySelectorAll('tr:not([hidden])')].map(r => r.textContent))"); assert vis and all('흰칠' in t for t in vis), vis   # 제목에 찾는 말이 든 칸(흰칠 모델 직접 가르치기)은 줄을 모두 보여요
-    assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].some(s => s.dataset.sec === '흰칠 모델 직접 가르치기' && [...s.querySelectorAll('tr')].every(r => !r.hidden))")
+    vis = P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].flatMap(s => [...s.querySelectorAll('tr:not([hidden])')].map(r => r.textContent))"); assert vis and all('흰칠' in t for t in vis), vis
     assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].length") < len(secs)
+    page.fill('.dlg input[aria-label="사용법에서 찾기"]', '일괄 처리 작업실'); page.wait_for_timeout(80)   # 제목에 찾는 말이 든 칸은 줄을 모두 보여요
+    assert P(page, "[...document.querySelectorAll('.help-sec:not([hidden])')].some(s => s.dataset.sec === '일괄 처리 작업실' && [...s.querySelectorAll('tr')].every(r => !r.hidden))")
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', '없는말없는말'); page.wait_for_timeout(60); assert page.locator('.help >> text=찾는 말이 든 줄이 없어요').is_visible()
     page.fill('.dlg input[aria-label="사용법에서 찾기"]', ''); page.click('.help-toc >> text=영상 작업실'); page.wait_for_timeout(100)
     assert P(page, "(() => { const b = document.querySelector('.help'), s = document.querySelector('.help-sec[data-sec=\"영상 작업실\"]'); return Math.abs(s.getBoundingClientRect().top - b.getBoundingClientRect().top) < 30; })()")

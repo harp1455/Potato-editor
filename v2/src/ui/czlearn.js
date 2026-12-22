@@ -6,7 +6,7 @@
 import { h } from './dom.js';
 import { state, canvasOf, idb } from '../core/store.js';
 import { settings } from '../core/settings.js';
-import { addCmd } from '../core/cmd.js';
+import { addCmd, dropped } from '../core/cmd.js';
 import { runJob, jobs, aiReset, aiProbe, aiErrText } from '../core/ai.js';
 import { registerSource } from '../core/mymodels.js';
 import { dialog, toast, confirmBox } from './overlay.js';
@@ -272,7 +272,7 @@ export function minePane(redraw) {
   const m = mine(), day = t => { const d = new Date(t); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
   return [
     h('b', null, '내 검열 모델'),
-    h('p.set-note', null, "자동 흰칠이 쓰는 모델을 내 그림으로 더 가르쳐 만든 모델(.onnx)로 바꿔요. 만드는 법은 사용법의 '흰칠 모델 직접 가르치기'에 있어요. 기본 모델로 언제든 돌릴 수 있어요."),
+    h('p.set-note', null, "자동 흰칠이 쓰는 모델을 내 그림으로 더 가르쳐 만든 모델(.onnx)로 바꿔요. " + (dropped('ai.czLearn') ? '' : "만드는 법은 사용법의 '흰칠 모델 직접 가르치기'에 있어요. ") + '기본 모델로 언제든 돌릴 수 있어요.'),
     h('div.packs.cz-mine', null, SLOTS.map(([slot, label]) => {
       const x = m[slot];
       return h('div.pack' + (x && x.on ? '.on' : ''), { 'data-slot': slot }, h('div', null, h('b', null, label), h('small', null, x ? `${x.name} (${(x.size / 1e6).toFixed(1)}MB, ${day(x.at)}에 넣음)` : '넣은 모델이 없어요. 기본 모델을 써요.')),

@@ -1,7 +1,7 @@
 import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
-import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn } from './core/cmd.js';
+import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn, dropped } from './core/cmd.js';
 import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, saveSure, setSaveErrHandler, setHeavyHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
 import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
@@ -16,7 +16,7 @@ import { registerBinCmds, importInto } from './ui/bin.js';
 import { askLeave } from './ui/leave.js';
 import { batchRoom, registerBatchCmds } from './rooms/batch.js';
 import { registerR2Cmds } from './ui/r2.js';
-import { videoRoom, registerVideoCmds, addScenes, placeFromBin } from './rooms/video.js';
+import { videoRoom, registerVideoCmds, addScenes, placeFromBin, TPRE } from './rooms/video.js';
 import { registerGeminiCmds } from './ui/geminitools.js';
 import { registerVsubCmds } from './ui/vsub.js';
 import { characterRoom, registerCharCmds } from './rooms/character.js';
@@ -24,10 +24,12 @@ import { registerAiCmds, packsPane, jobChip } from './ui/aitools.js';
 import { openFontStore, loadMyFonts } from './ui/fontstore.js';
 import { registerNaiInfo } from './ui/naiinfo.js';
 import { registerApiCost } from './ui/apicost.js';
+import { registerAutoBackup, startAutoBackup, backupPane } from './ui/autobackup.js';
+import { askPersist } from './core/persist.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
-import { costOf, money, won, totals, krw } from './core/cost.js';
+import { costOf, money, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
-import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear, setUseTag } from './api/gemini.js';
+import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, RETRY, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -64,6 +66,7 @@ function registerCmds() {
   // 작업을 파일로: 백업 ZIP(그림까지 통째로)으로 남기고, 다른 컴퓨터나 나중에 들여와요. 8.x 작업 파일은 새 작업으로 가져와요
   addCmd({ id: 'file.backup', title: '이 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 작업 파일', run: () => backup([state.project.id]) });
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
+  registerAutoBackup(() => settingsDialog('backup'));
   addCmd({ id: 'file.restore', title: '백업 들여오기…', menu: '파일', group: 'import', words: '불러오기 열기 zip 옮기기 되살리기 복원', run: () => pickJobs('.zip,application/zip') });
   // 작업(보관함·그림판·페이지·장면)을 이 컴퓨터에 저장해요. 이미지 작업실에서 그림판이 있으면 Ctrl+S는 '고친 그림판 모두 저장'(그림 파일)이 먼저라 메뉴에 키를 적지 않아요
   addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else if (!state.saveErr) toast('저장하는 동안 내용이 바뀌었어요. 자동 저장이 끝날 때까지 기다려 주세요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
@@ -108,7 +111,7 @@ function registerCmds() {
     'cut.group': '묶기·가운데', 'cut.ungroup': '묶기·가운데', 'cut.centerX': '묶기·가운데', 'cut.addPic': '스티커·효과음', 'cut.sfxPack': '스티커·효과음', 'cut.sfx': '스티커·효과음', 'cut.export': '바로 저장', 'cut.exportAll': '바로 저장' };   // 레이어·컷 메뉴도 720px 화면에 들어가게 (레이어 메뉴 맨 위의 말풍선·효과음·도형·카메라 틀 넣기는 그대로)
   for (const c of cmds()) { const f = FOLD_ID[c.id] || (FOLD[c.menu] || {})[c.group]; if (f && !c.sub && c.title) c.sub = f; }
   // 사용법이나 8.x에서 쓰던 다른 이름으로도 명령 찾기(Ctrl+K)에서 찾게
-  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'layer.dup': '복제 Ctrl+D' };
+  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'tool.cfill': '흰칠 채우기 메우기 테두리 안 수동 흰칠 모자이크 bucket', 'layer.dup': '복제 Ctrl+D' };
   for (const [id, w] of Object.entries(SAME)) { const c = cmd(id); if (c) c.words = ((c.words || '') + ' ' + w).trim(); }
   setMenuItem(id => cmdItem(cmd(id)));
 }
@@ -226,15 +229,13 @@ function renderStatus() {
   const r = roomOf();
   const parts = (r.status ? r.status() : []).map(t => h('span.st-cell', null, t));
   const zoom = r.zoomText && r.zoomText();
-  const month = totals(gemLog()).month;
   els.status.replaceChildren(...[
-    settings.get('hints') ? h('span.st-hint', null, r.hint ? r.hint() : '') : h('span.grow'),
+    settings.get('hints') ? (t => h('span.st-hint', { title: t }, t))(r.hint ? r.hint() : '') : h('span.grow'),   // 길면 끝을 …로 줄이고, 마우스를 올리면 다 보여요
     ...parts,
     zoom && h('button.st-cell.st-btn', { title: '화면에 맞추기', onclick: () => (r.fit ? r.fit() : run('view.fit')) }, zoom),
     jobChip(),   // 도는 AI 일 (어느 작업실에서든)
     holdChip(),   // 그 밖에 되돌리기를 쉬게 하는 일 (백업 등)
     h('span.st-cell.st-save' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
-    h('button.st-cell.st-btn', { title: 'API 사용 기록 보기', onclick: () => run('help.usage') }, '이번 달 API ' + won(month)),
   ].filter(Boolean));
 }
 
@@ -261,6 +262,8 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 헷갈리기 쉬운 키는 '알아 두면 좋은 키'에 모아요
+// 뺀 기능과 꺼 둔 실험실의 장은 사용법에도 안 보여요
+const HELP_IF = { '캐릭터 작업실': () => labOn('character'), '흰칠 모델 직접 가르치기': () => !dropped('ai.czLearn'), 'Training Studio (학습 데이터 만들기)': () => !dropped('char.train') };
 function helpSections() {
   const K = id => fmtKeys(keysOf(id)) || '단축키 없음', app = isApp(), redoY = fmtKeys(keysOf('edit.redoY')), redo = [fmtKeys(keysOf('edit.redo')), redoY].filter(Boolean).join('·') || '단축키 없음';   // 다른 키(Ctrl+Y)를 비웠으면 빼고 보여요
   return [
@@ -278,7 +281,7 @@ function helpSections() {
       ['HTML판에서 못 쓰는 키', 'Ctrl+W(탭 닫기), Ctrl+Shift+W(창 닫기), Ctrl+Tab·Ctrl+PageUp·PageDown(탭 넘기기), Ctrl+T·Ctrl+N(새 탭·창)은 브라우저가 먼저 가져가요. 단축키 창에서도 이런 키는 고를 수 없어요(설치판은 돼요).']]],
     ['시작하기', [
       ['그림 넣기', '그림이나 폴더를 창에 끌어다 놓거나, 파일 메뉴의 그림 열기·폴더째 넣기를 써요. 넣은 그림은 왼쪽 보관함에 이름의 숫자 차례(1, 2, 10)로 모여요.'],
-      ['작업실', '위쪽 단추나 Alt+1~5로 이미지, 컷, 영상, 캐릭터, 일괄 처리를 오가요.'],
+      ['작업실', '위쪽 단추나 Alt+숫자로 ' + shownRooms().map(r => `${r.title}(${ROOM_KEY[r.id]})`).join(', ') + ' 작업실을 오가요.'],
       ['명령 찾기', `${K('view.palette')}를 누르고 하고 싶은 일을 적으면 어느 메뉴에 있든 바로 찾아요.`],
       ['메뉴', `메뉴는 지금 작업실에 맞게 바뀌어요. ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요(마우스를 올리거나 →로 열고, ←나 Esc로 닫아요). 다른 작업실에서만 하는 명령은 메뉴 맨 아래 '○○ 작업실에서 ▸'에 꺼진 채 있어요(그 작업실로 가서 써요. 그 키도 그 작업실에서만 들어요). 메뉴는 메뉴 줄 바로 아래에 열리고, 길면 그 안에서 굴려요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
       ['저장', `작업은 저절로 저장돼요. 이미지 작업실에서 고친 그림은 ${K('file.saveChanged')}로 고른 폴더에 그림 파일로 저장해요(아래 그림판 저장). 작업을 파일로 따로 남기거나 다른 컴퓨터로 옮기려면 파일 메뉴의 이 작업 백업을 써요.`],
@@ -291,6 +294,7 @@ function helpSections() {
       ['작업실마다 되돌리기', `컷·영상 작업실의 ${K('edit.undo')}는 그 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 몰래 되돌아가지 않고, 어디서 되돌리는지 알려 줘요. 캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 되돌리지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 이 작업실의 다시 하기(${redo})는 그대로 남아요.`],
       ['작업 목록', `${K('file.projects')}. 미리보기, 담긴 것(그림·페이지·장면), 고친 때, 크기를 보고 이름 바꾸기·복제·백업·지우기를 해요. 복제는 번역판·수정판을 만들 때 써요(그림 파일은 함께 써요).`],
       ['백업', '파일 메뉴의 이 작업 백업·모든 작업 백업으로 ZIP 하나에 그림까지 담아요. 백업 들여오기에서 같은 작업이 이미 있으면 사본으로, 덮어쓰기, 건너뛰기 중에 골라요. 아주 큰 백업(4GB 넘게)도 돼요.'],
+      ['자동 백업', '파일 메뉴의 자동 백업 설정…(또는 설정 › 백업)에서 폴더를 한 번 고르면, 하루 한 번 바뀐 작업만 그 폴더에 저절로 백업해요. 작업마다 최근 몇 개만 남기고 옛것은 지워요. 되살릴 때는 백업 들여오기에서 그 ZIP을 골라요. 다른 드라이브나 클라우드 폴더를 고르면 PC가 고장 나도 되찾을 수 있어요.'],
       ['파일 끌어 놓기', 'ZIP을 창이나 보관함에 놓으면 풀어서 ZIP 이름 폴더로 넣어요. 윈도우·알집·반디집으로 묶은 ZIP의 한글 폴더 이름도 그대로예요. 백업 ZIP은 들여와요.']]],
     ['보기', [
       ['자리 접기', '보기 메뉴의 왼쪽·오른쪽·아래 자리 접기, 또는 경계를 두 번 눌러요. 탭 이름만 가장자리에 남고, 누르면 그 패널로 펼쳐져요. 작업실마다 따로 기억해요.'],
@@ -304,7 +308,7 @@ function helpSections() {
       ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 미리보기 오른쪽 위의 주황 점은 NAI 정보(프롬프트)가 든 그림이에요.'],
       ['빼기', `쓰는 그림을 빼면 쓰는 곳을 모두 세어서, 보관함에서만 뺄지 쓰는 곳에서도 지울지 물어요(그림판 레이어, 컷, 스티커, 영상 장면과 묶은 움직임 장면의 장, 장면 위에 얹은 그림, 움직임 장면의 원본, 일괄 처리 '내 방법'). 움직임 장면에서는 그 장만 빠져요. 쓰는 곳에서도 지웠으면 어느 작업실에서든 ${K('edit.undo')} 한 번에 그림판·컷·장면까지 모두 돌아와요. 그 뒤에 그 그림판·컷·영상을 또 고쳤으면 무엇을 먼저 되돌릴지 알려 줘요(한 곳만 돌아오지 않게).`],
       ['NAI 정보', "PNG 글자 칸뿐 아니라 투명도 끝 비트에만 숨은 정보(다른 프로그램을 거친 NAI 그림)도 알아보고 점으로 표시해요. NAI 그림에서 만든 조각·고침 그림도 같아요. 예전에 넣은 그림은 작업을 열면 뒤에서 다시 살펴요. 우클릭이나 파일 메뉴의 'NAI 정보 지우기'는 보관함의 파일에서 지워서 되돌리기로 돌아오지 않고, 찾기에 쓰려고 적어 둔 프롬프트도 같이 지워요(복제한 작업 것까지)."],
-      ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요."],
+      ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요. R2로 올릴 때도 처음엔 지우기예요. 예전에 올린 그림은 파일 메뉴의 'R2에서 프롬프트가 남은 그림 찾기…'로 폴더째 살펴보고 그 자리에서 지울 수 있어요."],
       ['차례와 정리', '위쪽 차례 단추로 이름 차례·넣은 차례·큰 그림부터 바꿔요. 보관함에서 뺀 그림의 파일은 되돌리기가 끝난 뒤(다음에 켤 때) 저장 공간에서 지워져요.']]],
     ['이미지 작업실', [
       ['여러 장 고치기', `그림 열기(${K('file.open')})나 폴더째 열기로 여러 장을 고르면 그림마다 그림판(탭)이 하나씩 열려요(한 번에 1000개까지. 그림은 볼 때 읽고, 멀리 있는 그림판의 그림은 메모리에서 내려 둬요). ${K('canvas.prev')}·${K('canvas.next')} 글쇠나 탭 줄의 ‹ ›로 앞뒤 그림판을 넘기고, 가운데 숫자를 누르면 그림판 목록에서 바로 가요.`],
@@ -332,10 +336,11 @@ function helpSections() {
       ['도형 도구', 'U로 끌면 네모·동그라미·별·하트·폭발·둥근 네모 같은 도형 레이어가 돼요. 나중에 모양·칠·테두리를 속성에서 고쳐요. 선과 화살표는 그리기 레이어에 그려요.'],
       ['컷 페이지로', "레이어 메뉴의 '컷·영상 작업실로 보내기 ▸ 이 그림판을 컷 페이지로 열기'를 누르면 그림은 꽉 찬 컷 하나로, 말풍선·글자·도형·틀은 같은 자리의 컷 요소로 옮겨져서 컷 작업실에서 이어 만들어요. 좌우로 뒤집은 글자도 뒤집힌 채 들어가고, 컷 작업실 속성 칸의 '좌우로 뒤집기'를 끄면 풀려요. 가림막은 컷 요소에 없어서 빠져요. 자동 흰칠 검토를 마치지 않은 그림판이면 먼저 물어요."],
       ['붓 크기와 색 뽑기', '붓·지우개·가리기 붓·마법 붓은 마우스 자리에 칠할 크기가 동그라미로 보여요. [ ]로 굵기를 바꾸고, 붓·도형·글자에서 Alt를 누르고 누르면 그 자리 색을 뽑아요. 색 칸 옆 스포이트 단추로 화면 어디서든 색을 뽑아요.'],
-      ['가리기와 자동 흰칠', `가리기 붓(K)으로 칠하거나 끌어서 흰칠·모자이크·흐리게·AI로 지우기를 해요. 위쪽 줄의 자동 흰칠(${K('ai.censor')})은 AI가 가릴 곳을 찾아 모양대로 가리고, 가린 곳 지우개(X)로 덜어 내요.`],
+      ['가리기와 자동 흰칠', `가리기 붓(K)으로 칠하거나 끌어서 흰칠·모자이크·흐리게·AI로 지우기를 해요. 넓은 곳은 가리기 붓으로 테두리만 그리고 흰칠 채우기(${K('tool.cfill')})로 안쪽을 눌러 한 번에 메워요. 위쪽 줄의 자동 흰칠(${K('ai.censor')})은 AI가 가릴 곳을 찾아 모양대로 가리고, 가린 곳 지우개(X)로 덜어 내요.`],
       ['여러 장 자동 흰칠', `AI 칸의 '열린 그림판 모두 자동 흰칠'(${K('ai.censorAll')})이나 '같은 폴더 그림판 자동 흰칠'로 그림판마다 흰칠 레이어를 얹어요. 도는 동안 아래 상태 줄에서 진행을 보고 멈출 수 있고, 멈춰도 그때까지 한 그림판은 남아요. 아직 찾고 있는 그림판은 내보내지 않아요. 멈추거나 오류로 못 찾은 그림판은 탭에 !로 남고 알림과 AI 작업 패널에도 남아요. 다시 하면 그 그림판의 예전 자동 흰칠이 새 결과로 바뀌어요(검토 줄에서 고친 것이 있었으면 알려 줘요. 예전 것은 ${K('edit.undo')}). '원래 레이어와 함께 움직이기'를 꺼 둔 흰칠도 다시 찾으면 원래 그림에 다시 붙어요.`],
       ['흰칠 넓히기·흐리게', `자동 흰칠이나 직접 가린 흰칠이 모자라면 '여유 +'(${K('cover.padUp')})로 바깥으로 넓히고, 경계가 딱딱하면 '흐리게 +'(${K('cover.softUp')})로 바깥 경계만 부드럽게 해요. 검토 줄, 흰칠 레이어의 속성 칸, 컷 작업실의 자동 흰칠 속성 칸에 단추가 있어요. 고른 흰칠이 없으면 이 그림판(컷 작업실은 이 페이지)의 자동 흰칠 모두에 해요. 몇 번을 눌러도 처음 흰칠에서 다시 만들어서 뭉개지지 않고, 0으로 돌리거나 '처음으로'를 누르면 처음 그대로예요.`],
-      ['자동 흰칠 검토', `다 찾으면 탭 줄 아래에 검토 줄이 떠요(AI 칸의 자동 흰칠 검토, ${K('ai.czReview')}). ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 원래 그림이 보여요. B로 흰칠을 더 칠하고 E로 덜어 낸 뒤 Enter로 '확인 끝'이에요(탭에 ✓, 못 찾은 그림판은 !). 흰칠이 하나도 없는 그림판에서 Enter를 누르면 '흰칠 없이 확인할까요?'를 한 번 물어요. Enter로 다음 그림판에 넘어간 바로 뒤에 ${K('edit.undo')}를 누르면 방금 한 확인 끝을 풀고 앞 그림판으로 돌아가요. 이 키들은 그림 쪽에 초점이 있을 때 들어요(옆 패널을 누른 뒤에는 그 패널 키, 자르기 도구에서 Enter는 자르기).`],
+      ['흰칠 채우기', `흰칠 채우기(${K('tool.cfill')})로 테두리 안을 누르면 그 안이 한 번에 흰칠돼요(${K('edit.undo')} 한 번으로 되돌려요). 위쪽 줄의 '경계로 볼 것'에서 흰칠 테두리만(가리기 붓·자동 흰칠로 칠한 곳)이나 그림 선까지(그림의 선과 색이 바뀌는 곳도, 허용 범위로 정해요)를 골라요. '틈 메우기'만큼 작은 틈은 막힌 것으로 보고, '경계 넘치기'만큼 테두리 밑으로 더 덮어서 가장자리에 반투명한 틈이 남지 않아요. 가리는 방식(흰칠·모자이크·흐리게)과 흰칠 색은 가리기 붓과 같아요. 테두리에 틈이 있어 그림 가장자리까지 크게 번지면 채우지 않고 알려 줘요: 틈 메우기를 올리거나 붓으로 틈을 이어요. 검토 줄에서는 G예요.`],
+      ['자동 흰칠 검토', `다 찾으면 탭 줄 아래에 검토 줄이 떠요(AI 칸의 자동 흰칠 검토, ${K('ai.czReview')}). ←/→로 넘기고, V를 누르고 있으면 흰칠 없이 원래 그림이 보여요. B로 흰칠을 더 칠하고, G(흰칠 채우기)로 테두리 안을 한 번에 메우고, E로 덜어 낸 뒤 Enter로 '확인 끝'이에요(탭에 ✓, 못 찾은 그림판은 !). 흰칠이 하나도 없는 그림판에서 Enter를 누르면 '흰칠 없이 확인할까요?'를 한 번 물어요. Enter로 다음 그림판에 넘어간 바로 뒤에 ${K('edit.undo')}를 누르면 방금 한 확인 끝을 풀고 앞 그림판으로 돌아가요. 이 키들은 그림 쪽에 초점이 있을 때 들어요(옆 패널을 누른 뒤에는 그 패널 키, 자르기 도구에서 Enter는 자르기).`],
       ['검토 마치기', "'모두 확인했어요 → 내보내기'는 범위 '모두'로 내보내기 창을 열어요. 확인하지 않은 그림판이 있으면 내보낼 때, 컷 페이지로 열거나 컷으로 돌려보낼 때 한 번 더 물어요. 확인 표시는 작업에 남아서 다시 열어도 이어서 봐요."],
       ['자르기', '자르기 도구(C)로 남길 곳을 끌어서 골라요. 위쪽 줄에서 4:5·1:1·9:16 같은 비율을 고르면 그 비율로만 끌리고, ⇄로 가로세로를 바꿔요. Enter로 자르고 Esc로 그만둬요. 「모두 자르기」는 열린 그림판을 같은 자리·같은 비율로 한 번에 잘라요. 고른 곳이 있으면 위쪽 줄의 「자르기」로 그 네모만큼 잘라요.'],
       ['수평 맞추기', `기운 그림은 자르기 도구(C) 위쪽 줄의 '수평 맞추기'나 ${K('canvas.level')}를 누르고, 바닥·수평선처럼 수평이어야 할 선을 따라 그어요. 그만큼 그림이 똑바로 돌아가요(세로로 그으면 수직). 빈 모서리는 그림을 조금 키워 채우거나 그림판을 잘라 내요. 기울기 막대·숫자로 더 다듬고 '처음대로'로 돌려요.`],
@@ -405,7 +410,7 @@ function helpSections() {
       ['장면 그림 자리', '미리보기의 빈 곳을 누르면 지금 장면이 골라지고, 끌면 그림이 옮겨져요. 모서리·휠로 크기, 동그라미로 돌리기. 오른쪽 칸 \'그림 자리\'에서 좌우 뒤집기·진하기, 가운데로·원래대로·모든 장면에 같게. 오른쪽 단추 메뉴의 \'여기에 글자 얹기\'는 누른 자리에 글자를 놓아요.'],
       ['둘째 줄 막대', '자막·글자·효과·소리 막대를 누르면 그것만 오른쪽 칸에 보여요. 가운데를 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요(재생 막대·장면 경계·다른 막대 끝에 붙어요). 소리 막대의 왼쪽 끝을 끌면 소리 시작 자리도 같이 밀려요. 두 번 누르면 글자를 고쳐 적어요. 고른 것은 Ctrl+D 복제, Delete 지우기, Esc 풀기.'],
       ['자막·소리·얹는 그림', '오른쪽 칸에서 넣어요. 넣으면 바로 적을 수 있고, 다 적으면 Esc를 눌러요. 움직임 점으로 시간에 따라 바뀌게 할 수 있어요.'],
-      ['글자 꾸미기', '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %라서 글자 수가 늘어도 같은 크기예요. 글꼴·굵게·테두리·후광·뒤에 상자를 고르고, \'빠른 꾸미기 16가지\'(예능 자막, 네온 사인, 타자기…)는 한 번 누르면 모양과 움직임이 바뀌고 그 부분을 재생해 보여 줘요. 메뉴 영상 > 꾸민 글자 얹기도 있어요.'],
+      ['글자 꾸미기', '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %라서 글자 수가 늘어도 같은 크기예요. 글꼴·굵게·테두리·후광·뒤에 상자를 고르고, \'빠른 꾸미기 ' + TPRE.length + '가지\'(예능 자막, 네온 사인, 타자기…)는 한 번 누르면 모양과 움직임이 바뀌고 그 부분을 재생해 보여 줘요. 메뉴 영상 > 꾸민 글자 얹기도 있어요.'],
       ['내 꾸밈', "글자를 꾸민 뒤 오른쪽 칸 내 꾸밈의 '지금 모양 저장…'(또는 아래 둘째 줄 막대 우클릭)으로 이름을 붙여 두면, 다른 글자·다른 작업에서 누르기 한 번으로 같은 모양이 돼요. 글·크기·자리는 그대로예요. 작업에 넣은 글꼴 파일을 썼으면 그 글꼴 파일도 따라가요. 꾸민 글자 얹기 창에도 나와요."],
       ['움직임 점', '점마다 \'이어지는 방식\'(부드럽게·일정하게·점점 빠르게·점점 느리게·뚝 끊어서)을 골라요. 점이 있을 때 미리보기에서 끌면 그 시각의 점이 바뀌어요(없으면 새로 생겨요). 회전도 점으로 바꿀 수 있어요.'],
       ['자막', '크기·글꼴·색·테두리·뒤에 상자를 바꿔요. \'장면마다 자막\'은 장면마다 한 줄씩 만들어요(아주 짧은 장면이 이어지면 하나로 묶어요). \'SRT 불러오기\'·\'SRT로 저장\'으로 자막 파일을 주고받아요.'],
@@ -415,8 +420,8 @@ function helpSections() {
       ['박자에 장면 맞추기', `음악을 넣고 '박자 찾기'를 누르면 소리 막대에 박자 눈금이 생겨요. '박자에 장면 맞추기…'(${K('video.beatSync')})는 장면이 바뀌는 때를 가장 가까운 박자로 옮겨요. 고른 장면만 또는 모든 장면, 박자마다 또는 2·4박자마다 맞출 수 있어요.`],
       ['자동 자막', "'자동 자막…'은 넣은 소리의 말을 제미나이가 받아 적어 말하는 때에 맞춘 자막으로 넣어요. 소리 하나만 고르거나 영상 전체 소리의 한 구간만 들을 수 있고, 다른 언어로 번역해서 넣을 수도 있어요. 소리만 보내고 화면은 보내지 않아요. 제미나이 키가 있어야 해요."],
       ['장면 색 보정', `장면을 고르면 오른쪽 '색 보정'에서 밝기·대비·채도·색온도를 바꾸거나 프리셋과 필터 파일(.cube)을 입힐 수 있어요. 마음에 드는 보정은 ${K('video.adjCopy')}로 복사해 다른 장면에 ${K('video.adjPaste')}로 붙이거나 '보정을 모든 장면에 같게'로 한 번에 맞춰요.`],
-      ['서서히 바뀌는 빠르기', "영상·움짤 장면은 '서서히 바뀌는 빠르기'로 점점 빠르게·느리게 만들 수 있고, 장면 길이는 저절로 맞춰져요. 그동안 그 영상의 소리는 꺼져요."],
-      ['영상 위에 영상·섞는 법', "'영상 얹기'로 영상 위에 영상을 올려요. 얹은 그림·영상은 '섞는 법'(곱하기·스크린·더하기)과 '가리기'(동그라미·부드러운 가장자리)로 빛·먼지·필름 느낌을 겹칠 수 있어요. 얹은 영상의 소리는 아직 나오지 않아요."],
+      ['서서히 바뀌는 빠르기', "영상·움짤 장면은 '서서히 바뀌는 빠르기'로 점점 빠르게·느리게 만들 수 있고, 장면 길이는 저절로 맞춰져요. 그 영상의 소리도 함께 빨라지고 느려져요(높낮이도 바뀌어요)."],
+      ['영상 위에 영상·섞는 법', "'영상 얹기'로 영상 위에 영상을 올려요. 얹은 그림·영상은 '섞는 법'(곱하기·스크린·더하기)과 '가리기'(동그라미·부드러운 가장자리)로 빛·먼지·필름 느낌을 겹칠 수 있어요. 얹은 영상의 소리도 함께 나오고, 줄 이름표의 스피커 단추로 꺼요."],
       ['효과', '오른쪽 칸 \'효과 넣기…\'에서 그림 단추로 골라요. 빠른 묶음 12가지(눈 오는 밤, 충격, 회상…)는 여러 효과를 한 번에 넣어요. 카메라 화면은 이름·시작 시간·날짜(처음엔 오늘)·격자·레터박스, 날리는 것은 크기, 번쩍·줌 펀치·색 반전은 \'N초마다 되풀이\'를 바꿔요.'],
       ['움직임 장면', '캐릭터 움직임과 입체 움짤은 고른 장면 바로 뒤에 장면 한 칸으로 들어가요(장 그림은 보관함에 쌓이지 않아요). 끝을 끌어 늘이면 되풀이해요. \'캐릭터 움직이기로 고치기\'로 이어서 고치면 그 자리가 바뀌어요. 보통 그림 장면도 \'캐릭터 움직이기…\'로 움직일 수 있어요. \'한 장씩 풀기\'와 \'한 장면으로 묶기\'(움짤 장들)로 오가요.'],
       ['컷·그림판을 장면으로', "메뉴 영상 > 컷 작업실 페이지를 장면으로 넣기(컷 작업실에서는 컷 메뉴의 '영상 작업실로 보내기'나 우클릭의 '영상 장면으로 보내기…'도 같아요)에서 고른 것만·컷마다 장면 하나·지금 페이지·모든 페이지를 골라요. 말풍선·글자까지 보이는 그대로 들어가요. 이미지 작업실 그림판은 우클릭이나 레이어 메뉴의 '컷·영상 작업실로 보내기 ▸ 그림판을 영상 작업실 장면으로 보내기'로 넣어요."],
@@ -499,13 +504,14 @@ function helpSections() {
     ['NAI 정보·제미나이', [
       ['그림 정보 (NAI)', '보관함 그림을 우클릭하거나 AI 칸의 그림 정보 보기를 누르면, 그 그림을 만든 프롬프트, 빼고 싶은 것, 인물별 설명, 씨앗, 설정을 보고 복사해요. 정보를 지운 그림도 투명도에 숨은 정보가 남아 있으면 읽어요.'],
       ['프롬프트로 찾기', `AI 칸의 프롬프트로 보관함 그림 찾기에서 smile, ep3처럼 적으면 그 태그가 든 그림을 찾아요. 쉼표로 나누면 모두 들어간 그림만 나와요. 누르면 보관함에서 골라져요. 보관함 위 찾기 칸(${K('bin.find')})에서도 프롬프트로 찾아요.`],
-      ['API 금액과 예산', "제미나이 키를 넣으면 아래 상태 줄에 이번 달 API 금액이 보여요. 누르면 한 달 예산을 정해요. 넘으면 빨개지고 한 번 알려 드려요. 대사 번역(그림 속 글자 포함), AI로 번역·다듬기, 대사 초안, AI 더빙, AI 영상은 창에 '예상 금액 약 …원'이 보이고, 끝나면 알림에 방금 쓴 금액을 알려요. 같은 일을 같은 모델로 두 번 넘게 하면 지난 기록(최근 8번)으로 어림을 맞춰서 '(지난 N번 기록으로 보정)'이라고 적혀요."],
+      ['API 금액과 예산', "제미나이 키를 넣으면 아래 상태 줄에 이번 달 API 금액이 보여요. 누르면 한 달 예산을 정해요. 넘으면 빨개지고 한 번 알려 드려요. 대사 번역(그림 속 글자 포함), AI로 번역·다듬기, 대사 초안, AI 더빙, AI 영상은 창에 '예상 금액 약 …원'이 보이고, 끝나면 알림에 방금 쓴 금액을 알려요. 말로 그림 고치기도 보내기 전에 한 장 값을 보여요. 기록이 500번을 넘어 옛 줄이 빠져도 그 달 합계는 그대로예요. 같은 일을 같은 모델로 두 번 넘게 하면 지난 기록(최근 8번)으로 어림을 맞춰서 '(지난 N번 기록으로 보정)'이라고 적혀요."],
       ['AI 더빙', '줄마다 대사·목소리·말투를 정해요. \'캐릭터 목소리\'에 이름·목소리·기본 말투를 저장해 골라 써요. 말풍선(지금 페이지·모든 페이지)이나 영상 글자·자막에서 대사를 가져와요. 줄마다 듣기·다시·저장, 이어서 듣기, 따로 저장·이어 붙여 저장을 해요. \'영상에 넣기\'는 한 덩어리로·대사마다 따로·글자 나오는 때에 맞춰 소리 줄에 넣어요. 만든 소리는 다시 열어도 남아 있어요.'],
       ['AI 더빙 바로 열기', '영상 작업실에서는 글자·자막을 고르고 \'이 글자를 AI 더빙…\'을 눌러요. 컷 작업실에서는 메뉴 AI > 고른 말풍선·글자를 AI 더빙으로를 써요.'],
       ['AI 영상 만들기', "메뉴 AI > 제미나이 > AI 영상 만들기를 눌러요. ① 만드는 방식을 골라요: 그림 한 장을 움직이기(지금 그림판이 첫 장면), 첫 장면→끝 장면 잇기(끝 그림은 다른 그림판·보관함·파일에서), 참고 그림으로 새로 만들기(인물 A·인물 B는 3장까지, 분위기·소품까지 모두 6장), 글로만 만들기. ② 재료를 넣어요. 참고 그림은 이름이나 짧은 설명을 적으면 앱이 '1번 그림은 인물 A' 같은 영어 문장을 알아서 붙여요. 실제로 보내는 글은 '보낼 글 보기'에서 봐요. ③ 어떻게 움직일지 적고(영어가 더 잘 통해요), 대사 줄에 인물·대사·말투를 넣고, 소리(효과음·배경 음악·소리 없음)를 골라요. 대사는 입 모양에 맞춰 말해요. ④ 길이(3~15초, 첫→끝 잇기는 10초까지)·비율·화질을 고르면 그 길이와 화질의 예상 금액이 바로 보여요. ⑤ 영상 만들기를 누르면 오른쪽에 쌓여요. 창을 닫아도 계속 만들어요."],
       ['AI 영상: 초안 → 다듬기 → 완성', "돈을 아끼려면 먼저 초안(360p·720p, 1초에 약 30~95원)으로 움직임을 봐요. 마음에 들면 오른쪽에서 '말로 고치기'(바꿀 곳만 말하면 나머지는 그대로), '뒤로 이어 만들기'(한 번에 3~10초, 모두 30초까지)로 다듬고, 마지막에 '고화질로 완성하기'로 1080p·4K를 만들어요(1080p·4K는 구글이 늘려 만든 화질이에요). 다듬은 판은 v2, v3…로 원래 영상 아래에 남아요. 구글 서버에 영상 기록이 지워져 이어서 다듬을 수 없으면 '같은 설정으로 새로 만들기'를 눌러요. 이때는 움직임이 처음과 달라져요."],
-      ['더빙·AI 영상 멈추기', '더빙과 AI 영상을 만드는 동안에도 되돌리기를 쓸 수 있어요. 상태 줄의 멈추기를 누르면 바로 멈춰요.']]],
-  ];
+      ['더빙·AI 영상 멈추기', '더빙과 AI 영상을 만드는 동안에도 되돌리기를 쓸 수 있어요. 상태 줄의 멈추기를 누르면 바로 멈춰요.'],
+      ['바쁘거나 끊길 때', '구글 쪽이 붐비거나 인터넷이 잠깐 끊기면 몇 초 뒤 스스로 세 번까지 다시 보내요. 하루 한도를 다 쓴 것처럼 기다려도 안 되는 때는 바로 알려 줘요. 번역·초안·그림 고치기처럼 오래 걸리는 일은 알림의 멈추기를 누르면 멈춰요. 이미 보낸 요청은 금액이 나올 수 있어요.']]],
+  ].filter(([t]) => !HELP_IF[t] || HELP_IF[t]());
 }
 function helpDialog() {
   const S = helpSections(), none = h('p.empty', { hidden: true, style: 'padding:12px 0' }, '찾는 말이 든 줄이 없어요. 다른 말로 찾아보세요.');
@@ -766,13 +772,13 @@ function usageCsv(L) {
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${APP_NAME} API 기록 ${new Date().toISOString().slice(0, 10)}.csv`);
 }
 function usageDialog() {
-  const L = gemLog(), T = totals(L);
+  const L = gemLog(), T = totals(usageAll()), more = usageAll().some(r => r.sum);   // 합계는 목록에서 밀려난 것까지 세요
   const rate = h('input.num', { type: 'number', min: 500, max: 3000, step: 10, value: krw(), 'aria-label': '1달러가 몇 원인지', style: 'width:80px', onchange: e => { settings.set('krw', Math.min(3000, Math.max(500, +e.target.value || 1340))); d.close(); usageDialog(); } });
   const byProj = new Map(); for (const r of L) byProj.set(r.proj || '(이름 모름)', (byProj.get(r.proj || '(이름 모름)') || 0) + (costOf(r) || 0));
-  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { usageClear(); } }, ...(L.length ? [{ label: 'CSV로 저장', run: () => { usageCsv(L); return false; } }] : []), { label: '닫기', primary: true }],
+  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { confirmBox('API 사용 기록 지우기', '사용 기록을 모두 지울까요? 이번 달 금액도 0원부터 다시 세요. 실제 청구 금액은 바뀌지 않아요.', '지우기', true).then(v => { if (v) { usageClear(); emit(); } else usageDialog(); }); } }, ...(L.length ? [{ label: 'CSV로 저장', run: () => { usageCsv(L); return false; } }] : []), { label: '닫기', primary: true }],
     body: L.length ? h('div.vid-form', null,
       h('table.plan', null, h('tbody', null, [['오늘', T.day], ['이번 달', T.month], ['전체', T.all]].map(([t, v]) => h('tr', null, h('th', { scope: 'row' }, t), h('td', null, money(v)))))),
-      h('h3.dlg-sub', null, '작업별 합계'),
+      h('h3.dlg-sub', null, more ? '작업별 합계 (최근 500번)' : '작업별 합계'),
       h('table.plan.use-proj', null, h('tbody', null, [...byProj].sort((a, b) => b[1] - a[1]).map(([n, v]) => h('tr', null, h('th', { scope: 'row' }, n), h('td', null, money(v)))))),
       h('p.dlg-text', null, '금액은 제미나이 요금표로 어림한 값이에요. 실제 청구액은 구글이 정해요.'),
       h('label.field', null, h('span.field-name', null, '1달러 ='), rate, h('span.field-unit', null, '원')),
@@ -902,7 +908,7 @@ function keysPane() {
   ];
 }
 function settingsDialog(tab = 'screen') {
-  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
+  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['backup', '백업'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
   const nav = h('div.set-nav', { role: 'tablist' }), pane = h('div.set-pane');
   const d = dialog({ title: '설정', wide: true, body: h('div.set', null, nav, pane), buttons: [{ label: '닫기', primary: true }] , onClose: stopKeyWait });
   const radio = (name, cur, opts, on) => h('div.choice', { role: 'radiogroup' }, opts.map(([v, title, desc]) => h('label.choice-item' + (v === cur ? '.on' : ''), null,
@@ -942,6 +948,7 @@ function settingsDialog(tab = 'screen') {
       ];
     },
     keys: () => keysPane(),
+    backup: () => backupPane(() => tab === 'backup' && pane.isConnected && show('backup')),
     lab: () => [
       h('p.set-note', null, '아직 다듬는 중인 기능이에요. 켜면 그 기능이 메뉴·AI 칸·명령 찾기에 나타나고, 끄면 화면 어디에도 보이지 않아요. 작업에 넣어 둔 결과는 끄더라도 그대로 남아요.'),
       ...LAB.map(l => h('label.lab-item', null,
@@ -987,6 +994,7 @@ async function start() {
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
   renderChrome(); mountRoom(); refresh();
   onChange(refresh); onTick(renderStatus);
+  const guard = () => { if (!isBlank()) { askPersist(); off(); } }, off = onChange(() => guard()); guard(); startAutoBackup();   // 작업이 생기면 저장 공간 보호를 한 번 부탁하고, 때가 되면 자동 백업을 해요
   settings.on(k => {
     if (k === 'room' || k === 'lab' || k === 'keys' || k === 'statusBar') renderChrome();
     if (k === 'statusBar') dispatchEvent(new Event('resize'));
@@ -1028,11 +1036,11 @@ async function start() {
   document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .viewport, .layer')) e.preventDefault(); });
   if (!settings.get('askedAdult')) adultDialog();
   else if (settings.get('autoUpd') !== false && Date.now() - (settings.get('updSeen') || 0) > 864e5 && VERSION !== 'dev') setTimeout(() => checkUpdate(true), 4000);
-  window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, check } };
+  window.__potato = { state, settings, run, emit, cmds, toast, api: { generate, buildBody, buildInteraction, speak, animate, check, retry: RETRY } };
   import('./core/files.js').then(f => { window.__potato.files = f; });
   import('./legacy/shim.js').then(f => { window.__potato.legacyAi = f.legacyAi; });
   import('./core/ai.js').then(f => { window.__potato.ai = f; }); import('./core/packs.js').then(f => { window.__potato.packs = f; });
-  import('./core/select.js').then(f => { window.__potato.sel = f; });
+  import('./core/select.js').then(f => { window.__potato.sel = f; }); import('./core/cost.js').then(f => { window.__potato.cost = f; });
   import('./core/naimeta.js').then(f => { window.__potato.nai = f; });   // 그림에 든 NAI 정보 읽기 (시험용)
   import('./core/ai.js').then(f => { window.__potato.ai = f; });
   import('./core/encode.js').then(f => { window.__potato.enc = f; });
@@ -1043,6 +1051,7 @@ async function start() {
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
   Promise.all([import('./ui/r2.js'), import('./core/r2.js'), import('./core/r2vault.js'), import('./core/r2deploy.js'), import('./core/r2cache.js')]).then(([ui, api, vault, deploy, cache]) => { window.__potato.r2 = { ui, api, vault, deploy, cache }; });   // R2 (시험용)
   Promise.all([import('./core/imgcodes.js'), import('./ui/imgcodes.js')]).then(([core, ui]) => { window.__potato.codes = { core, ui }; });   // 이미지 코드 폴더 정리 (시험용)
+  import('./ui/autobackup.js').then(f => { window.__potato.autoBackup = f; }); import('./core/backup.js').then(f => { window.__potato.backup = f; });   // 자동 백업 (시험용)
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)

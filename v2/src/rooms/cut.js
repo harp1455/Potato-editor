@@ -540,10 +540,10 @@ const trMemo = () => { let g = settings.get('trGloss'), n = settings.get('trNote
 const trRules = () => { const { gloss, notes } = trMemo(), gl = gloss.split('\n').map(t => t.trim()).filter(t => t.includes('=')).slice(0, 200); return (gl.length ? `\nGlossary (always use these translations; names, terms, nicknames):\n${gl.map(t => '- ' + t).join('\n')}` : '') + (notes.trim() ? `\nNotes from the user about characters and tone (follow them):\n${notes.trim().slice(0, 2000)}` : ''); };
 const memoFold = () => { const m = trMemo(), ta = (k, label, ph, rows) => h('label.stack', null, h('span.field-name', null, label), h('textarea.text.area', { rows, 'aria-label': label, spellcheck: false, placeholder: ph, value: m[k], onchange: ev => settings.set(k === 'gloss' ? 'trGloss' : 'trNotes', ev.target.value) }));
   return h('details.sec-fold', { open: !!(m.gloss.trim() || m.notes.trim()) }, h('summary', null, '용어집·말투 메모'), ta('gloss', "용어집 (한 줄에 하나씩 '원문 = 번역')", 'カイ = 카이\n先輩 = 선배', 3), ta('notes', '말투·관계 메모', '예: 둘은 연인, 서로 반말', 2), h('p.panel-note', null, '이름·호칭을 늘 같게 옮기고 말투를 맞춰요. 대사 번역·다듬기와 그림 속 글자 번역에 모두 들어가요.')); };
-export async function translateTexts(texts, lang, tone) {
+export async function translateTexts(texts, lang, tone, ai) {
   const r = await generate('translate', settings.get('textModel'), {
     systemInstruction: { parts: [{ text: (lang === 'polish' ? `You polish comic dialogue without translating it: keep each line in its original language and meaning, and make it read naturally as spoken dialogue (fix awkward wording, spacing and punctuation). The input is a JSON array of lines in reading order. Return ONLY a JSON array of strings with exactly the same number of items in the same order. Keep line breaks (\\n) where they help the line fit a speech bubble.${tone ? ' Tone: ' + tone : ''}` : `You translate comic dialogue into ${lang}. The input is a JSON array of lines in reading order. Return ONLY a JSON array of strings with exactly the same number of items in the same order. Keep line breaks (\\n) where they help the line fit a speech bubble. Keep names, sound effects and tone natural for ${lang} comics.${tone ? ' Tone: ' + tone : ''}`) + trRules() }] },
-    contents: [{ role: 'user', parts: [{ text: JSON.stringify(texts) }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } });
+    contents: [{ role: 'user', parts: [{ text: JSON.stringify(texts) }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } }, ai);
   let out; try { out = JSON.parse(r.text.replace(/^```(?:json)?|```$/g, '').trim()); } catch (_) { throw new Error('제미나이의 답을 읽지 못했어요. 다시 해 주세요.'); }
   if (!Array.isArray(out) || out.length !== texts.length) throw new Error(`대사 ${texts.length}줄을 보냈는데 ${Array.isArray(out) ? out.length : 0}줄이 돌아왔어요. 다시 해 주세요.`);
   return out.map(String);
@@ -582,31 +582,32 @@ function translateDialog() {
   dialog({ title: '대사 번역', body: box, buttons: [{ label: '취소' }, { label: '번역하기', primary: true, run: () => { settings.set('tr', T); (async () => {
     const els = (T.all ? pages() : [pg]).flatMap(p => p.els.filter(e => isTx(e) && String(e.text || '').trim()));
     if (!els.length && !T.img) { toast('번역할 대사가 없어요.', 'err'); return; }
-    const b = busy('번역하는 중이에요.'), langName = (LANGS.find(l => l[0] === T.lang) || [])[1] || T.lang;
+    const b = busy('번역하는 중이에요.', { stop: true }), langName = (LANGS.find(l => l[0] === T.lang) || [])[1] || T.lang;
     try {
       // 쪽마다 따로 보내요: 한 쪽이 거절되거나 실패해도 멈추지 않고 오류 기록에 남긴 뒤 다음 쪽으로 가요
-      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + p.els.filter(isOver).length, 0), ov0 = overs(), miss = (p, e, what) => { fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
+      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + p.els.filter(isOver).length, 0), ov0 = overs(), miss = (p, e, what) => { if (b.stopped) return; fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
       const md = settings.get('textModel'), E = trEstParts(T, pg), spent = [];   // 그림 속 글자·대사를 따로 재서 지난 기록 보정에 남겨요
-      if (T.img) { const cr = costRun('trImg', md, E.img, 'translate'), f0 = fails; for (let i = 0; i < list.length; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')))).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } } spent.push(cr.end(fails === f0)); }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
+      if (T.img) { const cr = costRun('trImg', md, E.img, 'translate'), f0 = fails; for (let i = 0; i < list.length && !b.stopped; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')), b.ai)).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } } spent.push(cr.end(fails === f0 && !b.stopped)); }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
       const cr = costRun('tr', md, E.tx, 'translate'), f1 = fails;
-      for (let i = 0; i < list.length; i++) { const le = list[i].els.filter(e => isTx(e) && String(e.text || '').trim() && els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => e.text), T.lang, T.tone); le.forEach((e, k) => { e.text = out[k]; autoFit(e); }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }
-      spent.push(cr.end(fails === f1)); const used = spent.some(u => u != null) ? spentText(spent.reduce((a, u) => a + (u || 0), 0)) : '';
+      for (let i = 0; i < list.length && !b.stopped; i++) { const le = list[i].els.filter(e => isTx(e) && String(e.text || '').trim() && els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => e.text), T.lang, T.tone, b.ai); le.forEach((e, k) => { e.text = out[k]; autoFit(e); }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }
+      spent.push(cr.end(fails === f1 && !b.stopped)); const used = spent.some(u => u != null) ? spentText(spent.reduce((a, u) => a + (u || 0), 0)) : '';
       const gone = ov0 - overs() + found;   // 다시 찾았는데 글자가 없으면 예전 덮개만 지워져요. 그것도 기록해야 되돌릴 수 있어요
       if (state.project !== P0) { b.done('번역하는 동안 다른 작업을 열어서 결과를 넣지 않았어요.' + (used ? ` ${used}.` : ''), 'err'); return; }
       if (done || found || gone) commit(`${langName}로 번역`);
+      if (b.stopped) { b.done(`번역을 멈췄어요. ${done || found ? `그때까지 대사 ${done}줄${found ? `과 그림 속 글자 ${found}곳` : ''}을 번역했어요. 되돌리려면 Ctrl+Z` : '바뀐 대사는 없어요'}.${used ? ` ${used}.` : ''}`); return; }
       b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : '') + (used ? ` ${used}.` : ''), fails && !done && !found ? 'err' : '');
     } catch (e) { b.done(e.message || '번역하지 못했어요.', 'err'); }
   })(); } }] });
 }
 
 // 대사 초안: 페이지 그림과 장면 설명을 보여 주고, 지금 놓인 말풍선 수만큼 대사를 받아 채워요
-export async function draftLines(pg, note) {
+export async function draftLines(pg, note, ai) {
   const bubbles = pg.els.filter(e => e.type === 'bubble'); if (!bubbles.length) throw new Error('먼저 말풍선을 놓아 주세요. 놓인 말풍선 수만큼 대사를 써 줘요.');
   const c = await pageCanvas({ ...pg, els: pg.els.filter(e => e.type === 'panel') }), k = Math.min(1, 1400 / Math.max(c.width, c.height)), t = document.createElement('canvas'); t.width = Math.round(c.width * k); t.height = Math.round(c.height * k); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
   const spots = bubbles.map((b, i) => `${i + 1}: bubble at x ${Math.round((b.x + b.w / 2) / pg.w * 100)}%, y ${Math.round((b.y + b.h / 2) / pg.h * 100)}% of the page${b.shape === 'cloud' ? ' (thought)' : b.shape === 'shout' ? ' (shout)' : ''}`).join('\n');
   const r = await generate('write', settings.get('textModel'), {
     systemInstruction: { parts: [{ text: 'You write dialogue for a comic page. Look at the page image and the scene note, then write one line for each speech bubble listed, in the same language as the scene note (Korean if there is no note). Keep each line short enough to fit a speech bubble. Return ONLY a JSON array of strings, one per bubble, in the listed order.' }] },
-    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: t.toDataURL('image/jpeg', 0.9).split(',')[1] } }, { text: `Scene note: ${note || '(none)'}\nBubbles:\n${spots}` }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.9 } });
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: t.toDataURL('image/jpeg', 0.9).split(',')[1] } }, { text: `Scene note: ${note || '(none)'}\nBubbles:\n${spots}` }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.9 } }, ai);
   let out; try { out = JSON.parse(r.text.replace(/^```(?:json)?|```$/g, '').trim()); } catch (_) { throw new Error('제미나이의 답을 읽지 못했어요. 다시 해 주세요.'); }
   if (!Array.isArray(out)) throw new Error('제미나이의 답이 목록이 아니에요. 다시 해 주세요.');
   bubbles.forEach((b, i) => { if (typeof out[i] === 'string' && out[i].trim()) { b.text = out[i].trim(); autoFit(b); } });   // 글자에 맞춰 크기 자동 조절이 켜진 말풍선은 새 대사에 맞춰요
@@ -616,11 +617,11 @@ function draftDialog() {
   const pg = pageOf(), ta = h('textarea.text.area', { rows: 4, 'aria-label': '장면 설명', placeholder: '예: 오랜만에 만난 두 사람. 한 명은 반가워하고 한 명은 어색해해요. 말투는 반말.', value: settings.get('draftNote') || '' });
   const nb = pg.els.filter(e => e.type === 'bubble').length, md = settings.get('textModel'), dEst = () => estText(estDraft(md, nb, ta.value), `모델 ${md}`, 'draft', md), est = h('p.panel-note.api-est', null, dEst()); ta.addEventListener('change', () => { est.textContent = dEst(); });
   dialog({ title: '대사 초안', body: h('div.vid-form', null, h('p.dlg-text', null, `이 페이지에 놓인 말풍선 ${nb}개에 들어갈 대사를 제미나이가 써 줘요. 지금 적힌 대사는 새 대사로 바뀌어요(되돌릴 수 있어요).`), ta, nb ? est : ''),
-    buttons: [{ label: '취소' }, { label: '대사 받기', primary: true, run: () => { settings.set('draftNote', ta.value); (async () => { const b = busy('제미나이가 대사를 쓰는 중이에요.'), cr = costRun('draft', md, estDraft(md, nb, ta.value), 'write'); try { const n = await draftLines(pg, ta.value.trim()), used = spentText(cr.end(true)); commit('대사 초안'); b.done(`말풍선 ${n}개에 대사를 채웠어요.` + (used ? ` ${used}.` : '')); } catch (e) { const used = spentText(cr.end(false)); b.done((e.message || '대사를 받지 못했어요.') + (used ? ` ${used}.` : ''), 'err'); } })(); } }] });
+    buttons: [{ label: '취소' }, { label: '대사 받기', primary: true, run: () => { settings.set('draftNote', ta.value); (async () => { const b = busy('제미나이가 대사를 쓰는 중이에요.', { stop: true }), cr = costRun('draft', md, estDraft(md, nb, ta.value), 'write'); try { const n = await draftLines(pg, ta.value.trim(), b.ai), used = spentText(cr.end(true)); commit('대사 초안'); b.done(`말풍선 ${n}개에 대사를 채웠어요.` + (used ? ` ${used}.` : '')); } catch (e) { const used = spentText(cr.end(false)); b.done((e.message || '대사를 받지 못했어요.') + (used ? ` ${used}.` : ''), e.code === 'stop' ? '' : 'err'); } })(); } }] });
 }
 // 그림 속 글자 번역: 컷·스티커·가리기만 그린 페이지 그림을 제미나이에 보여 주고(앱에서 놓은 말풍선·글자는 빼요), 글자가 있는 자리와 번역을 받아 그 위에 덮어요
 // 긴 웹툰 페이지는 폭의 1.4배 높이씩 (위아래를 조금 겹쳐) 나눠 보내요: 한 장으로 줄이면 글자가 너무 작아져서요. 다시 하면 예전 덮개는 새것으로 바뀌어요
-export async function translateImage(pg, lang, say) {
+export async function translateImage(pg, lang, say, ai) {
   const src = { ...pg, els: pg.els.filter(e => !e.hide && (e.type === 'panel' || e.type === 'pic' || e.type === 'cover')) };
   await Promise.all(src.els.flatMap(e => [e.mediaId, ...(e.layers || []).map(L => L.mediaId)]).filter(Boolean).map(ensureBitmap));
   const tall = isLong(pg), ch = tall ? Math.round(pg.w * 1.4) : pg.h, ov = tall ? Math.round(pg.w * 0.2) : 0, parts = [], made = [], hex = v => v.toString(16).padStart(2, '0');
@@ -631,7 +632,7 @@ export async function translateImage(pg, lang, say) {
     const g = c.getContext('2d', { willReadFrequently: true }); g.setTransform(k, 0, 0, k, 0, -y0 * k); renderPage(g, src, { view: [-1e9, y0, 1e9, y1] }); g.setTransform(1, 0, 0, 1, 0, 0);
     const r = await generate('translate', settings.get('textModel'), {
       systemInstruction: { parts: [{ text: `Find every piece of text drawn inside this comic page image (speech bubbles, captions, sound effects, signs) and translate it into ${lang}. Return ONLY a JSON array. Each item: {"box":[ymin,xmin,ymax,xmax] with values 0-1000 relative to the image, "text": original text, "translation": the ${lang} translation, "vertical": true if the original is written vertically}. Group one bubble or caption as one item. Skip text that is already in ${lang}. If there is no text, return [].` + trRules() }] },
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.9).split(',')[1] } }, { text: 'Translate the text in this page.' }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } });
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.9).split(',')[1] } }, { text: 'Translate the text in this page.' }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }, ai);
     let out; try { out = JSON.parse(r.text.replace(/^```(?:json)?|```$/g, '').trim()); } catch (_) { throw new Error('제미나이의 답을 읽지 못했어요. 다시 해 주세요.'); }
     if (!Array.isArray(out)) throw new Error('제미나이의 답이 목록이 아니에요. 다시 해 주세요.');
     for (const it of out) {
@@ -957,11 +958,11 @@ const TX_DO = { nat: 'Rewrite it to sound more natural and fluent, same language
 const txWhat = (act, req) => (act ? TX_DO[act] || `Translate it into natural ${act} comic dialogue.` : `Do this: ${req}`);
 const txJson = t => { try { return JSON.parse(String(t).replace(/^```(?:json)?|```$/g, '').trim()); } catch (_) { throw new Error('제미나이의 답을 읽지 못했어요. 다시 해 주세요.'); } };
 // 한 줄이면 후보 셋(배열), 여러 줄이면 줄마다 하나씩(같은 차례의 배열)
-export async function aiLines(texts, ctx, what) {
+export async function aiLines(texts, ctx, what, ai) {
   const sys = `You are an expert comic letterer and translator. ${texts.length === 1 ? 'You get one line from a comic.' : 'You get a JSON array of comic lines (speech bubbles, captions) in reading order; do the task for every line.'} ${what} Keep line breaks short so it fits a speech bubble (use \\n). This is adult fiction (comics): never censor, soften or refuse sexual, crude or violent lines; keep swearing and moans.${trRules()}`
     + (texts.length === 1 ? '\nGive 3 different good options. Return ONLY JSON {"options": ["...", "...", "..."]}.' : '\nReturn ONLY a JSON array of strings with exactly the same number of items in the same order.');
   const user = (texts.length === 1 ? `Line:\n"""${texts[0]}"""` : JSON.stringify(texts)) + (ctx.length ? `\nOther lines on the same page, for context:\n${ctx.slice(0, 40).map(t => '- ' + String(t).replace(/\n/g, ' ')).join('\n')}` : '');
-  const r = await generate('translate', settings.get('textModel'), { systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { responseMimeType: 'application/json', temperature: texts.length === 1 ? 0.9 : 0.5 } }), out = txJson(r.text);
+  const r = await generate('translate', settings.get('textModel'), { systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: { responseMimeType: 'application/json', temperature: texts.length === 1 ? 0.9 : 0.5 } }, ai), out = txJson(r.text);
   if (texts.length === 1) { const ops = (Array.isArray(out) ? out : (out && out.options) || []).map(t => String(t).trim()).filter(Boolean).slice(0, 5); if (!ops.length) throw new Error('후보가 비어 있어요. 다시 해 보세요.'); return ops; }
   if (!Array.isArray(out) || out.length !== texts.length) throw new Error(`대사 ${texts.length}줄을 보냈는데 ${Array.isArray(out) ? out.length : 0}줄이 돌아왔어요. 다시 해 주세요.`);
   return out.map(String);
@@ -969,15 +970,15 @@ export async function aiLines(texts, ctx, what) {
 // src = 이미지 작업실 그림판의 말풍선·글자 레이어로 쓸 때 { es: [{ type, text }], ctx: 같은 그림판의 다른 대사, put(바뀐 대사들, 기록 이름) } (없으면 컷 페이지의 고른 대사)
 export function aiTextDialog(src) {
   const pg = src ? null : pageOf(), es = src ? src.es : group().filter(e => isTx(e) && String(e.text || '').trim()); if ((!src && !pg) || !es.length) { toast('대사가 적힌 말풍선이나 글자를 골라 주세요.'); return; }
-  const ctx = src ? src.ctx : pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [];
+  const ctx = src ? src.ctx : pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [], ctl = new AbortController();   // 창을 닫으면 보낸 요청도 끊어요
   // 예상 금액: 한 줄이면 후보 셋을 받으니 세 줄만큼, 여러 줄이면 고른 대사만큼. 같은 페이지 대사(문맥)와 용어집도 같이 보내요
   const txEst0 = () => estTx(settings.get('textModel'), [one ? [es[0].text, es[0].text, es[0].text] : es.map(e => e.text)], ctx.slice(0, 40).join('\n') + trRules());
   const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${settings.get('textModel')}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
   const put = (vals, label) => { if (src) src.put(vals, label); else { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { e.text = vals[i]; autoFit(e); } }); commit(label); } d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z'); };
   const go = async (act, req) => {
-    const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기'; btns.forEach(b => { b.disabled = true; }); out.replaceChildren(h('p.panel-note', null, '제미나이가 생각하는 중이에요…'));
+    const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기'; btns.forEach(b => { b.disabled = true; }); const say = h('p.panel-note', null, '제미나이가 생각하는 중이에요…'); out.replaceChildren(say);
     const cr = costRun('tx', settings.get('textModel'), txEst0(), 'translate');   // 쓴 금액을 재서 다음 어림을 보정해요
-    try { const r = await aiLines(es.map(e => e.text), ctx, txWhat(act, req)), used = spentText(cr.end(true)); est.textContent = txEstText(); if (!out.isConnected) return;
+    try { const r = await aiLines(es.map(e => e.text), ctx, txWhat(act, req), { signal: ctl.signal, onRetry: t => { say.textContent = t || '제미나이가 생각하는 중이에요…'; } }), used = spentText(cr.end(true)); est.textContent = txEstText(); if (!out.isConnected) return;
       out.replaceChildren(h('p.panel-note', null, (one ? '마음에 드는 것을 누르면 그 대사로 바뀌어요.' : '이렇게 바뀌어요. 마음에 들면 모두 넣기를 눌러요.') + (used ? ` (${used})` : '')),
         ...(one ? r.map((t, i) => h('button.btn.tx-opt', { style: 'display:block;width:100%;text-align:left;white-space:pre-wrap;margin:4px 0;height:auto;padding:6px 10px', 'aria-label': `후보 ${i + 1}`, onclick: () => put([t], label) }, t))
           : [h('div.el-list', null, es.map((e, i) => h('div', { style: 'padding:4px 6px;white-space:pre-wrap' }, h('small', { style: 'opacity:.7' }, String(e.text).replace(/\n/g, ' ')), h('div', null, '→ ' + r[i])))), h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => put(r, label) }, `${es.length}개 모두 넣기`))]));
@@ -986,7 +987,7 @@ export function aiTextDialog(src) {
   };
   const req = h('input.text', { type: 'text', 'aria-label': '직접 요청', placeholder: '직접 요청 (예: 더 능글맞게, 사투리로, 효과음처럼)', style: 'flex:1', onkeydown: ev => { if (ev.key === 'Enter') { ev.preventDefault(); if (req.value.trim()) go(null, req.value.trim()); } } });
   const acts = TX_ACTS.map(([v, t]) => h('button.btn.small', { onclick: () => go(v) }, t)), ask = h('button.btn.small', { onclick: () => { if (req.value.trim()) go(null, req.value.trim()); } }, '요청'); btns.push(...acts, ask);
-  const d = dialog({ title: 'AI로 번역·다듬기', wide: true, body: h('div.vid-form', null,
+  const d = dialog({ title: 'AI로 번역·다듬기', wide: true, onClose: () => ctl.abort(), body: h('div.vid-form', null,
     h('p.dlg-text', null, one ? `${es[0].type === 'bubble' ? '이 말풍선 대사' : '이 글자'}를 제미나이로 고쳐요. 같은 ${src ? '그림판' : '페이지'}의 다른 대사를 보고 말투를 맞춰요.` : `${src && src.all ? '이 그림판의' : '고른'} 대사 ${es.length}개를 한 번에 고쳐요.`),
     one ? h('div', { style: 'white-space:pre-wrap;padding:8px 10px;border-radius:6px;background:rgba(128,128,128,.12)' }, es[0].text) : null,
     h('div.btn-row', { style: 'flex-wrap:wrap' }, acts), h('div.btn-row', null, req, ask), est, out, memoFold()), buttons: [{ label: '닫기' }] });

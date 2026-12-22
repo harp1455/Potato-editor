@@ -106,7 +106,7 @@ body[data-mode="single"] .rail { display: none; }
 .sec { font-size: 12px; font-weight: 600; color: var(--dim); align-self: stretch; padding-bottom: 4px; border-bottom: 1px solid var(--raise); }
 .sec:not(:first-child) { margin-top: 6px; }
 .field { display: flex; align-items: center; gap: 6px; min-width: 0; align-self: stretch; }
-.field-name { color: var(--dim); flex: none; min-width: 26px; } .field-unit { color: var(--faint); min-width: 26px; }
+.field-name { color: var(--dim); flex: none; min-width: 26px; white-space: nowrap; } .field-unit { color: var(--faint); min-width: 26px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-self: stretch; }
 .num, .text { min-width: 0; width: 100%; height: 24px; padding: 0 6px; background: var(--well); border: 1px solid var(--line); border-radius: var(--r); user-select: text; }
 .num:hover, .text:hover { border-color: var(--edge); } .num:focus, .text:focus { border-color: var(--potato); outline: 0; }
@@ -160,7 +160,7 @@ body[data-mode="single"] .rail { display: none; }
 
 /* 상태 줄 */
 .status { display: flex; align-items: stretch; background: var(--strip); border-top: 1px solid var(--line); color: var(--dim); font-size: 11.5px; min-width: 0; }
-.st-hint { flex: 1; padding: 0 10px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.st-hint { flex: 1; padding: 0 10px; display: block; align-self: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .st-cell { display: flex; align-items: center; padding: 0 10px; border-left: 1px solid var(--line); white-space: nowrap; }
 .st-btn:hover { background: var(--hover); color: var(--text); } .st-cell.dirty { color: var(--potato); }
 

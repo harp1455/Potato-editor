@@ -1,7 +1,7 @@
 // AI 도구: 인물만 고르기, 배경 지우기, 인물·배경 나누기, 화질 키우기. 팩이 없으면 받는 법을 안내해요.
 import { h } from './dom.js';
 import { state, commit, emit, onChange, history, canvasOf, layerOf as selLayer, addMedia, ensureBitmap, uid } from '../core/store.js';   // selLayer: 실제로 고른 레이어 (AI 결과 레이어 자체를 다룰 때)
-import { addCmd, run, cmd } from '../core/cmd.js';
+import { addCmd, run, cmd, labOn } from '../core/cmd.js';
 import { MAN, PACK_PAGE, PACK_URL, canDownload, missingFiles, packGet, packAdd, packState, packDel, packDrop, packErrText, packsInFlight, idsOfPack, mb, packDirOf, movePacks } from '../core/packs.js';
 import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, aiFree, aiHeld, fileIdOf, peopleMasks, splitPieces, aiHooks } from '../core/ai.js';
 import { openSplit } from './peoplesplit.js';
@@ -517,7 +517,7 @@ export async function packsPane(redraw) {
     h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
     ...minePane(redraw),
-    ...rigPane(redraw),
+    ...(labOn('character') ? rigPane(redraw) : []),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
       h('div', null, h('b', null, p.label), h('small', null, p.desc)),
       h('span.pack-size', null, mb(p.size)),
@@ -639,11 +639,11 @@ async function iopaintDialog() {
   url.addEventListener('change', check); check();
   dialog({ title: 'IOPaint로 그려 넣기', wide: true, body: H('div.form', null,
     H('p.set-note', null, '이 PC에 IOPaint를 켜 두면, 고른 곳을 거기로 보내 그려 넣어요. 그림은 이 PC 밖으로 나가지 않아요. 가려졌던 팔이나 다리를 이어 그리려면 애니 모델(예: Sanster/anything-4.0-inpainting)로 켜 주세요. 켜는 법은 도움말 > IOPaint 켜는 법에 있어요.'),
-    H('label.field', null, H('span', null, '주소'), url, state2),
-    H('label.field', null, H('span', null, '보낼 그림'), mode),
-    H('label.field', null, H('span', null, '그려 넣을 것'), prompt),
-    H('label.field', null, H('span', null, '빼고 싶은 것'), neg),
-    H('label.field', null, H('span', null, '단계 수'), steps, H('small', null, '많을수록 꼼꼼하지만 오래 걸려요. 4GB 그래픽카드면 20~30이 알맞아요.'))),
+    H('label.field', null, H('span.field-name', null, '주소'), url, state2),
+    H('label.field', null, H('span.field-name', null, '보낼 그림'), mode),
+    H('label.field', null, H('span.field-name', null, '그려 넣을 것'), prompt),
+    H('label.field', null, H('span.field-name', null, '빼고 싶은 것'), neg),
+    H('label.field', null, H('span.field-name', null, '단계 수'), steps, H('small', null, '많을수록 꼼꼼하지만 오래 걸려요. 4GB 그래픽카드면 20~30이 알맞아요.'))),
     buttons: [{ label: '취소' }, { label: '그려 넣기', primary: true, run: () => {
       const cfg = { ...iopCfg(), url: url.value.trim(), prompt: prompt.value.trim(), neg: neg.value.trim(), steps: Math.max(5, Math.min(60, +steps.value || 25)), mode: mode.value };
       settings.set('iop', cfg);
@@ -735,7 +735,7 @@ function partsDialog() {
   url.addEventListener('change', check); check();
   dialog({ title: '부위별로 레이어 나누기', body: H('div.form', null,
     H('p.set-note', null, '고른 레이어를 이 PC의 부위 서버로 보내 머리카락, 얼굴, 윗옷과 몸통, 팔과 손, 다리 같은 부위로 나눠요. 두 사람이 겹친 그림은 먼저 사람별로 나누고 한 사람씩 하면 더 잘 돼요. 켜는 법은 도움말 > 부위 서버 켜는 법에 있어요.'),
-    H('label.field', null, H('span', null, '주소'), url, st),
+    H('label.field', null, H('span.field-name', null, '주소'), url, st),
     H('label.check', null, merge, '눈, 코, 입, 귀는 얼굴에 합치기')),
     buttons: [{ label: '취소' }, { label: '나누기', primary: true, run: () => {
       settings.set('parts', { ...partsCfg(), url: url.value.trim(), mergeFace: merge.checked });

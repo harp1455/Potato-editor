@@ -15,7 +15,7 @@ import { state, commit, emit, uid, ensureBitmap, ensureBitmapQuiet, addMedia, id
 import { runJob, aiLoad } from '../core/ai.js';
 import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
-import { addCmd, run, cmd, canRun, keysOf as keyOf } from '../core/cmd.js';
+import { addCmd, run, cmd, canRun, keysOf as keyOf, labOn } from '../core/cmd.js';
 import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/encode.js';
 import { download, canvasBlob, byName } from '../core/files.js';
 import { importItems } from '../core/library.js';
@@ -771,7 +771,7 @@ function mvPresetDialog(s, scene, layer) {
     settings.set('mvStudioPresets',(settings.get('mvStudioPresets')||[]).filter(x=>x.id!==p.id));
     options=catalog();current=options[0];V.mvPreset=current.id;rebuild();
   };
-  box.append(h('label.field',null,'프리셋',choose), note, h('label.field',null,'글자 대상',target),
+  box.append(h('label.field',null,h('span.field-name',null,'프리셋'),choose), note, h('label.field',null,h('span.field-name',null,'글자 대상'),target),
     h('p.panel-note',null,'장면 적용 위치: '+sceneLabel+'. 체크한 항목만 교체합니다. 원본 그림·문구·기존 글자의 위치와 크기는 유지합니다.'),
     partBox, h('div.btn-row',null,
       h('button.btn.small',{onclick:()=>{PARTS.forEach(([p])=>available(p)&&check.add(p));refresh();}},'가능한 항목 모두'),
@@ -1541,7 +1541,7 @@ export const videoRoom = {
     };
     const paintStrip = () => {
       const s = seqOf();
-      if (!s || !s.scenes.length) { strip.replaceChildren(h('p.empty', null, '보관함의 그림이나 영상 파일을 이 줄로 끌어다 놓으면 장면이 돼요. 캐릭터 작업실에서 만든 움직임도 여기로 보낼 수 있어요.')); return; }
+      if (!s || !s.scenes.length) { strip.replaceChildren(h('p.empty', null, '보관함의 그림이나 영상 파일을 이 줄로 끌어다 놓으면 장면이 돼요.' + (labOn('character') ? ' 캐릭터 작업실에서 만든 움직임도 여기로 보낼 수 있어요.' : ''))); return; }
       const st = startsOf(s), pps = V.pps;
       strip.classList.toggle('item', !!V.focus);   // 자막·글자를 고르고 있으면 장면 테두리는 흐리게
       strip.replaceChildren(h('div.vid-track', { style: `width:${Math.ceil(st[st.length - 1] * pps) + 48}px` }, s.scenes.map((x, i) => { const w = Math.max(2, x.dur * pps), on = V.sel.has(x.id);
@@ -2545,7 +2545,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', group: 'add', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
-  addCmd({ id: 'video.addStyled', title: '꾸민 글자 얹기… (빠른 꾸미기 16가지)', menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
+  addCmd({ id: 'video.addStyled', title: `꾸민 글자 얹기… (빠른 꾸미기 ${TPRE.length}가지)`, menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
   addCmd({ id:'video.mvStudio',title:'MV 프리셋 불러오기…',menu:'영상',group:'add',words:'부분 프리셋 색감 카메라 글꼴 폰트 세로 조판',enabled:any,run:()=>{const s=seqOf(), f=curItem();if(s)mvPresetDialog(s,picks(s)[0],f?.k==='over'?f.o:null);} });
   addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', group: 'add', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });

@@ -16,17 +16,34 @@ export const SAFETY_CATEGORIES = [
 ];
 export const safetyOff = (threshold = 'OFF') => SAFETY_CATEGORIES.map(category => ({ category, threshold }));
 
-// 사용 기록: 요청마다 언제·무엇을·얼마나(토큰) 썼는지 이 컴퓨터에 남겨요 (가장 새것 500개)
-const USE = NS + '.usage';
+// 사용 기록: 요청마다 언제·무엇을·얼마나(토큰) 썼는지 이 컴퓨터에 남겨요 (가장 새것 500개).
+// 500개에서 밀려난 것은 버리지 않고 날짜·모델별 합계(OLD)로 모아 둬요. 그래야 많이 쓴 달에도 이번 달 금액과 예산이 줄지 않아요
+const USE = NS + '.usage', OLD = NS + '.usageOld', KEEP = 500;
 export function usageLog() { try { return JSON.parse(localStorage.getItem(USE) || '[]'); } catch (_) { return []; } }
 // 기록마다 그때 열려 있던 작업 이름을 붙여요 (API 기록의 '작업별 합계'용). 앱이 켜질 때 알려 줘요
 let useTag = () => '';
 export const setUseTag = fn => { useTag = fn; };
-export function logUse(kind, model, usage, extra) {
-  const u = usage || {}, row = { t: Date.now(), proj: (() => { try { return useTag() || ''; } catch (_) { return ''; } })(), kind, model, in: u.promptTokenCount ?? u.total_input_tokens ?? u.input_tokens ?? 0, out: u.candidatesTokenCount ?? u.total_output_tokens ?? u.output_tokens ?? 0, th: u.thoughtsTokenCount ?? u.total_thought_tokens ?? u.total_reasoning_tokens ?? 0, ...(extra || {}) };
-  try { localStorage.setItem(USE, JSON.stringify([row, ...usageLog()].slice(0, 500))); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
+const oldSum = () => { try { const o = JSON.parse(localStorage.getItem(OLD) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (_) { return {}; } };
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function keepSum(rows) {
+  const O = oldSum();
+  for (const r of rows) { if (String(r.kind).startsWith('nai')) continue; const D = O[dayKey(r.t)] || (O[dayKey(r.t)] = {}), a = D[r.model] || (D[r.model] = [0, 0, 0, 0]); a[0] += r.in || 0; a[1] += r.out || 0; a[2] += r.th || 0; a[3] += r.img ?? (/image|banana/.test(r.model) ? r.out || 0 : 0); }
+  localStorage.setItem(OLD, JSON.stringify(O));
 }
-export const usageClear = () => { try { localStorage.removeItem(USE); } catch (_) { /* 없음 */ } };
+// 금액을 셀 때 쓰는 기록 모두: 최근 500개 + 그 앞의 날짜·모델별 합계 (한 줄 = 그날 그 모델)
+export function usageAll() {
+  const old = []; for (const [day, D] of Object.entries(oldSum())) { const [y, m, d] = day.split('-').map(Number), t = new Date(y, m - 1, d).getTime(); for (const [model, a] of Object.entries(D)) old.push({ t, model, in: a[0], out: a[1], th: a[2], img: a[3], sum: true }); }
+  return [...usageLog(), ...old];
+}
+export const usageRaw = () => { try { return [localStorage.getItem(USE) || '', localStorage.getItem(OLD) || '']; } catch (_) { return ['', '']; } };   // 바뀌었는지 보는 용
+// 받은 것 중 그림 토큰 수 (그림은 요금이 글과 달라요)
+const imgTok = u => (u.candidatesTokensDetails || []).filter(d => d && d.modality === 'IMAGE').reduce((a, d) => a + (d.tokenCount || 0), 0);
+export function logUse(kind, model, usage, extra) {
+  const u = usage || {}, row = { t: Date.now(), proj: (() => { try { return useTag() || ''; } catch (_) { return ''; } })(), kind, model, in: u.promptTokenCount ?? u.total_input_tokens ?? u.input_tokens ?? 0, out: u.candidatesTokenCount ?? u.total_output_tokens ?? u.output_tokens ?? 0, th: u.thoughtsTokenCount ?? u.total_thought_tokens ?? u.total_reasoning_tokens ?? 0, ...(imgTok(u) ? { img: imgTok(u) } : {}), ...(extra || {}) };
+  const L = [row, ...usageLog()];
+  try { if (L.length > KEEP) keepSum(L.splice(KEEP)); localStorage.setItem(USE, JSON.stringify(L)); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
+}
+export const usageClear = () => { try { localStorage.removeItem(USE); localStorage.removeItem(OLD); } catch (_) { /* 없음 */ } };
 
 export class ApiError extends Error {
   constructor(code, message, detail) { super(message); this.code = code; this.detail = detail || ''; noteDetail(code, message, detail); }
@@ -58,32 +75,74 @@ export function ready() {
   if (!settings.get('apiKey').trim()) throw new ApiError('key', 'API 키가 없어요. 설정 > AI와 API에 제미나이 키를 넣어 주세요.');
 }
 
-async function http(method, path, body) {
-  let res;
-  try {
-    res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.get('apiKey').trim() }, body: body ? JSON.stringify(body) : undefined });
-  } catch (_) { throw new ApiError('net', '인터넷에 연결하지 못했어요.'); }
-  let j = null; try { j = await res.json(); } catch (_) { /* 본문이 비어 있을 수 있음 */ }
-  if (res.ok) return j || {};
-  const msg = String((j && j.error && j.error.message) || '');
-  if (res.status === 400 && /API key|API_KEY/i.test(msg)) throw new ApiError('key', 'API 키가 맞지 않아요. 키를 다시 확인해 주세요.');
-  if (res.status === 401 || res.status === 403) throw new ApiError('key', '이 API 키로는 쓸 수 없어요. 권한이 없거나 막힌 키예요.');
-  if (res.status === 429) throw new ApiError('quota', '지금은 사용량 한도에 걸렸어요. 잠시 뒤에 다시 해 주세요.');
-  if (res.status === 404) throw new ApiError('model', '이 모델을 찾지 못했어요. 설정에서 다른 모델을 골라 주세요.', msg);
-  throw new ApiError(res.status === 400 ? 'bad' : 'http', msg || `요청이 실패했어요 (${res.status})`, msg);
+// ---- 보내기: 잠깐 바쁘거나 끊긴 것은 스스로 다시 해요 ----
+// waits = 다시 하기 전에 쉬는 시간(ms), limit = 답 하나를 기다리는 가장 긴 시간(ms). 시험에서 줄여 써요
+export const RETRY = { waits: [3000, 10000, 25000], limit: 300000 };
+const stopped = () => new ApiError('stop', '멈췄어요.');
+const sleep = (ms, signal) => new Promise((res, rej) => { if (signal && signal.aborted) return rej(stopped()); const off = () => { clearTimeout(t); rej(stopped()); }, t = setTimeout(() => { if (signal) signal.removeEventListener('abort', off); res(); }, ms); if (signal) signal.addEventListener('abort', off, { once: true }); });   // 기다리기 전에 이미 멈췄어도 알아봐요
+// 한 번 보내고 읽기까지. 멈추거나(signal) 너무 오래 걸리면(limit) 바로 끊어요
+function once(url, init, read, signal) {
+  if (signal && signal.aborted) return Promise.reject(stopped());
+  const ctl = new AbortController(); let t = 0, off = null;
+  const cut = new Promise((_, rej) => {
+    const end = e => { rej(e); ctl.abort(); };
+    t = setTimeout(() => end(new ApiError('time', `${Math.round(RETRY.limit / 60000)}분이 지나도 답이 오지 않아서 멈췄어요. 잠시 뒤에 다시 해 주세요.`)), RETRY.limit);
+    if (signal) { off = () => end(stopped()); signal.addEventListener('abort', off, { once: true }); }
+  });
+  const work = (async () => { const res = await fetch(url, { ...init, signal: ctl.signal }); return [res, await read(res)]; })();
+  return Promise.race([work, cut]).finally(() => { clearTimeout(t); if (off) signal.removeEventListener('abort', off); });
 }
+// 구글이 '이만큼 뒤에 다시'라고 알려 준 시간(ms). 하루 한도면 Infinity (기다려도 안 풀려요)
+function waitHint(res, j) {
+  const D = ((j && j.error && j.error.details) || []).filter(Boolean);
+  if (D.some(d => (d.violations || []).some(v => /PerDay/i.test(v.quotaId || '')))) return Infinity;
+  const s = D.map(d => parseFloat(d.retryDelay)).find(n => n > 0) || parseFloat(res.headers.get('retry-after')) || 0; return s * 1000;
+}
+// 상태 번호 → 쉬운 말 (다시 해도 안 됐을 때)
+function failOf(res, j, day) {
+  const msg = String((j && j.error && j.error.message) || '');
+  if (res.status === 400 && /API key|API_KEY/i.test(msg)) return new ApiError('key', 'API 키가 맞지 않아요. 키를 다시 확인해 주세요.');
+  if (res.status === 401 || res.status === 403) return new ApiError('key', '이 API 키로는 쓸 수 없어요. 권한이 없거나 막힌 키예요.');
+  if (res.status === 429) return new ApiError('quota', day ? '오늘 쓸 수 있는 사용량 한도를 다 썼어요. 내일 다시 하거나 다른 모델을 골라 주세요.' : '지금은 사용량 한도에 걸렸어요. 잠시 뒤에 다시 해 주세요.', msg);
+  if (res.status === 404) return new ApiError('model', '이 모델을 찾지 못했어요. 설정에서 다른 모델을 골라 주세요.', msg);
+  if (res.status >= 500) return new ApiError('http', '구글 서버가 바쁘거나 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.', `${res.status} ${msg}`);
+  return new ApiError(res.status === 400 ? 'bad' : 'http', msg || `요청이 실패했어요 (${res.status})`, msg);
+}
+// o.signal = 멈추기, o.onRetry(글) = 다시 하려고 쉬는 동안 보여 줄 말('' = 다시 보냈어요), o.retry = false면 다시 하지 않아요 (스스로 다시 하는 일).
+// o.costly = 한 번에 비싼 일(영상): 서버가 받지 않은 것이 확실할 때(429·503)만 다시 보내요. 받았는지 모르면 두 번 만들어질 수 있어서 그대로 알려요
+async function send(url, init, read, { signal, onRetry, retry = true, costly = false } = {}) {
+  const tell = t => { if (onRetry) onRetry(t); }, W = RETRY.waits, free = (init.method || 'GET') === 'GET';
+  for (let n = 0; ; n++) {
+    let res, j, err = null; const t0 = Date.now();
+    try { [res, j] = await once(url, init, read, signal); if (res.ok) return j; }
+    catch (e) { if (e instanceof ApiError) throw e; err = e; }
+    const left = retry && n < W.length; let wait = W[n], why;
+    if (err) {   // 연결하지 못함. 보내자마자 끊긴 것만 다시 (오래 있다 끊겼으면 서버가 이미 만들었을 수 있어요)
+      why = '인터넷 연결이 끊겼어요.';
+      if (!left || (!free && (costly || n >= 2 || Date.now() - t0 > 15000)) || navigator.onLine === false) throw new ApiError('net', '인터넷에 연결하지 못했어요.');
+    } else {
+      const hint = waitHint(res, j), again = res.status === 429 || res.status === 503 || (res.status >= 500 && (free || !costly));
+      if (!left || !again || hint > 60000) throw failOf(res, j, hint === Infinity);
+      wait = Math.max(wait, hint); why = res.status === 429 ? '사용량 한도에 걸렸어요.' : '구글 서버가 바빠요.';
+    }
+    const end = Date.now() + wait; for (let ms = wait; ms > 0; ms = end - Date.now()) { tell(`${why} ${Math.max(1, Math.ceil(ms / 1000))}초 뒤에 다시 해요 (${n + 1}/${W.length})`); await sleep(Math.min(1000, ms), signal); }
+    tell('');
+  }
+}
+const http = (method, path, body, opt) => send(API + path, { method, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.get('apiKey').trim() }, body: body ? JSON.stringify(body) : undefined }, async res => { try { return (await res.json()) || {}; } catch (_) { return {}; } }, opt);   // 본문이 비어 있을 수 있어요
 
-// 글을 만들어 달라는 요청 (번역·다듬기·대사 초안 등)
+// 글을 만들어 달라는 요청 (번역·다듬기·대사 초안 등). opt에 signal(멈추기)·onRetry(다시 하는 중이라는 글)·retry를 넣을 수 있어요 (위 send)
 export async function generate(kind, model, body, opt = {}) {
   ready();
   const path = `/models/${encodeURIComponent(model)}:generateContent`;
   let j;
-  try { j = await http('POST', path, buildBody(kind, body, opt)); }
+  try { j = await http('POST', path, buildBody(kind, body, opt), opt); }
   catch (e) {
     // 오래된 모델은 '끔(OFF)'을 몰라서 거절해요. 그때는 가장 느슨한 값으로 한 번 더 보내요.
-    if (e.code === 'bad' && /threshold|OFF|safety_?settings/i.test(e.detail)) j = await http('POST', path, buildBody(kind, body, { ...opt, threshold: 'BLOCK_NONE' }));
+    if (e.code === 'bad' && /threshold|OFF|safety_?settings/i.test(e.detail)) j = await http('POST', path, buildBody(kind, body, { ...opt, threshold: 'BLOCK_NONE' }), opt);
     else throw e;
   }
+  if (j.usageMetadata) logUse(kind, model, j.usageMetadata);   // 막히거나 잘린 답도 구글이 요금을 받아서, 답을 살피기 전에 적어요
   const fb = j.promptFeedback && j.promptFeedback.blockReason;
   if (fb) throw new ApiError('blocked', '보낸 내용이 막혔어요. ' + why(fb), fb);
   const c = (j.candidates || [])[0];
@@ -93,7 +152,7 @@ export async function generate(kind, model, body, opt = {}) {
   if (!text && c.finishReason === 'MAX_TOKENS') { if (opt.allowCut) return { text: '', finish: 'MAX_TOKENS', usage: j.usageMetadata || null, raw: j }; throw new ApiError('cut', '답이 길이 제한에 걸려 나오지 못했어요. 한 번에 보내는 양을 줄여서 다시 해 주세요.', 'MAX_TOKENS'); }
   const pic = ((c.content && c.content.parts) || []).some(p => p.inlineData);
   if (!text && !pic && c.finishReason && c.finishReason !== 'STOP') throw new ApiError('blocked', '답을 만들다가 막혔어요. ' + why(c.finishReason), c.finishReason);
-  logUse(kind, model, j.usageMetadata);
+  if (!j.usageMetadata) logUse(kind, model, null);
   return { text, finish: c.finishReason || '', usage: j.usageMetadata || null, raw: j };
 }
 
@@ -101,7 +160,7 @@ export async function generate(kind, model, body, opt = {}) {
 export async function check() {
   ready();
   // 길이 제한을 걸지 않아요: 생각하는 모델은 생각만으로 제한을 다 써서 답이 비어 버려요 (답이 비면 '막혔어요'로 잘못 보일 수 있어요)
-  const r = await generate('write', settings.get('textModel'), { contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ok' }] }] }, { allowCut: true });
+  const r = await generate('write', settings.get('textModel'), { contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ok' }] }] }, { allowCut: true, retry: false });   // 확인은 바로 답을 봐야 해서 다시 하지 않아요
   return r.text.trim() || 'ok';
 }
 
@@ -111,7 +170,6 @@ export const SAFETY_TYPES = ['hate_speech', 'dangerous_content', 'harassment', '
 export function buildInteraction(kind, body = {}, { safety = true } = {}) {
   return safety ? { ...body, safety_settings: SAFETY_TYPES.map(type => ({ type, threshold: 'off' })) } : { ...body };
 }
-const sleep = (ms, signal) => new Promise((res, rej) => { if (signal && signal.aborted) return rej(new ApiError('stop', '멈췄어요.')); const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new ApiError('stop', '멈췄어요.')); }, { once: true }); });   // 기다리기 전에 이미 멈췄어도 알아봐요
 // 답 어디에 있든 원하는 종류(audio·video)의 조각과 글을 찾아요
 function find(o, type, out = { hits: [], texts: [] }, d = 0) {
   if (!o || d > 8 || typeof o !== 'object') return out;
@@ -121,14 +179,14 @@ function find(o, type, out = { hits: [], texts: [] }, d = 0) {
   return out;
 }
 // 요청을 보내고, 오래 걸리면 끝날 때까지 물어본 뒤, 결과 파일(Blob)을 돌려줘요. bodies = 서버가 안 받으면 차례로 해 볼 요청 모양들
-export async function interact(kind, type, bodies, { signal, onWait, pollMs = 3000 } = {}) {
-  ready();
+export async function interact(kind, type, bodies, { signal, onWait, onRetry, pollMs = 3000 } = {}) {
+  ready(); const opt = { signal, onRetry, costly: kind === 'video' };
   let j = null, first = null, note = '';
   // 모델이 안전 설정 칸을 모르면(400) 그 칸만 빼고 다시 보내요. 뺐으면 note로 알려요
   const tries = [{}, { safety: false }];
   outer: for (const body of [].concat(bodies)) {
     for (const t of tries) {
-      try { j = await http('POST', '/interactions', buildInteraction(kind, body, t)); note = t.safety === false ? '이 모델은 안전 설정을 받지 않아 빼고 보냈어요.' : ''; break outer; }
+      try { j = await http('POST', '/interactions', buildInteraction(kind, body, t), opt); note = t.safety === false ? '이 모델은 안전 설정을 받지 않아 빼고 보냈어요.' : ''; break outer; }
       catch (e) {
         if (e.code !== 'bad') throw e;
         if (/block|polic|prohibit|violat/i.test(e.detail) && !/safety_settings/i.test(e.detail)) throw new ApiError('blocked', '제미나이가 이 요청을 거절했어요. ' + WHY.SAFETY, e.detail);
@@ -140,7 +198,7 @@ export async function interact(kind, type, bodies, { signal, onWait, pollMs = 30
   if (!j) throw first || new ApiError('bad', '요청이 실패했어요.');
   for (let n = 0; j && j.id && /^(in_progress|queued|pending|running|requires_action)$/.test(j.status || '') && n < 200; n++) {
     if (onWait) onWait(n); await sleep(pollMs, signal);
-    j = await http('GET', `/interactions/${encodeURIComponent(j.id)}`);
+    j = await http('GET', `/interactions/${encodeURIComponent(j.id)}`, null, opt);
   }
   const F = find(j, type), hit = F.hits[0];
   if (!hit) { const why = F.texts.join(' ').slice(0, 200) || (j && ((j.error && j.error.message) || j.status)) || ''; throw new ApiError('blocked', '제미나이가 결과를 만들지 않았어요. 사용 정책에 걸렸을 수 있어요. ' + why, why); }
@@ -148,8 +206,7 @@ export async function interact(kind, type, bodies, { signal, onWait, pollMs = 30
   if (hit.data) { const bin = atob(String(hit.data).replace(/-/g, '+').replace(/_/g, '/')); u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); }
   else {
     let url = hit.uri; const m = /files\/([^:/?]+)/.exec(url); if (m) url = `${API}/files/${m[1]}:download?alt=media`;
-    const res = await fetch(url, { headers: { 'x-goog-api-key': settings.get('apiKey').trim() }, signal }); if (!res.ok) throw new ApiError('http', `결과 파일을 받지 못했어요 (${res.status})`);
-    u8 = new Uint8Array(await res.arrayBuffer());
+    u8 = await send(url, { headers: { 'x-goog-api-key': settings.get('apiKey').trim() } }, async res => (res.ok ? new Uint8Array(await res.arrayBuffer()) : null), opt);   // 이미 만든 것이라 받는 길이 끊겨도 다시 받아요
   }
   logUse(kind, (j && j.model) || [].concat(bodies)[0].model, j && j.usage);
   return { u8, mime, note, usage: (j && j.usage) || null, id: (j && j.id) || '' };   // id = 이 대화(interaction)의 번호: 이어서 고칠 때 써요
