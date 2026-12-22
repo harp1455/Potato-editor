@@ -1,5 +1,5 @@
 // 이미지 작업실: 그림판에 레이어를 올리고, 옮기고, 고르고, 고쳐요.
-import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, fillAt, fillAll, gradDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
+import { PAINT_TOOLS, HIDE_MODES, isFixMode, SHAPES, shapeAsEl, COVERS, COVER_SHAPES, COVER_HINT, paintDown, coverFill, fillCover, fillAt, fillAll, gradDown, paintOpt, setPaint, drawPaintDraft, isText, textLook, setTextLook, presetPatch, textScale, addText, retext, textToPic, TEXT_PIC, splitText } from './paint.js';
 import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from '../core/lettering.js';
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
@@ -27,6 +27,7 @@ import { fillBar, fillCmds } from './fillplus.js';   // 채우기: 틈 막기·�
 import { aidBar, aidOverlay, aidCmds } from './rulers.js';   // 좌우 대칭·자
 export * as warp from './warp.js';   // 시험용: __potato.image.warp
 export * as fillplus from './fillplus.js';   // 시험용: __potato.image.fillplus
+export { coverFill } from './paint.js';   // 시험용
 import { brushOpts, gradOpts } from './paintx.js';   // 붓 종류·내 붓·여러 색 그라디언트 칸
 import { colorBtn } from '../ui/colorpanel.js';   // 색 고르기 창
 
@@ -44,7 +45,9 @@ const TOOLS = [
   { id: 'wand', title: '비슷한 색 고르기', key: 'W', icon: 'wand', sel: 1, hint: '누른 곳과 비슷한 색이 이어진 곳을 골라요. 위의 허용 범위로 넓이를 정해요.' },
   { id: 'magic', title: '마법 붓', key: 'B', icon: 'magic', sel: 1, hint: '펜처럼 그으면 그 둘레의 비슷한 곳을 선(경계)까지 골라요. Shift를 누르면 더하고, Alt를 누르면 빼요. [ ]로 붓 굵기를 바꿔요.' },
   { id: 'sam', title: 'AI로 고르기', key: 'A', icon: 'aiSel', sel: 1, hint: '고르고 싶은 것을 누르면 AI가 외곽선을 따요. Shift를 누르고 누르면 같은 것에 점을 더하고, Alt를 누르고 누르면 그 자리는 빼요. 끌면 그 상자 안에서 찾아요.' },
-  ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'eraser' || t.id === 'cover'),
+  ...PAINT_TOOLS.filter(t => t.id === 'brush' || t.id === 'cover'),
+  { id: 'cfill', title: '흰칠 채우기', key: 'Shift+K', icon: 'cover', d: 'M2.5 5.5a5.5 4 0 0 1 11 0v5a5.5 4 0 0 1-11 0z M8 5v5 M5.5 7.5h5', hint: '테두리 안을 누르면 한 번에 가려요. 가리기 붓으로 테두리를 그리거나 그림의 선을 테두리로 써요. 안쪽 가장자리까지 꽉 차게 메워서 틈이 비치지 않아요.' },
+  ...PAINT_TOOLS.filter(t => t.id === 'eraser'),
   { id: 'fix', title: '고치기 붓', key: 'J', icon: 'brush', as: 'cover', d: 'M3 13l6.5-6.5 M8 4.5l3.5 3.5 M9.5 3l3.5 3.5-2 2-3.5-3.5z M2 14l1.5-.5L3 13z', hint: '칠한 곳을 고쳐요. 지우기, 도장, 잡티 지우기, 밝게, 어둡게, 문지르기, AI 지우개 중에서 골라요. [ ]로 굵기를 바꿔요.' },
   MASK_TOOL,
   { id: 'fill', title: '채우기 (페인트통)', key: 'G', icon: 'brush', d: 'M3 8.5l5-5 5 5-4.3 4.3a1 1 0 0 1-1.4 0z M8 3.5l-2-2 M13.6 10.6s1.1 1.5 1.1 2.3a1.1 1.1 0 0 1-2.2 0c0-.8 1.1-2.3 1.1-2.3z', hint: '누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채워요. 채운 색은 그리기 레이어에 들어가서 원래 그림은 그대로예요. 위에서 허용 범위를 정하고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
@@ -54,7 +57,7 @@ const TOOLS = [
   { id: 'hand', title: '화면 옮기기', key: 'H', icon: 'hand', hint: '끌어서 화면을 옮겨요. 다른 도구를 쓰는 중에도 Space를 누르고 끌면 돼요.' },
   { id: 'zoom', title: '확대', key: 'Z', icon: 'zoom', hint: '눌러서 확대, Alt를 누르고 눌러서 축소해요. 마우스 휠로도 돼요.' },
 ];
-const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, fix: 2, fill: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
+const GROUP = { move: 0, crop: 0, rect: 1, ellipse: 1, lasso: 1, wand: 1, magic: 1, sam: 1, brush: 2, eraser: 2, cover: 2, cfill: 2, fix: 2, fill: 2, text: 3, shape: 3, eyedrop: 3, hand: 4, zoom: 4 };
 GROUP.mask = 2;   // 가림막 붓은 붓 무리에
 // 가리기 붓과 고치기 붓은 같은 붓(cover)이에요. 지금 방식이 고치는 쪽이면 도구 줄에서 '고치기 붓'이 켜져요
 const shownTool = () => (view.tool === 'cover' && isFixMode(paintOpt().cover) ? 'fix' : view.tool);
@@ -1223,6 +1226,7 @@ export const imageRoom = {
       }
       if (tool === 'eyedrop') return pickColor(c, p, view.eyeFor || 'brush');
       if (tool === 'mask') return maskDown(e, c, p, { at, drag });   // 가림막 붓
+      if (tool === 'cfill') { if (e.altKey) return pickColor(c, p, 'cover'); return coverFill(c, p, { flatten, layerFromBlob }); }   // 흰칠 채우기
       if (tool === 'fill') { if (e.altKey) return pickColor(c, p, 'brush'); return fillAt(c, p, { flatten }); }
       if (tool === 'gradient') { if (e.altKey) return pickColor(c, p, 'brush'); return gradDown(e, c, p, { view, at, draw, drag, mask: () => (sel.any ? sel.cv : null) }); }
       if (PAINT_TOOLS.some(t => t.id === tool)) return paintDown(e, c, p, tool, { view, at, draw, drawSoon, moveStart, moveEnd, drag, layerFromBlob, flatten, addShape });
@@ -1323,7 +1327,7 @@ export const imageRoom = {
       // 글자 도구는 고른 글자 레이어의 모양도 열쇠에 넣어요 (다른 글자를 고르거나 모양을 바꾸면 칸 값이 따라오게). optRev = [ ]·스포이트로 값이 바뀌었을 때
       const tl = t.id === 'text' && isText(layerOf()) ? layerOf() : null;
       if (t.id !== 'crop') { crop = null; cropIns = null; lvOn = false; lvLine = null; }   // 자르기를 그만두면 남길 곳도 잊어요 (다시 C를 누르면 그림판 전체에서)
-      const key = !c ? '' : t.id + '|' + sel.any + '|' + view.optRev + (t.id === 'crop' ? '|' + c.id + ':' + c.w + 'x' + c.h + ':' + p.canvases.length + (lvOn ? '|lv' + lvNow(c) + lvOpt().fill : '') : '') + (t.id === 'cover' ? '|' + paintOpt().cover + '/' + paintOpt().cshape : '') + (t.id === 'shape' ? '|' + paintOpt().shape : '') + (t.id === 'text' ? '|' + (tl ? tl.id + JSON.stringify(tl.text) : JSON.stringify(textLook(c))) : '');   // 그림판이 있으면 늘 보여요 (도구를 바꿀 때 그림이 위아래로 밀리지 않게)
+      const key = !c ? '' : t.id + '|' + sel.any + '|' + view.optRev + (t.id === 'crop' ? '|' + c.id + ':' + c.w + 'x' + c.h + ':' + p.canvases.length + (lvOn ? '|lv' + lvNow(c) + lvOpt().fill : '') : '') + (t.id === 'cover' ? '|' + paintOpt().cover + '/' + paintOpt().cshape : '') + (t.id === 'cfill' ? '|' + fillCover(paintOpt()) + '/' + paintOpt().cfmode : '') + (t.id === 'shape' ? '|' + paintOpt().shape : '') + (t.id === 'text' ? '|' + (tl ? tl.id + JSON.stringify(tl.text) : JSON.stringify(textLook(c))) : '');   // 그림판이 있으면 늘 보여요 (도구를 바꿀 때 그림이 위아래로 밀리지 않게)
       if (key !== optKey) {
         optKey = key;
         optbar.replaceChildren(...(!key ? [] : [
@@ -1354,6 +1358,14 @@ export const imageRoom = {
               h('button.btn.small', { title: '가린 곳을 다시 지워요 (X). 자동 흰칠로 가린 곳도 지워져요.', onclick: () => run('tool.eraser') }, '가린 곳 지우개'),
               h('button.btn.small', { title: `AI가 가릴 곳을 찾아 모양대로 가려요 (${fmtKeys(keysOf('ai.censor')) || '단축키 없음'})`, onclick: () => run('ai.censor') }, '자동 흰칠'),
               COVER_HINT[o.cover] && h('span.opt-hint', null, COVER_HINT[o.cover])]; })() : []),
+          ...(t.id === 'cfill' ? (() => { const o = paintOpt(), kind = fillCover(o), rg = (label, k, min, max, unit, title) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', { title }, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
+            return [h('select.text', { 'aria-label': '가리는 방식', title: '가리기 붓과 같은 값이에요', style: 'width:auto;flex:none', onchange: e => { setPaint('cover', e.target.value); setPaint('hideMode', e.target.value); emit(); } }, COVERS.filter(([v]) => !isFixMode(v)).map(([v, tt]) => h('option', { value: v, selected: kind === v }, tt))),
+              kind === 'white' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.ccolor, 'aria-label': '흰칠 색', onchange: e => setPaint('ccolor', e.target.value) })),
+              h('label.opt', { title: '흰칠 테두리만: 가리기 붓·자동 흰칠로 칠한 곳만 테두리로 봐요. 그림 선까지: 그림의 선과 색이 바뀌는 곳도 테두리로 봐요' }, h('span', null, '경계로 볼 것'), h('select.text', { 'aria-label': '경계로 볼 것', style: 'width:auto;flex:none', onchange: e => { setPaint('cfmode', e.target.value); emit(); } }, [['white', '흰칠 테두리만'], ['pic', '그림 선까지']].map(([v, tt]) => h('option', { value: v, selected: o.cfmode === v }, tt)))),
+              o.cfmode !== 'white' && rg('허용 범위', 'cftol', 1, 100, '', '누른 곳과 색이 이만큼 다르면 테두리로 봐요. 크면 더 넓게 번져요'),
+              rg('틈 메우기', 'cfgap', 0, 12, 'px', '테두리에 이만큼 작은 틈은 막힌 것으로 봐요. 바깥까지 번지면 올려요'),
+              rg('경계 넘치기', 'cfgrow', 0, 8, 'px', '메운 곳을 테두리 밑으로 이만큼 더 덮어서 가장자리에 틈이 남지 않게 해요. 테두리 너머로는 번지지 않아요'),
+              h('span.opt-hint', null, '테두리 안을 눌러요. Ctrl+Z 한 번이면 되돌아가요.')]; })() : []),
           ...(PAINT_TOOLS.some(x => x.id === t.id) && t.id !== 'text' && t.id !== 'cover' ? (() => { const o = paintOpt(), rg = (label, k, min, max, unit) => { const out = h('span.opt-val', null, o[k] + unit); return h('label.opt', null, h('span', null, label), h('input.range', { type: 'range', min, max, value: o[k], 'aria-label': label, oninput: e => { setPaint(k, +e.target.value); out.textContent = e.target.value + unit; } }), out); };
             return [t.id === 'shape' && h('select.text', { 'aria-label': '도형 모양', style: 'width:auto;flex:none', onchange: e => { setPaint('shape', e.target.value); emit(); } }, SHAPES.map(([v, tt]) => h('option', { value: v, selected: o.shape === v }, tt))),
               t.id !== 'eraser' && h('label.opt', null, h('span', null, '색'), h('input', { type: 'color', value: o.color, 'aria-label': '그리는 색', onchange: e => setPaint('color', e.target.value) })), t.id !== 'eraser' && eyeBtn(t.id),
@@ -1968,7 +1980,7 @@ export function registerImageCmds() {
   addCmd({ id: 'layer.toFolder', title: '이 레이어를 같은 폴더 그림판에 넣기', menu: '레이어', group: 'share', words: '서명 워터마크 복사 같은 자리 폴더', enabled: () => hasLayer() && sameFolder().length > 1, run: () => toCanvases('fold') });
   TOOLS.forEach(t => addCmd({ id: 'tool.' + t.id, title: t.title + ' 도구', menu: '도구', group: t.sel ? 'sel' : t.id === 'move' || t.id === 'crop' ? 'move' : 'view', keys: t.key, checked: () => shownTool() === t.id, run: () => {
     if (t.id === 'crop' && view.tool !== 'crop') cropPrev = view.tool;
-    if (t.id === 'eyedrop') view.eyeFor = ['brush', 'shape', 'text'].includes(view.tool) ? view.tool : view.tool === 'cover' && paintOpt().cover === 'white' ? 'cover' : view.eyeFor || 'brush';
+    if (t.id === 'eyedrop') view.eyeFor = ['brush', 'shape', 'text'].includes(view.tool) ? view.tool : (view.tool === 'cover' && paintOpt().cover === 'white') || view.tool === 'cfill' ? 'cover' : view.eyeFor || 'brush';
     // 가리기 붓·고치기 붓: 각자 마지막에 쓴 방식으로
     const o = paintOpt();
     if (t.id === 'fix' && !isFixMode(o.cover)) setPaint('cover', o.fixMode && isFixMode(o.fixMode) ? o.fixMode : 'heal');

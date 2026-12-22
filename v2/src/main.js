@@ -111,7 +111,7 @@ function registerCmds() {
     'cut.group': '묶기·가운데', 'cut.ungroup': '묶기·가운데', 'cut.centerX': '묶기·가운데', 'cut.addPic': '스티커·효과음', 'cut.sfxPack': '스티커·효과음', 'cut.sfx': '스티커·효과음', 'cut.export': '바로 저장', 'cut.exportAll': '바로 저장' };   // 레이어·컷 메뉴도 720px 화면에 들어가게 (레이어 메뉴 맨 위의 말풍선·효과음·도형·카메라 틀 넣기는 그대로)
   for (const c of cmds()) { const f = FOLD_ID[c.id] || (FOLD[c.menu] || {})[c.group]; if (f && !c.sub && c.title) c.sub = f; }
   // 사용법이나 8.x에서 쓰던 다른 이름으로도 명령 찾기(Ctrl+K)에서 찾게
-  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'layer.dup': '복제 Ctrl+D' };
+  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'tool.cfill': '흰칠 채우기 메우기 테두리 안 수동 흰칠 모자이크 bucket', 'layer.dup': '복제 Ctrl+D' };
   for (const [id, w] of Object.entries(SAME)) { const c = cmd(id); if (c) c.words = ((c.words || '') + ' ' + w).trim(); }
   setMenuItem(id => cmdItem(cmd(id)));
 }
