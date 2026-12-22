@@ -29,7 +29,7 @@ import { askPersist } from './core/persist.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
 import { costOf, money, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
-import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
+import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, RETRY, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -1031,7 +1031,7 @@ async function start() {
   document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .viewport, .layer')) e.preventDefault(); });
   if (!settings.get('askedAdult')) adultDialog();
   else if (settings.get('autoUpd') !== false && Date.now() - (settings.get('updSeen') || 0) > 864e5 && VERSION !== 'dev') setTimeout(() => checkUpdate(true), 4000);
-  window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, check } };
+  window.__potato = { state, settings, run, emit, cmds, api: { generate, buildBody, buildInteraction, speak, animate, check, retry: RETRY } };
   import('./core/files.js').then(f => { window.__potato.files = f; });
   import('./legacy/shim.js').then(f => { window.__potato.legacyAi = f.legacyAi; });
   import('./core/ai.js').then(f => { window.__potato.ai = f; }); import('./core/packs.js').then(f => { window.__potato.packs = f; });

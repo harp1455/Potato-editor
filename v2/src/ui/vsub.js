@@ -237,7 +237,7 @@ async function vsAsk(parts, schema, tk, model) {
     if (!off.schema) gc.responseSchema = schema;
     if (parts.some(p => p.inlineData) && !off.media) gc.mediaResolution = 'MEDIA_RESOLUTION_HIGH';
     let r;
-    try { r = await generate('translate', model, { contents: [{ role: 'user', parts }], generationConfig: gc }); }
+    try { r = await generate('translate', model, { contents: [{ role: 'user', parts }], generationConfig: gc }, { retry: false, signal: tk.ctl && tk.ctl.signal }); }
     catch (e) {
       const d = String(e.detail || e.message || '');
       if (e.code === 'bad' && !off.media && /media/i.test(d)) { off.media = 1; continue; }
@@ -653,7 +653,7 @@ async function vsStart(mode) {
   try { ready(); } catch (e) { toast(e.message, 'err'); return; }
   if (mode === 'new' && vs.lines.length && !(await askYes('지금 있는 자막과 번역을 지우고 영상을 처음부터 다시 살펴요. 고친 번역문도 지워져요. 할까요?'))) return;
   if (mode === 'retr' && !(await askYes('읽어 둔 원문은 그대로 두고 번역만 모두 다시 해요. 고친 번역문은 지워져요. 할까요?'))) return;
-  const tk = vs.tk = { stop: false, set: vsSay };
+  const tk = vs.tk = { stop: false, set: vsSay, ctl: new AbortController() };
   vs.busy = true; $('#vsStop').hidden = false; $('#vsStop').disabled = false;
   if (mode === 'new') { vs.lines = []; vs.scanned = false; vsPersist(); }
   if (mode === 'retr') for (const l of vs.lines) if (l.src) { l.ko = null; delete l.fail; }
@@ -681,7 +681,7 @@ function vsAct(a, b) {
   const v = $('#vsVideo');
   if (a === 'pick') $('#vsFile').click();
   else if (a === 'close') vsClose();
-  else if (a === 'stop') { if (vs.tk) { vs.tk.stop = true; b.disabled = true; vsSay('멈추는 중…'); } }
+  else if (a === 'stop') { if (vs.tk) { vs.tk.stop = true; if (vs.tk.ctl) vs.tk.ctl.abort(); b.disabled = true; vsSay('멈추는 중…'); } }
   else if (a === 'new' || a === 'go' || a === 'retr') vsStart(a);
   else if (a === 'srt' || a === 'ass') vsSaveText(a);
   else if (a === 'srt-src') vsSaveText('src');
@@ -694,7 +694,7 @@ function vsOpen() {
 }
 function vsClose() {
   if (vs.busy && !confirm('아직 하는 중이에요. 닫으면 멈춰요. 닫을까요?')) return;
-  if (vs.tk) vs.tk.stop = true;
+  if (vs.tk) { vs.tk.stop = true; if (vs.tk.ctl) vs.tk.ctl.abort(); }
   const v = $('#vsVideo'); if (v) v.pause();
   cancelAnimationFrame(vs.raf); $('#vsStudio').hidden = true;
 }

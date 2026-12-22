@@ -211,8 +211,12 @@ with sync_playwright() as pw:
     undo(); assert P(page, "(%s.caps || []).length" % SQ) == caps0
     # 말이 없다는 답 · 한도 오류: 자막도 기록도 그대로
     h3 = P(page, "__potato.store.history.at"); hush(page); P(page, "window.__reply = { items: [] }"); assert P(page, AC + ".autoCaps({})") == 0 and '말소리를 찾지 못했어요' in toasts(page), toasts(page)
+    P(page, "__potato.api.retry.waits = [10, 10, 10]; __sent.length = 0")   # 스스로 다시 하는 사이 쉬는 시간을 줄여요
     hush(page); P(page, "window.__status = 429"); assert P(page, AC + ".autoCaps({})") == 0 and '사용량 한도' in toasts(page), toasts(page)
-    assert P(page, "(%s.caps || []).length" % SQ) == caps0 and P(page, "__potato.store.history.at") == h3
+    assert P(page, "(%s.caps || []).length" % SQ) == caps0 and P(page, "__potato.store.history.at") == h3 and P(page, "__sent.length") == 4, P(page, "__sent.length")   # 세 번 더 해 보고 알려요
+    # 멈추기: 답을 기다리는 중에도 바로 멈추고, 자막은 그대로예요
+    hush(page); P(page, "window.__f1 = window.fetch; window.fetch = () => new Promise(() => {}); window.__cap = %s.autoCaps({}); 1" % AC); page.wait_for_selector('.toast.busy >> text=받아 적는'); page.click('.toast.busy >> text=멈추기')
+    assert P(page, "__cap") == 0 and '자동 자막을 멈췄어요' in toasts(page) and P(page, "(%s.caps || []).length" % SQ) == caps0, toasts(page); P(page, "window.fetch = window.__f1")
     # 소리가 안 들리는 구간은 보내지 않아요 (넣은 소리는 4초까지, 똑딱 소리는 꺼 두고 5~6초만)
     P(page, "window.__status = 200; __sent.length = 0; %s.audios[1].mute = true;" % SQ); hush(page)
     assert P(page, AC + ".autoCaps({ t0: 5, t1: 6 })") == 0 and P(page, "__sent.length") == 0 and ('소리가 들리지 않아요' in toasts(page) or '들을 소리가 없어요' in toasts(page)), toasts(page)

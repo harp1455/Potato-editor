@@ -291,7 +291,7 @@ async function makeVideo(J) {
       job.signal.addEventListener('abort', () => ctl.abort(), { once: true });
       images = J.getImages ? await J.getImages() : [];
       it.text = J.prev ? '제미나이에 보냈어요. 앞서 만든 영상을 바탕으로 만드는 중이에요. 보통 1~3분 걸려요.' : '제미나이에 보냈어요. 보통 1~3분 걸려요.'; say('제미나이가 영상을 만드는 중', 0.1); if (vidPaint) vidPaint();
-      return omni({ model: J.model, mode: J.mode, images, text: J.text, ratio: J.ratio, res: J.res, sec: J.sec, prev: J.prev }, { signal: ctl.signal, onWait: n => { if (job.stop) ctl.abort(); say(`제미나이가 영상을 만드는 중 (${(n + 1) * 5}초째)`, Math.min(0.95, 0.1 + n * 0.02)); } });
+      return omni({ model: J.model, mode: J.mode, images, text: J.text, ratio: J.ratio, res: J.res, sec: J.sec, prev: J.prev }, { signal: ctl.signal, onRetry: t => { if (t) say(t); }, onWait: n => { if (job.stop) ctl.abort(); say(`제미나이가 영상을 만드는 중 (${(n + 1) * 5}초째)`, Math.min(0.95, 0.1 + n * 0.02)); } });
     }, { hold: false, ai: false });   // 다 되면 그때의 작업에 넣어요. 만드는 1~3분 동안에도 되돌리기가 돼요
     if (!r) throw new Error('만들기를 멈췄어요.');
     await idb.put('blobs', 'vid:' + it.id, r.blob);
@@ -540,10 +540,10 @@ export function registerGeminiCmds() {
 }
 
 // 말로 그림 고치기: 고른 레이어(없으면 그림판 전체)를 보내고, 고친 그림을 새 레이어로 받아요
-export async function editByText(src, text, model) {
+export async function editByText(src, text, model, ai) {
   const k = Math.min(1, 2048 / Math.max(src.width, src.height)), t = document.createElement('canvas'); t.width = Math.round(src.width * k); t.height = Math.round(src.height * k); t.getContext('2d').drawImage(src, 0, 0, t.width, t.height);
   clearStealth(t);   // 그림 속에 숨은 NAI 프롬프트가 밖(제미나이)으로 나가지 않게
-  const r = await generate('edit', model, { contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: t.toDataURL('image/png').split(',')[1] } }, { text }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } });
+  const r = await generate('edit', model, { contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: t.toDataURL('image/png').split(',')[1] } }, { text }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } }, ai);
   const part = (((r.raw.candidates || [])[0] || {}).content || { parts: [] }).parts.find(p => p.inlineData && p.inlineData.data);
   if (!part) throw new Error(r.text ? '그림 대신 글만 돌아왔어요: ' + r.text.slice(0, 120) : '고친 그림이 돌아오지 않았어요. 모델 이름이 그림을 만드는 모델인지 확인해 주세요.');
   return new Blob([Uint8Array.from(atob(part.inlineData.data), ch => ch.charCodeAt(0))], { type: part.inlineData.mimeType || 'image/png' });
@@ -553,12 +553,12 @@ function editDialog() {
   const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 고칠지', placeholder: '예: 머리를 은색으로 바꿔 줘. 배경을 밤 바다로 바꿔 줘.', value: O.text, oninput: e => { O.text = e.target.value; paint(); } });
   const go = async () => {
     if (!O.text.trim()) { toast('어떻게 고칠지 적어 주세요.', 'err'); return false; }
-    settings.set('editByText', O); const c = canvasOf(), l = layerOf(), b = busy('제미나이가 그림을 고치는 중이에요.');
+    settings.set('editByText', O); const c = canvasOf(), l = layerOf(), b = busy('제미나이가 그림을 고치는 중이에요.', { stop: true });
     const md = O.model.trim() || settings.get('imageModel'), cost = costRun('edit', md, estEdit(md, O.text), 'edit');
     try {
-      const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), md), bmp = await createImageBitmap(blob);
+      const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), md, b.ai), bmp = await createImageBitmap(blob);
       const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기'); const used = spentText(cost.end(true)); b.done('고친 그림을 새 레이어로 올렸어요.' + (used ? ` ${used}.` : '')); return nl;   // 원래 레이어처럼 돌리고 뒤집어요
-    } catch (e) { const used = spentText(cost.end(false)); b.done((e.message || '고치지 못했어요.') + (used ? ` ${used}.` : ''), 'err'); }
+    } catch (e) { const used = spentText(cost.end(false)); b.done((e.message || '고치지 못했어요.') + (used ? ` ${used}.` : ''), e.code === 'stop' ? '' : 'err'); }
   };
   const est = h('p.panel-note.api-est'), paint = () => { const md = O.model.trim() || settings.get('imageModel'); est.textContent = estText(estEdit(md, O.text), '그림 1장', 'edit', md); }; paint();
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,

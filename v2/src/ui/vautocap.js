@@ -66,12 +66,12 @@ export function promptOf(o, len) {
     `The audio is ${len.toFixed(1)} seconds long.`,
     'Return JSON only: {"items":[{"s":0.0,"e":1.8,"t":"..."}]}'].join('\n');
 }
-async function ask(model, wav, o, len, kind) {
+async function ask(model, wav, o, len, kind, ai) {
   const parts = [{ inlineData: { mimeType: 'audio/wav', data: await b64Of(wav) } }, { text: promptOf(o, len) }];
   for (let n = 0; ; n++) {
     const gc = { responseMimeType: 'application/json' }; if (!noSchema[model]) gc.responseSchema = SCHEMA;
     let r;
-    try { r = await generate(kind, model, { contents: [{ role: 'user', parts }], generationConfig: gc }); }
+    try { r = await generate(kind, model, { contents: [{ role: 'user', parts }], generationConfig: gc }, ai); }
     catch (e) { if (e.code === 'bad' && !noSchema[model] && /schema|response_?mime/i.test(String(e.detail || e.message || ''))) { noSchema[model] = 1; continue; } throw e; }
     const j = jsonOf(r.text), items = Array.isArray(j) ? j : j && Array.isArray(j.items) ? j.items : null;
     if (items) return items;
@@ -96,7 +96,7 @@ export async function autoCaps(o = {}) {
   try { ready(); } catch (e) { toast(e.message, 'err'); return 0; }
   const P = planOf(s, o); if (!P) { toast('그 소리를 찾지 못했어요.', 'err'); return 0; }
   if (P.t1 - P.t0 < 0.3) { toast('자막을 만들 구간이 너무 짧아요.'); return 0; }
-  const model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', b = busy('소리를 모으는 중이에요…'), cost = costRun('autocap', model, estOf(model, P.t1 - P.t0), kind);
+  const model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', b = busy('소리를 모으는 중이에요…', { stop: true }), cost = costRun('autocap', model, estOf(model, P.t1 - P.t0), kind);
   try {
     const buf = await R.audioBuffer(P.src, P.t1);
     if (!buf) { b.done('들을 소리가 없어요. 소리 파일이나 소리가 든 영상 장면을 먼저 넣어 주세요.'); return 0; }
@@ -105,7 +105,7 @@ export async function autoCaps(o = {}) {
     const made = [];
     for (let i = 0; i < cuts.length; i++) {
       const [p, q] = cuts[i], len = (q - p) / RATE; b.set(`제미나이가 말을 받아 적는 중이에요…${cuts.length > 1 ? ` (${i + 1}/${cuts.length})` : ''}`);
-      made.push(...linesOf(await ask(model, wavOf(d.subarray(p, q)), o, len, kind), P.t0 + p / RATE, len));
+      made.push(...linesOf(await ask(model, wavOf(d.subarray(p, q)), o, len, kind, b.ai), P.t0 + p / RATE, len));
     }
     if (state.project !== P0 || R.seqOf() !== s) { b.done('그사이 다른 작업을 열어서 자막을 넣지 않았어요.'); return 0; }
     const spent = spentText(cost.end(true));
@@ -118,7 +118,7 @@ export async function autoCaps(o = {}) {
     b.done(`자막 ${caps.length}개를 넣었어요. 틀린 글자는 아래 줄에서 자막을 눌러 고쳐요. 되돌리기(Ctrl+Z) 한 번이면 모두 사라져요.${spent ? ` ${spent}` : ''}`);
     return caps.length;
   } catch (e) {
-    cost.end(false);
+    const used = spentText(cost.end(false)); if (e.code === 'stop') { b.done('자동 자막을 멈췄어요. 넣은 자막은 없어요.' + (used ? ` ${used}.` : '')); return 0; }
     b.done(e.code === 'key' || e.code === 'adult' ? `${e.message} 그런 다음 자동 자막을 다시 눌러요.` : e.message || '자막을 만들지 못했어요.', 'err'); return 0;
   }
 }

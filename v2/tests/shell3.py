@@ -443,12 +443,12 @@ with sync_playwright() as pw:
     page.dblclick('.bin-tree .media >> nth=0'); page.wait_for_function("__potato.state.project.canvases.length === 1")
     assert not errs, errs
 
-    # 일이 도는 동안 바꾸기 창: 이름 없는 일은 아래 진행 알림의 글로 보여 줘요 (멈출 수 없는 일은 '기다리기'만)
+    # 일이 도는 동안 바꾸기 창: 이름 없는 일은 아래 진행 알림의 글로 보여 줘요 ('기다리기'를 고르면 끝까지 해요)
     png8 = P(page, "new Promise(r => { const c = document.createElement('canvas'); c.width = c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8); r(c.toDataURL().split(',')[1]); })")
     P(page, """(png => { __potato.settings.set('apiKey', 'k'); const of = window.fetch; window.fetch = (u, o = {}) => String(u).includes('generateContent') ? new Promise(r => setTimeout(() => r(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] }, finishReason: 'STOP' }], usageMetadata: {} }))), 2500)) : of(u, o); })(%r)""" % png8)
     P(page, "__potato.run('ai.editByText')"); page.fill('textarea[aria-label="어떻게 고칠지"]', 'make it blue'); page.click('.dlg-foot >> text=고치기'); page.wait_for_selector('.toast.busy')
     go_to(page, pa); page.wait_for_selector('.dlg >> text=하던 일 1개가 아직 도는 중이에요')
-    t = page.locator('.dlg').inner_text(); assert '지금 도는 일: 제미나이가 그림을 고치는 중이에요.' in t and '내보내기·저장 같은 일' not in t and '멈추고 바꾸기' not in t, t
+    t = page.locator('.dlg').inner_text(); assert '지금 도는 일: 제미나이가 그림을 고치는 중이에요.' in t and '내보내기·저장 같은 일' not in t and '멈추고 바꾸기' in t, t   # 제미나이 일은 멈출 수도 있어요 (멈추고 바꾸기는 gemretry.py에서)
     page.click('.dlg-foot >> text=기다리기'); wait_toast(page, '하던 일이 끝났어요. 이제 다른 작업으로 바꿀 수 있어요.', 10000)
     assert P(page, "__potato.state.project.id") == pc
     # 창을 보는 사이 일이 끝났으면 '기다리기'를 눌렀을 때 바로 알려요

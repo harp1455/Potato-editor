@@ -155,8 +155,13 @@ export const askText = (title, value = '', okLabel = '확인') => new Promise(re
 });
 
 // 오래 걸리는 일의 진행 알림. set(글)으로 바꾸고 done(글)으로 끝내요.
-export function busy(text) {
+// o.stop = true면 '멈추기' 단추가 붙어요. 그때 b.ai를 제미나이 요청의 opt로 넘기면 멈추기와 '다시 하는 중' 글까지 이어져요. b.stopped = 멈췄는지
+export function busy(text, { stop = false } = {}) {
   if (!toastBox) { toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); }
-  const t = h('div.toast.busy', null, text), free = hold(); toastBox.append(t);   // 도는 동안 되돌리기를 쉬어요
-  return { set: s => { t.textContent = s; }, done: (s, kind) => { free(); t.remove(); if (s) toast(s, kind); } };
+  const ctl = new AbortController(), say = h('span.toast-text', null, text); let now = text;
+  const halt = () => { if (ctl.signal.aborted) return; btn.disabled = true; say.textContent = '멈추는 중이에요.'; ctl.abort(); };
+  const btn = stop ? h('button.toast-act', { onclick: halt }, '멈추기') : null;
+  const t = h('div.toast.busy' + (stop ? '.act' : ''), null, say, btn), free = stop ? hold({ title: text, stop: halt }) : hold(); toastBox.append(t);   // 도는 동안 되돌리기를 쉬어요
+  const show = s => { if (!ctl.signal.aborted) say.textContent = s; };
+  return { set: s => { now = s; show(s); }, get stopped() { return ctl.signal.aborted; }, ai: { signal: ctl.signal, onRetry: s => show(s || now) }, done: (s, kind) => { free(); t.remove(); if (s) toast(s, kind); } };
 }
