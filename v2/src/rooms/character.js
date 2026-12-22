@@ -5,7 +5,7 @@ import { imgOnly } from '../ui/aicut.js';
 import { state, commit, canvasOf, ensureFolder, addMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { run } from '../core/cmd.js';
-import { addCmd } from '../core/cmd.js';
+import { addCmd, dropped } from '../core/cmd.js';
 import { flatten, layerFromBlob, view } from './image.js';
 import { openRig, rigSaved, prepareForTrain, trainPacksReady, trainProgress, pipelineInfo } from '../legacy/shim.js';
 import { dialog, toast, busy, confirmBox } from '../ui/overlay.js';
@@ -153,10 +153,10 @@ export const characterRoom = {
           [...c.layers].reverse().map((l, i) => h('div.char-item', null, h('img', { src: state.thumbs.get(l.mediaId) || '', alt: '' }),
             h('div', null, h('b', null, l.name), saved[c.layers.length - 1 - i] ? h('small.saved', null, '하던 작업이 있어요') : h('small', null, (m => m ? `${m.w} × ${m.h}` : '')(mediaOf(l)))),
             h('div.char-btns', null, h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => rigLayer(l) }, saved[c.layers.length - 1 - i] ? '이어서 움직이기' : '이 레이어 움직이기'),
-              h('button.btn', { title: 'AI가 이 그림에서 찾은 사람·관절·윤곽을 보고 틀린 곳을 고쳐 학습 데이터로 모아요', onclick: () => trainLayer(l) }, '정답 고치기')))),
+              dropped('char.train') ? null : h('button.btn', { title: 'AI가 이 그림에서 찾은 사람·관절·윤곽을 보고 틀린 곳을 고쳐 학습 데이터로 모아요', onclick: () => trainLayer(l) }, '정답 고치기')))),
           c.layers.length > 1 && h('div.char-item', null, h('span'), h('div', null, h('b', null, '그림판 전체'), h('small', null, '보이는 레이어를 한 장으로 합쳐서 움직여요. 캐릭터 찾기와 나누기를 AI가 알아서 해요.')), h('button.btn', { onclick: rigCanvas }, '전체로 움직이기'))),
         h('p.lead', null, '처음 열 때 AI 팩(배경 지우기, AI 지우개, 캐릭터 움직이기 등)을 받아야 해요. 만든 움직임은 영상(MP4)이나 움짤(WebP, GIF)로 저장하거나, 영상 작업실로 보내 다른 장면과 이어 붙일 수 있어요.'),
-        h('div.char-steps', null,
+        dropped('char.train') ? null : h('div.char-steps', null,
           step(4, 'AI 정답 고치기 (학습 데이터)', "AI가 틀린 곳을 직접 고쳐 두면, 나중에 내 그림에 맞게 AI를 더 가르칠 수 있어요. 위 레이어 줄의 '정답 고치기'를 누르면 AI가 찾은 사람·관절·윤곽이 열려요. 그림과 정답은 이 컴퓨터에만 저장돼요.",
             h('div.char-btns', null, c && c.layers.length > 1 ? h('button.btn', { onclick: trainCanvas }, '그림판 전체로') : null, h('button.btn', { onclick: () => openTrainList() }, '학습 데이터 모음…')))));
     };

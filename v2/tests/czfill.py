@@ -83,7 +83,7 @@ with sync_playwright() as pw:
     assert P(page, "[__potato.keys.keysOf('tool.cfill'), __potato.keys.keysOf('tool.fill')]") == ['Shift+K', 'G']   # G는 그대로 채우기(페인트통)
     assert P(page, "__potato.cmds().filter(c => c.keys === 'Shift+K' && (!c.room || c.room === 'image')).map(c => c.id)") == ['tool.cfill']
     show('고리'); focus(); page.keyboard.press('Shift+K'); assert P(page, "__potato.image.view.tool") == 'cfill'
-    bar = page.locator('.optbar').inner_text()
+    bar = page.locator('.optbar').text_content()   # 화면이 좁으면 이름 일부는 숨어요 (tests/polish.py)
     for t in ['흰칠 채우기', '경계로 볼 것', '허용 범위', '틈 메우기', '경계 넘치기']: assert t in bar, bar
     assert page.locator('.tool[aria-label="흰칠 채우기 (Shift + K)"]').count() == 1
     page.select_option('.optbar select[aria-label="경계로 볼 것"]', 'white'); page.wait_for_timeout(100)

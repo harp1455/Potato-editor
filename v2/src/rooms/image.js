@@ -4,7 +4,7 @@ import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
-import { state, commit, emit, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
+import { state, commit, emit, onChange, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
 import { fromDrop, fromPicker, isImage, isAvFile, clearStealth, download, saveFiles } from '../core/files.js';
@@ -115,11 +115,17 @@ function cornerHit(l, p) {
   return null;
 }
 
+// 위쪽 줄이 좁을 때만 빼는 글자: '가장자리 부드럽게' → '부드럽게', '가리기 붓 (수동 흰칠)' → '가리기 붓'
+const CUTS = { '가장자리 부드럽게': '가장자리 ', '경계로 볼 것': '로 볼 것', '경계 넘치기': '경계 ', '손떨림 보정': ' 보정' };
+function cutName(e) {
+  const t = e.textContent, x = CUTS[t] || (t.match(/ \(.*\)$/) || [])[0]; if (!x) return;
+  const i = t.indexOf(x); e.replaceChildren(t.slice(0, i), h('span.opt-cut', null, x), t.slice(i + x.length));
+}
 export function fit() {
   const c = canvasOf(); if (!c || !wrap) return;
   const W = wrap.clientWidth, H = wrap.clientHeight, pad = 48; if (!W || !H) return;   // 화면에 자리 잡은 뒤에 맞춰요 (크기를 알면 ResizeObserver가 다시 불러요)
   view.zoom = clamp(Math.min((W - pad) / c.w, (H - pad) / c.h), 0.02, 32);
-  view.ox = (W - c.w * view.zoom) / 2; view.oy = (H - c.h * view.zoom) / 2;
+  view.ox = (W - c.w * view.zoom) / 2; view.oy = Math.max(32, (H - c.h * view.zoom) / 2);   // 위쪽은 돌리기 손잡이가 보일 만큼 비워요
   view.fitted = c.id; view.fitSize = c.w + 'x' + c.h; draw();
 }
 // 그림판의 한 자리(x, y, w, h)를 화면 가운데에 크게 보여 줘요 (자동 흰칠이 못 딴 곳 보기)
@@ -1158,6 +1164,17 @@ export const imageRoom = {
     tabs.append(strip, tabNav); let shownTab = null;
     strip.addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
     const optbar = h('div.optbar');
+    // 위쪽 줄이 화면보다 길면: 막대를 줄이고(t1) → 이름을 줄이고(t2) → 그래도 넘치면 오른쪽 끝에 넘기기 단추를 붙여요
+    const more = h('button.opt-more', { 'aria-label': '가려진 칸 보기', title: '가려진 칸 보기', onclick: () => { optbar.scrollLeft = optEnd() ? 0 : optbar.scrollLeft + optbar.clientWidth - 60; } }, icon('chevron', 12));
+    const optEnd = () => optbar.scrollLeft + optbar.clientWidth >= optbar.scrollWidth - 2;
+    optbar.addEventListener('scroll', () => more.classList.toggle('end', optEnd()));
+    const fitOpt = () => {
+      more.remove(); optbar.classList.remove('t1', 't2'); if (!optbar.clientWidth) return;
+      const over = () => optbar.scrollWidth > optbar.clientWidth + 1;
+      for (const t of ['t1', 't2']) if (over()) optbar.classList.add(t);
+      if (over()) { optbar.append(more); more.classList.toggle('end', optEnd()); }
+    };
+    let optW = 0; const optRo = new ResizeObserver(() => { if (optbar.clientWidth !== optW) { optW = optbar.clientWidth; fitOpt(); } }); optRo.observe(optbar);
     cv = h('canvas.viewport', { tabindex: '0', 'aria-label': '그림판' }); ctx = cv.getContext('2d'); checker = null;
     const empty = h('div.empty-room', null,
       h('h2', null, '그림을 여기에 끌어다 놓으세요'),
@@ -1331,7 +1348,7 @@ export const imageRoom = {
       if (key !== optKey) {
         optKey = key;
         optbar.replaceChildren(...(!key ? [] : [
-          h('span.opt-name', null, t.id === 'crop' && lvOn ? '수평 맞추기' : t.title),
+          h('span.opt-name', null, t.id === 'crop' && lvOn ? '수평 맞추기' : (TOOLS.find(x => x.id === shownTool()) || t).title),
           t.id === 'eyedrop' && h('span.opt-hint', null, `누른 자리 색을 ${{ brush: '붓', shape: '도형', text: '글자', cover: '흰칠' }[view.eyeFor || 'brush']} 색으로 써요.`),
           t.id === 'wand' && range('허용 범위', 'tol', 1, 100, 20, ''),
           t.id === 'wand' && h('label.check', null, h('input', { type: 'checkbox', checked: opt('contig', true), onchange: e => setOpt('contig', e.target.checked) }), '이어진 곳만'),
@@ -1388,8 +1405,9 @@ export const imageRoom = {
             h('button.btn.small', { onclick: () => run('sel.invert') }, '반대로'),
             h('button.btn.small', { onclick: () => run('sel.none') }, '고르기 풀기')] : []),
         ].filter(Boolean)));
+        optbar.querySelectorAll('.opt-name, .opt > span:first-child').forEach(cutName);
+        optbar.hidden = !key; optbar.scrollLeft = 0; fitOpt();
       }
-      optbar.hidden = !key;
       const qOld = wrap.querySelector('.quickbar'), qNew = c ? quickBar() : null;   // 같은 레이어면 단추만 바꿔요 (나타나는 움직임이 다시 돌지 않게)
       if (qOld && qNew && qOld.dataset.lid === qNew.dataset.lid) qOld.replaceChildren(...qNew.childNodes); else { if (qOld) qOld.remove(); if (qNew) wrap.append(qNew); }
       empty.hidden = !!c; cv.hidden = !c; ringCv.hidden = !c;
@@ -1397,7 +1415,7 @@ export const imageRoom = {
       if (c && (view.fitted !== c.id || view.fitSize !== c.w + 'x' + c.h)) fit(); else draw();   // 그림판 크기가 바뀌면(자르기·크기를 되돌렸을 때 등) 다시 맞춰요
     };
     update();
-    return { update, destroy: () => { ro.disconnect(); if (editor) editor.blur(); cv = null; wrap = null; ringCv = null; } };
+    return { update, destroy: () => { ro.disconnect(); optRo.disconnect(); if (editor) editor.blur(); cv = null; wrap = null; ringCv = null; } };
   },
   status() {
     const c = canvasOf(), l = layerOf(), G = l && pickedGroup();
@@ -1520,13 +1538,16 @@ export function editText(l, p) {
 function coachCover() {
   if (settings.get('coachCover')) return;
   setTimeout(() => {
-    const b = document.querySelector('.tool[data-tool="cover"]'); if (!b || document.querySelector('.coach')) return;
+    const b = document.querySelector('.tool[data-tool="cover"]'); if (!b || view.tool !== 'cover' || document.querySelector('.coach')) return;
     const r = b.getBoundingClientRect(), box = h('div.coach', { role: 'dialog', 'aria-label': '가리기 붓 안내', style: `left:${r.right + 10}px;top:${Math.max(8, r.top - 8)}px` },
       h('b', null, '가리기 붓 (수동 흰칠)'),
       '칠하거나 끌어서 흰칠·모자이크·흐리게로 가려요. 위쪽 줄에서 가리는 방식과 모양을 골라요. 오른쪽 AI 칸의 \'가리기\' 묶음에도 같은 단추와 자동 흰칠이 있어요.',
       h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => done() }, '알겠어요')));
     // 안내는 그림을 가리지 않아요(눌러도 아래로 지나가요). 다른 곳을 누르거나 Esc를 누르면 닫히고 다시 안 떠요
-    const done = () => { settings.set('coachCover', true); box.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', esc, true); };
+    const bye = () => { off(); box.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', esc, true); };
+    const done = () => { settings.set('coachCover', true); bye(); };
+    // 다른 작업실·도구로 가면 따라가지 않아요 (안 읽고 갔으면 다음에 가리기 붓을 고를 때 한 번 더)
+    const off = onChange(() => { if (view.tool !== 'cover' || settings.get('room') !== 'image') bye(); });
     const away = e => { if (!box.contains(e.target)) done(); }, esc = e => { if (e.key === 'Escape') done(); };
     addEventListener('pointerdown', away, true); addEventListener('keydown', esc, true);
     document.body.append(box);
