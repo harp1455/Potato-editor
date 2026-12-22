@@ -7,7 +7,7 @@ import { state, commit, hold, ensureFolder, patchMedia, mediaBlob, uid, folders,
 import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
 import { addFile, usedIds } from '../core/library.js';
-import { byName } from '../core/files.js';
+import { byName, hasMeta, stripMeta } from '../core/files.js';
 import { logErr } from '../core/errlog.js';
 import { r2Client, pool, IMG_EXT, extOfKey, TYPES, endpointOf, blobHash, isPic, picExt, isBare, sniff } from '../core/r2.js';
 import { profiles, profileById, currentProfile, setCurrent, saveProfile, removeProfile, setSecret, getSecret, hasVault, clientOf } from '../core/r2vault.js';
@@ -366,13 +366,14 @@ function editedCanvases(pfId, bucket, src) {
   return out;
 }
 // 보관함 그림 하나를 올릴 때 쓸 것 (폴더 나눠 올리기에서 써요): 고친 그림판이 있으면 처리본, 자동 흰칠을 확인하기 전이면 보류 까닭
-export async function mediaOut(m) {
+// keepNai를 주면 배포 창의 'NAI 정보' 대신 그것을 따라요
+export async function mediaOut(m, keepNai = null) {
   const c = [...state.project.canvases].reverse().find(x => x.src === m.id && !pristine(x, m));
   if (!c) return { edited: false, held: '', make: () => mediaBlob(m.id) };
   if (c.czr && !c.czr.ok) return { edited: true, held: `그림판 '${c.name}'의 자동 흰칠을 아직 확인하지 않았어요 (검수 대기)`, make: null };
   const { flatten, bake } = await import('../rooms/image.js'), o = settings.get('r2DeployOpt') || {}, ext = extOfKey(m.name || '') || (m.r2 && m.r2.x) || 'png';
   if (!/^(png|jpe?g|webp)$/.test(ext)) return { edited: true, held: '이 형식은 고친 그림을 올릴 수 없어요 (PNG·JPG·WebP만)', make: null };
-  return { edited: true, held: '', make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), ext, 1, o.q || 92, o.meta === 'keep')).blob; } };
+  return { edited: true, held: '', make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), ext, 1, o.q || 92, keepNai === null ? o.meta === 'keep' : keepNai)).blob; } };
 }
 // 배포할 수 있는 원본 폴더들: 가져온 그림이 든 맨 위 폴더와 그 아래 폴더
 function sourceChoices(pfId, bucket) {
@@ -502,7 +503,7 @@ export function r2Deploy(init = {}) {
             h('button.btn.small', { title: 'DH2, DH3처럼 비어 있는 다음 번호 폴더를 찾아요', onclick: () => { dstTouched = false; suggest(); } }, '다음 빈 번호')),
           !over && sel('only', '올릴 것', [['all', '모두'], ['changed', '바뀐 것만 (지난번에 올린 그대로면 건너뛰어요)']], () => draw()),
           !over && O.only !== 'changed' && sel('clash', '대상에 이미 있으면', [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']]),
-          sel('meta', 'NAI 정보', [['strip', '고친 그림에서는 지우기'], ['keep', '고친 그림에도 남기기 (PNG·WebP)']]),
+          sel('meta', 'NAI 정보', [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기기 (내려받은 누구나 볼 수 있어요)']]),
           !B && h('label.field', null, h('span.field-name.r2-w', null, '화질 (JPG·WebP)'), h('input.num', { type: 'number', min: 50, max: 100, value: O.q, 'aria-label': '화질', 'data-k': 'q', onchange: e => { O.q = Math.max(50, Math.min(100, Math.round(+e.target.value || 92))); e.target.value = O.q; keepOpt(); } })),
           h('div.r2-row', null,
             !over && chk('copyRest', '손대지 않은 그림도 복사해서 폴더를 빠짐없이 만들기', '끄면 고친 그림만 올라가요'),
@@ -513,7 +514,7 @@ export function r2Deploy(init = {}) {
           !B && h('div.r2-row', null, h('button.btn.small', { 'data-act': 'codes', title: '그림을 폴더(영문 코드)로 나눠 올리고, 그 구조에 맞는 프롬프트를 함께 만들어 복사해요', onclick: async () => { d.close(); (await import('./imgcodes.js')).codesDialog({ pf: O.pf, dir: O.src }); } }, '폴더 나눠 올리기 (프롬프트 함께)…'), h('span.r2-note', null, '이미지 코드를 폴더로 나누고 프롬프트까지 맞춰요')),
           h('div.r2-row', null, h('span.dlg-text', null, '프리셋'), h('select.text', { 'aria-label': '프리셋', 'data-k': 'preset', onchange: e => { const p = presets().find(x => x.id === e.target.value); presetId = p ? p.id : ''; if (p) { Object.assign(O, Object.fromEntries(PRESET_KEYS.map(k => [k, p[k]]))); dstTouched = !!p.dst; setPair(O.pf, O.bucket, true); } } }, [h('option', { value: '' }, '고르지 않음'), ...presets().map(p => h('option', { value: p.id, selected: p.id === presetId }, p.name))]),
             h('button.btn.small', { 'data-act': 'savePreset', onclick: savePreset }, '프리셋으로 저장…'))),
-        h('p.dlg-text', { 'data-k': 'edn' }, B ? `일괄 처리 결과 가운데 이 폴더의 처리본은 ${ed.size}장이에요.${B.held.size ? ` 처리하지 못한 ${B.held.size}장은 보류돼요.` : ''}` : `이 폴더에서 고친 그림은 지금 ${ed.size}장이에요 (그 그림에서 연 그림판을 손본 것).` + (over ? '' : ' 고친 그림은 처리본을, 나머지는 R2 안에서 원본을 그대로 복사해요.')),
+        h('p.dlg-text', { 'data-k': 'edn' }, B ? `일괄 처리 결과 가운데 이 폴더의 처리본은 ${ed.size}장이에요.${B.held.size ? ` 처리하지 못한 ${B.held.size}장은 보류돼요.` : ''}` : `이 폴더에서 고친 그림은 지금 ${ed.size}장이에요 (그 그림에서 연 그림판을 손본 것).` + (over ? '' : ' 고친 그림은 처리본을, 나머지는 R2 안에서 원본을 복사해요. 나머지에 NAI 정보가 있으면 지운 그림을 올려요.')),
         stat);
       goBtn.textContent = '무엇이 올라가는지 보기'; goBtn.disabled = false;
     } else {
@@ -569,12 +570,25 @@ export function r2Deploy(init = {}) {
           edited.set(key, { name: `그림판 '${c.name}'`, ext: extOfKey(key) ? '' : (mine.get(key) || { r2: {} }).r2.x || '', sig: `c:${sigOf(c)}:${O.q}:${O.meta}`, make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), extOfKey(key) || (mine.get(key) || { r2: {} }).r2.x || '', 1, O.q, O.meta === 'keep')).blob; } });
         }
       }
+      // 손대지 않은 그림도 NAI 정보가 들어 있으면 R2 안 복사 대신, 프롬프트를 지운 그림을 올려요. 가져오지 않은 그림은 볼 수 없어서 수만 알려요
+      let blind = 0;
+      if (O.meta !== 'keep' && O.mode !== 'over' && O.copyRest) {
+        const rest = objects.filter(o => isPic(o) && !edited.has(o.key) && !held.has(o.key)); let n = 0;
+        await pool(rest, 4, async o => {
+          const m = mine.get(o.key); tell(`NAI 정보가 든 그림을 찾는 중이에요. ${++n} / ${rest.length}`);
+          if (!m || !sameAsRemote(m, o.etag)) { blind++; return; }
+          const b = await mediaBlob(m.id); if (!b || !await hasMeta(b)) return;
+          edited.set(o.key, { name: 'NAI 정보 지움', ext: extOfKey(o.key) ? '' : m.r2.x || '', sig: `s:${o.etag}`, make: async () => stripMeta(await mediaBlob(m.id)) });
+        });
+      }
       const dstNow = O.mode === 'over' ? O.src : O.dst;
       const last = new Map([...mine].filter(([, m]) => m.r2.out).map(([k, m]) => [k, m.r2.out]));
       rows = planDeploy({ mode: O.mode, only: O.mode === 'over' ? 'all' : O.only, src: O.src, dst: O.dst, objects, edited, held, notes, existing: new Map(there.map(o => [o.key, o])), last, clash: O.only === 'changed' ? 'over' : O.clash, copyRest: O.copyRest, noExt: O.noExt, backup: O.mode === 'over' && O.backup ? backupStamp() : '' });
       check = null; pubNote = ''; phase = 'plan';
       const c = planCount(rows);
-      tell(O.mode === 'over' ? `고친 그림 ${c.put}장을 원본 자리에 덮어써요.${O.backup ? ' 덮어쓰기 전에 원본을 백업 폴더에 복사해 둬요.' : ' 백업을 꺼 두어서 덮어쓴 원본은 되돌릴 수 없어요.'}` : !(c.put + c.copy) ? '올릴 것이 없어요. 모두 지난번에 올린 그대로이거나 대상에 이미 있어요.' : there.length ? `대상 폴더에 이미 파일 ${there.length}개가 있어요. ${O.only === 'changed' ? '바뀐 것만 올려요.' : O.clash === 'over' ? '같은 이름은 덮어써요.' : '같은 이름은 건너뛰어요.'}` : '대상 폴더는 새로 만들어져요.'); draw();
+      tell(O.mode === 'over' ? `고친 그림 ${c.put}장을 원본 자리에 덮어써요.${O.backup ? ' 덮어쓰기 전에 원본을 백업 폴더에 복사해 둬요.' : ' 백업을 꺼 두어서 덮어쓴 원본은 되돌릴 수 없어요.'}` : !(c.put + c.copy) ? '올릴 것이 없어요. 모두 지난번에 올린 그대로이거나 대상에 이미 있어요.' : there.length ? `대상 폴더에 이미 파일 ${there.length}개가 있어요. ${O.only === 'changed' ? '바뀐 것만 올려요.' : O.clash === 'over' ? '같은 이름은 덮어써요.' : '같은 이름은 건너뛰어요.'}` : '대상 폴더는 새로 만들어져요.');
+      if (blind) stat.textContent += ` 보관함에 가져오지 않은 그림 ${blind}장은 R2 안에서 그대로 복사해서, 프롬프트가 들어 있으면 남아요.`;
+      draw();
       if (auto) { auto = false; if (!c.hold && !c.overOther && O.mode !== 'over' && c.put + c.copy) start(true); else if (c.put + c.copy || c.hold) tell('바로 배포하지 않고 멈췄어요. 보류나 덮어쓰기가 있어서 한 번 보고 시작해 주세요.', 'err'); }   // 지난번에 내가 올린 파일을 새 처리본으로 바꾸는 것은 물어보지 않아요   // 처리 뒤 바로 배포: 걸리는 것이 없을 때만
     } catch (e) { tell(say(e), 'err'); goBtn.disabled = false; auto = false; }
   }
@@ -731,6 +745,7 @@ export function registerR2Cmds() {
   addCmd({ id: 'r2.deploy', title: 'R2로 배포…', menu: '파일', group: 'r2', words: 'cloudflare 클라우드플레어 원격 버킷 올리기 업로드 재배포 덮어쓰기 naip 에셋', enabled: () => r2Media().length > 0, run: () => r2Deploy() });
   addCmd({ id: 'codes.open', title: '이미지 코드 폴더 정리… (폴더 나눠 올리기·프롬프트)', menu: '파일', group: 'r2', words: 'cloudflare 에셋 코드 폴더 분류 번호 넘버링 프롬프트 프로토콜 상황코드 감정 업로드 올리기', run: async () => (await import('./imgcodes.js')).codesDialog() });
   addCmd({ id: 'r2.status', title: 'R2 현황… (바뀐 원본·검수·배포 상태)', menu: '파일', group: 'r2', words: 'cloudflare 동기화 변경 감지 갱신 백업 되돌리기 복원 상태', enabled: () => r2Media().length > 0, run: () => r2Status() });
+  addCmd({ id: 'r2.meta', title: 'R2에서 프롬프트가 남은 그림 찾기…', menu: '파일', group: 'r2', words: 'cloudflare nai 정보 메타데이터 지우기 유출 검사 exif', run: async () => (await import('./r2meta.js')).r2MetaDialog() });
   addCmd({ id: 'r2.presets', title: 'R2 배포 프리셋…', menu: '파일', group: 'r2', words: 'cloudflare 반복 자동 설정 묶음 preset', run: () => r2Presets() });
   addCmd({ id: 'r2.settings', title: 'R2 연결 설정…', menu: '파일', group: 'r2', words: 'cloudflare 클라우드플레어 키 버킷 계정 access key secret', run: () => r2Settings() });
   cacheTrim().catch(() => {});

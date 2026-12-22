@@ -5,7 +5,7 @@ import { toast, dialog, confirmBox } from './overlay.js';
 import { state } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { NS } from '../core/brand.js';
-import { download, makeZip, saveFiles, fromPicker, fromDrop, appApi } from '../core/files.js';
+import { download, makeZip, saveFiles, fromPicker, fromDrop, appApi, stripMeta, extFor } from '../core/files.js';
 import * as C from '../core/imgcodes.js';
 import { profiles, profileById, currentProfile } from '../core/r2vault.js';
 import { normPrefix } from '../core/r2deploy.js';
@@ -40,7 +40,7 @@ export function codesDialog(init = {}) {
   const P = new Map();            // 에셋 id → 겹쳤을 때 고른 차례
   let lost = [];                  // 못 맞춘 그림
   const urls = [];
-  const U = { only: 'changed', clash: 'skip', backup: false, checkUrl: true, ...(settings.get('codeUp') || {}) };
+  const U = { only: 'changed', clash: 'skip', backup: false, checkUrl: true, meta: 'strip', ...(settings.get('codeUp') || {}) };
   const body = h('div.ic'), stat = h('p.dlg-text.r2-status', { role: 'status' });
   const d = dialog({ title: '이미지 코드 폴더 정리', wide: true, dismiss: false, body, buttons: [{ label: '닫기', run: () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } } }], onClose: () => { urls.forEach(u => URL.revokeObjectURL(u)); } });
   d.el.classList.add('r2-dlg', 'r2-big', 'ic-dlg');
@@ -279,7 +279,9 @@ export function codesDialog(init = {}) {
   }
 
   // ③ R2에 올리기
-  const keepU = () => settings.set('codeUp', { only: typeof U.only === 'number' ? 'changed' : U.only, clash: U.clash, backup: U.backup, checkUrl: U.checkUrl });
+  const keepU = () => settings.set('codeUp', { only: typeof U.only === 'number' ? 'changed' : U.only, clash: U.clash, backup: U.backup, checkUrl: U.checkUrl, meta: U.meta });
+  // 밖으로 나가는 그림: NAI가 그림 속에 적어 둔 프롬프트를 지워요 (남기기를 고르면 원본 그대로). 지우다 실패하면 그 그림은 올리지 않아요
+  const outOf = async s => { const b = await s.get(); return !b || U.meta === 'keep' ? b : stripMeta(b); };
   async function makePlan() {
     if (C.pending(T).length) { toast('확정하지 않은 변경이 있어요. \'① 폴더 나누기\'에서 먼저 확정해 주세요.', 'err'); return; }
     const dir = normPrefix(T.r2.dir); if (!dir) { tell('작품 폴더를 적어 주세요.', 'err'); return; }
@@ -290,7 +292,7 @@ export function codesDialog(init = {}) {
       for (const a of T.assets) {
         const l = F.get(a.id) || []; if (!l.length || a.gone) continue;
         const s = chosen(a.id); if (!s) { local.set(a.id, { many: l.length }); continue; }
-        if (s.media) { const o = await mediaOut(s.media); s.get = o.make; local.set(a.id, { name: s.name + (o.edited ? ' (고친 그림)' : ''), held: o.held }); }
+        if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep'); s.get = o.make; local.set(a.id, { name: s.name + (o.edited ? ' (고친 그림)' : ''), held: o.held }); }
         else local.set(a.id, { name: s.name });
       }
       rows = C.planUpload(T, { dir, only: U.only, local, remote, clash: U.clash }); for (const r of rows) r.img = true;
@@ -301,7 +303,7 @@ export function codesDialog(init = {}) {
     const sum = C.planSum(rows);
     if (sum.over && !await confirmBox('덮어쓰기', `R2에 이미 있는 파일 ${sum.over}개를 덮어써요. 되돌릴 수 없어요.`, '덮어쓰기', true)) return;
     run = new AbortController(); phase = 'run'; draw();
-    await C.runUpload(client, rows, { blobOf: r => chosen(r.id).get(), signal: run.signal, onStep: () => drawRows() });
+    await C.runUpload(client, rows, { blobOf: r => outOf(chosen(r.id)), signal: run.signal, onStep: () => drawRows() });
     const stopped = run.signal.aborted; run = null;
     const now = Date.now();
     for (const r of rows) { const a = T.assets.find(x => x.id === r.id); if (!a) continue; if (r.state === 'ok') { a.up = 'yes'; a.upAt = now; } else if (r.state === 'skip' && r.have && a.up !== 'redo') a.up = 'yes'; }
@@ -323,7 +325,7 @@ export function codesDialog(init = {}) {
     const dir = dirNow(), local = new Map(); for (const a of T.assets) { const s = chosen(a.id); if (s && !a.gone) local.set(a.id, { name: s.name }); }
     const plan = C.planUpload(T, { dir, only: U.only, local, remote: [], clash: 'over' }).filter(r => r.how === 'put'), files = [];
     if (!plan.length) { toast('내보낼 그림이 없어요. \'② 그림 맞추기\'에서 그림을 넣어 주세요.'); return; }
-    for (const r of plan) { const s = chosen(r.id); if (s.media && !s.get) { const o = await mediaOut(s.media); if (o.held) continue; s.get = o.make; } const b = await s.get(); if (b) files.push({ name: r.to + (T.suffix ? '' : (s.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0]), blob: b }); }
+    for (const r of plan) { const s = chosen(r.id); if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep'); if (o.held) continue; s.get = o.make; } const b = await outOf(s); if (b) files.push({ name: T.suffix ? r.to : extFor(r.to + (s.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0], b.type), blob: b }); }
     files.push({ name: `${T.name}-대응표.csv`, blob: new Blob([C.toCsv(T)], { type: 'text/csv' }) }, { name: `${T.name}-변경안내.txt`, blob: new Blob([C.changeNote(T, plan, dir)], { type: 'text/plain' }) });
     const how = appApi() ? await saveFiles(files, `${T.name}.zip`) : (await download(await makeZip(files), `${T.name}.zip`), 'zip');
     if (how) { for (const rd of T.rounds) rd.out = true; keep(); toast(`그림 ${plan.length}장과 대응표, 변경 안내문을 내보냈어요.`); }
@@ -348,6 +350,7 @@ export function codesDialog(init = {}) {
         field('확장자', h('input.text', { type: 'text', value: T.suffix, placeholder: '예: .webp', 'aria-label': '확장자', 'data-k': 'suffix', spellcheck: 'false', disabled: !T.suffix && noExt, onchange: e => setSuffix(e.target.value.trim().replace(/^(?=[A-Za-z0-9])/, '.')) }),
           h('label.check', { title: '그림 이름에 확장자를 붙이지 않고 올려요 (DH/A/01). 파일 종류 정보는 그대로 붙어서 주소를 열면 그림으로 보여요' }, h('input', { type: 'checkbox', 'data-k': 'noExt', checked: !T.suffix && noExt, onchange: e => { noExt = e.target.checked; if (noExt) setSuffix(''); else draw(); } }), '확장자 없이 올리기')),
         extWarn(),
+        field('NAI 정보', h('select.text', { 'aria-label': 'NAI 정보', 'data-k': 'meta', title: 'NAI는 그림 파일 속에 프롬프트를 적어 둬요. 남기고 올리면 그림을 내려받은 사람이 프롬프트를 볼 수 있어요', onchange: e => { U.meta = e.target.value; keepU(); } }, [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기고 올리기 (내려받은 누구나 볼 수 있어요)']].map(([v, t]) => h('option', { value: v, selected: U.meta === v }, t)))),
         field('올릴 것', h('select.text', { 'aria-label': '올릴 것', 'data-k': 'only', onchange: e => { U.only = /^\d+$/.test(e.target.value) ? +e.target.value : e.target.value; keepU(); } }, [['changed', `바뀐 것만 (아직 안 올린 ${left}개)`], ['all', '전체'], ...T.rounds.map((r, i) => [String(i + 1), `${i + 1}회차 분 (${r.changes.length}건)`])].map(([v, t]) => h('option', { value: v, selected: String(U.only) === v }, t)))),
         field('같은 이름이 있으면', h('select.text', { 'aria-label': '같은 이름이 있으면', 'data-k': 'clash', onchange: e => { U.clash = e.target.value; keepU(); } }, [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']].map(([v, t]) => h('option', { value: v, selected: U.clash === v }, t)))),
         h('div.r2-row', null,

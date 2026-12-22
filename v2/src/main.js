@@ -24,6 +24,8 @@ import { registerAiCmds, packsPane, jobChip } from './ui/aitools.js';
 import { openFontStore, loadMyFonts } from './ui/fontstore.js';
 import { registerNaiInfo } from './ui/naiinfo.js';
 import { registerApiCost } from './ui/apicost.js';
+import { registerAutoBackup, startAutoBackup, backupPane } from './ui/autobackup.js';
+import { askPersist } from './core/persist.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
 import { costOf, money, won, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
@@ -64,6 +66,7 @@ function registerCmds() {
   // 작업을 파일로: 백업 ZIP(그림까지 통째로)으로 남기고, 다른 컴퓨터나 나중에 들여와요. 8.x 작업 파일은 새 작업으로 가져와요
   addCmd({ id: 'file.backup', title: '이 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 작업 파일', run: () => backup([state.project.id]) });
   addCmd({ id: 'file.backupAll', title: '모든 작업 백업…', menu: '파일', group: 'import', words: '내보내기 저장 zip 옮기기 전체', run: () => backup(null) });
+  registerAutoBackup(() => settingsDialog('backup'));
   addCmd({ id: 'file.restore', title: '백업 들여오기…', menu: '파일', group: 'import', words: '불러오기 열기 zip 옮기기 되살리기 복원', run: () => pickJobs('.zip,application/zip') });
   // 작업(보관함·그림판·페이지·장면)을 이 컴퓨터에 저장해요. 이미지 작업실에서 그림판이 있으면 Ctrl+S는 '고친 그림판 모두 저장'(그림 파일)이 먼저라 메뉴에 키를 적지 않아요
   addCmd({ id: 'file.save', title: '지금 저장', menu: '파일', keys: 'Ctrl+S', words: '작업 저장 이 컴퓨터', showKeys: () => { const k = keysOf('file.save'), r = settings.get('room'); return k && cmds().some(o => o.id !== 'file.save' && roomOfCmd(o) === r && keysOf(o.id) === k && canRun(o)) ? '' : k; }, run: async () => { if (await saveNow()) toast('저장했어요. 평소에는 고칠 때마다 알아서 저장돼요. 파일로 따로 남기려면 파일 메뉴의 이 작업 백업을 써요.'); else if (!state.saveErr) toast('저장하는 동안 내용이 바뀌었어요. 자동 저장이 끝날 때까지 기다려 주세요.'); else toast('저장하지 못했어요. 저장 공간이 모자라거나 막혀 있을 수 있어요. 파일 메뉴의 \'이 작업 백업\'으로 작업을 파일로 따로 남겨 두세요. (' + state.saveErr + ')', 'err'); } });
@@ -902,7 +905,7 @@ function keysPane() {
   ];
 }
 function settingsDialog(tab = 'screen') {
-  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
+  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['backup', '백업'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
   const nav = h('div.set-nav', { role: 'tablist' }), pane = h('div.set-pane');
   const d = dialog({ title: '설정', wide: true, body: h('div.set', null, nav, pane), buttons: [{ label: '닫기', primary: true }] , onClose: stopKeyWait });
   const radio = (name, cur, opts, on) => h('div.choice', { role: 'radiogroup' }, opts.map(([v, title, desc]) => h('label.choice-item' + (v === cur ? '.on' : ''), null,
@@ -942,6 +945,7 @@ function settingsDialog(tab = 'screen') {
       ];
     },
     keys: () => keysPane(),
+    backup: () => backupPane(() => tab === 'backup' && pane.isConnected && show('backup')),
     lab: () => [
       h('p.set-note', null, '아직 다듬는 중인 기능이에요. 켜면 그 기능이 메뉴·AI 칸·명령 찾기에 나타나고, 끄면 화면 어디에도 보이지 않아요. 작업에 넣어 둔 결과는 끄더라도 그대로 남아요.'),
       ...LAB.map(l => h('label.lab-item', null,
@@ -987,6 +991,7 @@ async function start() {
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
   renderChrome(); mountRoom(); refresh();
   onChange(refresh); onTick(renderStatus);
+  const guard = () => { if (!isBlank()) { askPersist(); off(); } }, off = onChange(() => guard()); guard(); startAutoBackup();   // 작업이 생기면 저장 공간 보호를 한 번 부탁하고, 때가 되면 자동 백업을 해요
   settings.on(k => {
     if (k === 'room' || k === 'lab' || k === 'keys' || k === 'statusBar') renderChrome();
     if (k === 'statusBar') dispatchEvent(new Event('resize'));
@@ -1043,6 +1048,7 @@ async function start() {
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
   Promise.all([import('./ui/r2.js'), import('./core/r2.js'), import('./core/r2vault.js'), import('./core/r2deploy.js'), import('./core/r2cache.js')]).then(([ui, api, vault, deploy, cache]) => { window.__potato.r2 = { ui, api, vault, deploy, cache }; });   // R2 (시험용)
   Promise.all([import('./core/imgcodes.js'), import('./ui/imgcodes.js')]).then(([core, ui]) => { window.__potato.codes = { core, ui }; });   // 이미지 코드 폴더 정리 (시험용)
+  import('./ui/autobackup.js').then(f => { window.__potato.autoBackup = f; }); import('./core/backup.js').then(f => { window.__potato.backup = f; });   // 자동 백업 (시험용)
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)
