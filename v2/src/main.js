@@ -27,9 +27,9 @@ import { registerApiCost } from './ui/apicost.js';
 import { registerAutoBackup, startAutoBackup, backupPane } from './ui/autobackup.js';
 import { askPersist } from './core/persist.js';
 import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core/files.js';
-import { costOf, money, won, totals, krw } from './core/cost.js';
+import { costOf, money, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
-import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageClear, setUseTag } from './api/gemini.js';
+import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -229,7 +229,6 @@ function renderStatus() {
   const r = roomOf();
   const parts = (r.status ? r.status() : []).map(t => h('span.st-cell', null, t));
   const zoom = r.zoomText && r.zoomText();
-  const month = totals(gemLog()).month;
   els.status.replaceChildren(...[
     settings.get('hints') ? h('span.st-hint', null, r.hint ? r.hint() : '') : h('span.grow'),
     ...parts,
@@ -237,7 +236,6 @@ function renderStatus() {
     jobChip(),   // 도는 AI 일 (어느 작업실에서든)
     holdChip(),   // 그 밖에 되돌리기를 쉬게 하는 일 (백업 등)
     h('span.st-cell.st-save' + (state.saved ? '' : '.dirty'), null, state.saved ? '저장됨' : state.saveErr ? '저장 못 함' : '저장하는 중'),
-    h('button.st-cell.st-btn', { title: 'API 사용 기록 보기', onclick: () => run('help.usage') }, '이번 달 API ' + won(month)),
   ].filter(Boolean));
 }
 
@@ -769,13 +767,13 @@ function usageCsv(L) {
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${APP_NAME} API 기록 ${new Date().toISOString().slice(0, 10)}.csv`);
 }
 function usageDialog() {
-  const L = gemLog(), T = totals(L);
+  const L = gemLog(), T = totals(usageAll()), more = usageAll().some(r => r.sum);   // 합계는 목록에서 밀려난 것까지 세요
   const rate = h('input.num', { type: 'number', min: 500, max: 3000, step: 10, value: krw(), 'aria-label': '1달러가 몇 원인지', style: 'width:80px', onchange: e => { settings.set('krw', Math.min(3000, Math.max(500, +e.target.value || 1340))); d.close(); usageDialog(); } });
   const byProj = new Map(); for (const r of L) byProj.set(r.proj || '(이름 모름)', (byProj.get(r.proj || '(이름 모름)') || 0) + (costOf(r) || 0));
-  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { usageClear(); } }, ...(L.length ? [{ label: 'CSV로 저장', run: () => { usageCsv(L); return false; } }] : []), { label: '닫기', primary: true }],
+  const d = dialog({ title: 'API 사용 기록', wide: true, buttons: [{ label: '기록 지우기', run: () => { confirmBox('API 사용 기록 지우기', '사용 기록을 모두 지울까요? 이번 달 금액도 0원부터 다시 세요. 실제 청구 금액은 바뀌지 않아요.', '지우기', true).then(v => { if (v) { usageClear(); emit(); } else usageDialog(); }); } }, ...(L.length ? [{ label: 'CSV로 저장', run: () => { usageCsv(L); return false; } }] : []), { label: '닫기', primary: true }],
     body: L.length ? h('div.vid-form', null,
       h('table.plan', null, h('tbody', null, [['오늘', T.day], ['이번 달', T.month], ['전체', T.all]].map(([t, v]) => h('tr', null, h('th', { scope: 'row' }, t), h('td', null, money(v)))))),
-      h('h3.dlg-sub', null, '작업별 합계'),
+      h('h3.dlg-sub', null, more ? '작업별 합계 (최근 500번)' : '작업별 합계'),
       h('table.plan.use-proj', null, h('tbody', null, [...byProj].sort((a, b) => b[1] - a[1]).map(([n, v]) => h('tr', null, h('th', { scope: 'row' }, n), h('td', null, money(v)))))),
       h('p.dlg-text', null, '금액은 제미나이 요금표로 어림한 값이에요. 실제 청구액은 구글이 정해요.'),
       h('label.field', null, h('span.field-name', null, '1달러 ='), rate, h('span.field-unit', null, '원')),
@@ -1037,7 +1035,7 @@ async function start() {
   import('./core/files.js').then(f => { window.__potato.files = f; });
   import('./legacy/shim.js').then(f => { window.__potato.legacyAi = f.legacyAi; });
   import('./core/ai.js').then(f => { window.__potato.ai = f; }); import('./core/packs.js').then(f => { window.__potato.packs = f; });
-  import('./core/select.js').then(f => { window.__potato.sel = f; });
+  import('./core/select.js').then(f => { window.__potato.sel = f; }); import('./core/cost.js').then(f => { window.__potato.cost = f; });
   import('./core/naimeta.js').then(f => { window.__potato.nai = f; });   // 그림에 든 NAI 정보 읽기 (시험용)
   import('./core/ai.js').then(f => { window.__potato.ai = f; });
   import('./core/encode.js').then(f => { window.__potato.enc = f; });

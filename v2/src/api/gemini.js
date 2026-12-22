@@ -16,17 +16,34 @@ export const SAFETY_CATEGORIES = [
 ];
 export const safetyOff = (threshold = 'OFF') => SAFETY_CATEGORIES.map(category => ({ category, threshold }));
 
-// 사용 기록: 요청마다 언제·무엇을·얼마나(토큰) 썼는지 이 컴퓨터에 남겨요 (가장 새것 500개)
-const USE = NS + '.usage';
+// 사용 기록: 요청마다 언제·무엇을·얼마나(토큰) 썼는지 이 컴퓨터에 남겨요 (가장 새것 500개).
+// 500개에서 밀려난 것은 버리지 않고 날짜·모델별 합계(OLD)로 모아 둬요. 그래야 많이 쓴 달에도 이번 달 금액과 예산이 줄지 않아요
+const USE = NS + '.usage', OLD = NS + '.usageOld', KEEP = 500;
 export function usageLog() { try { return JSON.parse(localStorage.getItem(USE) || '[]'); } catch (_) { return []; } }
 // 기록마다 그때 열려 있던 작업 이름을 붙여요 (API 기록의 '작업별 합계'용). 앱이 켜질 때 알려 줘요
 let useTag = () => '';
 export const setUseTag = fn => { useTag = fn; };
-export function logUse(kind, model, usage, extra) {
-  const u = usage || {}, row = { t: Date.now(), proj: (() => { try { return useTag() || ''; } catch (_) { return ''; } })(), kind, model, in: u.promptTokenCount ?? u.total_input_tokens ?? u.input_tokens ?? 0, out: u.candidatesTokenCount ?? u.total_output_tokens ?? u.output_tokens ?? 0, th: u.thoughtsTokenCount ?? u.total_thought_tokens ?? u.total_reasoning_tokens ?? 0, ...(extra || {}) };
-  try { localStorage.setItem(USE, JSON.stringify([row, ...usageLog()].slice(0, 500))); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
+const oldSum = () => { try { const o = JSON.parse(localStorage.getItem(OLD) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (_) { return {}; } };
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function keepSum(rows) {
+  const O = oldSum();
+  for (const r of rows) { if (String(r.kind).startsWith('nai')) continue; const D = O[dayKey(r.t)] || (O[dayKey(r.t)] = {}), a = D[r.model] || (D[r.model] = [0, 0, 0, 0]); a[0] += r.in || 0; a[1] += r.out || 0; a[2] += r.th || 0; a[3] += r.img ?? (/image|banana/.test(r.model) ? r.out || 0 : 0); }
+  localStorage.setItem(OLD, JSON.stringify(O));
 }
-export const usageClear = () => { try { localStorage.removeItem(USE); } catch (_) { /* 없음 */ } };
+// 금액을 셀 때 쓰는 기록 모두: 최근 500개 + 그 앞의 날짜·모델별 합계 (한 줄 = 그날 그 모델)
+export function usageAll() {
+  const old = []; for (const [day, D] of Object.entries(oldSum())) { const [y, m, d] = day.split('-').map(Number), t = new Date(y, m - 1, d).getTime(); for (const [model, a] of Object.entries(D)) old.push({ t, model, in: a[0], out: a[1], th: a[2], img: a[3], sum: true }); }
+  return [...usageLog(), ...old];
+}
+export const usageRaw = () => { try { return [localStorage.getItem(USE) || '', localStorage.getItem(OLD) || '']; } catch (_) { return ['', '']; } };   // 바뀌었는지 보는 용
+// 받은 것 중 그림 토큰 수 (그림은 요금이 글과 달라요)
+const imgTok = u => (u.candidatesTokensDetails || []).filter(d => d && d.modality === 'IMAGE').reduce((a, d) => a + (d.tokenCount || 0), 0);
+export function logUse(kind, model, usage, extra) {
+  const u = usage || {}, row = { t: Date.now(), proj: (() => { try { return useTag() || ''; } catch (_) { return ''; } })(), kind, model, in: u.promptTokenCount ?? u.total_input_tokens ?? u.input_tokens ?? 0, out: u.candidatesTokenCount ?? u.total_output_tokens ?? u.output_tokens ?? 0, th: u.thoughtsTokenCount ?? u.total_thought_tokens ?? u.total_reasoning_tokens ?? 0, ...(imgTok(u) ? { img: imgTok(u) } : {}), ...(extra || {}) };
+  const L = [row, ...usageLog()];
+  try { if (L.length > KEEP) keepSum(L.splice(KEEP)); localStorage.setItem(USE, JSON.stringify(L)); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
+}
+export const usageClear = () => { try { localStorage.removeItem(USE); localStorage.removeItem(OLD); } catch (_) { /* 없음 */ } };
 
 export class ApiError extends Error {
   constructor(code, message, detail) { super(message); this.code = code; this.detail = detail || ''; noteDetail(code, message, detail); }
@@ -84,6 +101,7 @@ export async function generate(kind, model, body, opt = {}) {
     if (e.code === 'bad' && /threshold|OFF|safety_?settings/i.test(e.detail)) j = await http('POST', path, buildBody(kind, body, { ...opt, threshold: 'BLOCK_NONE' }));
     else throw e;
   }
+  if (j.usageMetadata) logUse(kind, model, j.usageMetadata);   // 막히거나 잘린 답도 구글이 요금을 받아서, 답을 살피기 전에 적어요
   const fb = j.promptFeedback && j.promptFeedback.blockReason;
   if (fb) throw new ApiError('blocked', '보낸 내용이 막혔어요. ' + why(fb), fb);
   const c = (j.candidates || [])[0];
@@ -93,7 +111,7 @@ export async function generate(kind, model, body, opt = {}) {
   if (!text && c.finishReason === 'MAX_TOKENS') { if (opt.allowCut) return { text: '', finish: 'MAX_TOKENS', usage: j.usageMetadata || null, raw: j }; throw new ApiError('cut', '답이 길이 제한에 걸려 나오지 못했어요. 한 번에 보내는 양을 줄여서 다시 해 주세요.', 'MAX_TOKENS'); }
   const pic = ((c.content && c.content.parts) || []).some(p => p.inlineData);
   if (!text && !pic && c.finishReason && c.finishReason !== 'STOP') throw new ApiError('blocked', '답을 만들다가 막혔어요. ' + why(c.finishReason), c.finishReason);
-  logUse(kind, model, j.usageMetadata);
+  if (!j.usageMetadata) logUse(kind, model, null);
   return { text, finish: c.finishReason || '', usage: j.usageMetadata || null, raw: j };
 }
 

@@ -1,5 +1,4 @@
 // 상태 줄의 이번 달 API 금액 칸과 한 달 예산 창 (제미나이 요금표로 어림한 금액)
-import { NS } from '../core/brand.js';
 import { h } from './dom.js';
 import { emit } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
@@ -7,14 +6,14 @@ import { settings } from '../core/settings.js';
 import { dialog, toast } from './overlay.js';
 import { statusChips } from './aitools.js';
 import { aiHooks } from '../core/ai.js';
-import { usageLog } from '../api/gemini.js';
+import { usageAll, usageRaw } from '../api/gemini.js';
 import { monthOf, budget, krw } from '../core/cost.js';
 
 // 이번 달 API 금액: 제미나이 요금표로 어림한 원. 예산을 넘으면 빨갛게, 그달에 한 번 알려요
 // 상태 줄은 마우스를 움직일 때마다 다시 그려서, 기록은 바뀌었을 때만 다시 세요 (새 줄은 맨 앞에 붙어요. 달이 바뀌면 다시)
 let memo = { k: '', M: null };
 const won = usd => Math.round(usd * krw()).toLocaleString('ko-KR') + '원';
-function monthNow() { let raw = ''; try { raw = localStorage.getItem(NS + '.usage') || ''; } catch (_) { /* 저장 공간이 막혀 있음 */ } const k = raw.length + '|' + raw.slice(0, 48) + '|' + new Date().getMonth(); if (memo.k !== k) memo = { k, M: monthOf(usageLog()) }; return memo.M; }
+function monthNow() { const [raw, old] = usageRaw(), k = raw.length + '|' + raw.slice(0, 48) + '|' + old + '|' + new Date().getMonth(); if (memo.k !== k) memo = { k, M: monthOf(usageAll()) }; return memo.M; }
 function costChip() {
   const gem = !!String(settings.get('apiKey') || '').trim(), M = monthNow(), b = budget(), over = b > 0 && M.usd * krw() > b;
   if (!gem && !M.usd && !b) return null;   // 제미나이 키가 없고 이번 달에 쓴 것도 없으면 숨겨요
@@ -23,7 +22,7 @@ function costChip() {
     h('span', { style: 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, `API ${won(M.usd)}${b ? ' / ' + b.toLocaleString('ko-KR') + '원' : ''}`));
 }
 export function budgetDialog() {
-  const M = monthOf(usageLog());
+  const M = monthOf(usageAll());
   const inp = h('input.num', { type: 'number', min: 0, step: 1000, value: budget() || '', placeholder: '없음', 'aria-label': '이번 달 예산 (원)', style: 'width:110px' });
   dialog({ title: 'API 금액과 예산',
     body: h('div.vid-form', null,

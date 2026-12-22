@@ -6,7 +6,7 @@ import { logErr } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run } from '../core/cmd.js';
 import { speak, generate, omni, omniPrompt, omniSec, OMNI } from '../api/gemini.js';
-import { estDub, estVid, estText, money, costRun, spentText } from '../core/cost.js';
+import { estDub, estVid, estEdit, estText, money, costRun, spentText } from '../core/cost.js';
 import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
 import { download, saveFiles, clearStealth } from '../core/files.js';
@@ -550,18 +550,20 @@ export async function editByText(src, text, model) {
 }
 function editDialog() {
   const O = { text: '', model: settings.get('imageModel'), ...(settings.get('editByText') || {}) };
-  const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 고칠지', placeholder: '예: 머리를 은색으로 바꿔 줘. 배경을 밤 바다로 바꿔 줘.', value: O.text, oninput: e => { O.text = e.target.value; } });
+  const ta = h('textarea.text.area', { rows: 4, 'aria-label': '어떻게 고칠지', placeholder: '예: 머리를 은색으로 바꿔 줘. 배경을 밤 바다로 바꿔 줘.', value: O.text, oninput: e => { O.text = e.target.value; paint(); } });
   const go = async () => {
     if (!O.text.trim()) { toast('어떻게 고칠지 적어 주세요.', 'err'); return false; }
     settings.set('editByText', O); const c = canvasOf(), l = layerOf(), b = busy('제미나이가 그림을 고치는 중이에요.');
+    const md = O.model.trim() || settings.get('imageModel'), cost = costRun('edit', md, estEdit(md, O.text), 'edit');
     try {
-      const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), O.model.trim() || settings.get('imageModel')), bmp = await createImageBitmap(blob);
-      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기'); b.done('고친 그림을 새 레이어로 올렸어요.'); return nl;   // 원래 레이어처럼 돌리고 뒤집어요
-    } catch (e) { b.done(e.message || '고치지 못했어요.', 'err'); }
+      const src = l ? await layerPic(l) : await flatten(c), blob = await editByText(src, O.text.trim(), md), bmp = await createImageBitmap(blob);
+      const nl = await layerFromBlob(c, blob, (l ? l.name : c.name) + ' 고친 그림', l ? { x: l.x, y: l.y, scale: l.scale * src.width / bmp.width } : { scale: c.w / bmp.width }); bmp.close(); if (l) Object.assign(nl, { rot: l.rot || 0, flipX: !!l.flipX, flipY: !!l.flipY }); commit('말로 그림 고치기'); const used = spentText(cost.end(true)); b.done('고친 그림을 새 레이어로 올렸어요.' + (used ? ` ${used}.` : '')); return nl;   // 원래 레이어처럼 돌리고 뒤집어요
+    } catch (e) { const used = spentText(cost.end(false)); b.done((e.message || '고치지 못했어요.') + (used ? ` ${used}.` : ''), 'err'); }
   };
+  const est = h('p.panel-note.api-est'), paint = () => { const md = O.model.trim() || settings.get('imageModel'); est.textContent = estText(estEdit(md, O.text), '그림 1장', 'edit', md); }; paint();
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,
     h('p.dlg-text', null, layerOf() ? '고른 레이어를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요. 원래 레이어는 그대로 남아요.' : '그림판 전체를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요.'),
-    ta, h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: O.model, 'aria-label': '그림 모델', oninput: e => { O.model = e.target.value; } })),
+    ta, h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: O.model, 'aria-label': '그림 모델', oninput: e => { O.model = e.target.value; paint(); } })), est,
     h('p.dlg-text', null, '구글의 그림 거름막은 안전 설정으로 끌 수 없어서, 수위 있는 그림은 거절될 수 있어요. 그럴 때는 가리기 붓이나 AI로 지우기로 직접 고쳐 주세요.')),
     buttons: [{ label: '취소' }, { label: '고치기', primary: true, run: () => { go(); } }] });
 }
