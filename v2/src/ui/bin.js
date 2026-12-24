@@ -37,7 +37,7 @@ export async function importInto(items, base = null) {
   if (items.bad) toast(`풀지 못한 ZIP ${items.bad}개는 건너뛰었어요. 망가졌거나 암호가 걸린 ZIP일 수 있어요.`, 'err');
   if (!items.length) { if (!items.jobs && !items.bad) toast('넣을 파일이 없어요. 그림(PNG, JPG, WebP), 영상(MP4, WebM, MOV), 소리(MP3, WAV, M4A) 파일이나 그림이 든 ZIP을 넣어 주세요.', 'err'); return []; }
   const b = items.length > 3 ? busy(`파일을 넣는 중이에요. 0 / ${items.length}`) : null;
-  const { made, failed } = await importItems(items, base, (i, n) => b && b.set(`파일을 넣는 중이에요. ${i} / ${n}`));
+  const { made, failed } = await importItems(items, base, (i, n) => b && b.set(`파일을 넣는 중이에요. ${i} / ${n}`), 'skip');   // 보관함에 이미 있는 그림은 한 번 물어요
   const nv = made.filter(m => m.type === 'video').length, na = made.filter(m => m.type === 'audio').length, np = made.length - nv - na;
   const what = [np && `그림 ${np}장`, nv && `영상 ${nv}개`, na && `소리 ${na}개`].filter(Boolean).join(', ');
   if (made.length) commit(made.length > 1 ? `${what} 넣기` : nv ? '영상 넣기' : na ? '소리 넣기' : '그림 넣기');
@@ -325,6 +325,16 @@ function hitSet() {
 // 보관함에 지금 보이는 그림 (찾는 중이면 찾은 것만, 보이는 차례대로)
 const shownNow = (fid = null) => { const L = shown(fid); return finding() ? L.filter(m => (HIT || hitSet()).has(m.id)) : L; };
 const setQ = o => { Object.assign(Q, o); shutF.clear(); emit(); };
+// 보관함에서 그림들을 찾아 보여 줘요 (같은 그림 알림): 찾기·거르기를 풀고, 든 폴더를 펴고, 골라 두고 첫 그림으로 가서 잠깐 반짝여요
+export function showMedia(ids) {
+  const ms = ids.map(mediaOf).filter(m => m && !m.hidden); if (!ms.length) return;
+  if (finding()) clearFind();
+  for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) closed.delete(f.id);
+  picked.clear(); ms.forEach(m => picked.add(m.id)); anchor = ms[0].id; lastFold = ms[0].folder || null; emit();
+  const vis = () => { const el = document.querySelector('.bin-panel'); return !!(el && el.offsetParent); };
+  if (!vis()) { const t = document.querySelector('.zone-tab[data-panel="media"]'); if (t) t.click(); }
+  setTimeout(() => { const at = id => document.querySelector(`.bin-panel .media[data-id="${id}"]`), first = at(ms[0].id); if (!first) return; first.scrollIntoView({ block: 'nearest' }); for (const m of ms) { const e = at(m.id); if (e) { e.classList.remove('dup-flash'); void e.offsetWidth; e.classList.add('dup-flash'); } } }, 120);
+}
 export function clearFind() { Object.assign(Q, Q0); shutF.clear(); emit(); const i = document.querySelector('.bin-find input'); if (i) i.value = ''; }
 // 적는 동안에는 보관함 전체를 다시 그리지 않고 찾기 칸만 두고 나머지를 바꿔요 (잠깐 쉬었다가: 그림이 수천 장이어도 글자가 밀리지 않게)
 let findT = 0, findQ = '';

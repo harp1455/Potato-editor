@@ -65,11 +65,11 @@ function anyOn() {
   return false;
 }
 function touched(known) { sel.any = known === undefined ? anyOn() : known; sel.rev++; emit(); }
-// op: 'new' 새로 고르기, 'add' 더하기(Shift), 'sub' 빼기(Alt)
+// op: 'new' 새로 고르기, 'add' 더하기(Shift), 'sub' 빼기(Alt), 'int' 겹친 곳만 (저장한 고른 곳 불러오기)
 function apply(op, drawShape) {
   push(); const g = ctx();
   if (op === 'new') g.clearRect(0, 0, sel.w, sel.h);
-  g.save(); g.globalCompositeOperation = op === 'sub' ? 'destination-out' : 'source-over'; g.fillStyle = '#fff';
+  g.save(); g.globalCompositeOperation = op === 'sub' ? 'destination-out' : op === 'int' ? 'destination-in' : 'source-over'; g.fillStyle = '#fff';
   drawShape(g); g.restore(); touched();
 }
 export const selRect = (op, x, y, w, h) => apply(op, g => g.fillRect(x, y, w, h));
@@ -82,25 +82,83 @@ export function selInvert() {
   if (!sel.cv) return;
   push(); const g = ctx(); g.save(); g.globalCompositeOperation = 'source-out'; g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.restore(); touched();
 }
-// 가장자리를 px만큼 넓히거나(+) 좁혀요(-)
+// 가장자리를 px만큼 넓히거나(+) 좁혀요(-). 고른 화소에서 정확히 px만큼 (예전에는 흐렸다가 다시 또렷하게 해서 4px이 3px쯤 됐어요).
+// 그림판 가장자리는 고르지 않은 곳으로 봐서, 모두 고르기에서 좁히면 네 둘레가 px만큼 빠져요
 export function selGrow(px) {
-  if (!sel.cv || !sel.any || !px) return;
-  push(); const t = mk(sel.w, sel.h), g = t.getContext('2d'), r = Math.abs(px);
-  if (px > 0) { g.filter = `blur(${r / 2}px)`; g.drawImage(sel.cv, 0, 0); g.filter = 'none'; }
-  else { g.fillStyle = '#fff'; g.fillRect(0, 0, sel.w, sel.h); g.globalCompositeOperation = 'destination-out'; g.filter = `blur(${r / 2}px)`; g.drawImage(sel.cv, 0, 0); g.filter = 'none'; }
-  // 번진 값을 다시 또렷하게: 넓힐 때는 조금이라도 닿은 곳, 좁힐 때는 바깥이 조금이라도 닿은 곳을 뺌
-  const id = g.getImageData(0, 0, sel.w, sel.h), d = id.data;
-  for (let i = 3; i < d.length; i += 4) { const on = px > 0 ? d[i] > 12 : d[i] < 12; d[i - 3] = d[i - 2] = d[i - 1] = 255; d[i] = on ? 255 : 0; }
-  g.putImageData(id, 0, 0);
+  const r = Math.min(1000, Math.round(Math.abs(+px || 0))); if (!sel.cv || !sel.any || !r) return;
+  const up = px > 0, R = region(up ? r + 1 : 1, up); if (!R) return;
+  const g = field(R, up), rr = r * r; push();
+  paintRegion(R, i => ((up ? g[i] <= rr : g[i] > rr) ? 255 : 0), true); touched();
+}
+// 고른 곳 모양 자체를 px만큼 번지게 (가장자리가 안팎으로 서서히 흐려져요). 위쪽 줄의 '경계 흐림'은 고른 곳으로 일을 할 때만 흐리고, 이것은 고른 곳을 바꿔요
+export function selFeather(px) {
+  const r = Math.min(250, Math.max(0, +px || 0)); if (!sel.cv || !sel.any || !r) return;
+  push(); const t = mk(sel.w, sel.h), g = t.getContext('2d'); g.filter = `blur(${r / 2}px)`; g.drawImage(sel.cv, 0, 0);
   const s = ctx(); s.clearRect(0, 0, sel.w, sel.h); s.drawImage(t, 0, 0); touched();
+}
+// 지금 고른 곳을 그림으로 떠 둬요 (이름 붙여 저장하려고). 비어 있으면 null
+export function selCopy() { if (!sel.cv || !sel.any) return null; const t = mk(sel.w, sel.h); t.getContext('2d').drawImage(sel.cv, 0, 0); return t; }
+// 테두리 선 모양: 고른 곳 경계를 따라 굵기 w(px)의 흰 선 (바깥 끝은 부드럽게). at = 'in' 안쪽 | 'mid' 가운데 | 'out' 바깥쪽.
+// 결과 { x, y, cv } = 그림판 좌표의 네모 하나 (그림판 밖은 잘라요) | null
+export function selStrokeMask(w, at = 'out') {
+  w = Math.max(1, Math.min(500, +w || 1)); if (!sel.cv || !sel.any) return null;
+  const R = region(Math.ceil(w) + 2, false); if (!R) return null;
+  const dOut = field(R, true), dIn = field(R, false), a = at === 'in' ? -w : at === 'mid' ? -w / 2 : 0, b = a + w;
+  // sd = 경계에서 잰 거리 (안쪽은 -). 고른 화소와 안 고른 화소 사이가 0이에요
+  return paintRegion(R, i => { const sd = R.on[i] ? 0.5 - Math.sqrt(dIn[i]) : Math.sqrt(dOut[i]) - 0.5, v = Math.min(sd - a, b - sd) + 0.5; return v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255); }, false);
+}
+
+// ---- 거리 재기 (넓히기·좁히기·테두리 선) ----
+const BIG = 1e10;
+// 제곱 거리 변환 (Felzenszwalb): g에서 0인 칸까지의 거리²로 제자리에서 바꿔요. 세로·가로로 한 번씩 훑어서 큰 그림도 금방이에요
+function edt(g, W, H) {
+  const n = Math.max(W, H), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  const line = len => {
+    let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+    for (let q = 1; q < len; q++) {
+      const fq = f[q] + q * q; let p = v[k], s = (fq - f[p] - p * p) / (2 * (q - p));
+      while (s <= z[k]) { k--; p = v[k]; s = (fq - f[p] - p * p) / (2 * (q - p)); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+    }
+    k = 0; for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; const p = v[k], r = q - p; d[q] = r * r + f[p]; }
+  };
+  for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) f[y] = g[y * W + x]; line(H); for (let y = 0; y < H; y++) g[y * W + x] = d[y]; }
+  for (let y = 0, o = 0; y < H; y++, o += W) { for (let x = 0; x < W; x++) f[x] = g[o + x]; line(W); for (let x = 0; x < W; x++) g[o + x] = d[x]; }
+}
+// lim보다 진하게 고른 화소를 감싸는 네모 (d = 고른 곳 화소)
+function boxOf(d, lim) {
+  let x0 = sel.w, y0 = sel.h, x1 = -1, y1 = -1;
+  for (let y = 0; y < sel.h; y++) for (let x = 0, i = y * sel.w * 4 + 3; x < sel.w; x++, i += 4) if (d[i] > lim) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+// 고른 곳 둘레 네모를 pad만큼 넓힌 곳과 그 안의 고른 화소 표 on (1 = 반 넘게 고른 화소. 그런 화소가 없으면 조금이라도 고른 화소).
+// clip이 아니면 그림판 밖까지 넓혀요 (그림판 밖 = 안 고른 곳)
+function region(pad, clip) {
+  const d = ctx().getImageData(0, 0, sel.w, sel.h).data; let lim = 127, b = boxOf(d, lim); if (!b) { lim = 8; b = boxOf(d, lim); } if (!b) return null;
+  let x0 = b.x - pad, y0 = b.y - pad, x1 = b.x + b.w + pad, y1 = b.y + b.h + pad;
+  if (clip) { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(sel.w, x1); y1 = Math.min(sel.h, y1); }
+  const W = x1 - x0, H = y1 - y0, on = new Uint8Array(W * H);
+  for (let y = Math.max(0, y0); y < Math.min(sel.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(sel.w, x1); x++) if (d[(y * sel.w + x) * 4 + 3] > lim) on[(y - y0) * W + x - x0] = 1;
+  return { x: x0, y: y0, W, H, on };
+}
+// on과 같은 크기의 거리² 표: toOn이면 고른 화소까지, 아니면 안 고른 화소까지
+function field(R, toOn) { const g = new Float32Array(R.W * R.H); for (let i = 0; i < g.length; i++) g[i] = (R.on[i] === 1) === toOn ? 0 : BIG; edt(g, R.W, R.H); return g; }
+// 네모 R 가운데 그림판 안쪽을 흰색·투명도 a(i)로 칠해요. toSel이면 고른 곳을 비우고 그 자리에, 아니면 칠한 곳만 감싼 새 캔버스로 돌려줘요 { x, y, cv } (칠한 곳이 없으면 null)
+function paintRegion(R, a, toSel) {
+  const x0 = Math.max(0, R.x), y0 = Math.max(0, R.y), x1 = Math.min(sel.w, R.x + R.W), y1 = Math.min(sel.h, R.y + R.H);
+  if (toSel) ctx().clearRect(0, 0, sel.w, sel.h);
+  if (x1 <= x0 || y1 <= y0) return null;
+  const id = new ImageData(x1 - x0, y1 - y0), d = id.data; let q = 0, bx0 = x1, by0 = y1, bx1 = -1, by1 = -1;
+  for (let y = y0; y < y1; y++) for (let x = x0, i = (y - R.y) * R.W + x0 - R.x; x < x1; x++, i++, q += 4) { const v = a(i); if (v) { d[q] = d[q + 1] = d[q + 2] = 255; d[q + 3] = v; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; } }
+  if (toSel) { ctx().putImageData(id, x0, y0); return null; }
+  if (bx1 < 0) return null;
+  const c = mk(bx1 - bx0 + 1, by1 - by0 + 1); c.getContext('2d').putImageData(id, x0 - bx0, y0 - by0, bx0 - x0, by0 - y0, c.width, c.height); return { x: bx0, y: by0, cv: c };   // 레이어 그림을 넓힐 때 선이 있는 곳만큼만 넓히게
 }
 // 고른 곳을 감싸는 네모: 반 넘게 고른 곳으로 재요. 아주 가늘거나 흐린 고른 곳(반 넘게 고른 곳이 없어도 고른 곳은 있는 것)은 조금이라도 고른 곳으로
 export function selBounds() {
   if (!sel.cv || !sel.any) return null;
-  const d = ctx().getImageData(0, 0, sel.w, sel.h).data, bound = lim => { let x0 = sel.w, y0 = sel.h, x1 = -1, y1 = -1;
-    for (let y = 0; y < sel.h; y++) for (let x = 0; x < sel.w; x++) if (d[(y * sel.w + x) * 4 + 3] > lim) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }; };
-  return bound(127) || bound(8);
+  const d = ctx().getImageData(0, 0, sel.w, sel.h).data;
+  return boxOf(d, 127) || boxOf(d, 8);
 }
 
 // ---- 그림을 보고 고르기 (비슷한 색, 마법 붓) ----

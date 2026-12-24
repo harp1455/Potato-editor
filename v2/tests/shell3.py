@@ -378,7 +378,7 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1440, 'height': 860}); page = ctx.new_page(); page.add_init_script(LAB_ON); errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
     page.goto(PAGE); page.click('text="예"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.cut && __potato.picked")
-    DROP = """(async ([sel, names]) => { const dt = new DataTransfer(); for (const [i, n] of names.entries()) { const c = document.createElement('canvas'); c.width = 30 + i; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20); dt.items.add(new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' })); }
+    DROP = """(async ([sel, names]) => { const dt = new DataTransfer(); for (const [i, n] of names.entries()) { const c = document.createElement('canvas'); c.width = 30 + i; c.height = 20; const g = c.getContext('2d'); g.fillStyle = `rgb(${n.charCodeAt(0)},0,0)`; g.fillRect(0, 0, 30, 20); dt.items.add(new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' })); }
       const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })"""
     drop = lambda sel, ns: page.evaluate(DROP, [sel, ns])
     MN = "__potato.state.project.media.map(m => m.name)"

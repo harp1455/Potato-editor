@@ -18,6 +18,7 @@ D = tempfile.mkdtemp()
 A = png('줄무늬.png', 400, 300, lambda x, y: (230, 60, 60, 255) if (x // 10 + y // 10) % 2 else (250, 250, 250, 255))
 B = png('반반.png', 200, 200, lambda x, y: (40, 90, 220, 255) if x < 100 else (250, 200, 40, 255))
 C = png('세로.png', 120, 300, lambda x, y: (60, 160, 90, 255))
+C2 = png('세로 둘째.png', 120, 300, lambda x, y: (60, 90, 160, 255))   # 보관함에 없는 새 그림 (같은 그림은 보관함의 것을 그대로 놓아서 새로 늘지 않아요)
 P = lambda page, js: page.evaluate(js)
 czbad = lambda page: page.evaluate("__potato.cut.czStaleIds()")
 shot = lambda page, n: SHOTS and page.screenshot(path=os.path.join(SHOTS, n + '.png'))
@@ -49,7 +50,7 @@ with sync_playwright() as pw:
     page.click('.st-btn >> text=100%'); page.wait_for_timeout(100); assert abs(V()['zoom'] - 1) > 0.05 and V()['how'] == 'page'   # 아래 상태 줄의 배율을 눌러도 이 페이지를 맞춰요
     n0 = P(page, ELS + ".length")
     with page.expect_file_chooser() as fc: page.keyboard.press('Control+o')
-    fc.value.set_files([C]); page.wait_for_function(ELS + ".length === %d" % (n0 + 1)); assert P(page, "__potato.state.project.media.length") == 4 and P(page, ELS + ".at(-1).type") == 'panel'
+    fc.value.set_files([C2]); page.wait_for_function(ELS + ".length === %d" % (n0 + 1)); assert P(page, "__potato.state.project.media.length") == 4 and P(page, ELS + ".at(-1).type") == 'panel'
     page.keyboard.press('Control+z'); page.wait_for_function(ELS + ".length === %d" % n0)
     for k in ['cut.exportDlg', 'cut.censor', 'cut.open', 'cut.fit', 'cut.zoom100']: assert P(page, "__potato.cmds().some(c => c.id === '%s' && c.menu === '컷')" % k), k   # 메뉴·명령 찾기에도 있어요
     assert not errs, errs

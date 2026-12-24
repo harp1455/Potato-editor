@@ -729,8 +729,10 @@ export function placeSticker(id, at, look = {}) {
 // o.grow = 새 컷이 넘치면 페이지를 늘려요 (Ctrl+O가 방금 만든 페이지)
 export async function placeFiles(files, at, o = {}) {
   const pg = pageOf(), fs = [...files].filter(f => /^image\//.test(f.type)); if (!pg || !fs.length) return 0; const { hasMeta, byName } = await import('../core/files.js'), ids = [], over = at && panelAt(pg, at); let lay = 0; fs.sort((a, b) => byName(a.name, b.name));   // 끌어 놓은 차례가 아니라 이름의 숫자 차례로 (1, 2, 10)
-  for (const f of fs.slice(0, 20)) { try { const m = await addMedia(f, null, { meta: await hasMeta(f) }); if (over && over.mediaId && await alphaOf(m.id) && addLayer(over, m.id, at)) { lay++; continue; } await alphaOf(m.id); ids.push(m.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
+  const dup = await import('../ui/dupes.js').then(d => d.askDupes(fs.slice(0, 20).map(file => ({ file, dir: '' })), 'reuse')).catch(() => null);   // 보관함에 이미 있는 그림은 그것을 그대로 놓아요
+  for (const f of fs.slice(0, 20)) { try { const m = (dup && dup.have.get(f)) || await addMedia(f, null, { meta: await hasMeta(f) }); if (over && over.mediaId && await alphaOf(m.id) && addLayer(over, m.id, at)) { lay++; continue; } await alphaOf(m.id); ids.push(m.id); } catch (_) { /* 그림이 아니면 건너뜀 */ } }
   // 빈 컷은 여러 장을 그 위에 놓았거나 Ctrl+O로 여러 장을 열었을 때 채워요 (빈 곳에 놓으면 그 자리에, 한 장은 예전처럼 새 컷으로)
+  if (dup) dup.after();
   const blank = !!(over && !over.mediaId), fill = ids.length > 1 && (!at || blank), r = placeMany(pg, ids, fill ? null : at, { from: blank ? over : null, fill, grow: !!o.grow }), made = r.made.map(n => n.id), got = [...r.filled.map(n => n.id), ...made];
   if (lay) { setSel([...got, over.id]); commit(got.length ? '그림 넣기' : '그림 겹치기'); toast(`배경이 투명한 그림 ${lay}장을 그 컷 위에 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.`); }
   else if (got.length) { setSel(got); commit(manyLabel(r)); grewSay(r); if (made.some(id => (mediaOf((pg.els.find(e => e.id === id) || {}).mediaId) || {}).alpha)) toast('배경이 투명한 그림은 테두리·바탕 없는 컷으로 놓았어요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요.'); }

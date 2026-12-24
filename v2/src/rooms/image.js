@@ -31,6 +31,8 @@ export * as warp from './warp.js';   // 시험용: __potato.image.warp
 export * as fillplus from './fillplus.js';   // 시험용: __potato.image.fillplus
 export { coverFill } from './paint.js';   // 시험용
 import { brushOpts, gradOpts } from './paintx.js';   // 붓 종류·내 붓·여러 색 그라디언트 칸
+import { selCmds, selMenuBtn } from './selmore.js';   // 고른 곳 넓히기·좁히기·번지게(px), 저장·불러오기, 테두리 선
+export * as selmore from './selmore.js';   // 시험용: __potato.image.selmore
 import { colorBtn } from '../ui/colorpanel.js';   // 색 고르기 창
 
 // live = 고치는 중인 글자 (구운 그림 대신 바로 그려요), hover = 화면 속 마우스 자리 (붓 크기 원), pick = 스포이트로 색을 뽑을 도구, optRev = 위쪽 줄을 다시 만들 때 올려요
@@ -531,11 +533,11 @@ export async function importFiles(files, o) { return importList(byName(files).ma
 export const importList = (items, o) => pendRec(importList0(items, o));
 async function importList0(items, { toCanvas = false, asNew = false, lib = false } = {}) {
   items = await psdTake(items, lib); if (!items.length && items.jobs) return;   // PSD는 레이어째 새 그림판으로 (보관함에만 넣을 때는 합친 그림 한 장으로)
-  const av = items.filter(i => isAvFile(i.file) && !isImage(i.file)); if (av.length) { const keep = items.filter(i => !av.includes(i)); const r = await importItems(av); if (r.made.length) { commit(`영상·소리 ${r.made.length}개 넣기`); toast(`영상·소리 파일 ${r.made.length}개는 보관함에 넣었어요. 영상 작업실에서 써요.`); } items = Object.assign(keep, { jobs: items.jobs }); if (!items.length) return; }
+  const av = items.filter(i => isAvFile(i.file) && !isImage(i.file)); if (av.length) { const keep = items.filter(i => !av.includes(i)); const r = await importItems(av, null, null, 'skip'); if (r.made.length) { commit(`영상·소리 ${r.made.length}개 넣기`); toast(`영상·소리 파일 ${r.made.length}개는 보관함에 넣었어요. 영상 작업실에서 써요.`); } items = Object.assign(keep, { jobs: items.jobs }); if (!items.length) return; }
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   if (!toCanvas || !canvasOf()) keepRedo(state.project.activeCanvas);   // 새 탭·보관함에만 넣으면 지금 그림판은 그대로라 다시 하기도 남겨요 (보관함에 그림이 들어가기 전에)
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
-  const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)));
+  const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)), lib ? 'skip' : 'reuse');   // 보관함에 이미 있는 그림: 보관함에만 넣을 때는 물어서 건너뛰고, 열 때는 그 그림으로 열어요
   if (b) b.done('');
   failed.forEach(n => toast(`'${n}'은 열 수 없는 그림이에요.`, 'err'));
   if (!made.length) return;
@@ -732,8 +734,9 @@ const selEffect = rec(async (kind, color) => {
   await layerFromBlob(c, await toBlob(t), name, { x: b.x, y: b.y }); commit('고른 곳 ' + name);
 });
 // 그림판을 네모 r로 잘라요. 레이어는 그대로 두고 자리만 옮겨요(되돌릴 수 있어요)
-function cropRect(c, r) {
+function cropRect(c, r, sels = true) {
   const x = Math.round(r.x), y = Math.round(r.y), w = Math.max(1, Math.round(r.w)), hh = Math.max(1, Math.round(r.h));
+  if (sels) (c.sels || []).forEach(s => { s.x = (s.x || 0) - x; s.y = (s.y || 0) - y; s.cw = w; s.ch = hh; });   // 저장한 고른 곳도 같은 자리에 (selmore.js)
   c.layers.forEach(l => { l.x -= x; l.y -= y; }); if (c.lines) c.lines = { v: (c.lines.v || []).map(v => v - x).filter(v => v > 0 && v < w), h: (c.lines.h || []).map(v => v - y).filter(v => v > 0 && v < hh) };
   c.w = w; c.h = hh;
 }
@@ -1059,7 +1062,7 @@ function levelTo(deg, { how = lvOpt().fill, live = false } = {}) {
     l.scale *= k; l.rot = Math.round((((l.rot || 0) + deg) % 360 + 360) % 360 * 10) / 10;
     const s2 = layerSize(l); l.x = r2(cx + p.x * k - s2.w / 2); l.y = r2(cy + p.y * k - s2.h / 2);
   }
-  if (how === 'crop' && g > 1.0001) cropRect(c, { x: cx - c.w / g / 2, y: cy - c.h / g / 2, w: c.w / g, h: c.h / g });
+  if (how === 'crop' && g > 1.0001) cropRect(c, { x: cx - c.w / g / 2, y: cy - c.h / g / 2, w: c.w / g, h: c.h / g }, false);   // 막대를 끄는 동안 여러 번 불려서, 저장한 고른 곳은 옮기지 않아요 (돌린 것까지는 못 따라가니 불러올 때 어긋난다고 알려요)
   if (deg || live) c.lv = { deg, before, sum: lvSum(lvSig(c)) }; else delete c.lv; lvLine = null; crop = null;
   if (live) { view.ox += (w1 - c.w) / 2 * view.zoom; view.oy += (h1 - c.h) / 2 * view.zoom; view.fitSize = c.w + 'x' + c.h; draw(); tick(); return; }   // 끄는 동안은 가운데를 그 자리에 두고 화면만 (놓으면 기록해요)
   const was = history.items[history.at] && history.items[history.at].snap.canvases.find(x => x.id === c.id);
@@ -1406,6 +1409,7 @@ export const imageRoom = {
             h('button.btn.small', { title: '고른 곳을 둘레에 어울리게 메워요', onclick: () => run('ai.erase') }, 'AI로 지우기'),
             h('button.btn.small', { title: '고른 곳을 감싸는 네모로 그림판을 잘라요', onclick: () => run('sel.crop') }, '자르기'),
             h('button.btn.small', { onclick: () => run('sel.invert') }, '반대로'),
+            selMenuBtn(),
             h('button.btn.small', { onclick: () => run('sel.none') }, '고르기 풀기')] : []),
         ].filter(Boolean)));
         optbar.querySelectorAll('.opt-name, .opt > span:first-child').forEach(cutName);
@@ -2023,8 +2027,7 @@ export function registerImageCmds() {
   addCmd({ id: 'sel.all', title: '모두 고르기', menu: '고르기', keys: 'Ctrl+A', enabled: hasCanvas, run: () => { selFor(canvasOf()); selAll(); } });
   addCmd({ id: 'sel.none', title: '고르기 풀기', menu: '고르기', keys: 'Ctrl+D', enabled: hasSel, run: selNone });
   addCmd({ id: 'sel.invert', title: '반대로 고르기', menu: '고르기', keys: 'Ctrl+I', words: '반전', enabled: hasSel, run: selInvert });
-  addCmd({ id: 'sel.grow', title: '고른 곳 넓히기 (4px)', menu: '고르기', group: 'edge', enabled: hasSel, run: () => selGrow(4) });
-  addCmd({ id: 'sel.shrink', title: '고른 곳 좁히기 (4px)', menu: '고르기', group: 'edge', enabled: hasSel, run: () => selGrow(-4) });
+  selCmds();   // 넓히기·좁히기·번지게(px를 정해요), 테두리 선 긋기, 고른 곳 저장·불러오기 (selmore.js)
   addCmd({ id: 'sel.toLayer', title: '고른 곳을 새 레이어로', menu: '고르기', group: 'do', keys: 'Ctrl+Shift+J', words: '복사 오려 누끼', enabled: hasSel, run: selToLayer });
   addCmd({ id: 'sel.erase', title: '고른 곳 지우기', menu: '고르기', group: 'do', keys: 'Backspace', enabled: () => hasSel() && hasLayer(), run: () => selErase() });
   // 고른 곳이 있을 때 Delete도 고른 곳만 지워요 (레이어가 통째로 지워지지 않게). 고른 곳이 없으면 아래 '레이어 지우기'가 받아요
