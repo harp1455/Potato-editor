@@ -7,6 +7,10 @@
 import { clearStealth, stealthSig, stealthCols } from './files.js';
 
 export const PREP_MAX = [0, 2048, 1536, 1024];
+// WebP는 한 변이 16383px까지예요. 크롬은 더 긴 그림을 알리지 않고 잘라 버려서(아래가 사라져요) 그보다 길면 WebP로 바꾸지 않아요 (cut.js와 같아요)
+export const WEBP_MAX = 16383;
+const TALL = `WebP는 긴 쪽이 ${WEBP_MAX}px까지라 원래 형식 그대로 올려요`;
+export const WEBP_TALL = `그림이 너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 바꾸지 못했어요. 긴 쪽 줄이기를 고르거나 원래 형식 그대로 올려 주세요`;
 export const PREP0 = { to: 'keep', q: 90, max: 0 };
 // 저장된 값 다듬기: 모르는 값은 기본으로
 export const normPrep = p => {
@@ -64,11 +68,11 @@ export function prepDecide(info, p, fmt = '') {
   p = normPrep(p); fmt = normFmt((info && info.fmt) || fmt);
   if ((info && info.anim) || fmt === 'gif') return { act: 'anim', webp: false, small: false, label: fmt === 'gif' ? 'GIF는 움직이는 그림일 수 있어서 그대로 올려요' : '움직이는 그림이라 그대로 올려요' };
   if (!/^(png|jpg|webp|bmp|avif)$/.test(fmt)) return { act: 'keep', webp: false, small: false, label: '' };
-  const webp = p.to === 'webp' && fmt !== 'webp', long = info ? Math.max(info.w, info.h) : 0;
-  const small = !p.max ? false : long ? long > p.max : null;
+  const long = info ? Math.max(info.w, info.h) : 0, tall = p.to === 'webp' && fmt !== 'webp' && (p.max && long > p.max ? p.max : long) > WEBP_MAX;
+  const webp = p.to === 'webp' && fmt !== 'webp' && !tall, small = !p.max ? false : long ? long > p.max : null;
   // BMP·AVIF는 같은 형식으로 다시 만들 수 없어서, WebP로 바꿀 때만 손봐요
   if (!webp && (fmt === 'bmp' || fmt === 'avif')) return { act: 'keep', webp: false, small: false, label: '' };
-  if (!webp && small === false) return { act: 'keep', webp: false, small: false, label: '' };
+  if (!webp && small === false) return { act: 'keep', webp: false, small: false, label: tall ? TALL : '' };
   return { act: 'work', webp, small, label: webp && small ? `WebP로 바꾸고 긴 쪽 ${p.max}px로 줄임` : webp ? (small === null && p.max ? `WebP로 바꿈 (${p.max}px보다 크면 줄임)` : 'WebP로 바꿈') : small ? `긴 쪽 ${p.max}px로 줄임` : `${p.max}px보다 크면 줄임` };
 }
 
@@ -84,6 +88,7 @@ export async function prepBlob(blob, p, { keepNai = false } = {}) {
     const W0 = bmp.width, H0 = bmp.height, k = p.max && Math.max(W0, H0) > p.max ? p.max / Math.max(W0, H0) : 1, want = d.webp ? 'webp' : normFmt(info.fmt);
     if (k === 1 && want === normFmt(info.fmt)) return blob;   // 열어 보니 이미 작았어요
     const W = Math.max(1, Math.round(W0 * k)), H = Math.max(1, Math.round(H0 * k)), c = document.createElement('canvas'); c.width = W; c.height = H;
+    if (want === 'webp' && Math.max(W, H) > WEBP_MAX) throw new Error(WEBP_TALL);   // 크기를 몰라 WebP로 정했던 그림 (그대로 구우면 아래가 잘려요)
     const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
     if (want === 'jpg') { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }   // JPG를 줄일 때만 (JPG에는 투명이 없어요)
     g.drawImage(bmp, 0, 0, W, H);
@@ -99,6 +104,7 @@ export const prepExt = (d) => (d && d.act === 'work' && d.webp ? 'webp' : '');
 // 고친 그림판을 구울 때 쓸 값: 형식·배율·화질. 한 번만 구워서 화질이 두 번 떨어지지 않게요
 export function prepBake(p, w, h, ext, q) {
   p = normPrep(p); const long = Math.max(w || 0, h || 0), k = p.max && long > p.max ? p.max / long : 1;
+  if (p.to === 'webp' && long * k > WEBP_MAX + 0.5) throw new Error(WEBP_TALL);   // 이름은 이미 .webp로 정해서 원래 형식으로 굽지 않고 알려요
   return p.to === 'webp' ? { ext: 'webp', k, q: p.q } : { ext, k, q };
 }
 

@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import { settings } from '../core/settings.js';
 import { stripMeta } from '../core/files.js';
 import { pool, isPic, picExt, isBare, extOfKey } from '../core/r2.js';
-import { normPrep, prepOn, prepDecide, prepBlob, prepSig, prepOver, imgInfo, blobHead, estimate, mixedKinds, PREP_MAX } from '../core/r2prep.js';
+import { normPrep, prepOn, prepDecide, prepBlob, prepSig, prepOver, imgInfo, blobHead, estimate, mixedKinds, PREP_MAX, WEBP_TALL } from '../core/r2prep.js';
 
 export const prepNow = () => normPrep(settings.get('r2Prep'));
 export const prepKeep = p => settings.set('r2Prep', normPrep(p));
@@ -19,7 +19,8 @@ export function prepFields(p, set, opt = {}) {
     opt.lock || '',
     webp ? (opt.names || '이름의 확장자도 .webp로 바뀌어요 (01.png → 01.webp).') + ' 투명한 곳은 그대로 남아요.' : '',
     prepOn(p) ? '움직이는 그림(GIF·움직이는 WebP)은 바꾸지 않고 그대로 올려요.' : '',
-    webp && opt.meta === 'keep' ? 'NAI 정보를 남기기로 했어도, WebP로 바꾸면 PNG에 글로 적힌 프롬프트는 따라가지 않아요.' : '',
+    // 줄이기만 해도 다시 구워서 PNG의 글자 칸·투명도에 숨은 정보가 깨져요
+    opt.meta === 'keep' && (webp || p.max) ? 'NAI 정보를 남기기로 했어도, WebP로 바꾸거나 줄인 그림에는 프롬프트가 남지 않을 수 있어요 (PNG에 글로 적힌 프롬프트는 따라가지 않아요).' : '',
   ].filter(Boolean);
   return h('div.r2-form.r2-prep', { 'data-k': 'prep' },
     field('올릴 그림 형식',
@@ -50,7 +51,8 @@ export async function deployPrep(a) {
   const P = a.over ? prepOver(a.p) : normPrep(a.p), out = { work: 0, anim: 0, remote: 0 }; if (!prepOn(P)) return out;
   const list = a.objects.filter(o => o.key.startsWith(a.src) && !a.held.has(o.key) && (a.edited.has(o.key) || (!a.over && a.copyRest))), known = new Set(list.filter(isPic).map(o => o.key));
   await a.probe(list.filter(o => o.pic === undefined && isBare(o.key)));   // 확장자 없는 파일도 그림이면 알아봐요
-  const pics = list.filter(isPic); let n = 0;
+  // 준비 값 표시에 NAI 정보 선택도 넣어요: 남기기로 올린 뒤 지우기로 바꾸면 '바뀐 것만'이 프롬프트가 남은 파일을 건너뛰지 않게
+  const pics = list.filter(isPic), ps = prepSig(P) + (a.keepNai ? ':n' : ''); let n = 0;
   await pool(pics, 6, async o => {
     const e = a.edited.get(o.key), get = a.local(o); let info = null;
     a.tell(`올릴 그림을 살펴보는 중이에요. ${++n} / ${pics.length}`);
@@ -58,14 +60,16 @@ export async function deployPrep(a) {
     if (!e || e.strip) { try { info = imgInfo(get ? await blobHead(await get()) : await a.part(o)); } catch (err) { if (err && err.kind === 'stop') throw err; } }
     const d = prepDecide(info, P, (e && !e.strip && e.ext) || picExt(o));
     if (d.act === 'anim') { out.anim++; a.notes.set(o.key, [a.notes.get(o.key), d.label].filter(Boolean).join(' · ')); return; }
-    if (d.act !== 'work') return;
+    if (d.act !== 'work') { if (d.label) a.notes.set(o.key, [a.notes.get(o.key), d.label].filter(Boolean).join(' · ')); return; }   // 너무 길어서 WebP로 못 바꾸는 그림 등
     out.work++;
     // 올린 파일에 원본 ETag와 준비 값을 붙여 둬요: 보관함에 없는 그림은 배포 기록이 없어서, '바뀐 것만'이 이것으로 지난번 그대로인지 봐요
     const mark = sig => ({ 'pote-src': o.etag || '', 'pote-prep': sig });
-    if (e) { const sig = `${e.sig}:${prepSig(P)}`; a.edited.set(o.key, { ...e, name: `${e.name} · ${d.label}`, ext: d.webp ? 'webp' : e.ext, sig, mark: mark(sig), prep: d, make: async () => prepBlob(await e.make(), P, { keepNai: a.keepNai }) }); return; }
+    // 이름을 .webp로 정했는데 열어 보니 WebP로 못 바꾸는 그림(아주 긴 그림)이면 다른 형식을 .webp 이름으로 올리지 않게 멈춰요
+    const webpOnly = b => { if (d.webp && b && b.type !== 'image/webp') throw new Error(WEBP_TALL); return b; };
+    if (e) { const sig = `${e.sig}:${ps}`; a.edited.set(o.key, { ...e, name: `${e.name} · ${d.label}`, ext: d.webp ? 'webp' : e.ext, sig, mark: mark(sig), prep: d, make: async () => webpOnly(await prepBlob(await e.make(), P, { keepNai: a.keepNai })) }); return; }
     const base = get || (() => a.remote(o)); if (!get && known.has(o.key)) out.remote++;   // 보관함에 없던 그림 (확장자 없는 파일은 원래 그림으로 세지 않았어요)
-    const sig = `s:${o.etag}:${prepSig(P)}`;
-    a.edited.set(o.key, { name: d.label, ext: d.webp ? 'webp' : extOfKey(o.key) ? '' : o.pic || '', sig, mark: mark(sig), prep: d, remote: !get, make: async () => { const b = await base(); return prepBlob(a.keepNai ? b : await stripMeta(b), P, { keepNai: a.keepNai }); } });
+    const sig = `s:${o.etag}:${ps}`;
+    a.edited.set(o.key, { name: d.label, ext: d.webp ? 'webp' : extOfKey(o.key) ? '' : o.pic || '', sig, mark: mark(sig), prep: d, remote: !get, make: async () => { const b = await base(); return webpOnly(await prepBlob(a.keepNai ? b : await stripMeta(b), P, { keepNai: a.keepNai })); } });
   });
   return out;
 }
@@ -105,7 +109,7 @@ export async function codesPrep(rows, { p, part, tell = () => {} }) {
     let info = null; try { info = imgInfo(await part(r.from)); } catch (e) { if (e && e.kind === 'stop') throw e; }
     const d = prepDecide(info, p, extOfKey(r.from));
     if (d.act === 'anim') { r.note = d.label; return; }
-    if (d.act !== 'work') return;
+    if (d.act !== 'work') { if (d.label) r.note = d.label; return; }
     r.how = 'put'; r.r2src = { key: r.from, etag: r.etag || '' }; r.note = d.label; k++;
   });
   return k;
