@@ -18,6 +18,9 @@ import { FX, FX_KEYS, MOODS, hasFx, imageFilter, drawPanelFx } from '../core/pan
 let CF = null; import('../ui/coverfit.js').then(m => { CF = m; });   // 흰칠 넓히기·흐리게 단추 (서로 불러 쓰는 고리를 피해 나중에)
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, whiteToAlpha, pickSfxFiles } from '../ui/sfxpanel.js';
+import { scriptDialog as scriptDlg, scriptPlan } from '../ui/cutscript.js';   // 대사 한꺼번에 넣기 (말하는 사람·컷마다 나누기)
+import { SRC, codeOf, nameKo, isMine, srcText, hasLang, putLang, stashOver, overCount, switchAll, switchEl, viewOf } from '../core/langs.js';   // 말마다 대사 보관
+import { setView, langTop, langRow, langNote, langExport, langFiles } from '../ui/cutlang.js';
 
 const SIZES = [[800, 4000, '웹툰 세로 스크롤 (800 × 4000)'], [800, 1280, '웹툰 한 화면 (800 × 1280)'], [1000, 1414, '만화 페이지 (1000 × 1414)'], [1080, 1350, '인스타툰 세로 (1080 × 1350)'], [1080, 1920, '세로 (1080 × 1920)'], [1600, 2260, '만화 원고 (1600 × 2260)'], [1920, 1080, '가로 (1920 × 1080)'], [1080, 1080, '정사각형 (1080 × 1080)']];
 const LAYOUTS = [['1', '한 컷', [[0, 0, 1, 1]]], ['2', '위아래 2컷', [[0, 0, 1, .5], [0, .5, 1, .5]]], ['3', '위아래 3컷', [[0, 0, 1, 1 / 3], [0, 1 / 3, 1, 1 / 3], [0, 2 / 3, 1, 1 / 3]]], ['4', '4컷 (2 × 2)', [[0, 0, .5, .5], [.5, 0, .5, .5], [0, .5, .5, .5], [.5, .5, .5, .5]]], ['t', '위 큰 컷 + 아래 2컷', [[0, 0, 1, .6], [0, .6, .5, .4], [.5, .6, .5, .4]]]];
@@ -558,44 +561,54 @@ function overBtns(pg) {
 }
 // 번역 예상 금액 (8.x처럼 창에 미리): 대사는 쪽마다 한 번, 그림 속 글자는 조각마다 한 번 보내요. 지난 기록으로 따로 보정해요
 const trPieces = p => (isLong(p) ? Math.ceil(p.h / Math.round(p.w * 1.4)) : 1);
+// 말마다 대사 보관: 번역은 그 말 칸에 따로 넣어요 (원문은 그대로). 다듬기만은 지금 보이는 대사를 그 자리에서 고쳐요
+const trCode = T => (T.lang === 'polish' ? null : codeOf(T.lang));   // 번역해 넣을 말 칸
+const trImg = T => !!(T.img && trCode(T));   // 그림 속 글자는 번역할 때만 (다듬기만이면 찾지 않아요)
+// 보낼 대사: 원문에서 옮겨요. 이미 그 말로 보고 있는 대사(번역이 있는 것)는 그 대사를 바탕으로 다시 번역해요
+const trSrc = (e, L) => (L && !((e.tv || SRC) === L && hasLang(e, L)) ? srcText(e) : e.text);
+const trWant = (T, e) => { const L = trCode(T); return isTx(e) && (L ? isMine(e) && !(T.only && hasLang(e, L)) : !e.trf) && !!String(trSrc(e, L) || '').trim(); };   // 다듬기는 원문을 빌려 보여 주는 칸은 빼요
 function trEstParts(T, pg) {
-  const list = T.all ? pages() : [pg], md = settings.get('textModel'), memo = trRules() + (T.tone || ''), reqs = list.map(p => p.els.filter(e => isTx(e) && String(e.text || '').trim() && !(T.img && isOver(e))).map(e => String(e.text))).filter(L => L.length);   // 그림 속 글자를 다시 찾으면 예전 덮개는 새것으로 바뀌어서 빼요
-  return { md, n: reqs.reduce((a, L) => a + L.length, 0), pieces: T.img ? list.reduce((a, p) => a + trPieces(p), 0) : 0, tx: reqs.length ? estTx(md, reqs, memo) : 0, img: T.img ? estTrImg(md, list.reduce((a, p) => a + trPieces(p), 0), memo) : 0 };
+  const list = T.all ? pages() : [pg], md = settings.get('textModel'), memo = trRules() + (T.tone || ''), L = trCode(T), reqs = list.map(p => p.els.filter(e => trWant(T, e) && !(trImg(T) && isOver(e))).map(e => String(trSrc(e, L)))).filter(q => q.length);   // 그림 속 글자를 다시 찾으면 예전 덮개는 새것으로 바뀌어서 빼요
+  return { md, n: reqs.reduce((a, q) => a + q.length, 0), pieces: trImg(T) ? list.reduce((a, p) => a + trPieces(p), 0) : 0, tx: reqs.length ? estTx(md, reqs, memo) : 0, img: trImg(T) ? estTrImg(md, list.reduce((a, p) => a + trPieces(p), 0), memo) : 0 };
 }
 function trEst(T, pg) {
   const E = trEstParts(T, pg), parts = [...(E.n ? [['tr', E.tx]] : []), ...(E.pieces ? [['trImg', E.img]] : [])];
   return parts.length ? estMix(E.md, parts, [E.n ? `대사 ${E.n}줄` : '', E.pieces ? `그림 ${E.pieces}조각` : '', '모델 ' + E.md].filter(Boolean).join(', ')) : '';
 }
 function translateDialog() {
-  const T = { lang: 'Korean', all: false, tone: '', ...(settings.get('tr') || {}) }, pg = pageOf(); if (!pg) return;
-  const count = all => (all ? pages() : [pg]).reduce((n, p) => n + p.els.filter(e => isTx(e) && String(e.text || '').trim()).length, 0);
+  const T = { lang: 'Korean', all: false, tone: '', ...(settings.get('tr') || {}) }, pg = pageOf(); if (!pg) return; flush();
+  const count = all => (all ? pages() : [pg]).reduce((n, p) => n + p.els.filter(e => trWant(T, e)).length, 0), L0 = () => trCode(T), seen = viewOf(pages()), redo = () => (T.all ? pages() : [pg]).reduce((n, p) => n + p.els.filter(e => isMine(e) && hasLang(e, L0()) && trWant(T, e)).length, 0);
   const box = h('div.vid-form'), drawBox = () => box.replaceChildren(
-    h('p.dlg-text', null, '말풍선과 글자의 대사를 제미나이로 번역해 그 자리에 바꿔 넣어요. 되돌리기로 원래 대사로 돌아갈 수 있어요.'),
-    h('label.field', null, h('span.field-name.w', null, '어느 말로'), h('select.text', { 'aria-label': '번역할 말', onchange: e => { T.lang = e.target.value; } }, LANGS.map(([v, t]) => h('option', { value: v, selected: T.lang === v }, t)))),
+    h('p.dlg-text', null, L0() ? "말풍선과 글자의 대사를 제미나이로 번역해 그 말 칸에 따로 넣어요. 원문은 그대로 남고, '보는 말'에서 원문과 번역을 오가며 보고 고쳐요." : '대사를 번역하지 않고 자연스럽게 다듬어 지금 보이는 자리에 바꿔 넣어요. 되돌리기로 원래 대사로 돌아갈 수 있어요.'),
+    h('label.field', null, h('span.field-name.w', null, '어느 말로'), h('select.text', { 'aria-label': '번역할 말', onchange: e => { T.lang = e.target.value; drawBox(); } }, LANGS.map(([v, t]) => h('option', { value: v, selected: T.lang === v }, t)))),
+    L0() && seen === L0() ? h('p.panel-note', null, `지금 ${nameKo(seen)}로 보고 있어서, 이미 ${nameKo(seen)}로 번역한 대사는 보이는 그 대사를 바탕으로 다시 번역해요. 원문에서 새로 번역하려면 '보는 말'을 원문으로 바꾼 뒤에 해요.`) : '',
+    L0() ? h('label.check', { title: '이미 번역한 대사는 그대로 두고, 새로 넣거나 아직 번역하지 않은 대사만 보내요' }, h('input', { type: 'checkbox', checked: !!T.only, onchange: e => { T.only = e.target.checked; drawBox(); } }), `아직 ${nameKo(L0())} 번역이 없는 대사만`) : '',
+    L0() && !T.only && redo() ? h('p.panel-note', null, `이미 ${nameKo(L0())} 번역이 있는 대사 ${redo()}개는 새 번역으로 바뀌어요. 고쳐 둔 번역을 지키려면 위 칸을 켜요.`) : '',
     h('label.field', null, h('span.field-name.w', null, '말투'), h('input.text', { type: 'text', value: T.tone, placeholder: '비워 두면 원문 그대로. 예: 반말, 거친 말투', 'aria-label': '말투', onchange: e => { T.tone = e.target.value.trim(); const p = box.querySelector('.api-est'); if (p) p.textContent = trEst(T, pg); } })),
     h('label.check', null, h('input', { type: 'checkbox', checked: T.all, onchange: e => { T.all = e.target.checked; drawBox(); } }), `모든 페이지 (${pages().length}쪽)`),
-    h('label.check', null, h('input', { type: 'checkbox', checked: !!T.img, onchange: e => { T.img = e.target.checked; drawBox(); } }), '그림 속에 그려진 글자도 찾아서 번역 (그 자리를 덮고 번역을 올려요)'),
-    T.img ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : '',   // replaceChildren은 null을 'null' 글자로 넣어요
+    L0() ? h('label.check', null, h('input', { type: 'checkbox', checked: !!T.img, onchange: e => { T.img = e.target.checked; drawBox(); } }), '그림 속에 그려진 글자도 찾아서 번역 (그 자리를 덮고 번역을 올려요)') : '',
+    trImg(T) ? h('p.panel-note', null, '그림 속 글자는 컷과 스티커만 그린 그림에서 찾아요. 앱에서 놓은 말풍선·글자는 대사 번역으로 바꿔요. 다시 하면 예전 덮개는 새것으로 바뀌어요.') : '',   // replaceChildren은 null을 'null' 글자로 넣어요
     memoFold(),
     h('p.set-note', null, `번역할 대사는 ${count(T.all)}줄이에요.`), h('p.panel-note.api-est', null, trEst(T, pg)), overBtns(pg) || '');
   drawBox();
   dialog({ title: '대사 번역', body: box, buttons: [{ label: '취소' }, { label: '번역하기', primary: true, run: () => { settings.set('tr', T); (async () => {
-    const els = (T.all ? pages() : [pg]).flatMap(p => p.els.filter(e => isTx(e) && String(e.text || '').trim()));
-    if (!els.length && !T.img) { toast('번역할 대사가 없어요.', 'err'); return; }
+    const Lc = trCode(T), els = (T.all ? pages() : [pg]).flatMap(p => p.els.filter(e => trWant(T, e)));
+    if (!els.length && !trImg(T)) { toast('번역할 대사가 없어요.', 'err'); return; }
     const b = busy('번역하는 중이에요.', { stop: true }), langName = (LANGS.find(l => l[0] === T.lang) || [])[1] || T.lang;
     try {
       // 쪽마다 따로 보내요: 한 쪽이 거절되거나 실패해도 멈추지 않고 오류 기록에 남긴 뒤 다음 쪽으로 가요
-      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + p.els.filter(isOver).length, 0), ov0 = overs(), miss = (p, e, what) => { if (b.stopped) return; fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
+      let found = 0, done = 0, fails = 0; const list = T.all ? pages() : [pg], P0 = state.project, overs = () => list.reduce((n, p) => n + (Lc ? overCount(p, Lc) : p.els.filter(isOver).length), 0), ov0 = overs(), miss = (p, e, what) => { if (b.stopped) return; fails++; logErr('대사 번역', `${p.name} ${what}: ${e.message || '실패'}`, (e.code || '') + (e.detail ? ' / ' + e.detail : '')); };
       const md = settings.get('textModel'), E = trEstParts(T, pg), spent = [];   // 그림 속 글자·대사를 따로 재서 지난 기록 보정에 남겨요
-      if (T.img) { const cr = costRun('trImg', md, E.img, 'translate'), f0 = fails; for (let i = 0; i < list.length && !b.stopped; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')), b.ai)).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } } spent.push(cr.end(fails === f0 && !b.stopped)); }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
+      if (trImg(T)) { const cr = costRun('trImg', md, E.img, 'translate'), f0 = fails; for (let i = 0; i < list.length && !b.stopped; i++) { try { found += (await translateImage(list[i], T.lang, (a, n) => b.set(`그림 속 글자를 찾는 중이에요. ${i + 1} / ${list.length}쪽` + (n > 1 ? ` (${a} / ${n}조각)` : '')), b.ai, Lc)).length; } catch (e) { miss(list[i], e, '그림 속 글자'); } } spent.push(cr.end(fails === f0 && !b.stopped)); }   // 먼저 그림(원래 대사가 보이는 상태)을 읽어요
       const cr = costRun('tr', md, E.tx, 'translate'), f1 = fails;
-      for (let i = 0; i < list.length && !b.stopped; i++) { const le = list[i].els.filter(e => isTx(e) && String(e.text || '').trim() && els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => e.text), T.lang, T.tone, b.ai); le.forEach((e, k) => { e.text = out[k]; autoFit(e); }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }
+      for (let i = 0; i < list.length && !b.stopped; i++) { const le = list[i].els.filter(e => els.includes(e)); if (!le.length) continue; b.set(`대사를 번역하는 중이에요. ${i + 1} / ${list.length}쪽`); try { const out = await translateTexts(le.map(e => trSrc(e, Lc)), T.lang, T.tone, b.ai); le.forEach((e, k) => { if (Lc) putLang(e, Lc, out[k], autoFit); else { e.text = out[k]; autoFit(e); } }); done += le.length; } catch (e) { miss(list[i], e, '대사'); } }   // 번역은 그 말 칸에 (그사이 보는 말을 바꿔도 맞는 칸에 들어가요)
       spent.push(cr.end(fails === f1 && !b.stopped)); const used = spent.some(u => u != null) ? spentText(spent.reduce((a, u) => a + (u || 0), 0)) : '';
       const gone = ov0 - overs() + found;   // 다시 찾았는데 글자가 없으면 예전 덮개만 지워져요. 그것도 기록해야 되돌릴 수 있어요
       if (state.project !== P0) { b.done('번역하는 동안 다른 작업을 열어서 결과를 넣지 않았어요.' + (used ? ` ${used}.` : ''), 'err'); return; }
+      const shown = Lc && (done || found) && viewOf(pages()) !== Lc; if (Lc && (done || found)) switchAll(pages(), Lc, fitLang);   // 번역한 말로 보여 줘요. 원문은 '보는 말'에서 다시 봐요
       if (done || found || gone) commit(`${langName}로 번역`);
       if (b.stopped) { b.done(`번역을 멈췄어요. ${done || found ? `그때까지 대사 ${done}줄${found ? `과 그림 속 글자 ${found}곳` : ''}을 번역했어요. 되돌리려면 Ctrl+Z` : '바뀐 대사는 없어요'}.${used ? ` ${used}.` : ''}`); return; }
-      b.done(`대사 ${done}줄을 번역했어요.` + (T.img ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : '') + (used ? ` ${used}.` : ''), fails && !done && !found ? 'err' : '');
+      b.done(`대사 ${done}줄을 번역했어요.` + (trImg(T) ? ` 그림 속 글자는 ${found}곳을 찾아 덮었어요.` + (gone && !found ? ` 예전 번역 덮개 ${gone}개는 지웠어요 (되돌리려면 Ctrl+Z).` : '') : '') + (shown ? ` 지금 ${langName}로 보고 있어요. 원문은 그대로 남아 있어요.` : '') + (fails ? ` ${fails}건은 하지 못해 오류 기록에 남겼어요 (도움말 > 오류 기록).` : '') + (used ? ` ${used}.` : ''), fails && !done && !found ? 'err' : '');
     } catch (e) { b.done(e.message || '번역하지 못했어요.', 'err'); }
   })(); } }] });
 }
@@ -621,7 +634,7 @@ function draftDialog() {
 }
 // 그림 속 글자 번역: 컷·스티커·가리기만 그린 페이지 그림을 제미나이에 보여 주고(앱에서 놓은 말풍선·글자는 빼요), 글자가 있는 자리와 번역을 받아 그 위에 덮어요
 // 긴 웹툰 페이지는 폭의 1.4배 높이씩 (위아래를 조금 겹쳐) 나눠 보내요: 한 장으로 줄이면 글자가 너무 작아져서요. 다시 하면 예전 덮개는 새것으로 바뀌어요
-export async function translateImage(pg, lang, say, ai) {
+export async function translateImage(pg, lang, say, ai, ln) {   // ln: 덮개를 넣을 말 칸 (말마다 대사 보관). 없으면 예전처럼 말을 정하지 않은 덮개
   const src = { ...pg, els: pg.els.filter(e => !e.hide && (e.type === 'panel' || e.type === 'pic' || e.type === 'cover')) };
   await Promise.all(src.els.flatMap(e => [e.mediaId, ...(e.layers || []).map(L => L.mediaId)]).filter(Boolean).map(ensureBitmap));
   const tall = isLong(pg), ch = tall ? Math.round(pg.w * 1.4) : pg.h, ov = tall ? Math.round(pg.w * 0.2) : 0, parts = [], made = [], hex = v => v.toString(16).padStart(2, '0');
@@ -645,11 +658,12 @@ export async function translateImage(pg, lang, say, ai) {
       const med = [0, 1, 2].map(chn => px.map(q => q[chn]).sort((a, b2) => a - b2)[px.length >> 1]), lum = med[0] * 0.3 + med[1] * 0.59 + med[2] * 0.11;
       const text = String(it.translation).trim(), lines = text.split('\n'), longest = Math.max(1, ...lines.map(l => [...l].length));
       const size = Math.max(10, Math.round(Math.min(hh / (lines.length * 1.35), w * 0.86 / (longest * 0.95), pg.w / 14)));
-      made.push({ id: uid('e'), type: 'bubble', x, y, w, h: hh, shape: 'box', wob: 0, line: 'clean', text, size, color: lum > 140 ? '#111111' : '#ffffff', fill: '#' + med.map(hex).join(''), bc: '#111111', bw: 0, tail: false, tx: x, ty: y + hh, bold: false, from: String(it.text || '') });
+      made.push({ id: uid('e'), type: 'bubble', x, y, w, h: hh, shape: 'box', wob: 0, line: 'clean', text, size, color: lum > 140 ? '#111111' : '#ffffff', fill: '#' + med.map(hex).join(''), bc: '#111111', bw: 0, tail: false, tx: x, ty: y + hh, bold: false, from: String(it.text || ''), ...(ln ? { ln } : {}) });
     }
     c.width = c.height = 0;
   }
-  pg.els = pg.els.filter(e => !isOver(e)); pg.els.push(...made);   // 예전 덮개는 새것으로 (겹겹이 쌓이지 않게)
+  pg.els = pg.els.filter(e => !(isOver(e) && (!ln || !e.ln || e.ln === ln)));   // 예전 덮개는 새것으로 (겹겹이 쌓이지 않게). 다른 말의 덮개는 그대로
+  if (!ln || (pg.lv || SRC) === ln) pg.els.push(...made); else stashOver(pg, ln, made);   // 이 페이지를 다른 말로 보고 있으면 그 말 칸에 넣어 둬요
   return made;
 }
 
@@ -818,7 +832,7 @@ function exportDialog() {
   const cutOf = () => (list().some(isLong) ? (sv.cutLong ?? 1280) : (sv.cut ?? 0)); let touched = false; O.cut = cutOf(); let dlg = null;
   const sel = (label, k, opts, num, then) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: ev => { O[k] = num ? +ev.target.value : ev.target.value; if (then) then(); } }, opts.map(([v, t]) => h('option', { value: v, selected: String(O[k]) === String(v) }, t))));
   const paint = () => { const L = list(), cov = hasCover(pages()), nb = O.cover === 'raw' ? [] : bare(L), here = nb.filter(([p]) => p === pg).length, czHere = czBad(pg).length, bad = pages().reduce((n, p) => n + czBad(p).length, 0), longNoCut = !O.cut && L.some(p => Math.round(p.h * O.k) > MAX_SIDE(O.fmt));
-    box.replaceChildren(...[h('div.field-row', null, sel('내보낼 것', 'scope', [['page', '이 페이지'], ['all', `모든 페이지 (${pages().length}쪽)`]], false, () => { if (!touched) O.cut = cutOf(); paint(); }), sel('파일', 'fmt', [['png', 'PNG (가장 깨끗함)'], ['jpeg', 'JPG (작은 용량)'], ['webp', 'WebP']], false, paint)),
+    box.replaceChildren(...[viewOf(pages()) !== SRC ? h('p.dlg-text', null, `지금 보는 말(${nameKo(viewOf(pages()))})로 내보내요. 여러 말을 한 번에 저장하려면 '언어별로 한꺼번에 내보내기'를 써요.`) : null, h('div.field-row', null, sel('내보낼 것', 'scope', [['page', '이 페이지'], ['all', `모든 페이지 (${pages().length}쪽)`]], false, () => { if (!touched) O.cut = cutOf(); paint(); }), sel('파일', 'fmt', [['png', 'PNG (가장 깨끗함)'], ['jpeg', 'JPG (작은 용량)'], ['webp', 'WebP']], false, paint)),
       h('div.field-row', null, sel('크기', 'k', [[1, '그대로'], [2, '2배'], [0.5, '절반']], true, paint), h('label.field', { title: '웹툰처럼 긴 페이지를 올리기 좋게 세로로 잘라 여러 장으로 저장해요. 0이면 자르지 않아요.' }, h('span.field-name.w', null, '세로로 자르기'), h('input.num', { type: 'number', min: 0, step: 100, value: O.cut, 'aria-label': '세로로 자르기', oninput: ev => { O.cut = Math.max(0, Math.round(parseFloat(ev.target.value) || 0)); touched = true; } }))),
       h('p.dlg-text', null, '세로로 자르기에 1280처럼 적으면 그 높이마다 잘라 차례로 번호를 붙여요. 긴 웹툰 페이지는 1280이 기본이에요. 여러 장이면 폴더나 ZIP으로 저장돼요.' + (longNoCut ? ` 자르지 않으면 한 장으로 만들 수 없는 길이라 ${O.fmt === 'webp' ? '16383px' : '65535px'}보다 짧게 똑같이 나눠요.` : '')),
       cov ? sel('가리기', 'cover', [['cover', '가린 판 (공개용)'], ['raw', '원본 판 (가리기·자동 흰칠을 빼고)'], ['both', '둘 다 (가림·원본 폴더로 나눠서)']], false, paint) : null,
@@ -974,14 +988,14 @@ export function aiTextDialog(src) {
   // 예상 금액: 한 줄이면 후보 셋을 받으니 세 줄만큼, 여러 줄이면 고른 대사만큼. 같은 페이지 대사(문맥)와 용어집도 같이 보내요
   const txEst0 = () => estTx(settings.get('textModel'), [one ? [es[0].text, es[0].text, es[0].text] : es.map(e => e.text)], ctx.slice(0, 40).join('\n') + trRules());
   const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${settings.get('textModel')}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
-  const put = (vals, label) => { if (src) src.put(vals, label); else { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { e.text = vals[i]; autoFit(e); } }); commit(label); } d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z'); };
+  const put = (vals, label, L) => { if (src) src.put(vals, label); else { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { if (L && isMine(e)) putLang(e, L, vals[i], autoFit); else { e.text = vals[i]; autoFit(e); } } }); if (L) switchAll(pages(), L, fitLang); commit(label); } d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z' + (L ? ` 지금 ${nameKo(L)}로 보고 있어요. 원문은 그대로 남아 있어요.` : '')); };   // 컷 페이지에서 다른 말로 옮기면 그 말 칸에 (원문은 그대로)
   const go = async (act, req) => {
-    const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기'; btns.forEach(b => { b.disabled = true; }); const say = h('p.panel-note', null, '제미나이가 생각하는 중이에요…'); out.replaceChildren(say);
+    const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기', Lt = !src && act && !TX_DO[act] ? codeOf(act) : null; btns.forEach(b => { b.disabled = true; }); const say = h('p.panel-note', null, '제미나이가 생각하는 중이에요…'); out.replaceChildren(say);
     const cr = costRun('tx', settings.get('textModel'), txEst0(), 'translate');   // 쓴 금액을 재서 다음 어림을 보정해요
-    try { const r = await aiLines(es.map(e => e.text), ctx, txWhat(act, req), { signal: ctl.signal, onRetry: t => { say.textContent = t || '제미나이가 생각하는 중이에요…'; } }), used = spentText(cr.end(true)); est.textContent = txEstText(); if (!out.isConnected) return;
+    try { const r = await aiLines(es.map(e => (Lt ? trSrc(e, Lt) : e.text)), ctx, txWhat(act, req), { signal: ctl.signal, onRetry: t => { say.textContent = t || '제미나이가 생각하는 중이에요…'; } }), used = spentText(cr.end(true)); est.textContent = txEstText(); if (!out.isConnected) return;
       out.replaceChildren(h('p.panel-note', null, (one ? '마음에 드는 것을 누르면 그 대사로 바뀌어요.' : '이렇게 바뀌어요. 마음에 들면 모두 넣기를 눌러요.') + (used ? ` (${used})` : '')),
-        ...(one ? r.map((t, i) => h('button.btn.tx-opt', { style: 'display:block;width:100%;text-align:left;white-space:pre-wrap;margin:4px 0;height:auto;padding:6px 10px', 'aria-label': `후보 ${i + 1}`, onclick: () => put([t], label) }, t))
-          : [h('div.el-list', null, es.map((e, i) => h('div', { style: 'padding:4px 6px;white-space:pre-wrap' }, h('small', { style: 'opacity:.7' }, String(e.text).replace(/\n/g, ' ')), h('div', null, '→ ' + r[i])))), h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => put(r, label) }, `${es.length}개 모두 넣기`))]));
+        ...(one ? r.map((t, i) => h('button.btn.tx-opt', { style: 'display:block;width:100%;text-align:left;white-space:pre-wrap;margin:4px 0;height:auto;padding:6px 10px', 'aria-label': `후보 ${i + 1}`, onclick: () => put([t], label, Lt) }, t))
+          : [h('div.el-list', null, es.map((e, i) => h('div', { style: 'padding:4px 6px;white-space:pre-wrap' }, h('small', { style: 'opacity:.7' }, String(e.text).replace(/\n/g, ' ')), h('div', null, '→ ' + r[i])))), h('div.btn-row', null, h('button.btn.small.primary', { onclick: () => put(r, label, Lt) }, `${es.length}개 모두 넣기`))]));
     } catch (e) { const used = spentText(cr.end(false)); if (out.isConnected) out.replaceChildren(h('p.panel-note', { style: 'color:#e8862a' }, ((e && e.message) || '받지 못했어요. 다시 해 보세요.') + (used ? ` (${used})` : ''))); }
     btns.forEach(b => { b.disabled = false; });
   };
@@ -1040,21 +1054,12 @@ function sliceCurve(raw) {
   return made.length;
 }
 const defLook = type => { const n = (settings.get('cutDef') || {})[type], st = n && styles().find(x => x.type === type && x.name === n); return st ? st.props : null; };
-// 대사 한꺼번에 넣기: 적어 둔 대사를 줄마다(빈 줄로 나누면 덩어리마다) 말풍선으로 만들어, 보이는 곳부터 아래로 좌우 번갈아 놓아요
-function scriptDialog() {
-  const pg = pageOf(); if (!pg) return; const ta = h('textarea.text.area', { rows: 10, 'aria-label': '대사들', placeholder: '안녕?\n오랜만이야.\n\n(빈 줄로 나누면 여러 줄짜리 대사 하나가 돼요)' }), O = { alt: true };
-  dialog({ title: '대사 한꺼번에 넣기', body: h('div.vid-form', null, h('p.dlg-text', null, '대사를 한 줄에 하나씩 적거나 붙여넣으세요. 줄마다 말풍선이 하나씩 생겨요. 빈 줄을 넣으면 그 사이의 여러 줄이 한 말풍선에 들어가요.'), ta,
-    h('label.check', null, h('input', { type: 'checkbox', checked: true, onchange: ev => { O.alt = ev.target.checked; } }), '좌우로 번갈아 놓기 (끄면 가운데에 한 줄로)')),
-    buttons: [{ label: '취소' }, { label: '말풍선으로 넣기', primary: true, run: () => {
-      const raw = ta.value.replace(/\r/g, ''), blocks = (/\n\s*\n/.test(raw) ? raw.split(/\n\s*\n/) : raw.split('\n')).map(t => t.trim()).filter(Boolean); if (!blocks.length) { toast('대사를 적어 주세요.'); return false; }
-      const top = Math.max(0, toPage(0, 40).y), gap = Math.round(pg.w * 0.03), made = []; let y = Math.round(top + gap);
-      blocks.slice(0, 80).forEach((text, i) => { const w = Math.round(pg.w * 0.3), b = newBubble(pg, { x: 0, y, w, h: Math.round(w * 0.58) }); b.text = text; b.auto = true; pg.els.push(b); fitText(b);
-        const cx = O.alt ? (i % 2 ? pg.w * 0.72 : pg.w * 0.28) : pg.w / 2; b.x = Math.round(clamp(cx - b.w / 2, 4, Math.max(4, pg.w - b.w - 4))); b.y = y; b.tx = Math.round(b.x + b.w * (O.alt && i % 2 ? 0.7 : 0.3)); b.ty = Math.round(b.y + b.h + Math.min(b.h * 0.3, pg.w * 0.06)); y += b.h + gap + Math.round(pg.w * 0.05); made.push(b.id); });
-      if (y > pg.h && pg.h > pg.w * 1.8) pg.h = y + gap;   // 긴 페이지(웹툰)는 모자라면 아래로 늘려요
-      setSel(made); commit(`대사 ${made.length}개 넣기`); toast(`말풍선 ${made.length}개를 넣었어요. 끌어서 자리를 잡고, 꼬리의 노란 점을 말하는 사람 쪽으로 돌려 주세요.`);
-    } }] });
-  setTimeout(() => ta.focus(), 30);
-}
+// 대사 한꺼번에 넣기 (ui/cutscript.js): 줄마다 말풍선, 이름을 떼어 말하는 사람마다 모양을 정하고, 컷을 읽는 차례대로 나눠 넣어요
+const scriptDialog = () => scriptDlg(kit());
+// 대사 한꺼번에 넣기·말마다 대사(ui/cutscript.js·ui/cutlang.js)에 넘겨줄 컷 작업실의 도구들
+const fitLang = e => { if (isB(e)) fitText(e); };
+const kit = () => ({ pages, pageOf, newBubble, fitText, lineUnit, PRESETS, FONTS, styles, cornersOf, setSel, isLong, hasCover, pageFiles, fit: fitLang,
+  viewTop: () => toPage(0, 40).y, commit, flush: () => { if (V.editor) V.editor.blur(); flush(); } });
 // 곧바로 넣기: 위쪽 줄의 단추는 화면 가운데에, 글자 도구(T)와 우클릭 '여기에 넣기'는 누른 자리에. 어느 길로 넣어도 내 기본 모양과 바로 고치기가 같아요
 const addAtCenter = kind => addAt(kind, viewCenter());
 function addAt(kind, c) {
@@ -1106,12 +1111,13 @@ function splitTextEl() {
 }
 // 글자에 맞추기: 대사가 넉넉히 들어가게 말풍선 크기를 바꿔요 (가운데는 그대로)
 let fitG = null;
-export function fitText(e) {   // 이미지 작업실의 말풍선 레이어도 이것으로 맞춰요 (컷 화면이 없을 때는 따로 만든 판으로 재요)
+export function fitText(e, maxW) {   // 이미지 작업실의 말풍선 레이어도 이것으로 맞춰요 (컷 화면이 없을 때는 따로 만든 판으로 재요). maxW: 말풍선이 이 넓이를 넘지 않게 줄을 바꿔요 (대사 한꺼번에 넣기의 좁은 컷)
   const g = ctx || fitG || (fitG = document.createElement('canvas').getContext('2d')); if (!isB(e)) return; const [fw, fh, p] = insetOf(e), size = e.size || 32, lh = size * 1.3, cx = e.x + e.w / 2, cy = e.y + e.h / 2; let w, hh;
   if (e.vert) { const cols = String(e.text || '').split('\n'); w = cols.length * size * 1.25; hh = Math.max(1, ...cols.map(c => [...c].length)) * size * 1.08; }
   else {
     g.font = fontOf(e); let ls = wrapText(g, e, null); const tw = Math.max(1, ...ls.map(t => g.measureText(t).width));
     if (ls.length === 1 && tw > size * 9) { const target = Math.max(size * 6, Math.sqrt(tw * lh * 2.4)); ls = wrapText(g, e, () => target); }
+    if (maxW) { const lim = Math.max(size * 2, (maxW - size * 0.6) / (p ? 1.16 : 1.04) * fw); if (Math.max(1, ...ls.map(t => g.measureText(t).width)) > lim) ls = wrapText(g, e, () => lim); }
     w = Math.max(size, ...ls.map(t => g.measureText(t).width)); hh = ls.length * lh;
   }
   const ow = e.w, oh = e.h; e.w = Math.round(Math.max(48, w / fw * (p ? 1.16 : 1.04) + size * 0.6)); e.h = Math.round(Math.max(40, hh / fh * (p ? 1.2 : 1.05) + size * 0.5)); e.x = Math.round(cx - e.w / 2); e.y = Math.round(cy - e.h / 2);
@@ -1324,7 +1330,7 @@ export const cutRoom = {
         tb('컷 나누기', '컷 모양을 골라 이 페이지에 넣거나, 고른 컷을 둘·셋·넷으로 나눠요.', ev => showMenu([{ label: '모양 골라서 나누기… (12가지)', run: templateDialog }, '-', { label: '직선으로 자르기 (비스듬히도)', keys: 'K', run: () => { V.tool = 'slice'; V.curve = false; emit(); } }, { label: '곡선으로 자르기', run: () => { V.tool = 'slice'; V.curve = true; emit(); } }, '-', { head: '고른 컷 나누기' }, ...['cut.splitV', 'cut.splitH', 'cut.split3V', 'cut.split3H', 'cut.split4'].map(id => ({ label: { 'cut.splitV': '좌우 둘로', 'cut.splitH': '위아래 둘로', 'cut.split3V': '좌우 셋으로', 'cut.split3H': '위아래 셋으로', 'cut.split4': '넷으로' }[id], disabled: !(e && e.type === 'panel'), run: () => run(id) }))], ev.clientX, ev.clientY + 14)),
         h('button.btn.small.insert-btn', { 'aria-haspopup': 'menu', title: '말풍선 · 글자 · 효과음 · 도형 · 카메라 틀 · 그림', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(), at = { clientX: r.left, clientY: r.bottom - 12 };
           showMenu([{ label: '말풍선', keys: 'B', run: () => addAtCenter('bubble') }, { label: '글자', keys: 'T', run: () => addAtCenter('text') }, { label: '효과음…', run: () => (ev => showMenu([{ head: '글자로 만드는 효과음' }, ...SFX_PRESETS.map((sp, i) => ({ label: sp.n, run: () => addSfxText(i) }))], ev.clientX, ev.clientY + 14))(at) }, { label: '도형·집중선·카메라 틀…', run: () => (ev => showMenu([{ head: '도형' }, ...SHAPE_KINDS.map(([k, t]) => ({ label: t, run: () => addShape(k) })), '-', { label: '색 화면 (검정·흰색·원하는 색으로 덮기)', run: () => addShape('screen') }, { label: '그라디언트 화면 (한쪽에서 서서히)', run: () => addShape('grad') }, { label: '집중선 (끌어서 넣기)', keys: 'L', run: () => { V.tool = 'lines'; emit(); } }, '-', { head: '카메라 틀' }, ...FRAME_KINDS.map(([k, t]) => ({ label: t, run: () => addFrame(k) }))], ev.clientX, ev.clientY + 14))(at) }, '-', { label: '그림 파일 열어 놓기…', run: () => run('cut.open') }], r.left, r.bottom + 2, ev.currentTarget); } }, icon('plus', 14), '넣기', icon('chev', 12)),
-        h('span.grow'),
+        langTop(kit()), h('span.grow'),
         h('label.check', { title: '옮길 때 다른 요소와 페이지의 가장자리·가운데에 달라붙어요. Alt를 누르면 잠깐 꺼져요.' }, h('input', { type: 'checkbox', checked: settings.get('cutSnap') !== false, onchange: ev => settings.set('cutSnap', ev.target.checked) }), '자석'),
         h('button.icon-btn', { title: '작게 (Ctrl+−)', 'aria-label': '작게', onclick: () => zoomBy(1 / 1.25) }, '−'), h('button.btn.small.zoom-pct', { title: V.fitHow === 'width' ? '눌러서 페이지 전체 보기 (Ctrl+0)' : '화면에 맞추기 (Ctrl+0). 긴 페이지는 폭에 맞춰요', onclick: refit }, Math.round(V.zoom * 100) + '%'), h('button.icon-btn', { title: '크게 (Ctrl++)', 'aria-label': '크게', onclick: () => zoomBy(1.25) }, '+'),
         tb('내보내기', 'PNG·JPG·WebP로, 2배로, 긴 페이지는 세로로 잘라서 저장해요.', exportDialog, 'export', '.primary'));
@@ -1352,7 +1358,7 @@ export const cutRoom = {
       const sel = (label, k, opts, def) => { const m = mixed(k, e, def); return h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: ev => { setAll(k, ev.target.value); commit(label); } }, [m ? h('option', { value: '', selected: true, disabled: true }, '여러 가지') : null, ...opts.map(([v, t]) => h('option', { value: v, selected: !m && (e[k] || def) === v }, t))])); };
       const chk = (label, k, title) => { const i = h('input', { type: 'checkbox', checked: !!e[k], onchange: ev => { setAll(k, ev.target.checked); commit(label); } }); if (mixed(k, e, false) && peers().some(x => !!x[k] !== !!e[k])) i.indeterminate = true; return h('label.check', { title }, i, label); };
       const col = (label, k, def) => h('label.field', { title: mixed(k, e, def) ? '고른 것들의 색이 서로 달라요. 바꾸면 모두 이 색이 돼요.' : null }, h('span.field-name.w', null, label), h('input', { type: 'color', value: e[k] || def, 'aria-label': label, onchange: ev => { setAll(k, ev.target.value); commit(label); } }));
-      const textBox = () => [h('label.stack', null, h('span.field-name', null, '대사'), h('textarea.text.area', { rows: 4, 'aria-label': '대사', value: e.text || '', oninput: ev => { e.text = ev.target.value; autoFit(e); draw(); }, onchange: () => commit('대사 고치기') })),
+      const textBox = () => [langNote(kit(), e), h('label.stack', null, h('span.field-name', null, '대사'), h('textarea.text.area', { rows: 4, 'aria-label': '대사', value: e.text || '', oninput: ev => { e.text = ev.target.value; autoFit(e); draw(); }, onchange: () => commit('대사 고치기') })),
         h('div.field-row', null, num('크기', 'size'), h('label.field', null, h('span.field-name.w', null, '글꼴'), h('select.text', { 'aria-label': '글꼴', onchange: ev => { if (ev.target.value === '\u0000load') { ev.target.value = e.font || ''; loadLocalFonts(); return; } if (ev.target.value === '\u0000file') { ev.target.value = e.font || ''; addFontFile(fam => { setAll('font', fam); commit('글꼴'); }); return; } if (ev.target.value === STORE_OPT) { ev.target.value = e.font || ''; openFontStore(fam => { setAll('font', fam); commit('글꼴'); }); return; } setAll('font', ev.target.value); commit('글꼴'); } }, [...(mixed('font', e, '') ? [h('option', { value: '\u0000mix', selected: true, disabled: true }, '여러 가지')] : []), ...FONTS.map(([v, t]) => h('option', { value: v, selected: !mixed('font', e, '') && (e.font || '') === v }, t)), ...((state.project.fonts || []).length ? [h('optgroup', { label: '이 작업에 넣은 글꼴' }, state.project.fonts.map(f => h('option', { value: `"${f.name}"`, selected: e.font === `"${f.name}"` }, f.name)))] : []), ...myFontGroups(e.font), ...(e.font && !FONTS.some(f => f[0] === e.font) && !isMyFont(e.font) && !localFonts().some(n => `"${n}"` === e.font) && !(state.project.fonts || []).some(f => `"${f.name}"` === e.font) ? [h('option', { value: e.font, selected: true }, e.font.replace(/"/g, '').split(',')[0])] : []), ...(localFonts().length ? [h('optgroup', { label: '내 컴퓨터 글꼴' }, localFonts().map(n => h('option', { value: `"${n}"`, selected: e.font === `"${n}"` }, n)))] : []), storeOption(), h('option', { value: '\u0000file' }, '글꼴 파일 넣기… (TTF·OTF·WOFF)'), h('option', { value: '\u0000load' }, localFonts().length ? '컴퓨터 글꼴 다시 불러오기…' : '내 컴퓨터 글꼴 불러오기…')]))),
         h('div.field-row', null, col('글자색', 'color', '#111111'), chk('굵게', 'bold')), chk('세로쓰기', 'vert')];
       const gallery = () => h('div.bub-grid', { role: 'group', 'aria-label': '말풍선 종류' }, PRESETS.map((pr, i) => {
@@ -1403,7 +1409,7 @@ export const cutRoom = {
         h('h3.sec', null, '내보내기와 번역'),
         h('div.btn-row', null, h('button.btn.small', { onclick: exportDialog }, '내보내기…'), h('button.btn.small', { onclick: () => run('cut.export') }, '이 페이지 PNG'), h('button.btn.small', { onclick: () => run('cut.exportAll') }, '모든 페이지 저장')),
         h('div.btn-row', null, h('button.btn.small', { title: '적어 둔 대사를 줄마다 말풍선으로 한 번에 만들어요', onclick: scriptDialog }, '대사 한꺼번에 넣기…'), h('button.btn.small', { onclick: () => run('cut.translate') }, '대사 번역…'), h('button.btn.small', { onclick: () => run('cut.sfx') }, '효과음 넣기')),
-        overBtns(pg) || '',
+        ...langRow(kit()), overBtns(pg) || '',
         h('h3.sec', null, '새 말풍선 종류'), gallery(),
         h('p.panel-note', null, '종류를 고른 뒤 말풍선 도구(B)로 끌거나 눌러서 놓아요. 요소를 누르면 그 요소의 설정이 보여요. 보관함 그림은 페이지 아무 데나 끌어다 놓으면 컷이 되고, 컷 위에 놓으면 그 컷에 담겨요. 보관함에서 두 번 눌러도 돼요.'),
       ] : [
@@ -1591,6 +1597,10 @@ export const view = () => ({ zoom: V.zoom, ox: V.ox, oy: V.oy, how: V.fitHow });
 export const fitView = how => { fit(how); tick(); emit(); };   // 'page' = 페이지 전체, 'width' = 폭 맞춤
 export const selected = () => group().map(e => e.id);
 export const exportFiles = (O, all) => pageFiles(all ? pages() : [pageOf()], { fmt: 'png', k: 1, cut: 0, cover: 'cover', ...O });   // 시험용: 내보낼 파일들을 저장하지 않고 받아요
+export const scriptPreview = (raw, O = {}) => { const pg = pageOf(); return pg ? scriptPlan(kit(), pg, raw, { alt: true, names: true, dir: 'ltr', who: {}, ...O }) : null; };   // 시험용: 대사 한꺼번에 넣기의 미리 보기 (페이지에는 안 넣어요)
+export const langView = () => viewOf(pages());   // 시험용: 보는 말
+export const setLang = L => setView(kit(), L);
+export const langExportFiles = (codes, O) => langFiles(kit(), codes, { fmt: 'png', k: 1, cut: 0, cover: 'cover', ...O });
 export const czStaleIds = () => czBad(pageOf()).map(P => P.id);   // 자동 흰칠 뒤에 새로 보이게 된 곳이 있는 컷들 (주황 점선)
 // ---- AI 도구가 컷 속 그림을 다루는 곳 (8.x의 속성 칸 AI처럼). AI 메뉴의 명령은 컷 작업실에서 고른 컷의 그림에 해요 (ui/aicut.js) ----
 // 고른 컷과 그 안에서 다루는 그림 (위 '컷 안의 그림'에서 겹친 그림을 골랐으면 그것): { pg, e, T, m } 또는 null
@@ -1682,7 +1692,7 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.zoom100', title: '실제 크기 (100%)', menu: '컷', group: 'view', keys: 'Ctrl+1', words: '배율 zoom', enabled: on, run: () => zoomBy(1 / V.zoom) });
   addCmd({ id: 'cut.stack', title: '세로로 자동 배치… (웹툰)', menu: '컷', group: 'page', enabled: on, run: stackDialog });
   addCmd({ id: 'cut.newPage', title: '새 페이지', menu: '컷', enabled: () => !!cv, run: () => { const c = pageOf(); newPage(c ? c.w : 800, c ? c.h : 1280, '1'); commit('새 페이지'); } });
-  addCmd({ id: 'cut.dupPage', title: '페이지 복제', menu: '컷', enabled: on, run: () => { const pg = pageOf(), n = JSON.parse(JSON.stringify(pg)); n.id = uid('g'); n.name = pg.name + ' 복사'; renumber(n.els); pages().splice(pages().indexOf(pg) + 1, 0, n); state.project.activePage = n.id; commit('페이지 복제'); } });
+  addCmd({ id: 'cut.dupPage', title: '페이지 복제', menu: '컷', enabled: on, run: () => { const pg = pageOf(), n = JSON.parse(JSON.stringify(pg)); n.id = uid('g'); n.name = pg.name + ' 복사'; renumber(n.els); for (const v of Object.values(n.trOv || {})) renumber(v.map(x => x.el)); pages().splice(pages().indexOf(pg) + 1, 0, n); state.project.activePage = n.id; commit('페이지 복제'); } });
   addCmd({ id: 'cut.deletePage', title: '페이지 지우기', menu: '컷', enabled: on, run: async () => { const pg = pageOf(), i = pages().indexOf(pg); if (pg.els.length && !await confirmBox('페이지 지우기', `'${pg.name}'에는 요소가 ${pg.els.length}개 있어요. 지울까요? 되돌리기로 돌아올 수 있어요.`, '지우기', true)) return; pages().splice(i, 1); state.project.activePage = (pages()[Math.min(i, pages().length - 1)] || {}).id || null; V.sel = null; V.fitted = null; commit('페이지 지우기'); } });
   addCmd({ id: 'cut.front', title: '맨 앞으로', menu: '컷', group: 'el', enabled: has, run: () => order(true) });
   addCmd({ id: 'cut.back', title: '맨 뒤로', menu: '컷', group: 'el', enabled: has, run: () => order(false) });
@@ -1712,7 +1722,7 @@ export function registerCutCmds() {
   // 붙여넣기: 복사본은 원본과 묶음·이어 붙이기·자동 흰칠이 엉키지 않게 이름표를 새로 받아요. 우클릭 '여기에 붙여넣기'는 누른 자리에
   addCmd({ id: 'cut.paste', title: '요소 붙여넣기', menu: '컷', group: 'el', keys: 'Ctrl+V', enabled: () => !!pageOf() && clip.length > 0, run: at => { const pg = pageOf(), ns = renumber(clip.map(c => JSON.parse(JSON.stringify(c)))), same = clip.some(c => pg.els.some(e => e.x === c.x && e.y === c.y)), b = ns.flatMap(cornersOf);
     const [dx, dy] = at && typeof at.x === 'number' ? [Math.round(at.x - (Math.min(...b.map(q => q[0])) + Math.max(...b.map(q => q[0]))) / 2), Math.round(at.y - (Math.min(...b.map(q => q[1])) + Math.max(...b.map(q => q[1]))) / 2)] : same ? [24, 24] : [0, 0];
-    ns.forEach(n => shift(n, dx, dy)); takeClipMedia(); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });
+    ns.forEach(n => { shift(n, dx, dy); switchEl(n, pg.lv || SRC, fitLang); }); takeClipMedia(); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });   // 다른 말로 볼 때 복사한 대사도 이 페이지의 보는 말로 맞춰요
   // 컷 나누기: 고른 컷을 가로나 세로로 똑같이 나눠요 (사이 틈은 컷 테두리 굵기의 3배)
   // 똑같이 나누기도 자르기와 같이: 그림은 페이지의 같은 자리에 그대로 이어 보이고, 돌린 컷·선으로 자른 컷도 나눠요
   const splitCmd = (id, title, cols, rows) => addCmd({ id, title, menu: '컷', group: 'split', enabled: () => !!elOf() && elOf().type === 'panel', run: () => { const pg = pageOf(), e = elOf(), gap = settings.get('cutGap') ?? Math.max(8, Math.round((e.bw || 4) * 3)), w = (e.w - gap * (cols - 1)) / cols, hh = (e.h - gap * (rows - 1)) / rows, pts = polyOf(e), parts = [];
@@ -1723,7 +1733,7 @@ export function registerCutCmds() {
   const selB = () => on() ? group().filter(isB) : [];
   addCmd({ id: 'cut.join', title: '고른 말풍선 이어 붙이기', menu: '컷', group: 'bubble', words: '합치기 연결 union', enabled: () => selB().length > 1, run: () => { const id = uid('j'), bs = selB(), lead = isB(elOf()) ? elOf() : bs[0]; bs.forEach(b => { b.join = id; }); syncLook(lead); commit('말풍선 이어 붙이기'); } });
   addCmd({ id: 'cut.unjoin', title: '이어 붙인 말풍선 떼어 내기', menu: '컷', group: 'bubble', enabled: () => selB().some(b => b.join), run: () => { const pg = pageOf(); selB().forEach(b => { delete b.join; }); pg.els.forEach(b => { if (b.join && joined(pg, b).length < 2) delete b.join; }); commit('말풍선 떼어 내기'); } });
-  addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(fitText); commit('글자에 맞추기'); } });
+  addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(e => fitText(e)); commit('글자에 맞추기'); } });   // forEach의 차례 번호가 fitText의 maxW로 들어가지 않게
   addCmd({ id: 'cut.reseed', title: '말풍선 다르게 그리기', menu: '컷', group: 'bubble', words: '다시 모양 seed', enabled: () => selB().length > 0, run: () => { selB().forEach(b => { b.seed = 1 + Math.floor(Math.random() * 99999); }); commit('다르게 그리기'); } });
   addCmd({ id: 'cut.editText', title: '대사 그 자리에서 고치기', menu: '컷', group: 'bubble', enabled: () => has() && (elOf().type === 'bubble' || elOf().type === 'text'), run: editInPlace });
   addCmd({ id: 'cut.splitText', title: '한 글자씩 나누기', menu: '컷', group: 'bubble', words: '글자 쪼개기 낱자 따로', enabled: () => has() && elOf().type === 'text' && glyphPieces(elOf()).length > 1, run: splitTextEl });
@@ -1735,6 +1745,7 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.script', title: '대사 한꺼번에 넣기… (줄마다 말풍선)', menu: '컷', group: 'bubble', words: '대본 붙여넣기 여러 개 script', enabled: on, run: scriptDialog });
   addCmd({ id: 'cut.draft', title: '대사 초안… (제미나이)', menu: '컷', group: 'ai', words: '대본 글쓰기 write', enabled: () => !!pageOf(), run: draftDialog });
   addCmd({ id: 'cut.aiText', title: 'AI로 번역·다듬기… (고른 대사, 후보 셋 중에 고르기)', menu: '컷', group: 'ai', keys: 'Alt+T', words: '번역 다듬기 짧게 반말 존댓말 자연스럽게 translate polish', enabled: () => on() && group().some(e => isTx(e) && String(e.text || '').trim()), run: () => aiTextDialog() });
+  addCmd({ id: 'cut.exportLangs', title: '언어별로 한꺼번에 내보내기… (말마다 폴더)', menu: '컷', group: 'out', words: '번역 언어 일본어 영어 중국어 다국어 language export', enabled: () => !!pageOf(), run: () => langExport(kit()) });
   addCmd({ id: 'cut.translate', title: '대사 번역… (제미나이)', menu: '컷', group: 'ai', words: 'translate 번역', enabled: () => !!pageOf(), run: translateDialog });
   // 빠른 저장도 내보내기 창과 같은 길로 그려요: 글꼴을 기다리고, 한 장으로 못 만드는 길이면 나눠요. 가린 판으로
   addCmd({ id: 'cut.export', title: '이 페이지를 PNG로', menu: '컷', group: 'out', enabled: () => !!pageOf(), run: () => exportPages([pageOf()], { fmt: 'png', k: 1, cut: 0, cover: 'cover' }) });
