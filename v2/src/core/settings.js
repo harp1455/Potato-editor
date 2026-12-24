@@ -25,18 +25,36 @@ const DEFAULTS = {
 };
 
 let data = { ...DEFAULTS };
+const OLD_KEY = /^(naiToken|nai|naiFillSeed|naiTool_.*|link[A-Z].*)$/;
 try { data = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (_) { /* 저장된 값이 깨졌으면 기본값으로 */ }
 // 예전 판의 NovelAI·NAIS3 잇기 설정(토큰 등)은 이제 쓰지 않아서 읽을 때 버려요 (다음에 저장할 때 함께 사라져요)
-for (const k of Object.keys(data)) if (/^(naiToken|nai|naiFillSeed|naiTool_.*|link[A-Z].*)$/.test(k)) delete data[k];
+for (const k of Object.keys(data)) if (OLD_KEY.test(k)) delete data[k];
 
+// 적기: 이 창에서 바꾼 칸만 덮어써요. 같은 편집기를 다른 탭에서도 열어 둔 채 설정을 바꾸면, 예전에는 먼저 열린 탭이 낡은 설정 통째로
+// 덮어써서 다른 탭에서 바꾼 것(내 검열 모델 기록 등)이 사라졌어요. 저장 공간이 꽉 차서 못 적으면 오래된 기록을 줄이고 한 번 더 해 봐요
+const dirty = new Set(), fails = new Set();
+let failNoted = false;
+function writeOut() {
+  let disk = {}; try { disk = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (_) { disk = {}; }
+  const out = { ...data, ...disk }; for (const k of dirty) out[k] = data[k]; for (const k of Object.keys(out)) if (OLD_KEY.test(k)) delete out[k];
+  localStorage.setItem(KEY, JSON.stringify(out)); dirty.clear();
+}
+function trimLogs() {   // 다시 만들 수 있는 기록만 줄여요: 오류 기록(가장 새것 100개), 금액 맞추기 기록
+  for (const [k, n] of [[NS + '.errlog', 100], [NS + '.costCal', 30]]) { try { const L = JSON.parse(localStorage.getItem(k) || 'null'); if (Array.isArray(L) && L.length > n) localStorage.setItem(k, JSON.stringify(L.slice(0, n))); } catch (_) { /* 그대로 */ } }
+}
 const subs = new Set();
 export const settings = {
   get: k => data[k],
   set(k, v) {
-    data[k] = v;
-    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (_) { /* 저장 공간이 막혀 있어도 이번 실행 동안은 유지 */ }
+    data[k] = v; dirty.add(k);
+    try { writeOut(); }
+    catch (_) {
+      try { trimLogs(); writeOut(); }
+      catch (e) { if (!failNoted) { failNoted = true; fails.forEach(f => { try { f(e); } catch (_) { /* 알리지 못해도 이번 실행 동안은 유지 */ } }); } }   // 저장 공간이 막혀 있어도 이번 실행 동안은 유지
+    }
     subs.forEach(f => f(k, v));
   },
   on(f) { subs.add(f); return () => subs.delete(f); },
+  onFail(f) { fails.add(f); },   // 설정을 디스크에 못 적었을 때 한 번 알려 줘요 (main.js가 알림을 띄워요)
   defaults: DEFAULTS,
 };

@@ -148,19 +148,22 @@ export function aiLoad(key) {
         try {
           await init();
           const own = modelSource.mine && modelSource.mine(key);   // 내 모델(검열·리깅)을 켜 두었으면 그것을 올려요
-          const b = own ? await own : A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));
           if (own) A.own[key] = true; else delete A.own[key];
+          const b = own ? await own : A.fake ? new ArrayBuffer(8) : await packBytes(fileIdOf(key));
           const ms = A.ep === 'webgpu' || (A.mt && !A.okMt) ? AI_LIMIT.load + b.byteLength / 2000 : 0;   // 큰 모델은 넉넉하게 (1MB마다 0.5초 더)
           A.ep = (await call({ t: 'load', key, bytes: b }, [b], ms)).ep; if (A.mt) A.okMt = true;
           return;
         } catch (e) {
-          const m = String((e && e.message) || '');
-          if (A.own[key] && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') { const L = (modelSource.label && modelSource.label(key)) || { what: '내 검열 모델', where: '내 검열 모델' }; throw Object.assign(new Error(`${L.what}을 올리지 못했어요. 설정 > AI 팩 > ${L.where}에서 기본 모델로 바꾸거나 다시 넣어 주세요.`), { detail: m }); }   // 내 모델이 문제면 팩을 지우지 않아요
-          if (/protobuf|Failed to load model|invalid model|ModelProto/i.test(m) && !/memory|alloc/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
-          // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU
-          if (tries >= 2 || stopLike(m)) throw e;
-          if (A.mt) { A.noThreads = true; A.note = '여러 스레드로 준비하지 못해서 한 스레드로 바꿨어요.'; }
-          else if (m === 'timeout' && device() !== 'cpu') { A.cpu = true; A.note = '그래픽카드 준비가 멈춰서 CPU로 바꿔 다시 했어요. 이번에 켜 둔 동안은 CPU로 해요.'; }
+          const m = String((e && e.message) || ''), own = !!A.own[key];
+          if (e && e.mineMissing) throw e;   // 내 모델 파일이 없으면 다시 해 봐도 같아요
+          if (!own && /protobuf|Failed to load model|invalid model|ModelProto/i.test(m) && !/memory|alloc/i.test(m)) throw Object.assign(new Error('badpack:' + fileIdOf(key)), { detail: m });   // 내용이 깨진 팩
+          // 물러나기 (8.x와 같아요): 여러 스레드 → 한 스레드, 그래픽카드가 멈추면 → CPU.
+          // 내 모델도 똑같이 물러나 본 뒤에야 모델 탓으로 봐요. 예전에는 바로 '다시 넣어 주세요'라고 해서, 멀쩡한 모델 셋을 매번 다시 넣어야 했어요
+          const again = tries < 2 && !stopLike(m);
+          if (again && A.mt) { A.noThreads = true; A.note = '여러 스레드로 준비하지 못해서 한 스레드로 바꿨어요.'; }
+          else if (again && m === 'timeout' && device() !== 'cpu') { A.cpu = true; A.note = '그래픽카드 준비가 멈춰서 CPU로 바꿔 다시 했어요. 이번에 켜 둔 동안은 CPU로 해요.'; }
+          else if (again && own && tries === 0) { /* 다른 모델로 꽉 찬 일꾼을 비우고 한 번 더 */ }
+          else if (own && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') { const L = (modelSource.label && modelSource.label(key)) || { what: '내 검열 모델', where: '내 검열 모델' }; throw Object.assign(new Error(`${L.what}을 올리지 못했어요. 한 번 더 해 보고, 그래도 안 되면 설정 > AI 팩 > ${L.where}에서 기본 모델로 바꿔 주세요. 모델 파일이 깨졌을 때만 다시 넣으면 돼요.`), { detail: m }); }   // 내 모델이 문제면 팩을 지우지 않아요
           else throw e;
           reset(e); A.loaded = { [key]: p };   // 일꾼을 새로 만드니 다른 모델은 다시 올려야 해요
         }

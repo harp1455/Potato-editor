@@ -989,6 +989,7 @@ async function start() {
   setTellHandler(t => toast(t));   // 컷·영상 작업실의 되돌리기가 알릴 것 (다른 작업실에서 한 일이라 여기서는 안 되돌리는 것 등)
   let warned = false; setOtherTabHandler(k => { if (k === 'reloaded') toast('다른 탭에서 고친 내용을 불러왔어요.'); else if (!warned) { warned = true; toast('이 작업이 다른 탭에도 열려 있어요. 한쪽에서 고치면 다른 쪽이 그 내용을 따라가요. 두 탭에서 동시에 고치지는 마세요.'); } });
   loadMyFonts();   // 받아 둔 글꼴(글꼴 모음)을 글꼴 목록에 올려요. 파일은 쓸 때 읽어요
+  settings.onFail(() => toast('설정을 저장하지 못했어요. 저장 공간이 꽉 찼을 수 있어요. 이번에 켜 둔 동안은 그대로지만, 다시 켜면 방금 바꾼 설정이 예전으로 돌아갈 수 있어요.', 'err'));
   const bootErr = await boot(); tidyMedia().catch(() => {}); setTimeout(() => gcBlobs().catch(() => {}), 8000);   // 켤 때 저장 공간 정리: 보관함에서 뺀 그림처럼 어디에도 안 쓰는 조각을 지워요
   loadRecent(); addEventListener('visibilitychange', () => { if (document.hidden) thumbNow(); });   // 창을 내릴 때 작업 목록 미리보기를 새로
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
