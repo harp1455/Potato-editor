@@ -33,9 +33,9 @@ export const MODELS = [
   M('gemini-3.1-pro-preview', [[null, 2, 12]], { re: /^gemini-3\.1-pro/, use: ['text'], name: 'Gemini 3.1 Pro', tip: '꼼꼼함' }),
   M('gemini-3.5-flash-lite', [[null, 0.3, 2.5]], { use: ['text'], name: 'Gemini 3.5 Flash-Lite', tip: '쌈' }),
   M('gemini-3.5-flash', [[null, 1.5, 9]], { name: 'Gemini 3.5 Flash', route: 'gemini-3.6-flash' }),
-  M('gemini-2.5-pro', [[null, 1.25, 10]], { name: 'Gemini 2.5 Pro', gone: '2026-12-01' }),
+  M('gemini-2.5-pro', [['2026-11-30', 1.25, 10], ['2026-12-31', 0.75, 3.75], [null, 1.5, 7.5]], { name: 'Gemini 2.5 Pro', gone: '2026-12-01', route: 'gemini-3.8-flash' }),   // 12월 1일부터 구글이 3.8 Flash로 보내고 그 요금을 받아요 (종료 안내에서 확인)
   M('gemini-2.5-flash-lite', [[null, 0.1, 0.4]], { use: ['text'], name: 'Gemini 2.5 Flash-Lite', tip: '가장 쌈' }),
-  M('gemini-2.5-flash', [[null, 0.3, 2.5]], { name: 'Gemini 2.5 Flash', gone: '2026-12-01' }),
+  M('gemini-2.5-flash', [[null, 0.3, 2.5]], { name: 'Gemini 2.5 Flash', gone: '2026-12-01', route: 'gemini-3.5-flash-lite' }),   // 12월 1일부터 3.5 Flash-Lite로 보내요 (요금이 같아요)
   M('gemini-omni-1.2-flash', [[null, 1.5, 12]], { re: /^gemini-omni-1\.2/, use: ['video'], name: 'Gemini Omni 1.2' }),   // 영상 1초 360p $0.023, 720p $0.07, 1080p $0.104, 4K $0.209
   M('gemini-omni-1.1-flash', [['2026-12-02', 1.5, 17.5], [null, 1.5, 12]], { re: /^gemini-omni/, name: 'Gemini Omni 1.1', gone: '2026-12-10', route: 'gemini-omni-1.2-flash' }),   // 12월 3일부터 구글이 1.2로 보내고 1.2 요금으로 받아요
 ];

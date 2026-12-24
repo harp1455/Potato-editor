@@ -68,6 +68,7 @@ def boot(br, app=None):
         page.add_init_script("""(() => { const S = () => JSON.parse(sessionStorage.getItem('__vault') || '{}'), W = o => sessionStorage.setItem('__vault', JSON.stringify(o)); window.__vaultCalls = [];
           window.__TAURI__ = { core: { invoke: async (cmd, a) => { window.__vaultCalls.push(cmd + ':' + a.id); const mode = sessionStorage.getItem('__vaultMode') || '';
             if (mode === 'none') throw 'none';
+            if (mode === 'broken') throw 'store';
             if (cmd === 'r2_secret_set') { if (mode === 'store') throw 'store'; if (mode !== 'lose') { const o = S(); o[a.id] = a.value; W(o); } return null; }
             if (cmd === 'r2_secret_get') return S()[a.id] || null;
             if (cmd === 'r2_secret_del') { const o = S(); delete o[a.id]; W(o); return null; }
@@ -103,7 +104,9 @@ with sync_playwright() as pw:
     ok(P(page, "__potato.models.table.modelsFor('image').map(m => m.id)")[0] == 'gemini-nano-banana-3', '그림 모델 목록 맨 위는 나노 바나나 3')
     ok(P(page, "__potato.models.table.modelsFor('tts').map(m => m.id)") == ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'], '더빙 모델 목록')
     ok(P(page, "__potato.settings.defaults.imageModel") == 'gemini-nano-banana-3', '6) 새로 설치하면 그림 고치기 기본 모델은 나노 바나나 3')
-    ok(P(page, "[__potato.models.table.deadOf('gemini-2.5-pro') && 1, __potato.models.table.deadOf('gemini-4-argon'), __potato.models.table.goneOf('gemini-4-argon') && 1]") == [1, None, 1], '2.5 Pro는 요청이 안 되는 모델, 아르곤은 끝났지만 구글이 다른 모델로 보내요')
+    ok(P(page, "['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-4-argon'].map(m => [(__potato.models.table.goneOf(m) || {}).route, __potato.models.table.deadOf(m)])") == [['gemini-3.8-flash', None], ['gemini-3.5-flash-lite', None], ['gemini-4-carbon', None]], '끝난 2.5 Pro·2.5 Flash·아르곤은 구글이 다른 모델로 보내요 (구글 종료 안내 12-24 확인)')
+    ok(near(c({'model': 'gemini-2.5-pro', 'in': 1e6, 'out': 0}), 0.75) and near(c({'model': 'gemini-2.5-pro', 'in': 1e6, 'out': 0}, 1795000000000), 1.25), '2.5 Pro는 12월 1일부터 3.8 Flash 요금, 그 전 기록은 예전 요금')
+    ok(P(page, "__potato.models.api.STT_LANG.zh") == 'cmn-Hans-CN', '중국어 받아쓰기 언어 코드는 구글 언어표대로 cmn-Hans-CN')
 
     # ---- 6·7) 예전 설정 옮기기: 예전 판의 설정 그대로 다시 켜요 ----
     P(page, """(() => { const s = %s; Object.assign(s, { imageModel: 'gemini-3.1-flash-image', editByText: { text: '밤으로', model: 'gemini-3.1-flash-image' }, textModel: 'gemini-2.5-flash', dub: { model: 'gemini-3.8-flash-lite-tts' } }); delete s.modelMig; delete s.modelMoved;
@@ -143,10 +146,10 @@ with sync_playwright() as pw:
     # 다시 열면 직접 적은 이름이 그대로 보여요
     page.click('.set-tab >> text=화면'); page.click('.set-tab >> text=AI와 API')
     ok(page.input_value(SEL) == '__custom' and page.input_value('.dlg input[aria-label="글 모델"]') == '내-글-모델', '다시 열어도 직접 적은 이름이 보여요')
-    # 요청이 아예 안 되는 모델을 쓰고 있으면 추천으로 바꾸고 알려요. 구글이 대신 보내 주는 모델(아르곤)은 알림만
+    # 끝났지만 구글이 다른 모델로 보내 주는 모델(2.5 Pro·아르곤)을 일부러 적으면 그대로 두고 알려요 (저장돼 있던 것은 켤 때 한 번 옮겨요: 위 6·7)
     P(page, "__potato.settings.set('textModel', 'gemini-2.5-pro')"); page.click('.set-tab >> text=화면'); page.click('.set-tab >> text=AI와 API')
     n = page.locator('.dlg .model-note').inner_text()
-    ok(P(page, "__potato.settings.get('textModel')") == 'gemini-3.8-flash' and page.input_value(SEL) == 'gemini-3.8-flash' and '요청이 되지 않아요' in n and '바꿨어요' in n, '9) 끝나서 요청이 안 되는 모델은 추천으로 바꾸고 알려요', n)
+    ok(P(page, "__potato.settings.get('textModel')") == 'gemini-2.5-pro' and '12월 1일에 끝냈어요' in n and 'gemini-3.8-flash 모델로 대신 보내고' in n and '요청이 되지 않아요' not in n, '9) 끝난 2.5 Pro는 구글이 3.8 Flash로 보낸다고 알려요', n)
     P(page, "__potato.settings.set('textModel', 'gemini-4-argon')"); page.click('.set-tab >> text=화면'); page.click('.set-tab >> text=AI와 API')
     n = page.locator('.dlg .model-note').inner_text()
     ok(P(page, "__potato.settings.get('textModel')") == 'gemini-4-argon' and 'gemini-4-carbon 모델로 대신 보내고' in n, '구글이 다른 모델로 보내는 모델은 그대로 두고 알려요', n)
@@ -308,6 +311,14 @@ with sync_playwright() as pw:
     ok(P(page, "__potato.models.key.keyPlace()") == {'where': 'plain', 'why': 'none'} and P(page, "__potato.models.key.geminiKey()").startswith('AIzaSyKEEP'), '10) 보안 저장소가 없는 PC는 예전처럼 설정의 키를 써요')
     P(page, "__potato.run('app.settings')"); page.click('.set-tab >> text=AI와 API')
     ok('보안 저장소가 없어서' in page.locator('.dlg .key-place').inner_text(), '그 사실을 쉬운 말로 알려요')
+    page.keyboard.press('Escape')
+    # 보안 저장소를 열지 못하면(설정에도 키가 없음) '넣지 못해서 설정에 저장했어요'가 아니라 '열지 못했어요'라고 알려요
+    P(page, "sessionStorage.setItem('__vaultMode', 'broken'); const s = %s; s.apiKey = ''; localStorage.setItem('pote.settings', JSON.stringify(s))" % SETTINGS); reload(page)
+    ok(P(page, "__potato.models.key.keyPlace()") == {'where': 'plain', 'why': 'read'} and P(page, "__potato.models.key.geminiKey()") == '', '10) 보안 저장소를 열지 못하면 읽지 못한 것으로 알아요')
+    P(page, "__potato.run('app.settings')"); page.click('.set-tab >> text=AI와 API'); kn = page.locator('.dlg .key-place').inner_text()
+    ok('열지 못했어요' in kn and '저장했어요' not in kn, '그때는 열지 못했다고 쉬운 말로 알려요', kn)
+    page.keyboard.press('Escape'); P(page, "sessionStorage.setItem('__vaultMode', 'none')"); reload(page)
+    P(page, "__potato.run('app.settings')"); page.click('.set-tab >> text=AI와 API')
     page.fill('.dlg input[aria-label="API 키"]', 'AIzaSyPLAIN' + 'e' * 28); page.keyboard.press('Tab'); page.wait_for_function("JSON.parse(localStorage.getItem('pote.settings')).apiKey.startsWith('AIzaSyPLAIN')")
     ok(True, '보안 저장소가 없으면 키 칸의 키는 설정에 저장해요'); page.keyboard.press('Escape')
     assert not errs, errs

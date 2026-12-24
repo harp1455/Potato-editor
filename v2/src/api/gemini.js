@@ -221,7 +221,7 @@ export async function interact(kind, type, bodies, { signal, onWait, onRetry, po
 // 구글 문서(받아쓰기, Interactions API)대로 보내요: 소리를 base64로 싣고, 낱말마다 시각(word)과 말하는 사람(speaker)을 달라고 해요.
 // 서버가 말하는 사람 나누기를 받지 않으면(400) 그것만 빼고, 그래도 안 되면 오류를 그대로 넘겨요 (부르는 쪽이 예전 방식으로 물러나요)
 // o = { lang: 'ko-KR' 같은 말 (없으면 알아서), speakers: false면 사람 나누기 없이 }. 돌려주는 것: { text, words: [{ t, s, e, spk, lang }] } (s·e는 초)
-export const STT_LANG = { ko: 'ko-KR', ja: 'ja-JP', en: 'en-US', zh: 'zh-CN' };
+export const STT_LANG = { ko: 'ko-KR', ja: 'ja-JP', en: 'en-US', zh: 'cmn-Hans-CN' };   // 중국어(보통화)는 구글 받아쓰기 언어표의 cmn-Hans-CN
 export function sttBodies(model, b64, mime, o = {}) {
   const cfg = mode => ({ model, input: [{ type: 'audio', data: b64, mime_type: mime || 'audio/wav' }], generation_config: { transcription_config: { ...(o.lang ? { language_codes: [o.lang] } : {}), mode } } });
   const L = [];
