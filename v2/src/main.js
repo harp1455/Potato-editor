@@ -1055,6 +1055,7 @@ async function start() {
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)
+  Promise.all([import('./core/script.js'), import('./core/langs.js')]).then(([sc, lg]) => { window.__potato.cutx = { script: sc, langs: lg }; });   // 대사 나누기·말마다 대사 (시험용)
   window.__potato.liq = { makeField, stroke, warp };
   window.__potato.tidy = tidyMedia; import('./core/store.js').then(f => { window.__potato.store = f; });
   import('./ui/bin.js').then(f => { window.__potato.picked = f.picked; });
