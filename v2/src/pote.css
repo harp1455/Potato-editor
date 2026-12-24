@@ -323,6 +323,7 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .r2-grid.list { grid-template-columns: 1fr; gap: 0; } .r2-grid.list .r2-item { grid-template-columns: 36px minmax(120px, 1fr) minmax(220px, auto); align-items: center; gap: 8px; padding: 2px 6px; } .r2-grid.list .r2-pic { width: 36px; }
 .r2-empty { grid-column: 1 / -1; color: var(--dim); padding: 16px; } .r2-more { display: flex; gap: 6px; padding: 4px 6px; } .r2-more:empty { display: none; } .r2-foot { color: var(--dim); min-height: 22px; display: flex; align-items: center; gap: 6px; }
 .r2-dep { display: grid; gap: 10px; } .r2-sum { display: flex; gap: 14px; flex-wrap: wrap; }
+.r2-prep .num { width: 72px; flex: none; } .r2-prep .field-name:not(.r2-w) { flex: none; }   /* 올릴 그림 준비: 화질 칸은 좁게 */
 .r2-rows { max-height: 320px; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: var(--r); }
 .r2-rowi { display: grid; grid-template-columns: minmax(140px, 1.2fr) 120px 1.4fr; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--line); } .r2-rk, .r2-rw { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .r2-rw { color: var(--faint); }
 .r2-rowi { grid-template-columns: minmax(140px, 1.2fr) 190px 1.4fr auto; align-items: center; } .r2-rowi.s5 { grid-template-columns: minmax(160px, 1.4fr) 110px 70px 80px 1.6fr; } .r2-rowi.head { color: var(--faint); position: sticky; top: 0; background: var(--strip); }
