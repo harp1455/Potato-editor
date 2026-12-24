@@ -22,7 +22,7 @@ class Mock:
 
             def _send(self, code, body=b'', headers=None):
                 self.send_response(code)
-                for k, v in {'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Type, Last-Modified, Cache-Control, x-amz-meta-code, x-amz-meta-tags', 'Content-Length': str(len(body)), **(headers or {})}.items():
+                for k, v in {'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Type, Last-Modified, Cache-Control, x-amz-meta-code, x-amz-meta-tags, x-amz-meta-pote-src, x-amz-meta-pote-prep', 'Content-Length': str(len(body)), **(headers or {})}.items():
                     self.send_header(k, v)
                 self.end_headers()
                 if self.command != 'HEAD': self.wfile.write(body)

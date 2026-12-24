@@ -9,7 +9,8 @@ import { download, makeZip, saveFiles, fromPicker, fromDrop, appApi, stripMeta, 
 import * as C from '../core/imgcodes.js';
 import { profiles, profileById, currentProfile } from '../core/r2vault.js';
 import { normPrefix } from '../core/r2deploy.js';
-import { getClient, checkPublic, mediaOut, r2Media } from './r2.js';
+import { getClient, checkPublic, mediaOut, r2Media, fetchObject } from './r2.js';
+import { prepNow, prepKeep, prepFields, codesPrep, sizeText, estimate, prepBlob, prepDecide, mixedKinds } from './r2prep.js';
 import { picked } from './bin.js';
 
 // ---- 작품 코드표 저장 (이 PC에만. 키는 들어가지 않아요) ----
@@ -39,6 +40,7 @@ export function codesDialog(init = {}) {
   const F = new Map();            // 에셋 id → [그림 { name, dir, get(), media, url }]
   const P = new Map();            // 에셋 id → 겹쳤을 때 고른 차례
   let lost = [];                  // 못 맞춘 그림
+  let est = null;                 // 올릴 그림 크기 어림
   const urls = [];
   const U = { only: 'changed', clash: 'skip', backup: false, checkUrl: true, meta: 'strip', ...(settings.get('codeUp') || {}) };
   const body = h('div.ic'), stat = h('p.dlg-text.r2-status', { role: 'status' });
@@ -253,11 +255,16 @@ export function codesDialog(init = {}) {
     return pane;
   }
 
-  // 넣은 그림의 확장자가 섞였거나 작품의 확장자와 다르면 알려요 (바꿔 주지는 않아요)
+  // 넣은 그림의 확장자가 섞였거나 작품의 확장자와 다르면 알려요. 'WebP로 맞추기'를 누르면 올릴 때 모두 WebP로 바꿔요 (작품 확장자가 다른 형식이면 .webp로)
   function extWarn() {
     const names = T.assets.filter(a => !a.gone).map(a => chosen(a.id)).filter(Boolean).map(s => s.name), kinds = C.extKinds(names), want = T.suffix.replace(/^\./, '').toLowerCase().replace('jpeg', 'jpg');
-    const msg = kinds.length > 1 ? `넣은 그림의 확장자가 섞여 있어요 (${kinds.join(', ')}). 형식을 바꿔 주지는 않으니 한 가지로 맞춰 넣는 것이 좋아요.` : want && kinds.length && kinds[0] !== want ? `작품의 확장자는 .${want}인데 넣은 그림은 .${kinds[0]}이에요. 이름만 .${want}로 올라가고 형식은 바뀌지 않아요.` : '';
-    return msg ? h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, msg) : null;
+    if (prepFor().to === 'webp') return mixedKinds(kinds).some(k => k !== 'webp') ? h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, `넣은 그림(${kinds.join(', ')})은 올릴 때 모두 WebP로 바꿔요. 움직이는 그림은 그대로예요.`) : null;
+    const msg = kinds.length > 1 ? `넣은 그림의 확장자가 섞여 있어요 (${kinds.join(', ')}). 'WebP로 맞추기'를 누르면 올릴 때 모두 WebP로 바꿔요.` : want && kinds.length && kinds[0] !== want ? `작품의 확장자는 .${want}인데 넣은 그림은 .${kinds[0]}이에요. 이대로면 이름만 .${want}로 올라가고 형식은 바뀌지 않아요.` : '';
+    return msg ? h('div.r2-row', null, h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, msg), h('button.btn.small', { 'data-act': 'toWebp', title: T.suffix && want !== 'webp' ? `작품의 확장자를 .webp로 바꾸고, 올릴 때 그림을 WebP로 바꿔요` : '올릴 때 그림을 모두 WebP로 바꿔요. 이름(주소)은 그대로예요', onclick: toWebp }, 'WebP로 맞추기')) : null;
+  }
+  async function toWebp() {
+    if (T.suffix && !/^\.webp$/i.test(T.suffix)) { await setSuffix('.webp'); if (!/^\.webp$/i.test(T.suffix)) return; }   // 이미 올린 에셋이 있으면 주소가 바뀐다고 먼저 물어요
+    prepKeep({ ...prepNow(), to: 'webp' }); toast('올릴 때 그림을 모두 WebP로 바꿔요.'); draw();
   }
 
   // ② 그림 맞추기
@@ -280,8 +287,14 @@ export function codesDialog(init = {}) {
 
   // ③ R2에 올리기
   const keepU = () => settings.set('codeUp', { only: typeof U.only === 'number' ? 'changed' : U.only, clash: U.clash, backup: U.backup, checkUrl: U.checkUrl, meta: U.meta });
-  // 밖으로 나가는 그림: NAI가 그림 속에 적어 둔 프롬프트를 지워요 (남기기를 고르면 원본 그대로). 지우다 실패하면 그 그림은 올리지 않아요
-  const outOf = async s => { const b = await s.get(); return !b || U.meta === 'keep' ? b : stripMeta(b); };
+  // 올릴 그림 준비(WebP·줄이기). 작품 확장자가 .png 같은 다른 형식이면 이름과 형식이 어긋나서 WebP로는 바꾸지 않아요 (주소는 늘 코드표의 확장자를 따라요)
+  const lockWhy = () => (T.suffix && !/^\.webp$/i.test(T.suffix) ? `작품의 확장자가 ${T.suffix}라서 WebP로 바꾸지 않아요. 확장자를 .webp로 하거나 '확장자 없이 올리기'를 켜면 바꿀 수 있어요.` : '');
+  const prepFor = () => { const p = prepNow(); return lockWhy() ? { ...p, to: 'keep' } : p; };
+  // 밖으로 나가는 그림: NAI가 그림 속에 적어 둔 프롬프트를 지워요 (남기기를 고르면 원본 그대로). 지우다 실패하면 그 그림은 올리지 않아요. 그다음 준비(WebP·줄이기)
+  const ready = async b => { if (!b) return b; const x = U.meta === 'keep' ? b : await stripMeta(b); return prepBlob(x, prepFor(), { keepNai: U.meta === 'keep' }); };
+  const outOf = async s => ready(await s.get());
+  // R2에 있던 그림을 받아서 준비해 올려요 (R2 안 복사 대신. 받은 것은 임시 저장에 남아 다시 받지 않아요)
+  const outR2 = async r => ready((await fetchObject(client, pfNow(), { key: r.r2src.key, etag: r.r2src.etag })).blob);
   async function makePlan() {
     if (C.pending(T).length) { toast('확정하지 않은 변경이 있어요. \'① 폴더 나누기\'에서 먼저 확정해 주세요.', 'err'); return; }
     const dir = normPrefix(T.r2.dir); if (!dir) { tell('작품 폴더를 적어 주세요.', 'err'); return; }
@@ -292,18 +305,23 @@ export function codesDialog(init = {}) {
       for (const a of T.assets) {
         const l = F.get(a.id) || []; if (!l.length || a.gone) continue;
         const s = chosen(a.id); if (!s) { local.set(a.id, { many: l.length }); continue; }
-        if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep'); s.get = o.make; local.set(a.id, { name: s.name + (o.edited ? ' (고친 그림)' : ''), held: o.held }); }
+        if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep', prepFor()); s.get = o.make; local.set(a.id, { name: s.name + (o.edited ? ' (고친 그림)' : ''), held: o.held }); }
         else local.set(a.id, { name: s.name });
       }
       rows = C.planUpload(T, { dir, only: U.only, local, remote, clash: U.clash }); for (const r of rows) r.img = true;
-      phase = 'plan'; tell(''); draw();
+      const pp = prepFor(), byKey = new Map(remote.map(o => [o.key, o])), mine0 = rows;
+      await codesPrep(rows, { p: pp, part: k => client.part(k), tell });   // R2 안 복사 가운데 손볼 그림은 받아서 바꿔 올려요
+      for (const r of rows) { const s = r.how === 'put' && !r.r2src ? chosen(r.id) : null; r.size = s ? (s.file ? s.file.size : (s.media && s.media.size) || 0) : (byKey.get(r.from) || {}).size || 0; }
+      phase = 'plan'; tell(''); est = 'wait'; draw();
+      const items = rows.filter(r => r.state === 'wait').map(r => ({ size: r.size, work: !!r.r2src || (r.how === 'put' && prepDecide(null, pp, (r.from.match(/\.([A-Za-z0-9]{1,5})(?: |$)/) || [])[1]).act === 'work'), make: () => (r.r2src ? outR2(r) : outOf(chosen(r.id))) }));
+      estimate(items, { stop: () => rows !== mine0 || phase !== 'plan' || !d.el.isConnected }).then(x => { if (rows === mine0) { est = x; drawRows(); } }).catch(() => { est = null; drawRows(); });   // 멈췄으면(올리기를 시작함) 어림 줄은 비워요
     } catch (e) { tell((e && e.message) || 'R2와 이야기하지 못했어요.', 'err'); }
   }
   async function goUpload() {
     const sum = C.planSum(rows);
     if (sum.over && !await confirmBox('덮어쓰기', `R2에 이미 있는 파일 ${sum.over}개를 덮어써요. 되돌릴 수 없어요.`, '덮어쓰기', true)) return;
     run = new AbortController(); phase = 'run'; draw();
-    await C.runUpload(client, rows, { blobOf: r => outOf(chosen(r.id)), signal: run.signal, onStep: () => drawRows() });
+    await C.runUpload(client, rows, { blobOf: r => (r.r2src ? outR2(r) : outOf(chosen(r.id))), signal: run.signal, onStep: () => drawRows() });
     const stopped = run.signal.aborted; run = null;
     const now = Date.now();
     for (const r of rows) { const a = T.assets.find(x => x.id === r.id); if (!a) continue; if (r.state === 'ok') { a.up = 'yes'; a.upAt = now; } else if (r.state === 'skip' && r.have && a.up !== 'redo') a.up = 'yes'; }
@@ -316,16 +334,17 @@ export function codesDialog(init = {}) {
   }
   const RST = { wait: '기다림', run: '올리는 중', ok: '올림', fail: '실패', skip: '건너뜀', hold: '보류' };
   function rowEls() {
-    return rows.map(r => h('div.r2-rowi.s5', { 'data-to': r.to, 'data-state': r.state }, h('span.r2-rk', { title: r.to }, r.to), h('span.r2-rt' + (r.state === 'ok' ? '.ok' : r.state === 'fail' || r.state === 'hold' ? '.err' : r.state === 'run' ? '.run' : ''), null, RST[r.state] + (r.pub === 'no' ? ' · 주소 안 열림' : '')), h('span', null, r.how === 'copy' ? 'R2 안 복사' : r.how === 'put' ? '올리기' : ''), h('span.r2-rk', null, r.label), h('span.r2-rw', { title: r.why || r.from }, r.why || r.from)));
+    return rows.map(r => h('div.r2-rowi.s5', { 'data-to': r.to, 'data-state': r.state }, h('span.r2-rk', { title: r.to }, r.to), h('span.r2-rt' + (r.state === 'ok' ? '.ok' : r.state === 'fail' || r.state === 'hold' ? '.err' : r.state === 'run' ? '.run' : ''), null, RST[r.state] + (r.pub === 'no' ? ' · 주소 안 열림' : '')), h('span', null, r.how === 'copy' ? 'R2 안 복사' : r.how === 'put' ? '올리기' : ''), h('span.r2-rk', null, r.label), h('span.r2-rw', { title: r.why || r.from }, r.why || [r.from, r.note].filter(Boolean).join(' · '))));
   }
-  function drawRows() { const box = body.querySelector('.ic-rows'); if (box) box.replaceChildren(h('div.r2-rowi.s5.head', null, h('span', null, '올라갈 이름'), h('span', null, '상태'), h('span', null, '방법'), h('span', null, '에셋'), h('span', null, '어디서 · 까닭')), ...rowEls()); const s = body.querySelector('[data-k=upsum]'); if (s) s.replaceChildren(...sumEls()); }
+  function drawRows() { const box = body.querySelector('.ic-rows'); if (box) box.replaceChildren(h('div.r2-rowi.s5.head', null, h('span', null, '올라갈 이름'), h('span', null, '상태'), h('span', null, '방법'), h('span', null, '에셋'), h('span', null, '어디서 · 까닭')), ...rowEls()); const s = body.querySelector('[data-k=upsum]'); if (s) s.replaceChildren(...sumEls()); const z = body.querySelector('[data-k=prepSize]'); if (z) z.textContent = sizeText(est, prepFor(), phase === 'done' ? doneSize() : null); }
+  const doneSize = () => { const ok = rows.filter(r => r.state === 'ok'); return ok.length ? { n: ok.length, bytes: ok.reduce((a, r) => a + (r.how === 'put' ? r.outSize || 0 : r.size || 0), 0), before: ok.reduce((a, r) => a + (r.size || 0), 0) } : null; };
   function sumEls() { const s = C.planSum(rows); return [h('span', null, `올리기 ${s.put}`), h('span', null, `R2 안 복사 ${s.copy}`), h('span', null, `건너뜀 ${s.skip}`), h('span' + (s.hold ? '.err' : ''), null, `보류 ${s.hold}`), h('span.ok', null, `올림 ${s.ok}`), h('span' + (s.fail ? '.err' : ''), null, `실패 ${s.fail}`)]; }
   async function exportFiles() {
     if (C.pending(T).length) { toast('확정하지 않은 변경이 있어요. 먼저 확정해 주세요.', 'err'); return; }
     const dir = dirNow(), local = new Map(); for (const a of T.assets) { const s = chosen(a.id); if (s && !a.gone) local.set(a.id, { name: s.name }); }
     const plan = C.planUpload(T, { dir, only: U.only, local, remote: [], clash: 'over' }).filter(r => r.how === 'put'), files = [];
     if (!plan.length) { toast('내보낼 그림이 없어요. \'② 그림 맞추기\'에서 그림을 넣어 주세요.'); return; }
-    for (const r of plan) { const s = chosen(r.id); if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep'); if (o.held) continue; s.get = o.make; } const b = await outOf(s); if (b) files.push({ name: T.suffix ? r.to : extFor(r.to + (s.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0], b.type), blob: b }); }
+    for (const r of plan) { const s = chosen(r.id); if (s.media) { const o = await mediaOut(s.media, U.meta === 'keep', prepFor()); if (o.held) continue; s.get = o.make; } const b = await outOf(s); if (b) files.push({ name: T.suffix ? r.to : extFor(r.to + (s.name.match(/\.[A-Za-z0-9]{1,5}$/) || [''])[0], b.type), blob: b }); }
     files.push({ name: `${T.name}-대응표.csv`, blob: new Blob([C.toCsv(T)], { type: 'text/csv' }) }, { name: `${T.name}-변경안내.txt`, blob: new Blob([C.changeNote(T, plan, dir)], { type: 'text/plain' }) });
     const how = appApi() ? await saveFiles(files, `${T.name}.zip`) : (await download(await makeZip(files), `${T.name}.zip`), 'zip');
     if (how) { for (const rd of T.rounds) rd.out = true; keep(); toast(`그림 ${plan.length}장과 대응표, 변경 안내문을 내보냈어요.`); }
@@ -350,7 +369,8 @@ export function codesDialog(init = {}) {
         field('확장자', h('input.text', { type: 'text', value: T.suffix, placeholder: '예: .webp', 'aria-label': '확장자', 'data-k': 'suffix', spellcheck: 'false', disabled: !T.suffix && noExt, onchange: e => setSuffix(e.target.value.trim().replace(/^(?=[A-Za-z0-9])/, '.')) }),
           h('label.check', { title: '그림 이름에 확장자를 붙이지 않고 올려요 (DH/A/01). 파일 종류 정보는 그대로 붙어서 주소를 열면 그림으로 보여요' }, h('input', { type: 'checkbox', 'data-k': 'noExt', checked: !T.suffix && noExt, onchange: e => { noExt = e.target.checked; if (noExt) setSuffix(''); else draw(); } }), '확장자 없이 올리기')),
         extWarn(),
-        field('NAI 정보', h('select.text', { 'aria-label': 'NAI 정보', 'data-k': 'meta', title: 'NAI는 그림 파일 속에 프롬프트를 적어 둬요. 남기고 올리면 그림을 내려받은 사람이 프롬프트를 볼 수 있어요', onchange: e => { U.meta = e.target.value; keepU(); } }, [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기고 올리기 (내려받은 누구나 볼 수 있어요)']].map(([v, t]) => h('option', { value: v, selected: U.meta === v }, t)))),
+        field('NAI 정보', h('select.text', { 'aria-label': 'NAI 정보', 'data-k': 'meta', title: 'NAI는 그림 파일 속에 프롬프트를 적어 둬요. 남기고 올리면 그림을 내려받은 사람이 프롬프트를 볼 수 있어요', onchange: e => { U.meta = e.target.value; keepU(); draw(); } }, [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기고 올리기 (내려받은 누구나 볼 수 있어요)']].map(([v, t]) => h('option', { value: v, selected: U.meta === v }, t)))),
+        prepFields(prepNow(), p => { prepKeep(p); draw(); }, { lock: lockWhy(), meta: U.meta, names: '주소(이름)는 그대로이고 그림 형식만 WebP가 돼요.' }),
         field('올릴 것', h('select.text', { 'aria-label': '올릴 것', 'data-k': 'only', onchange: e => { U.only = /^\d+$/.test(e.target.value) ? +e.target.value : e.target.value; keepU(); } }, [['changed', `바뀐 것만 (아직 안 올린 ${left}개)`], ['all', '전체'], ...T.rounds.map((r, i) => [String(i + 1), `${i + 1}회차 분 (${r.changes.length}건)`])].map(([v, t]) => h('option', { value: v, selected: String(U.only) === v }, t)))),
         field('같은 이름이 있으면', h('select.text', { 'aria-label': '같은 이름이 있으면', 'data-k': 'clash', onchange: e => { U.clash = e.target.value; keepU(); } }, [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']].map(([v, t]) => h('option', { value: v, selected: U.clash === v }, t)))),
         h('div.r2-row', null,
@@ -360,6 +380,7 @@ export function codesDialog(init = {}) {
     const s = C.planSum(rows), failed = rows.filter(r => r.state === 'fail').length, missing = rows.filter(r => r.state === 'hold' || r.state === 'fail' || r.state === 'wait').length;
     const pane = [
       h('p.dlg-text.r2-sum', { 'data-k': 'upsum' }, sumEls()),
+      h('p.dlg-text', { 'data-k': 'prepSize' }, sizeText(est, prepFor(), phase === 'done' ? doneSize() : null)),
       h('div.r2-rows.tall.ic-rows'),
       h('div.r2-row', null,
         phase !== 'run' ? h('button.btn.small', { 'data-act': 'back', onclick: () => { phase = 'form'; rows = null; draw(); } }, '설정으로 돌아가기') : null, h('span.grow'),

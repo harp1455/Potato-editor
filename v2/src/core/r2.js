@@ -135,6 +135,13 @@ export function r2Client(cfg, secret, opt = {}) {
         return sniff(b) || TYPE_EXT[type] || '';
       }, signal);
     },
+    // 파일 앞부분만 받기 (올릴 그림 준비에서 형식·크기·움직이는지 보려고). 결과 Uint8Array
+    async part(key, n = 65536, signal) {
+      return again(async () => {
+        const res = await send('GET', key, { headers: { range: `bytes=0-${n - 1}` }, signal });
+        try { return new Uint8Array(await res.arrayBuffer()).subarray(0, n); } catch (e) { if (signal && signal.aborted) throw new R2Error('stop', SAY.stop); throw new R2Error('net', '받는 도중에 끊겼어요.', { retry: true }); }
+      }, signal);
+    },
     // 목록에서 확장자 없는 파일마다 그림인지 알아봐서 o.pic에 적어요 ('webp' 등, 그림이 아니면 ''). 같은 파일(같은 ETag)은 한 번만 물어요
     async probe(items, { signal, conc = 6, onStep } = {}) {
       const todo = items.filter(o => o.pic === undefined && isBare(o.key) && o.size > 0); let n = 0;
