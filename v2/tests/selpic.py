@@ -118,6 +118,9 @@ def sel17(pw):
     g = P(page, PIX, [x0 - 3, y0 + 20]); ok(g[1] > 200 and g[0] < 60, '넓힌 곳에 선이 그려져요', g)
     P(page, "() => { const c = " + AC + "; c.layers.at(-1).locked = true; }"); h1 = len(P(page, HL))
     ok(P(page, f"{S}.strokeSel({{ w: 5, color: '#00ff00', at: 'out' }})") is False and len(P(page, HL)) == h1 and '잠긴 레이어' in toasts(page), '잠긴 레이어에는 긋지 않아요')
+    P(page, "() => { const l = " + AC + ".layers.at(-1); l.locked = false; l.visible = false; }")   # 검토에서 더한 것: 숨긴 레이어에 그으면 아무것도 안 보여요
+    ok(P(page, f"{S}.strokeSel({{ w: 5, color: '#00ff00', at: 'out' }})") is False and len(P(page, HL)) == h1 and '숨긴 레이어' in toasts(page), '숨긴 레이어에는 긋지 않아요')
+    P(page, "() => { const l = " + AC + ".layers.at(-1); l.visible = true; l.locked = true; }")
     # 창에서: 안쪽, 색, 고른 바탕 레이어에
     P(page, "() => { const c = " + AC + "; c.layers.at(-1).locked = false; __potato.state.project.sel = c.layers[0].id; }"); base0 = P(page, AC + ".layers[0].mediaId")
     rect(60, 60, 80, 60); P(page, "__potato.run('sel.stroke')"); page.wait_for_selector('.dlg >> text=고른 곳 테두리 선 긋기')
@@ -140,6 +143,14 @@ def sel17(pw):
     print('    큰 그림판: 넓히기 %.0fms, 테두리 선 %.0fms' % (t[0], t[1]))
     ok(t[2] == box(470, 470, 3060, 5060) and t[0] < 8000 and t[1] < 12000, '큰 그림판도 정확하고 멈춘 듯 오래 걸리지 않아요', t)
     P(page, "() => __potato.sel.selFor(" + AC + ")")
+    # 검토에서 더한 것: 수평 맞추기(빈 모서리 잘라내기)는 각도를 고칠 때마다 처음 모양에서 다시 잘라요. 저장한 고른 곳이 그때마다 밀리면 안 돼요
+    sv0 = [(s['name'], s['x'], s['y'], s['cw'], s['ch']) for s in P(page, AC + ".sels")]; w0 = P(page, AC + ".w")
+    P(page, "() => __potato.settings.set('level', { fill: 'crop' })"); P(page, "__potato.run('canvas.level')"); page.wait_for_selector('input[aria-label="기울기 (도)"]')
+    for d in ['12', '16', '14']:
+        page.fill('input[aria-label="기울기 (도)"]', d); page.dispatch_event('input[aria-label="기울기 (도)"]', 'change'); page.wait_for_timeout(250)
+    sv1 = [(s['name'], s['x'], s['y'], s['cw'], s['ch']) for s in P(page, AC + ".sels")]
+    ok(P(page, AC + ".w") < w0 and sv1 == sv0, '수평 맞추기 각도를 여러 번 고쳐도 저장한 고른 곳이 밀리지 않아요 (불러올 때 어긋난다고 알려요)', w0, sv0, sv1)
+    P(page, "() => __potato.sel.selFor(" + AC + ")"); P(page, f"{S}.loadSel('A', 'new')"); ok('자리가 어긋날 수 있어요' in toasts(page), '크기가 달라진 그림판에서 불러오면 알려요', toasts(page))
     ok(not page.errs, '오류 없음', page.errs); br.close()
 
 

@@ -731,9 +731,9 @@ const selEffect = rec(async (kind, color) => {
   await layerFromBlob(c, await toBlob(t), name, { x: b.x, y: b.y }); commit('고른 곳 ' + name);
 });
 // 그림판을 네모 r로 잘라요. 레이어는 그대로 두고 자리만 옮겨요(되돌릴 수 있어요)
-function cropRect(c, r) {
+function cropRect(c, r, sels = true) {
   const x = Math.round(r.x), y = Math.round(r.y), w = Math.max(1, Math.round(r.w)), hh = Math.max(1, Math.round(r.h));
-  (c.sels || []).forEach(s => { s.x = (s.x || 0) - x; s.y = (s.y || 0) - y; s.cw = w; s.ch = hh; });   // 저장한 고른 곳도 같은 자리에 (selmore.js)
+  if (sels) (c.sels || []).forEach(s => { s.x = (s.x || 0) - x; s.y = (s.y || 0) - y; s.cw = w; s.ch = hh; });   // 저장한 고른 곳도 같은 자리에 (selmore.js)
   c.layers.forEach(l => { l.x -= x; l.y -= y; }); if (c.lines) c.lines = { v: (c.lines.v || []).map(v => v - x).filter(v => v > 0 && v < w), h: (c.lines.h || []).map(v => v - y).filter(v => v > 0 && v < hh) };
   c.w = w; c.h = hh;
 }
@@ -1059,7 +1059,7 @@ function levelTo(deg, { how = lvOpt().fill, live = false } = {}) {
     l.scale *= k; l.rot = Math.round((((l.rot || 0) + deg) % 360 + 360) % 360 * 10) / 10;
     const s2 = layerSize(l); l.x = r2(cx + p.x * k - s2.w / 2); l.y = r2(cy + p.y * k - s2.h / 2);
   }
-  if (how === 'crop' && g > 1.0001) cropRect(c, { x: cx - c.w / g / 2, y: cy - c.h / g / 2, w: c.w / g, h: c.h / g });
+  if (how === 'crop' && g > 1.0001) cropRect(c, { x: cx - c.w / g / 2, y: cy - c.h / g / 2, w: c.w / g, h: c.h / g }, false);   // 막대를 끄는 동안 여러 번 불려서, 저장한 고른 곳은 옮기지 않아요 (돌린 것까지는 못 따라가니 불러올 때 어긋난다고 알려요)
   if (deg || live) c.lv = { deg, before, sum: lvSum(lvSig(c)) }; else delete c.lv; lvLine = null; crop = null;
   if (live) { view.ox += (w1 - c.w) / 2 * view.zoom; view.oy += (h1 - c.h) / 2 * view.zoom; view.fitSize = c.w + 'x' + c.h; draw(); tick(); return; }   // 끄는 동안은 가운데를 그 자리에 두고 화면만 (놓으면 기록해요)
   const was = history.items[history.at] && history.items[history.at].snap.canvases.find(x => x.id === c.id);

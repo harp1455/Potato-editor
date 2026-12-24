@@ -32,9 +32,11 @@ export async function findDupes(files, onStep) {
 export async function findDupesR2(objects, fetch) {
   const sizes = new Set((state.project.media || []).filter(m => m && !m.hidden && m.size > 0).map(m => m.size)), out = new Map();
   const cand = objects.filter(o => o && o.size > 0 && sizes.has(o.size)); if (!cand.length) return out;
-  const files = new Map(); let next = 0;
-  const one = async o => { try { const b = await fetch(o); if (b && b.size) files.set(new File([b], String(o.key).split('/').pop() || '그림', { type: /^image\//.test(b.type || '') ? b.type : 'image/png' }), o); } catch (_) { /* 못 받은 것은 가져올 때 다시 해요 */ } };
-  await Promise.all(Array.from({ length: Math.min(POOL, cand.length) }, async () => { while (next < cand.length) await one(cand[next++]); }));
-  for (const [f, m] of await findDupes([...files.keys()])) out.set(files.get(f), m);
+  for (let at = 0; at < cand.length; at += 24) {   // 스물네 장씩 받아 견주고 놓아줘요 (같은 크기 그림이 수백 장이어도 받은 그림이 메모리에 쌓이지 않게)
+    const part = cand.slice(at, at + 24), files = new Map(); let next = 0;
+    const one = async o => { try { const b = await fetch(o); if (b && b.size) files.set(new File([b], String(o.key).split('/').pop() || '그림', { type: /^image\//.test(b.type || '') ? b.type : 'image/png' }), o); } catch (_) { /* 못 받은 것은 가져올 때 다시 해요 */ } };
+    await Promise.all(Array.from({ length: Math.min(POOL, part.length) }, async () => { while (next < part.length) await one(part[next++]); }));
+    for (const [f, m] of await findDupes([...files.keys()])) out.set(files.get(f), m);
+  }
   return out;
 }

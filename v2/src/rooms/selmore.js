@@ -7,7 +7,7 @@ import { addCmd, cmd } from '../core/cmd.js';
 import { sel, selFor, selGrow, selFeather, selMask, selCopy, selStrokeMask } from '../core/select.js';
 import { dialog, toast, confirmBox, askText, showMenu, cmdItem, busy } from '../ui/overlay.js';
 import { isEl, elToPic, EL_PIC } from './imgels.js';
-import { textToPic, TEXT_PIC, moveMask, paintOpt } from './paint.js';
+import { textToPic, moveMask, paintOpt } from './paint.js';
 
 // 고르는 도구 값과 같은 묶음(selOpt)에 둬요: growPx·shrinkPx·featherPx = 마지막에 쓴 px, stroke = { w, color, at, layer }, loadHow = 불러오는 법
 const opt = (k, d) => { const o = settings.get('selOpt') || {}; return o[k] === undefined ? d : o[k]; };
@@ -100,6 +100,7 @@ export const strokeSel = o => pendRec((async () => {
   if (l && !o.layer) {
     if (l.locked) { toast('잠긴 레이어예요. 잠금을 풀거나 새 레이어에 그어 주세요.', 'err'); return false; }
     if (l.adjLayer) { toast('보정 레이어에는 선을 그을 수 없어요. 그림 레이어를 고르거나 새 레이어에 그어 주세요.', 'err'); return false; }
+    if (!l.visible) { toast('숨긴 레이어예요. 레이어를 보이게 하거나 새 레이어에 그어 주세요.', 'err'); return false; }   // 숨긴 레이어에 그으면 아무것도 안 보여요
   }
   const M = await heavy(() => selStrokeMask(o.w, o.at)); if (!M) { toast('선이 그림판 밖으로만 나가요.', 'err'); return false; }
   const g = M.cv.getContext('2d'); g.globalCompositeOperation = 'source-in'; g.fillStyle = o.color || '#000000'; g.fillRect(0, 0, M.cv.width, M.cv.height);
@@ -125,13 +126,14 @@ export const strokeSel = o => pendRec((async () => {
   if (l.maskId && (ox || oy || W !== old.width || H !== old.height)) l.maskId = (await moveMask(l.maskId, nm, ox, oy, old.width, old.height, l.name)) || l.maskId;   // 가림막도 같은 자리에 남게
   l.mediaId = nm.id; l.x = lx; l.y = ly;
   const wasText = textToPic(l); if (wasEl) elToPic(l);
-  commit('고른 곳 테두리 선 긋기'); if (wasText) toast(TEXT_PIC); else if (wasEl) toast(EL_PIC);
+  commit('고른 곳 테두리 선 긋기'); if (wasText) toast(TEXT_LINE); else if (wasEl) toast(EL_PIC);
   return true;
 })());
+const TEXT_LINE = '글자 레이어에 선을 그어서 이제 그림이 됐어요. 글자로 고치려면 Ctrl+Z로 되돌려요.';   // TEXT_PIC은 '지워서'라고 해서 따로
 const AT = [['out', '바깥쪽', '고른 곳 밖에 그어요'], ['mid', '가운데', '경계에 반씩 걸쳐요'], ['in', '안쪽', '고른 곳 안에 그어요']];
 function strokeDlg() {
   const c = here(); if (!c || !hasSel()) return;
-  const O = { w: 4, color: paintOpt().color || '#000000', at: 'out', layer: false, ...opt('stroke', {}) }, cur = layerOf(), noLayer = !cur || cur.locked || cur.adjLayer;
+  const O = { w: 4, color: paintOpt().color || '#000000', at: 'out', layer: false, ...opt('stroke', {}) }, cur = layerOf(), noLayer = !cur || cur.locked || cur.adjLayer || !cur.visible;
   const wi = h('input.text', { type: 'number', min: 1, max: 500, step: 1, value: O.w, 'aria-label': '선 굵기 (px)', style: 'width:96px' });
   const mark = e => e.target.closest('.choice').querySelectorAll('.choice-item').forEach(x => x.classList.toggle('on', x.contains(e.target)));
   const body = h('div', null,
