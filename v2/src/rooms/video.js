@@ -28,6 +28,8 @@ import { srtOf, srtParse } from '../ui/vsub.js';
 import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundRows, masterRow, laneSound } from './vsound.js';   // 소리 끄기·전체 크기·박자 (vsound.js)
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
 import { registerCloneCmds } from '../ui/vclone.js';   // 영상에서 움직임 따오기
+import { registerDeck, openDeck, noteUse } from '../ui/mvdeck.js';   // MV 꾸미기 모음 (연출·꾸밈·프리셋·카메라를 한 창에서)
+export * as mvdeck from '../ui/mvdeck.js';   // 시험용
 export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
 import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows, addOverClip, rampOn, rampV, setRamp } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
@@ -683,6 +685,7 @@ function cameraPanel(PU, s, x) {
     pickOne('카메라 경로', points ? 'loaded' : '', [['', '사용 안 함'], ...(points ? [['loaded', '편집 중 · 경로 교체']] : []),
       ...SHOTS.map(([k, label]) => [k, label])], v => { if (v !== 'loaded') setPath(v); }),
     h('p.panel-note', null, '색감은 바탕에만 적용돼요. 카메라를 쓰면 얹은 그림은 더 크게 움직여요. 얹은 글자는 기본으로 고정되고, 각각 ‘카메라 깊이’를 바꿀 수 있어요.'),
+    h('div.btn-row', null, deckBtn(btn, 'cam', { scene: x })),
   ];
   if (points) {
     const change = () => commit('MV 카메라 점'), add = () => {
@@ -798,7 +801,7 @@ function mvSceneRows(PU,s,x) {
   const {num,pickOne,paint,fold,btn}=PU, g=x.mvGrade || {}, f=x.mvFrame || {};
   const set=(key,base,k,v,msg)=>{x[key]={...base,[k]:v};if(key==='mvGrade')delete x.mvLook;commit(msg);};
   return fold('mvStudio','MV 프리셋 · 장면 편집',[
-    btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,x,null)),
+    h('div.btn-row',null,btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,x,null)),deckBtn(btn,'studio',{scene:x})),
     pickOne('MV 색감',g.look || '',GRADE_KINDS,v=>set('mvGrade',g,'look',v,'MV 색감')),
     ...(g.look?[
       num('색감 강도',Math.round((g.amount??1)*100),1,0,v=>set('mvGrade',g,'amount',clamp(v,0,100)/100,'MV 색감 강도'),'%'),
@@ -822,8 +825,10 @@ const cueChoices=o=>CUES.filter(r=>r[3]==='both'||r[3]===(o.text!=null?'text':'i
 function pickCue(o,v) {
   if(v) o.mvCue=v; else delete o.mvCue;
   for(const k of CUE_KEYS)delete o[k];
-  commit('프레임 연출 선택');
+  commit('프레임 연출 선택'); if(v)noteUse('cue:'+v);   // MV 꾸미기 모음의 '최근'에
 }
+// 다섯 곳(빠른 꾸미기·내 꾸밈·프레임 연출·MV 프리셋·공간 카메라)에서 같은 모음 창을 그 칸으로 열어요
+const deckBtn=(btn,tab,more)=>btn('MV 꾸미기 모음…',()=>openDeck({tab,...more}),'빠른 꾸미기·내 꾸밈·프레임 연출·MV 프리셋·카메라를 한 창에서 찾아 골라요 (즐겨찾기·최근)');
 const songBpm=s=>s.mvBpm||Math.round((tracksOf(s)||[]).find(a=>a.beats&&a.beats.bpm)?.beats.bpm||0)||120;
 function beatRows(PU,s,o) {
   const {fold,pickOne,num,paint,btn}=PU;
@@ -837,7 +842,7 @@ function beatRows(PU,s,o) {
   const fit=n=>set('mvRate',rateForBeats(o,bpm,n));
   return fold('beat','프레임 연출 · 객체와 글자',[
     pickOne('프레임 연출',id||'',[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))],select),
-    h('div.btn-row',null,btn('연출 둘러보기…',()=>cueGallery(s,o),'움직이는 미리보기를 보면서 골라요')),
+    h('div.btn-row',null,btn('연출 둘러보기…',()=>openDeck({tab:'cue',layer:o}),'MV 꾸미기 모음에서 움직이는 미리보기를 보면서 골라요')),
     pickOne('프레임 드랍',o.mvDrop?String(o.mvDrop):'',DROP_CHOICES,v=>set('mvDrop',v?+v:'')),
     o.mvDrop?h('p.panel-note',null,'움직임(연출·움직임 점)을 '+o.mvDrop+'프레임마다 한 번씩만 바꿔 손으로 그린 애니메이션처럼 끊어 보여요.'):null,
     ...(row ? [
@@ -867,44 +872,13 @@ function beatRows(PU,s,o) {
     ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
   ],!!row);
 }
-// 연출 둘러보기: 고른 글자·그림에 연출을 입혀 움직이는 모습으로 보여 줘요. 누르면 바로 들어가요.
-function cueGallery(s,o) {
-  const choices=cueChoices(o), W=224, H=Math.round(W*s.h/s.w), BW=320, BH=Math.round(BW*s.h/s.w);
-  const b=o.text!=null?textPic(o):o.clip?overClipSize(o):state.bitmaps.get(o.mediaId);
-  // 작은 칸: 어두운 바탕 가운데에 알맞은 크기로. 큰 화면: 실제 장면 위 제자리에서.
-  const ar=b?b.height/b.width:1, fitW=Math.min(.74,.5*(s.h/s.w)/ar), mini={...o,t0:0,x:50,y:50,rot:0,opacity:1,mvPlane:0,flip:false,blend:undefined,mask:undefined};
-  delete mini.keys; delete mini.to;
-  if(o.text!=null){ mini.fs=fitW*s.w/(b?b.width:PIC_FS)*PIC_FS/Math.min(s.w,s.h)*100; delete mini.size; } else mini.size=fitW*100;
-  const lay=(base,id)=>{const q={...base,mvCue:id};for(const k of CUE_KEYS)delete q[k];if(id===o.mvCue)for(const k of CUE_KEYS)if(o[k]!=null)q[k]=o[k];return q;};
-  const span=id=>{if(!id)return 1;const q=lay(mini,id),r=CUES.find(x=>x[0]===id);return (r[5].includes('L')?Math.max(48,r[2]):cueLength(q))/24;};
-  const paintMini=(c,id,t)=>{const d=span(id)+.9;renderSeq(c.getContext('2d'),{w:s.w,h:s.h,fps:60,bg:'#17131d',scenes:[{id:'_',dur:d}],overs:id?[{...lay(mini,id),dur:d}]:[{...mini,mvCue:undefined,dur:d}]},t,c.width,c.height);};
-  const paintBig=(c,id,t)=>{const q=id?lay(o,id):{...o,mvCue:undefined};renderSeq(c.getContext('2d'),{...s,fps:60,overs:s.overs.map(x=>x===o?q:x)},clamp(o.t0+t,o.t0,o.t0+o.dur-1e-4),c.width,c.height);};
-  const big=h('canvas.vid-trbig',{width:BW,height:BH}), nameEl=h('p.dlg-text'), noteEl=h('p.panel-note');
-  let cur=o.mvCue||'', hov=null, raf=0, t0=performance.now();
-  const still=id=>id?span(id)*.55:0;
-  const tiles=[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))].map(([id,name])=>h('button.vid-trt',{type:'button','data-v':id,title:id?CUES.find(r=>r[0]===id)[4]:'연출을 쓰지 않아요',onclick:()=>{cur=id;pickCue(o,id);mark();t0=performance.now();}},h('canvas',{width:W,height:H}),h('span',null,name)));
-  const grid=h('div.vid-trg.vid-cueg',null,tiles);
-  const mark=()=>{for(const t of tiles)t.classList.toggle('on',t.dataset.v===cur);const r=CUES.find(x=>x[0]===cur);nameEl.textContent=r?r[1]:'끔 · 기존 움직임';noteEl.textContent=r?r[4]:'연출을 쓰지 않고 기존 등장·반복·퇴장 움직임을 그대로 써요.';};
-  const loop=now=>{ if(!big.isConnected)return; raf=requestAnimationFrame(loop);
-    const show=hov?hov.dataset.v:cur, d=show?span(show)+.9:1;
-    paintBig(big,show,Math.min(((now-t0)/1000)%(Math.min(d,o.dur)+.35),o.dur));
-    if(hov)paintMini(hov.firstChild,hov.dataset.v,((now-t0)/1000)%(span(hov.dataset.v)+.9)); };
-  grid.addEventListener('pointerover',e=>{const t=e.target.closest('.vid-trt');if(t===hov)return;if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=t;t0=performance.now();});
-  grid.addEventListener('pointerleave',()=>{if(hov)paintMini(hov.firstChild,hov.dataset.v,still(hov.dataset.v));hov=null;t0=performance.now();});
-  const queue=[...tiles], first=()=>{const st=performance.now();while(queue.length&&performance.now()-st<20){const t=queue.shift();paintMini(t.firstChild,t.dataset.v,still(t.dataset.v));}if(queue.length)setTimeout(first,0);};
-  dialog({title:'프레임 연출 둘러보기',wide:true,onClose:()=>cancelAnimationFrame(raf),body:h('div.vid-trd',null,
-    h('div.vid-trtop',null,big,h('div.vid-trside',null,
-      h('p.dlg-text',null,'칸에 마우스를 올리면 움직임을 보여 주고, 누르면 고른 '+(o.text!=null?'글자':'그림')+'에 바로 들어가요. 왼쪽 큰 화면은 실제 장면 위의 모습이에요.'),nameEl,noteEl)),
-    grid),buttons:[{label:'연출 끄기',run:()=>{cur='';pickCue(o,'');mark();return false;}},{label:'닫기',primary:true}]});
-  mark(); first(); raf=requestAnimationFrame(loop);
-}
 
 function mvTextRows(PU,s,o) {
   const {num,pickOne,fold,btn}=PU;
   const set=(k,v)=>{o[k]=v;commit('MV 글자 편집');};
   const fontPick=FONT_PRESETS.find(row=>row[2]===o.font)?.[0]||'';
   return fold('mvType','MV 프리셋 · 글자 편집',[
-    btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,null,o)),
+    h('div.btn-row',null,btn('MV 프리셋 불러오기…',()=>mvPresetDialog(s,null,o)),deckBtn(btn,'studio',{layer:o})),
     pickOne('폰트 프리셋',fontPick,[['','바꾸지 않음'],...FONT_PRESETS.map(r=>r.slice(0,2))],v=>{
       const row=FONT_PRESETS.find(r=>r[0]===v); if(row){o.font=row[2];set('mvWeight',row[3]);}
     }),
@@ -1184,12 +1158,6 @@ function lookChip(L) {
   const p = L.look || {}, col = (v, d) => (/^#[0-9a-f]{3,8}$/i.test(v || '') ? v : d), sc = col(p.sc, '#000000'), out = (p.sw ?? 12) > 0 ? [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => `${x}px ${y}px 0 ${sc}`) : [];
   if (p.glow > 0) out.push(`0 0 4px ${col(p.glowColor, '#ffffff')}`);
   return h('span', { 'aria-hidden': 'true', style: `display:inline-block;margin-right:5px;padding:0 3px;font-weight:800;color:${col(p.color, '#ffffff')};${out.length ? `text-shadow:${out.join(',')};` : ''}${p.box ? `background:${col(p.boxColor, '#000000')};border-radius:2px;` : ''}` }, '가');
-}
-// 꾸민 글자 얹기: 고르면 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요
-function styledDialog() {
-  const s = seqOf(); if (!s || !s.scenes.length) return;
-  const mine = myLooks(), d = dialog({ title: '꾸민 글자 얹기', body: h('div', null, h('p.dlg-text', null, '고르면 지금 시각에 그 꾸밈으로 글자를 넣고 한 번 재생해 보여 줘요. 글자는 오른쪽 칸에서 바로 고쳐 적어요.'), h('div.vid-pre', null, TPRE.map(([n, P]) => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: n }, '꾸민 글자 얹기', y => applyPre(y, P)); if (o) showOver(o); } }, n))),
-    mine.length ? [h('h3.sec', null, '내 꾸밈'), h('div.vid-pre', null, mine.map(L => h('button.btn', { onclick: () => { d.close(); const o = addTextOver({ text: L.name }, '꾸민 글자 얹기', y => wearLook(y, L)); if (o) showOver(o); } }, lookChip(L), L.name)))] : null), buttons: [{ label: '닫기' }] });
 }
 // 장면마다 자막 한 줄씩: 아주 짧은 장면(움짤 한 장 등)이 이어지면 한 자막으로 묶어요. 고른 자막이 있으면 그 모양을 따라요
 function capsPerScene() {
@@ -1880,10 +1848,10 @@ export const videoRoom = {
     const overPanel = (s, o) => { const T = o.text != null, m = !T && (o.clip ? { name: o.name || '영상' } : state.project.media.find(x => x.id === o.mediaId)), what = T ? '글자' : o.clip ? '얹는 영상' : '얹는 그림';
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
-        T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요')))], false) : null,
+        T ? fold('pre', `빠른 꾸미기 ${TPRE.length}가지`, [h('div.vid-pre', null, TPRE.map(([n, P]) => btn(n, () => { applyPre(o, P); commit('빠른 꾸미기'); showOver(o); }, '모양과 움직임을 한 번에 바꾸고 한 번 재생해 보여 줘요'))), h('div.btn-row', null, deckBtn(btn, 'look'))], false) : null,
         T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', { oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '입히기', run: () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); } }, { label: '파일로 내보내기…', run: () => lookExport(L) }, { label: '꾸밈 파일 불러오기…', run: () => lookImport() }, '-', { label: '지우기', run: () => dropLook(L) }], e.clientX, e.clientY); } }, btn([lookChip(L), L.name], () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요. 우클릭하면 파일로 내보내기`),
           h('button.icon-btn', { title: `'${L.name}' 꾸밈 지우기`, 'aria-label': `${L.name} 꾸밈 지우기`, onclick: () => dropLook(L) }, icon('trash'))))),
-          h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook'), cbtn('꾸밈 파일 불러오기…', 'video.lookImport')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요. 꾸밈을 우클릭하면 파일로 내보내요.'),
+          h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook'), cbtn('꾸밈 파일 불러오기…', 'video.lookImport'), deckBtn(btn, 'mine')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요. 꾸밈을 우클릭하면 파일로 내보내요.'),
           myMotions().length ? [h('h3.sec', null, `내 움직임 ${myMotions().length}가지`), h('div.vid-pre', null, myMotions().map(m => h('span.btn-row', null, h('span', { style: 'font-size:12px;padding:0 4px', title: `${MKINDS[m.kind]} 목록에 있어요` }, `${m.name} · ${MKINDS[m.kind]}`), h('button.icon-btn', { title: `'${m.name}' 이름 바꾸기`, 'aria-label': `${m.name} 움직임 이름 바꾸기`, onclick: () => motionRename(m), style: 'font-size:11px;width:auto;padding:0 5px' }, '이름'), h('button.icon-btn', { title: `'${m.name}' 움직임 지우기`, 'aria-label': `${m.name} 움직임 지우기`, onclick: () => motionDrop(m) }, icon('trash')))))] : null], false) : null,
         !o.clip ? beatRows(PU,s,o) : null,
         T ? mvTextRows(PU,s,o) : null,
@@ -2518,6 +2486,19 @@ function splitAt(t) {
   }
   return false;
 }
+// MV 꾸미기 모음(ui/mvdeck.js)에 건네는 것: 입히는 법은 예전 자리(오른쪽 칸 단추·목록)와 같아요 (같은 대상, 같은 되돌리기 이름, 한 번)
+const deckApi = () => ({
+  seqOf, curItem, picks, sceneNow, startOf, total, renderSeq, textPic, overClipSize, PIC_FS, CUE_KEYS, TPRE, myLooks, showOver, addTextOver, applyPre, wearLook, pickCue,
+  t: () => V.t, pause: () => { if (V.playing) play(false); }, bitmap: id => state.bitmaps.get(id),
+  dress: (o, L) => { const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); } for (const k of ['ain', 'aloop', 'aout']) if (o[k] && isMy(o[k].n)) o[k].n = liveName(o[k].n); return o; },   // 미리보기용 wearLook 앞부분 (작업·글꼴은 건드리지 않아요)
+  pre: (o, P) => { applyPre(o, P); commit('빠른 꾸미기'); },
+  mine: (o, L) => { wearLook(o, L); commit('내 꾸밈 입히기'); },
+  studio: (s, x, o, id) => { V.mvPreset = id; mvPresetDialog(s, x, o); },   // 부분 적용 창을 그 프리셋으로
+  cam: (s, x, id) => { if (id) x.mvCam = shot(id); else { delete x.mvCam; V.cameraEdit = null; } commit('MV 카메라 경로'); },   // cameraPanel의 setPath와 같게 (재생은 창 안 큰 화면으로)
+  look: (s, x, v) => { delete x.mvGrade; if (v) x.mvLook = v; else delete x.mvLook; commit('MV 장면 색감'); },
+  grade: (s, x, v) => { x.mvGrade = { ...(x.mvGrade || {}), look: v }; delete x.mvLook; commit('MV 색감'); },   // mvSceneRows의 set과 같게
+  frame: (s, x, v) => { x.mvFrame = { ...(x.mvFrame || {}), kind: v }; commit('MV 화면 장식'); },
+});
 export function registerVideoCmds() {
   const inRoom = () => !!cv, has = () => inRoom() && !!seqOf() && V.sel.size > 0, any = () => inRoom() && !!seqOf() && seqOf().scenes.length > 0;
   // Space·화살표 키는 고르는 칸(목록·슬라이더)을 만지는 중이면 그 칸에 양보해요
@@ -2545,7 +2526,8 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', group: 'add', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
-  addCmd({ id: 'video.addStyled', title: `꾸민 글자 얹기… (빠른 꾸미기 ${TPRE.length}가지)`, menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: styledDialog });
+  addCmd({ id: 'video.addStyled', title: `꾸민 글자 얹기… (빠른 꾸미기 ${TPRE.length}가지)`, menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => openDeck({ tab: 'look', mode: 'new' }) });   // MV 꾸미기 모음의 '글자 꾸밈' 칸에서 새 글자로
+  addCmd({ id: 'video.mvDeck', title: 'MV 꾸미기 모음… (연출·꾸밈·프리셋·카메라 한곳에서)', menu: '영상', group: 'add', words: '프레임 연출 둘러보기 빠른 꾸미기 내 꾸밈 mv 프리셋 공간 카메라 색감 장식 즐겨찾기 최근 찾기 모션 효과 애니메이션', enabled: () => inRoom() && !!seqOf() && (seqOf().scenes.length > 0 || !!curItem()), run: () => openDeck() });
   addCmd({ id:'video.mvStudio',title:'MV 프리셋 불러오기…',menu:'영상',group:'add',words:'부분 프리셋 색감 카메라 글꼴 폰트 세로 조판',enabled:any,run:()=>{const s=seqOf(), f=curItem();if(s)mvPresetDialog(s,picks(s)[0],f?.k==='over'?f.o:null);} });
   addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', group: 'add', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
@@ -2592,6 +2574,7 @@ export function registerVideoCmds() {
   registerSoundCmds(soundApi);   // 소리 끄기·서서히·박자에 장면 맞추기 (vsound.js)
   registerAutocapCmds(soundApi);   // 자동 자막 (ui/vautocap.js)
   registerCloneCmds(soundApi);   // 영상에서 움직임 따오기 (ui/vclone.js)
+  registerDeck(deckApi());   // MV 꾸미기 모음 (ui/mvdeck.js)
   addCmd({ id: 'video.dup', title: '장면 복제', menu: '영상', group: 'scene', keys: 'Ctrl+D', enabled: () => has() && !V.focus, run: () => { const s = seqOf(), made = []; [...s.scenes].forEach(x => { if (!V.sel.has(x.id)) return; const y = { ...JSON.parse(JSON.stringify(x)), id: uid('s') }; s.scenes.splice(s.scenes.indexOf(x) + 1, 0, y); made.push(y.id); }); V.sel = new Set(made); commit(made.length > 1 ? `장면 ${made.length}개 복제` : '장면 복제'); } });   // 움직임 점까지 따로 복사해요 (복제본을 고쳐도 원본은 그대로)
   addCmd({ id: 'video.picCenter', title: '장면 그림 가운데로', menu: null, group: 'pic', words: '위치 가운데 정렬', enabled: any, run: () => picSet('center') });
   addCmd({ id: 'video.picReset', title: '장면 그림 원래대로 (자리·크기·회전)', menu: null, group: 'pic', words: '초기화 위치 크기 회전 뒤집기', enabled: any, run: () => picSet('reset') });
