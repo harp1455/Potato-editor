@@ -17,6 +17,8 @@ export * as adv from './adjfx.js';   // 시험용: __potato.image.adv
 export * as save from './imgsave.js';   // 시험용: __potato.image.save
 import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSaves } from './imgsave.js';
 import { psdTake, psdRow, psdCmds } from './imgpsd.js';   // PSD 열기·PSD로 내보내기
+import { fitBake, fitField } from './imgfit.js';   // 용량 맞추기
+import { fitTail } from '../core/fitsize.js';
 export * as psd from './imgpsd.js';   // 시험용: __potato.image.psd
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
@@ -643,12 +645,12 @@ async function exportCanvases(list, o) {
   try {
     for (const [i, c] of list.entries()) {
       const src = originOf(c), ext = o.fmt === 'same' ? (extOf(src) || 'png').toLowerCase() : o.fmt, dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
-      const r = await bake(c, await flatten(c), ext, o.k, o.q, o.meta === 'keep'); n += r.n;
-      files.push({ name: dir + fileSafe(c.name) + '.' + ext, blob: r.blob }); if (b) b.set(`그림판을 내보내는 중이에요. ${i + 1} / ${list.length}`);
+      const r = await fitBake(c, await flatten(c), ext, o.k, o.q, o.meta === 'keep', o.cap); n += r.n;   // 용량 맞추기를 켰으면 화질·크기를 찾아요 (PNG를 바꿨으면 끝말도)
+      files.push({ name: dir + fileSafe(c.name) + '.' + r.ext, blob: r.blob, fit: r.fit }); if (b) b.set(`그림판을 내보내는 중이에요. ${i + 1} / ${list.length}`);
     }
   } catch (e) { if (b) b.done(e.message || '내보내지 못했어요.', 'err'); else toast(e.message || '내보내지 못했어요.', 'err'); return false; }
   if (b) b.done('');
-  return saveOut(files, fileSafe(state.project.name) + ' 그림판.zip', naiTail(list, files, o.meta === 'keep', n));
+  return saveOut(files, fileSafe(state.project.name) + ' 그림판.zip', naiTail(list, files, o.meta === 'keep', n) + fitTail(files, o.cap));
 }
 // Ctrl+E: 지금 그림판을 마지막에 고른 형식·크기·NAI 정보로 바로 내보내요 (처음에는 원래 형식, 원래 크기, NAI 정보 지우기)
 export const exportPng = () => exportCanvases(scopeList('cur'), exportOpt());
@@ -661,16 +663,17 @@ function exportDialog(scope) {
   const c = canvasOf(); if (!c) return; const O = exportOpt(), so = scopeOpts(c); if (scope) O.scope = scope;
   if (!so.some(x => x && x[0] === O.scope)) O.scope = 'cur';
   const oe = extOf(originOf(c)), qv = h('span.field-unit', null, String(O.q)), qi = h('input.range', { type: 'range', min: 50, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; qv.textContent = e.target.value; } }), qrow = h('label.field', null, h('span.field-name.w', FW, '화질'), qi, qv);
-  const lossy = () => { const on = O.fmt === 'jpg' || O.fmt === 'webp' || (O.fmt === 'same' && O.scope === 'cur' && /^(jpe?g|webp)$/i.test(oe || '')) || (O.fmt === 'same' && O.scope !== 'cur'); qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? '' : 'PNG는 화질을 낮추지 않아요'; };
+  const fit = fitField(O, () => O.fmt === 'png' || (O.fmt === 'same' && (O.scope !== 'cur' || !/^(jpe?g|webp)$/i.test(oe || ''))));   // 용량 맞추기 (PNG로 나갈 수 있으면 넘을 때 할 일도)
+  const lossy = () => { const on = O.fmt === 'jpg' || O.fmt === 'webp' || (O.fmt === 'same' && O.scope === 'cur' && /^(jpe?g|webp)$/i.test(oe || '')) || (O.fmt === 'same' && O.scope !== 'cur'); qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? '' : 'PNG는 화질을 낮추지 않아요'; fit.sync(); };
   const body = h('div.vid-form', null,
     pickField(O, '범위', 'scope', so, false, () => lossy()),
     h('div.field-row', null, pickField(O, '형식', 'fmt', [['same', `원래 형식${oe ? ` (${oe.toUpperCase()})` : ''}`], ['png', 'PNG (가장 깨끗함)'], ['jpg', 'JPG (작은 용량)'], ['webp', 'WebP (작고 선명)']], false, () => lossy()), pickField(O, '크기', 'k', [[0.5, '절반'], [1, '원래 크기'], [2, '2배']], true)),
-    qrow,
+    qrow, fit,
     pickField(O, 'NAI 정보', 'meta', metaOpts),
     psdRow(() => scopeList(O.scope)),   // 레이어째 PSD로 내보내기
     h('p.dlg-text', null, '내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요). 고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.'));
   dialog({ title: '그림판 내보내기', body, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => {
-    settings.set('imgExport', { scope: O.scope, fmt: O.fmt, q: O.q, k: O.k }); settings.set('meta', O.meta); exportCanvases(scopeList(O.scope), O);
+    settings.set('imgExport', { scope: O.scope, fmt: O.fmt, q: O.q, k: O.k, cap: O.cap }); settings.set('meta', O.meta); exportCanvases(scopeList(O.scope), O);
   } }] });
   lossy();
 }

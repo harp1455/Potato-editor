@@ -1055,6 +1055,7 @@ async function start() {
   import('./ui/geminitools.js').then(f => { window.__potato.gem = f; });
   import('./rooms/cut.js').then(f => { window.__potato.cut = f; });
   import('./rooms/batch.js').then(f => { window.__potato.batch = f; });
+  Promise.all([import('./core/fitsize.js'), import('./rooms/batchfx.js')]).then(([fit, fx]) => { window.__potato.fit = { ...fit, fx }; });   // 용량 맞추기·일괄 처리 보정·워터마크 (시험용)
   Promise.all([import('./ui/r2.js'), import('./core/r2.js'), import('./core/r2vault.js'), import('./core/r2deploy.js'), import('./core/r2cache.js')]).then(([ui, api, vault, deploy, cache]) => { window.__potato.r2 = { ui, api, vault, deploy, cache }; });   // R2 (시험용)
   Promise.all([import('./core/imgcodes.js'), import('./ui/imgcodes.js')]).then(([core, ui]) => { window.__potato.codes = { core, ui }; });   // 이미지 코드 폴더 정리 (시험용)
   import('./core/r2prep.js').then(f => { window.__potato.r2prep = f; });   // R2에 올릴 그림 준비 (시험용)

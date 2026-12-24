@@ -14,6 +14,8 @@ import { ensurePacks, censorMask, censorCfg, lineArt, lineDialog } from '../ui/a
 import { censorTabs, czFinish, isAuto, RV, czBusy, czRunning } from '../ui/czreview.js';
 import { picked, shown } from '../ui/bin.js';
 import { toast, dialog, askText, confirmBox } from '../ui/overlay.js';
+import { ADJ0, WM0, FIT0, fxOn, fxCheck, adjApply, wmDraw, fxFlow, fitFlow, fxRows, fitRows } from './batchfx.js';   // 보정·워터마크·용량 맞추기
+import { fitOf, fitMax, fitEncode, fitTail, fitFail } from '../core/fitsize.js';
 
 // AI 도구: 시험에서는 가짜로 바꿔 끼워요 (__potato.batch.AI)
 export const AI = { packs: ensurePacks, cz: (c, job, say) => censorMask(c, job, say), mask: charMask, up: upscale, line: lineArt };   // 자동 흰칠은 이미지 작업실과 같은 찾기·설정이에요
@@ -23,9 +25,10 @@ export const AI = { packs: ensurePacks, cz: (c, job, say) => censorMask(c, job, 
 // meta: strip 지우기 / keep 남기기, name: 이름 규칙 ('' = 원래 이름), out: file 파일로 / bin 보관함 새 폴더 / both 둘 다, flat: 폴더 나누지 않기
 // follow + src: live 지금 그림판 / snap 저장해 둔 그림판(snap), recipe: 불러온 '내 방법'
 // line: 선화 ('' 안 함 / replace 흰 바탕 선화 / layer 투명 바탕 선만 / over 그림 위에 선 얹기), lineM: F 가는 선 / C 굵은 선, lineG: 진하기 (선화 창과 같아요)
+// adj 보정 · wm 워터마크 · cap 용량 맞추기 = 묶음 값 (batchfx.js). 옛 설정에는 없어서 처음 값(꺼짐)으로 열려요 (fit은 옛 '긴 쪽 줄이기' 이름이라 안 써요)
 const L0 = settings.get('lineArt') || {};
-const DEF = { from: 'all', follow: false, src: 'live', snap: null, cz: false, review: true, revIn: 'dlg', bg: false, line: '', lineM: L0.model === 'C' ? 'C' : 'F', lineG: +L0.gain || 1.4, up: 0, size: '', sv: 0, grow: false, fmt: 'same', q: 92, meta: '', name: '', custom: false, flat: false, out: 'file', recipe: '' };
-const OPT = ['follow', 'src', 'snap', 'cz', 'review', 'revIn', 'bg', 'line', 'lineM', 'lineG', 'up', 'size', 'sv', 'grow', 'fmt', 'q', 'meta', 'name', 'flat', 'out'];   // '내 방법'에 담는 것 (어떤 그림을은 그때그때 골라요)
+const DEF = { from: 'all', follow: false, src: 'live', snap: null, cz: false, review: true, revIn: 'dlg', bg: false, line: '', lineM: L0.model === 'C' ? 'C' : 'F', lineG: +L0.gain || 1.4, up: 0, size: '', sv: 0, grow: false, fmt: 'same', q: 92, meta: '', name: '', custom: false, flat: false, out: 'file', recipe: '', adj: ADJ0, wm: WM0, cap: FIT0 };
+const OPT = ['follow', 'src', 'snap', 'cz', 'review', 'revIn', 'bg', 'line', 'lineM', 'lineG', 'up', 'size', 'sv', 'grow', 'fmt', 'q', 'meta', 'name', 'flat', 'out', 'adj', 'wm', 'cap'];   // '내 방법'에 담는 것 (어떤 그림을은 그때그때 골라요)
 const LINES = [['replace', '흰 바탕 선화', '그림을 흰 바탕 선화로 바꿔 저장해요 (투명한 곳은 그대로 투명)', '흰 바탕 선화'], ['layer', '투명 바탕 선만', '선만 투명 바탕으로 저장해요 (색칠할 밑그림). JPG는 PNG로 바뀌어요', '선만'], ['over', '그림 위에 선 얹기', '원래 그림 위에 딴 선을 얹어 선을 또렷하게 해요', '그림 + 선']];   // [값, 이름, 설명, 선화 창의 짧은 이름]
 const B = {}; let mine = null;
 function load(v) {
@@ -107,7 +110,7 @@ function nameOf(o, m, n) {
 
 // ---- 한 장 만들기 ----
 // 결과 = { blob, ext, found }. cover: 확인 창에서 본 흰칠(그림) / null(흰칠 안 함) / undefined(여기서 AI가 찾아요). pre: 그림판에서 검토한 것 { base: 흰칠 뺀 그림, cover: 흰칠만 }
-// 차례: 따라 하기 → 자동 흰칠 찾기 → 배경 지우기 → 선화 → 화질 키우기 → 크기 → 흰칠 얹기 → (JPG면 흰 바탕)
+// 차례: 따라 하기 → 자동 흰칠 찾기 → 배경 지우기 → 선화 → 화질 키우기 → 크기 → 보정 → 흰칠 얹기 → 워터마크 → (JPG면 흰 바탕) → 굽기(용량 맞추기)
 //   흰칠과 인물 윤곽은 흰칠하기 전 원래 그림에서 찾아요 (흰칠한 그림으로 윤곽을 따면 흰칠 자리에 구멍이 나고, 선화는 흰칠 테두리를 선으로 그려요).
 //   흰칠은 맨 끝에 다 된 그림 크기에 맞춰 얹어요. 그 사이 크기는 같은 비율로만 바뀌어서 자리가 그대로 맞고, 키우거나 줄여도 흰칠 테두리가 번지지 않아요.
 //   배경을 지웠으면 인물 밖으로 나간 흰칠은 잘라요 (투명한 바탕에 흰 얼룩이 남지 않게)
@@ -118,9 +121,9 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   const src = await mediaBlob(m.id); if (!src) throw new Error('그림 파일이 없어요');
   let type = o.fmt === 'same' ? (EXT[src.type] ? src.type : 'image/png') : o.fmt, found = 0, missed = 0;
   const ext0 = (m.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
-  if (!pre && !(o.follow || o.cz || o.bg || o.line || o.up || sized(o) || type !== src.type)) {   // 손대지 않는 그림은 파일 그대로 (지우기면 'NAI 정보 있음' 표시와 상관없이 살펴서 정보만 빼요. 투명도에 숨은 정보까지)
+  if (!pre && !(o.follow || o.cz || o.bg || o.line || o.up || sized(o) || type !== src.type || fxOn(o))) {   // 손대지 않는 그림은 파일 그대로 (지우기면 'NAI 정보 있음' 표시와 상관없이 살펴서 정보만 빼요. 투명도에 숨은 정보까지)
     const blob = o.meta === 'keep' ? src : await stripMeta(src);
-    return { blob, ext: blob.type !== src.type && EXT[blob.type] ? EXT[blob.type] : ext0 || EXT[type], found };
+    if (!fitMax(o.cap) || blob.size <= fitMax(o.cap)) return { blob, ext: blob.type !== src.type && EXT[blob.type] ? EXT[blob.type] : ext0 || EXT[type], found };   // 용량 맞추기: 넘는 그림만 다시 구워요
   }
   let c = pre ? pre.base : await prep(R, m, src), M = pre ? pre.cover : null;
   if (o.cz && !pre) {
@@ -134,17 +137,27 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   if (mask) { const g = c.getContext('2d'); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.width, c.height); g.globalCompositeOperation = 'source-over'; if (type === 'image/jpeg') type = 'image/png'; }
   if (o.up) { const ink = o.line === 'layer'; c = await AI.up(ink ? onWhite(c) : c, o.up, 'sr6', job, (t, p) => say('화질 키우는 중', p)); if (ink) c = inkAlpha(c); }
   c = resize(c, sizeK(o, c.width, c.height));
+  c = await adjApply(c, o, m.id);   // 보정: 흰칠보다 먼저 (흰칠은 정한 색 그대로)
   if (M) {   // 흰칠 얹기: 다 된 그림 크기에 맞춰서
     let cv = M; if (mask) { cv = mk(c.width, c.height); const g = cv.getContext('2d'); g.drawImage(M, 0, 0, c.width, c.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.width, c.height); }
     const g = c.getContext('2d'); g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.drawImage(cv, 0, 0, c.width, c.height);   // 앞 단계가 남긴 그리기 방식과 상관없이 위에
     if (mask) { g.globalCompositeOperation = 'source-atop'; g.drawImage(M, 0, 0, c.width, c.height); }   // 인물 가장자리처럼 반쯤 비치는 곳도 흰칠 색으로 (자른 흰칠만 얹으면 그 아래 그림이 비쳐 보여요)
     g.restore(); found = found || 1;
   }
+  await wmDraw(c, o);   // 워터마크: 맨 위에
   if (type === 'image/jpeg') { const d = mk(c.width, c.height), g = d.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); g.drawImage(c, 0, 0); c = d; }   // JPG는 투명이 없어서 흰 바탕
   // NAI 정보: 지우기면 투명도 끝 비트에 숨은 정보까지 지워요. 남기기면 투명도는 그대로, PNG면 글자 칸도 옮겨 담아요
-  let blob = await canvasBlob(c, type, o.q / 100, o.meta === 'keep'); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)');
-  if (o.meta === 'keep' && type === 'image/png') blob = await withPngText(blob, await pngText(src));
-  return { blob, ext: EXT[type], found, missed };
+  // 용량 맞추기를 켰으면 넘지 않을 때까지 화질 → 크기 차례로 줄여 다시 구워요 (PNG는 고른 대로 크기를 줄이거나 형식을 바꿔요)
+  let tx = null; const keepN = o.meta === 'keep', F = fitOf(o.cap);
+  const enc = async (t, q, k) => {
+    let cc = k < 1 ? resize(c, k) : c; if (t === 'image/jpeg' && type !== 'image/jpeg') cc = onWhite(cc);
+    let b = await canvasBlob(cc, t, q / 100, keepN); if (!b) throw new Error('그림을 만들지 못했어요 (너무 커요)');
+    if (keepN && t === 'image/png') b = await withPngText(b, tx || (tx = await pngText(src)));
+    return b;
+  };
+  const r = await fitEncode(enc, type, o.q, { max: fitMax(o.cap), png: F.png, w: c.width, h: c.height });
+  if (!r.fit) throw new Error(fitFail(r, F.mb));
+  return { blob: r.blob, ext: EXT[r.type], found, missed, fit: fitMax(o.cap) ? r : null };
 }
 // 그림판에서 검토한 그림판 → 흰칠을 뺀 그림과 흰칠만 (흰칠은 맨 끝에 얹어요. 전체 보정은 화면처럼 흰칠에도 입혀요)
 async function preOf(pc) {
@@ -181,6 +194,7 @@ async function start() {
   const o = clone(B), all = targets(o), R = refOf(o), name = label(o);   // 도는 동안 설정을 바꿔도 이번 일은 처음 설정대로
   if (!all.length) { toast('처리할 그림이 없어요.', 'err'); return; }
   if (o.follow && !R) { toast('따라 할 그림판이 없어요. 이미지 작업실에서 그림 한 장을 먼저 손봐 주세요.', 'err'); return; }
+  if (fxCheck(o)) { toast(fxCheck(o), 'err'); return; }   // 워터마크를 켰는데 얹을 것이 없으면
   const need = [o.bg && 'isnet', o.line && 'line' + o.lineM, o.up && 'sr6', ...(o.cz ? ['deep', 'deepn', censorCfg().model === 'precise' ? 'segM' : 'segN', 'samE', 'samD'] : [])].filter(Boolean);
   const pid = state.project.id; let items = null;
   RUN = { job: null, phase: 'prep', at: 0, of: all.length }; emit();
@@ -215,14 +229,14 @@ async function makeAll(o, R, list, { name, pid, covers, pres }) {
     const base = nameOf(o, m, n); let file = base + '.' + x.ext;
     for (let k = 2; taken.has(dir + '/' + file.toLowerCase()); k++) file = `${base} (${k}).${x.ext}`;   // 같은 이름이면 (2), (3)
     taken.add(dir + '/' + file.toLowerCase());
-    return { dir, name: file, blob: x.blob, ext: x.ext, m, found: pc ? pc.layers.some(isAuto) : x.found, missed: x.missed || 0 };
+    return { dir, name: file, blob: x.blob, ext: x.ext, m, found: pc ? pc.layers.some(isAuto) : x.found, missed: x.missed || 0, fit: x.fit };
   });
   if (!r) return false;
   if (!r.got.length && !r.stopped) { toast(`하나도 처리하지 못했어요. 오류 기록을 봐 주세요.`, 'err'); return false; }
   if (r.stopped && !(r.got.length && await askPart('일괄 처리를 멈췄어요', `${list.length}장 가운데 ${r.got.length}장을 처리했어요. 처리한 ${r.got.length}장만 ${o.out === 'r2' ? 'R2로 배포할' : o.out === 'bin' ? '보관함에 넣을' : '저장할'}까요?`, `${r.got.length}장만 ${o.out === 'r2' ? '배포' : o.out === 'bin' ? '넣기' : '저장'}`))) { if (!r.got.length) toast('멈췄어요. 저장한 그림은 없어요.'); return false; }
   // 검토를 끈 경우에도 윤곽 실패를 이미 아는 그림은 내보내기 전에 알려요.
   if (!covers && !pres && !await confirmMissed(r.got)) return false;
-  await deliver(pres ? { ...o, cz: true } : o, r.got, { pid, name, fails: r.fails, failed: r.failed, left: r.stopped ? list.filter(m => !r.got.some(x => x.m === m) && !r.failed.includes(m)) : [], touched: !!(pres || o.follow || o.bg || o.line || o.up || sized(o) || o.fmt !== 'same') });
+  await deliver(pres ? { ...o, cz: true } : o, r.got, { pid, name, fails: r.fails, failed: r.failed, left: r.stopped ? list.filter(m => !r.got.some(x => x.m === m) && !r.failed.includes(m)) : [], touched: !!(pres || o.follow || o.bg || o.line || o.up || sized(o) || o.fmt !== 'same' || fxOn(o) || fitOf(o.cap).on) });
   return true;
 }
 
@@ -294,7 +308,7 @@ async function deliver(o, out, { pid, name, fails, failed = [], left = [], touch
     const r = await saveFiles(out.map(x => ({ name: (x.dir ? x.dir + '/' : '') + x.name, blob: x.blob })), `${state.project.name} ${name || '일괄 처리'}.zip`);
     if (r) msg.push(r === 'dir' ? `그림 ${n}장을 고른 폴더에 저장했어요.` : `그림 ${n}장을 ZIP으로 묶어 저장했어요.`);
   }
-  if (msg.length) toast(msg.join(' ') + (o.cz ? ` 자동 흰칠은 ${hits}장에 들어갔어요.` : '') + (fails ? ` ${fails}장은 하지 못해 오류 기록에 남겼어요.` : ''));
+  if (msg.length) toast(msg.join(' ') + (o.cz ? ` 자동 흰칠은 ${hits}장에 들어갔어요.` : '') + fitTail(out, o.cap) + (fails ? ` ${fails}장은 하지 못해 오류 기록에 남겼어요.` : ''));
 }
 async function toBin(out, name) {
   const base = (name || '일괄 처리') + ' 결과'; let fname = base;
@@ -525,7 +539,8 @@ function flowText(o) {
   if (o.follow) out.push(R ? `따라 하기 (${snapText(R)})` : '따라 하기');
   if (o.cz) out.push(o.review ? (o.revIn === 'tabs' ? '자동 흰칠 (그림판으로 열어 확인)' : '자동 흰칠 (한 장씩 확인)') : '자동 흰칠'); if (o.bg) out.push('배경 지우기'); if (o.line) out.push(`선화 (${(LINES.find(x => x[0] === o.line) || ['', '선화'])[1]}, ${o.lineM === 'C' ? '굵은 선' : '가는 선'} ${(+o.lineG || 1.4).toFixed(1)})`); if (o.up) out.push(`화질 ${o.up}배`);
   if (sized(o)) out.push(o.size === 'pct' ? `크기 ${o.sv}%` : `${SIZE[o.size][0].replace(' 맞추기', '')} ${o.sv}`);
-  out.push((FMT.find(x => x[0] === o.fmt) || FMT[0])[1] + (o.fmt === 'image/jpeg' || o.fmt === 'image/webp' ? ` 화질 ${o.q}` : ''));
+  out.push(...fxFlow(o));   // 보정·워터마크
+  out.push((FMT.find(x => x[0] === o.fmt) || FMT[0])[1] + (o.fmt === 'image/jpeg' || o.fmt === 'image/webp' ? ` 화질 ${o.q}` : ''), ...fitFlow(o));
   out.push(o.meta === 'keep' ? 'NAI 정보 남기기' : 'NAI 정보 지우기'); if (o.name) out.push(`이름 ${o.name}`);
   out.push(o.out === 'r2' ? 'R2로 배포' : o.out === 'bin' ? '보관함 새 폴더로' : o.out === 'both' ? '파일·보관함으로' : '파일로');
   return out.join(' → ');
@@ -541,6 +556,7 @@ export const batchRoom = {
     const chk = (k, label, note, extra) => h('label.batch-row', null, h('input', { type: 'checkbox', checked: !!B[k], onchange: e => set(k, e.target.checked) }), h('span', null, h('b', null, label), h('small', null, note)), extra || h('span'));
     const pick = (k, list, num) => h('select.text', { 'aria-label': ARIA[k] || k, 'data-k': k, onchange: e => set(k, num ? +e.target.value : e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(B[k]) === String(v) }, t)));
     const row = (label, note, ...ctl) => h('div.batch-row', null, h('span'), h('span', null, h('b', null, label), note && h('small', null, note)), h('span.batch-ctl', null, ...ctl));
+    const fx = { B, keep, update: () => update(), row, first: () => targets()[0], ref: () => refOf(B), prep };   // 보정·워터마크·용량 맞추기 칸 (batchfx.js)
     const render = () => {
       const list = targets(), n = list.length, rs = recipes(), cur = B.recipe && rs.find(x => x.id === B.recipe), live = activeCanvas();
       const ex = list[0], exName = ex ? nameOf(B, ex, 1) + '.' + (B.fmt === 'same' ? ((ex.name.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'png') : EXT[B.fmt]) : '';
@@ -576,12 +592,14 @@ export const batchRoom = {
           row('화질 키우기', 'AI로 그림을 키워요. 장수가 많으면 오래 걸려요.', pick('up', [[0, '안 함'], [2, '2배'], [4, '4배']], true)),
           row('크기', B.size === 'wide' ? '폭을 이 값에 맞춰요. 웹툰 올리는 곳의 폭(690, 720, 800)에 맞출 때 써요.' : B.size === 'high' ? '높이를 이 값에 맞춰요.' : B.size === 'pct' ? '모든 그림을 이 배율로 바꿔요.' : B.size === 'long' ? '긴 쪽을 이 값에 맞춰요.' : '크기를 바꾸지 않아요.', ...sizeCtl),
           SIZE[B.size] && h('div.batch-row', null, h('span'), h('span.batch-chips', null, SIZE[B.size][1].map(v => h('button.btn.small' + (+B.sv === v ? '.on' : ''), { onclick: () => set('sv', v) }, B.size === 'pct' ? v + '%' : String(v)))),
-            B.size !== 'pct' ? h('label.check', null, h('input', { type: 'checkbox', checked: !!B.grow, onchange: e => set('grow', e.target.checked) }), '더 작은 그림도 키워서 맞추기') : h('span'))),
+            B.size !== 'pct' ? h('label.check', null, h('input', { type: 'checkbox', checked: !!B.grow, onchange: e => set('grow', e.target.checked) }), '더 작은 그림도 키워서 맞추기') : h('span')),
+          ...fxRows(fx)),
         h('h3.batch-h', null, '저장'),
         h('div.char-steps', null,
           row('파일 형식', 'WebP는 같은 화질이면 JPG보다 훨씬 작아요.', pick('fmt', FMT)),
           row('화질', B.fmt === 'image/png' ? 'PNG는 화질과 상관없이 그대로 저장돼요.' : 'JPG·WebP에 써요. 낮출수록 파일이 작아져요.',
             h('input.batch-q', { type: 'range', min: 50, max: 100, value: B.q, 'aria-label': '화질', 'data-k': 'q', disabled: B.fmt === 'image/png', oninput: e => { B.q = +e.target.value; e.target.nextSibling.textContent = B.q; }, onchange: () => { keep(); update(); } }), h('span.batch-qv', null, String(B.q))),
+          ...fitRows(fx, B.fmt === 'image/png' || B.fmt === 'same' || (B.fmt === 'image/jpeg' && (B.bg || B.line === 'layer'))),
           row('NAI 정보', B.meta === 'keep' ? '프롬프트·설정 정보를 남겨요. 글자 칸은 PNG로 저장할 때만 남고, 투명도에 숨은 정보는 크기를 바꾸면 깨져요.' : '프롬프트·설정 정보를 지워요. 투명도에 숨은 정보까지 지워서, 올려도 프롬프트가 남지 않아요.', pick('meta', [['strip', '지우기'], ['keep', '남기기']])),
           row('이름', ex ? `예: ${exName}` + (B.name ? ' · 번호는 폴더마다 1부터' + (B.flat ? '(한곳에 모으면 처음부터 끝까지)' : '') : '') : '',
             h('select.text', { 'aria-label': '이름', 'data-k': 'name', onchange: e => { if (e.target.value === '*') { B.name = B.name || '{폴더}_{번호:03}'; B.custom = true; } else { B.name = e.target.value; B.custom = false; } keep(); update(); } },
