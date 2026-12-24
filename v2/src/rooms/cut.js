@@ -19,7 +19,7 @@ let CF = null; import('../ui/coverfit.js').then(m => { CF = m; });   // 흰칠 �
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { sfxOf, switchSfx, VAR as SFX_VAR, whiteToAlpha, pickSfxFiles } from '../ui/sfxpanel.js';
 import { scriptDialog as scriptDlg, scriptPlan } from '../ui/cutscript.js';   // 대사 한꺼번에 넣기 (말하는 사람·컷마다 나누기)
-import { SRC, codeOf, nameKo, isMine, srcText, hasLang, putLang, stashOver, overCount, switchAll, viewOf } from '../core/langs.js';   // 말마다 대사 보관
+import { SRC, codeOf, nameKo, isMine, srcText, hasLang, putLang, stashOver, overCount, switchAll, switchEl, viewOf } from '../core/langs.js';   // 말마다 대사 보관
 import { setView, langTop, langRow, langNote, langExport, langFiles } from '../ui/cutlang.js';
 
 const SIZES = [[800, 4000, '웹툰 세로 스크롤 (800 × 4000)'], [800, 1280, '웹툰 한 화면 (800 × 1280)'], [1000, 1414, '만화 페이지 (1000 × 1414)'], [1080, 1350, '인스타툰 세로 (1080 × 1350)'], [1080, 1920, '세로 (1080 × 1920)'], [1600, 2260, '만화 원고 (1600 × 2260)'], [1920, 1080, '가로 (1920 × 1080)'], [1080, 1080, '정사각형 (1080 × 1080)']];
@@ -1722,7 +1722,7 @@ export function registerCutCmds() {
   // 붙여넣기: 복사본은 원본과 묶음·이어 붙이기·자동 흰칠이 엉키지 않게 이름표를 새로 받아요. 우클릭 '여기에 붙여넣기'는 누른 자리에
   addCmd({ id: 'cut.paste', title: '요소 붙여넣기', menu: '컷', group: 'el', keys: 'Ctrl+V', enabled: () => !!pageOf() && clip.length > 0, run: at => { const pg = pageOf(), ns = renumber(clip.map(c => JSON.parse(JSON.stringify(c)))), same = clip.some(c => pg.els.some(e => e.x === c.x && e.y === c.y)), b = ns.flatMap(cornersOf);
     const [dx, dy] = at && typeof at.x === 'number' ? [Math.round(at.x - (Math.min(...b.map(q => q[0])) + Math.max(...b.map(q => q[0]))) / 2), Math.round(at.y - (Math.min(...b.map(q => q[1])) + Math.max(...b.map(q => q[1]))) / 2)] : same ? [24, 24] : [0, 0];
-    ns.forEach(n => shift(n, dx, dy)); takeClipMedia(); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });
+    ns.forEach(n => { shift(n, dx, dy); switchEl(n, pg.lv || SRC, fitLang); }); takeClipMedia(); pg.els.push(...ns); const pick0 = ns.filter(n => !n.lock); setSel((pick0.length ? pick0 : ns).map(n => n.id)); V.pan = null; clip = ns.map(n => JSON.parse(JSON.stringify(n))); reveal(ns); commit(ns.length > 1 ? `요소 ${ns.length}개 붙여넣기` : '요소 붙여넣기'); } });   // 다른 말로 볼 때 복사한 대사도 이 페이지의 보는 말로 맞춰요
   // 컷 나누기: 고른 컷을 가로나 세로로 똑같이 나눠요 (사이 틈은 컷 테두리 굵기의 3배)
   // 똑같이 나누기도 자르기와 같이: 그림은 페이지의 같은 자리에 그대로 이어 보이고, 돌린 컷·선으로 자른 컷도 나눠요
   const splitCmd = (id, title, cols, rows) => addCmd({ id, title, menu: '컷', group: 'split', enabled: () => !!elOf() && elOf().type === 'panel', run: () => { const pg = pageOf(), e = elOf(), gap = settings.get('cutGap') ?? Math.max(8, Math.round((e.bw || 4) * 3)), w = (e.w - gap * (cols - 1)) / cols, hh = (e.h - gap * (rows - 1)) / rows, pts = polyOf(e), parts = [];
@@ -1733,7 +1733,7 @@ export function registerCutCmds() {
   const selB = () => on() ? group().filter(isB) : [];
   addCmd({ id: 'cut.join', title: '고른 말풍선 이어 붙이기', menu: '컷', group: 'bubble', words: '합치기 연결 union', enabled: () => selB().length > 1, run: () => { const id = uid('j'), bs = selB(), lead = isB(elOf()) ? elOf() : bs[0]; bs.forEach(b => { b.join = id; }); syncLook(lead); commit('말풍선 이어 붙이기'); } });
   addCmd({ id: 'cut.unjoin', title: '이어 붙인 말풍선 떼어 내기', menu: '컷', group: 'bubble', enabled: () => selB().some(b => b.join), run: () => { const pg = pageOf(); selB().forEach(b => { delete b.join; }); pg.els.forEach(b => { if (b.join && joined(pg, b).length < 2) delete b.join; }); commit('말풍선 떼어 내기'); } });
-  addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(fitText); commit('글자에 맞추기'); } });
+  addCmd({ id: 'cut.fitText', title: '말풍선을 글자에 맞추기', menu: '컷', group: 'bubble', enabled: () => selB().length > 0, run: () => { selB().forEach(e => fitText(e)); commit('글자에 맞추기'); } });   // forEach의 차례 번호가 fitText의 maxW로 들어가지 않게
   addCmd({ id: 'cut.reseed', title: '말풍선 다르게 그리기', menu: '컷', group: 'bubble', words: '다시 모양 seed', enabled: () => selB().length > 0, run: () => { selB().forEach(b => { b.seed = 1 + Math.floor(Math.random() * 99999); }); commit('다르게 그리기'); } });
   addCmd({ id: 'cut.editText', title: '대사 그 자리에서 고치기', menu: '컷', group: 'bubble', enabled: () => has() && (elOf().type === 'bubble' || elOf().type === 'text'), run: editInPlace });
   addCmd({ id: 'cut.splitText', title: '한 글자씩 나누기', menu: '컷', group: 'bubble', words: '글자 쪼개기 낱자 따로', enabled: () => has() && elOf().type === 'text' && glyphPieces(elOf()).length > 1, run: splitTextEl });

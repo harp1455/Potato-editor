@@ -194,6 +194,16 @@ with sync_playwright() as pw:
       { id: 'o2', type: 'bubble', shape: 'box', x: 100, y: 400, w: 100, h: 50, text: 'Hi', from: '안녕', size: 20, color: '#111111', fill: '#ffffff', bw: 0, tail: false, tx: 100, ty: 450 }]; __potato.store.commit('시험: 예전'); })()""")
     old = P(page, "JSON.stringify(__potato.state.project.pages[1])"); P(page, "__potato.cut.setLang('ja')"); P(page, "__potato.cut.setLang('src')")
     assert P(page, "JSON.stringify(__potato.state.project.pages[1])") == old   # 예전 덮개(말이 없는 것)도 그대로 남아요
+    # ---- 6) 검토에서 더한 것: 다른 말로 볼 때 복사한 대사를 원문으로 보며 붙여넣기, 여러 말풍선 글자에 맞추기 ----
+    P(page, "__potato.cut.setLang('ja')"); P(page, "__potato.cut.pick('b1')"); P(page, "__potato.run('cut.copy')"); ja1 = P(page, EL('b1') + ".text")
+    P(page, "__potato.cut.setLang('src')"); n0 = P(page, ELS + ".length"); P(page, "__potato.run('cut.paste')"); pz = P(page, ELS + ".at(-1)")
+    assert P(page, ELS + ".length") == n0 + 1 and pz['text'] == '안녕?' and 'tv' not in pz and pz['tr']['ja'] == ja1, pz   # 원문으로 보는 페이지에는 원문으로 붙어요
+    P(page, "__potato.cut.setLang('ja')"); assert P(page, ELS + ".at(-1).text") == ja1; P(page, "__potato.cut.setLang('src')")
+    P(page, """(() => { const p = __potato.state.project.pages[1]; p.els = [0, 1, 2].map(i => ({ id: 'f' + i, type: 'bubble', shape: 'ellipse', x: 100, y: 100 + i * 300, w: 100, h: 80, text: '이것은 꽤 긴 대사예요 한 줄로', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3, tail: false, tx: 0, ty: 0 }));
+      __potato.state.project.activePage = p.id; __potato.store.commit('시험: 맞추기'); })()""")
+    P(page, "__potato.run('cut.selectAll')"); assert len(P(page, "__potato.cut.selected()")) == 3
+    P(page, "__potato.run('cut.fitText')"); fs = P(page, "__potato.state.project.pages[1].els.map(e => [e.w, e.h])")
+    assert fs[0] == fs[1] == fs[2] and fs[0][0] > fs[0][1], fs   # 같은 대사면 같은 크기 (둘째부터 좁고 길쭉해지지 않아요)
     P(page, "(() => { window.fetch = window.__f0; })()"); assert not errs, errs
     print('cutlines ok')
     br.close()
