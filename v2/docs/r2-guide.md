@@ -36,11 +36,13 @@ R2에 올려 둔 그림(예: NAIP에서 올린 캐릭터챗 에셋)을 포테 �
     "AllowedOrigins": ["*"],
     "AllowedMethods": ["GET", "PUT", "HEAD", "DELETE"],
     "AllowedHeaders": ["*"],
-    "ExposeHeaders": ["ETag", "Content-Length", "Content-Type", "Last-Modified", "Cache-Control"],
+    "ExposeHeaders": ["ETag", "Content-Length", "Content-Type", "Last-Modified", "Cache-Control", "x-amz-meta-pote-src", "x-amz-meta-pote-prep"],
     "MaxAgeSeconds": 600
   }
 ]
 ```
+
+`x-amz-meta-pote-*` 두 줄은 '올릴 그림 준비'(WebP로 바꾸기·긴 쪽 줄이기)로 R2에서 받아 바꿔 올린 그림을 '바뀐 것만 다시 배포'가 알아보는 데 써요. 없어도 배포는 되지만, 그 그림들을 매번 다시 받아 올려요.
 
 ## 2. 가져오기: 파일 → R2에서 그림 가져오기… (보관함의 구름 단추)
 

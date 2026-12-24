@@ -110,7 +110,8 @@ def s5(pw):   # 없는 기능 안내: 뺀 기능은 사용법·설정·캐릭터
     H = P(page, TXT); heads = [t for t, _ in H]; allt = '\n'.join(t + '\n' + b for t, b in H)
     ok(not [t for t in heads if '직접 가르치기' in t or 'Training' in t], '사용법에 뺀 기능(흰칠 모델 가르치기·Training Studio) 장이 없어요', heads)
     ok('캐릭터 작업실' not in heads, '실험실에서 캐릭터를 끄면 사용법에 캐릭터 작업실 장이 없어요')
-    for bad in ['내 검열 모델', '정답 고치기', '학습 데이터', '그동안 그 영상의 소리는 꺼져요', '얹은 영상의 소리는 아직', '16가지\'(예능']: ok(bad not in allt, f"사용법에 '{bad}'이(가) 없어요", [l for l in allt.split('\n') if bad in l][:2])
+    # '내 검열 모델' 칸 자체는 남은 기능이라 사용법(AI 도구)에 넣는 법이 있어요. 뺀 '직접 가르치기' 장의 글(결과 파일 이름)만 없어야 해요
+    for bad in ['내-찾기-모델.onnx', '정답 고치기', '학습 데이터', '그동안 그 영상의 소리는 꺼져요', '얹은 영상의 소리는 아직', '16가지\'(예능']: ok(bad not in allt, f"사용법에 '{bad}'이(가) 없어요", [l for l in allt.split('\n') if bad in l][:2])
     n = P(page, "__potato.video.TPRE.length"); ok(f'빠른 꾸미기 {n}가지' in allt, f'빠른 꾸미기 {n}가지로 적혀 있어요')
     ok(P(page, "__potato.cmdTitle ? __potato.cmdTitle('video.addStyled') : [...__potato.cmds()].find(c => c.id === 'video.addStyled').title") == f'꾸민 글자 얹기… (빠른 꾸미기 {n}가지)', '명령 이름도 같은 수예요')
     P(page, "__potato.settings.set('room', 'video')"); page.wait_for_timeout(300); t = page.locator('.center').inner_text(); ok('이 줄로 끌어다 놓으면' in t and '캐릭터 작업실' not in t, '빈 영상 작업실에 캐릭터 작업실 안내가 없어요')

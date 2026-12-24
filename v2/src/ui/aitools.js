@@ -17,7 +17,7 @@ import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCoverFit } from './coverfit.js';
 import { registerCutAi } from './aicut.js';
-import { syncMine, registerCzLearn, minePane } from './czlearn.js';
+import { syncMine, registerCzLearn, minePane, mineReady } from './czlearn.js';
 import { rigPane, registerRigModels } from './rigmodels.js';
 
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -532,6 +532,7 @@ const CZ_DEF = { model: 'fast', shape: 'contour', pad: 3, sens: 50, male: true, 
 export const censorCfg = () => ({ ...CZ_DEF, ...(settings.get('censor') || {}) });
 // 그림(비트맵·캔버스) → { canvas(가릴 곳만 색칠, 나머지 투명), found }. 그림은 이 컴퓨터 안에서만 처리해요
 export async function censorMask(src, job, say) {
+  await mineReady();   // 켤 때 내 검열 모델 기록을 맞추는 중이면 기다려요
   const A = legacyAi(), k = censorCfg(), ds = Math.min(1, 4096 / Math.max(src.width, src.height)), W = Math.round(src.width * ds), Hh = Math.round(src.height * ds);
   syncMine(A);   // 내 찾기 모델을 켜 두었으면 그 모델로 보기 (czlearn.js)
   const cv = mk(W, Hh), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh); g.drawImage(src, 0, 0, W, Hh);
@@ -579,6 +580,7 @@ function czParts(M, W, Hh, st, k) {
 // 돌려주는 값 = [{ a: {x, y}, b: {x, y}, name }] (그림 좌표)
 export async function censorSegments(src, job) {
   if (!await ensurePacks(['deep', 'deepn', 'segN', 'samE', 'samD'])) throw new Error('AI 팩이 없어요');
+  await mineReady();
   const A = legacyAi(), k = censorCfg(), ds = Math.min(1, 2048 / Math.max(src.width, src.height)), W = Math.round(src.width * ds), Hh = Math.round(src.height * ds);
   syncMine(A);
   const cv = mk(W, Hh), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, Hh); g.drawImage(src, 0, 0, W, Hh);

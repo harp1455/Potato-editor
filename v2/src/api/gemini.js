@@ -4,6 +4,7 @@
 import { NS } from '../core/brand.js';
 import { noteDetail } from '../core/errlog.js';
 import { settings } from '../core/settings.js';
+import { geminiKey, loadKey } from '../core/gkey.js';   // 키는 설치판이면 이 PC의 보안 저장소에서 와요
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -72,7 +73,7 @@ const why = r => WHY[r] || `구글이 준 이유: ${r}`;
 
 export function ready() {
   if (!settings.get('adult')) throw new ApiError('adult', '성인 확인을 마친 뒤에 쓸 수 있어요. 설정 > AI와 API에서 확인해 주세요.');
-  if (!settings.get('apiKey').trim()) throw new ApiError('key', 'API 키가 없어요. 설정 > AI와 API에 제미나이 키를 넣어 주세요.');
+  if (!geminiKey()) throw new ApiError('key', 'API 키가 없어요. 설정 > AI와 API에 제미나이 키를 넣어 주세요.');
 }
 
 // ---- 보내기: 잠깐 바쁘거나 끊긴 것은 스스로 다시 해요 ----
@@ -129,11 +130,11 @@ async function send(url, init, read, { signal, onRetry, retry = true, costly = f
     tell('');
   }
 }
-const http = (method, path, body, opt) => send(API + path, { method, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.get('apiKey').trim() }, body: body ? JSON.stringify(body) : undefined }, async res => { try { return (await res.json()) || {}; } catch (_) { return {}; } }, opt);   // 본문이 비어 있을 수 있어요
+const http = (method, path, body, opt) => send(API + path, { method, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey() }, body: body ? JSON.stringify(body) : undefined }, async res => { try { return (await res.json()) || {}; } catch (_) { return {}; } }, opt);   // 본문이 비어 있을 수 있어요
 
 // 글을 만들어 달라는 요청 (번역·다듬기·대사 초안 등). opt에 signal(멈추기)·onRetry(다시 하는 중이라는 글)·retry를 넣을 수 있어요 (위 send)
 export async function generate(kind, model, body, opt = {}) {
-  ready();
+  await loadKey(); ready();
   const path = `/models/${encodeURIComponent(model)}:generateContent`;
   let j;
   try { j = await http('POST', path, buildBody(kind, body, opt), opt); }
@@ -158,7 +159,7 @@ export async function generate(kind, model, body, opt = {}) {
 
 // 설정 창의 '연결 확인': 키가 맞는지, 안전 설정을 끈 요청을 서버가 받아 주는지 한 번에 봐요.
 export async function check() {
-  ready();
+  await loadKey(); ready();
   // 길이 제한을 걸지 않아요: 생각하는 모델은 생각만으로 제한을 다 써서 답이 비어 버려요 (답이 비면 '막혔어요'로 잘못 보일 수 있어요)
   const r = await generate('write', settings.get('textModel'), { contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ok' }] }] }, { allowCut: true, retry: false });   // 확인은 바로 답을 봐야 해서 다시 하지 않아요
   return r.text.trim() || 'ok';
@@ -178,9 +179,8 @@ function find(o, type, out = { hits: [], texts: [] }, d = 0) {
   for (const k in o) if (o[k] && typeof o[k] === 'object') find(o[k], type, out, d + 1);
   return out;
 }
-// 요청을 보내고, 오래 걸리면 끝날 때까지 물어본 뒤, 결과 파일(Blob)을 돌려줘요. bodies = 서버가 안 받으면 차례로 해 볼 요청 모양들
-export async function interact(kind, type, bodies, { signal, onWait, onRetry, pollMs = 3000 } = {}) {
-  ready(); const opt = { signal, onRetry, costly: kind === 'video' };
+// 보내고, 오래 걸리면 끝날 때까지 물어봐요 (영상·목소리·받아쓰기가 같이 써요). bodies = 서버가 안 받으면 차례로 해 볼 요청 모양들
+async function post(kind, bodies, opt, { signal, onWait, pollMs = 3000 } = {}) {
   let j = null, first = null, note = '';
   // 모델이 안전 설정 칸을 모르면(400) 그 칸만 빼고 다시 보내요. 뺐으면 note로 알려요
   const tries = [{}, { safety: false }];
@@ -200,16 +200,56 @@ export async function interact(kind, type, bodies, { signal, onWait, onRetry, po
     if (onWait) onWait(n); await sleep(pollMs, signal);
     j = await http('GET', `/interactions/${encodeURIComponent(j.id)}`, null, opt);
   }
+  return { j, note };
+}
+// 요청을 보내고, 오래 걸리면 끝날 때까지 물어본 뒤, 결과 파일(Blob)을 돌려줘요
+export async function interact(kind, type, bodies, { signal, onWait, onRetry, pollMs = 3000 } = {}) {
+  await loadKey(); ready(); const opt = { signal, onRetry, costly: kind === 'video' };
+  const { j, note } = await post(kind, bodies, opt, { signal, onWait, pollMs });
   const F = find(j, type), hit = F.hits[0];
   if (!hit) { const why = F.texts.join(' ').slice(0, 200) || (j && ((j.error && j.error.message) || j.status)) || ''; throw new ApiError('blocked', '제미나이가 결과를 만들지 않았어요. 사용 정책에 걸렸을 수 있어요. ' + why, why); }
   let u8, mime = String(hit.mime_type || hit.mimeType || '');
   if (hit.data) { const bin = atob(String(hit.data).replace(/-/g, '+').replace(/_/g, '/')); u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); }
   else {
     let url = hit.uri; const m = /files\/([^:/?]+)/.exec(url); if (m) url = `${API}/files/${m[1]}:download?alt=media`;
-    u8 = await send(url, { headers: { 'x-goog-api-key': settings.get('apiKey').trim() } }, async res => (res.ok ? new Uint8Array(await res.arrayBuffer()) : null), opt);   // 이미 만든 것이라 받는 길이 끊겨도 다시 받아요
+    u8 = await send(url, { headers: { 'x-goog-api-key': geminiKey() } }, async res => (res.ok ? new Uint8Array(await res.arrayBuffer()) : null), opt);   // 이미 만든 것이라 받는 길이 끊겨도 다시 받아요
   }
   logUse(kind, (j && j.model) || [].concat(bodies)[0].model, j && j.usage);
   return { u8, mime, note, usage: (j && j.usage) || null, id: (j && j.id) || '' };   // id = 이 대화(interaction)의 번호: 이어서 고칠 때 써요
+}
+// ---- 받아쓰기 (자동 자막): gemini-transcribe-1 ----
+// 구글 문서(받아쓰기, Interactions API)대로 보내요: 소리를 base64로 싣고, 낱말마다 시각(word)과 말하는 사람(speaker)을 달라고 해요.
+// 서버가 말하는 사람 나누기를 받지 않으면(400) 그것만 빼고, 그래도 안 되면 오류를 그대로 넘겨요 (부르는 쪽이 예전 방식으로 물러나요)
+// o = { lang: 'ko-KR' 같은 말 (없으면 알아서), speakers: false면 사람 나누기 없이 }. 돌려주는 것: { text, words: [{ t, s, e, spk, lang }] } (s·e는 초)
+export const STT_LANG = { ko: 'ko-KR', ja: 'ja-JP', en: 'en-US', zh: 'cmn-Hans-CN' };   // 중국어(보통화)는 구글 받아쓰기 언어표의 cmn-Hans-CN
+export function sttBodies(model, b64, mime, o = {}) {
+  const cfg = mode => ({ model, input: [{ type: 'audio', data: b64, mime_type: mime || 'audio/wav' }], generation_config: { transcription_config: { ...(o.lang ? { language_codes: [o.lang] } : {}), mode } } });
+  const L = [];
+  if (o.speakers !== false) L.push(cfg({ type: 'verbatim', timestamp_granularities: ['word'], diarization_mode: 'speaker' }));
+  L.push(cfg({ type: 'verbatim', timestamp_granularities: ['word'] }));
+  return L;
+}
+// '1.250s' · 1.25 · { seconds, nanos } → 초
+const offSec = v => (v && typeof v === 'object' ? (+v.seconds || 0) + (+v.nanos || 0) / 1e9 : parseFloat(String(v ?? '').replace(/s$/, '')));
+// 답 어디에 있든 낱말(시작·끝 시각이 붙은 것)과 받아 적은 글을 모아요 (Interactions: steps[].content[].annotations[] 의 word_info, generateContent: audioTranscription.words[])
+export function sttRead(o, out = { words: [], texts: [] }, spk = '', d = 0) {
+  if (!o || d > 12 || typeof o !== 'object') return out;
+  if (Array.isArray(o)) { for (const x of o) sttRead(x, out, spk, d + 1); return out; }
+  const s = o.start_offset ?? o.startOffset, e = o.end_offset ?? o.endOffset, w = o.text ?? o.word;
+  if (s != null && typeof w === 'string') { const S = offSec(s), E = offSec(e ?? s); if (isFinite(S)) out.words.push({ t: w.trim(), s: S, e: isFinite(E) ? Math.max(S, E) : S, spk: String(o.speaker ?? o.speakerLabel ?? o.speaker_label ?? spk ?? ''), lang: String(o.language_code || o.languageCode || '') }); return out; }
+  if (o.type === 'text' && typeof o.text === 'string') out.texts.push(o.text);
+  const sp = String(o.speakerLabel ?? o.speaker_label ?? spk ?? '');
+  for (const k in o) if (o[k] && typeof o[k] === 'object') sttRead(o[k], out, sp, d + 1);
+  return out;
+}
+export async function transcribe(kind, model, b64, mime, o = {}, opt = {}) {
+  await loadKey(); ready();
+  const { j } = await post(kind, sttBodies(model, b64, mime, o), { signal: opt.signal, onRetry: opt.onRetry }, { signal: opt.signal, pollMs: 2000 });
+  logUse(kind, (j && j.model) || model, j && (j.usage || j.usageMetadata));
+  if (j && /^(failed|cancelled|incomplete)$/.test(j.status || '')) throw new ApiError('blocked', '받아쓰기를 끝내지 못했어요. ' + String((j.error && j.error.message) || j.status), String((j.error && j.error.message) || j.status));
+  const R = sttRead(j && (j.steps || j.outputs || j.candidates || j)); R.words = R.words.filter(w => w.t).sort((a, b) => a.s - b.s);
+  if (!R.words.length && !R.texts.length && !(j && (j.steps || j.outputs))) throw new ApiError('empty', '받아쓰기 모델이 알 수 없는 답을 보냈어요.', JSON.stringify(j || {}).slice(0, 300));   // 말이 없을 때도 빈 결과(steps)는 와요
+  return { text: R.texts.join(' ').trim(), words: R.words };
 }
 function pcmWav(u8, sr) {
   const b = new ArrayBuffer(44 + u8.length), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };

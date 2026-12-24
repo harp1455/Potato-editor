@@ -21,15 +21,19 @@ export async function addFile(file, folder, extra = {}) {
 }
 // items = [{ file, dir }] → 폴더 모양 그대로 보관함에. onStep(끝난 수, 전체)
 // 고른 차례와 상관없이 이름의 숫자 차례로 넣어요 (1, 2, 10). 자동 배치·장면 차례가 이 차례를 따라가요
-export async function importItems(items, base = null, onStep) {
+// how = 보관함에 이미 같은 그림이 있을 때 (ui/dupes.js): 'skip' 한 번 묻고 건너뛰기(보관함에 넣기) | 'reuse' 묻지 않고 있는 그림을 made에 대신 넣기(열기·놓기) | 'off' 보지 않기
+export async function importItems(items, base = null, onStep, how = 'reuse') {
   const made = [], failed = []; items = sortItems(items);
+  const dup = how === 'off' || !items.length ? null : await import('../ui/dupes.js').then(d => d.askDupes(items, how, base)).catch(() => null);
   for (let i = 0; i < items.length; i++) {
-    const { file, dir } = items[i];
-    try { made.push(await addFile(file, ensureFolder(dir, base))); }
+    const { file, dir } = items[i], old = dup && dup.have.get(file);
+    if (old) { if (how === 'reuse') made.push(old); }
+    else try { made.push(await addFile(file, ensureFolder(dir, base))); }
     catch (_) { failed.push(file.name); }
     if (onStep) onStep(i + 1, items.length);
   }
-  return { made, failed };
+  if (dup) dup.after();
+  return { made, failed, same: dup ? dup.have.size : 0 };
 }
 
 export const mediaIn = (fid, deep = true) => { const set = fid ? (deep ? folderDesc(fid) : new Set([fid])) : null; return state.project.media.filter(m => !m.hidden && (set ? set.has(m.folder) : deep || !m.folder)); };

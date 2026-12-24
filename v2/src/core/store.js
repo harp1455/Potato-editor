@@ -555,7 +555,7 @@ export async function addMediaClosed(pid, files, path, info = {}, label = '그�
     const bmp = await createImageBitmap(file), m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder: null, ...info };
     const thumb = await makeThumb(bmp, m); bmp.close();
     await idb.put('blobs', m.id, file); if (thumb) await idb.put('blobs', 't:' + m.id, thumb);
-    ms.push(m);
+    await putSha(m, shaOf(file), file.size); ms.push(m);
   }
   const p = await editClosed(pid, q => { const folder = foldIn(q.folders, path); for (const m of ms) { m.folder = folder; q.media.push(m); } }, label);
   return p ? { ms, name: p.name } : null;
@@ -647,6 +647,18 @@ export async function boot() {
 }
 
 // ---- 보관함 ----
+// 같은 그림 알림용 지문: 파일 내용의 SHA-256. 보관함에 보이는 그림은 넣을 때 지문(m.sha)과 그때 파일 크기(m.shaN)를 적어 둬요.
+// 크기가 달라졌으면(NAI 정보를 지운 뒤 등) 그 지문은 쓰지 않아요. 예전 그림은 지문이 없어서 필요할 때 core/dupes.js가 세어 적어요
+export const SHA_MAX = 256 * 1048576;   // 이보다 큰 파일(긴 영상)은 세지 않아요 (파일을 통째로 읽어야 해서)
+const shaMemo = new WeakMap();   // 같은 파일을 두 번 세지 않게 (같은 그림을 찾을 때 센 것을 넣을 때 그대로)
+export function shaOf(blob) {
+  if (!blob || !blob.size || blob.size > SHA_MAX) return Promise.resolve('');
+  let p = shaMemo.get(blob); if (p) return p;
+  p = blob.arrayBuffer().then(b => crypto.subtle.digest('SHA-256', b)).then(d => Array.from(new Uint8Array(d), x => x.toString(16).padStart(2, '0')).join('')).catch(() => '');
+  shaMemo.set(blob, p); return p;
+}
+export const shaKnown = m => (!m ? '' : m.sha && m.shaN === m.size ? m.sha : m.r2 && m.r2.h && m.r2.sz === m.size ? m.r2.h : '');   // R2에서 가져온 그림은 가져올 때 센 원본 지문도 써요
+const putSha = async (m, sha, size) => { const s = sha && await sha; if (s) { m.sha = s; m.shaN = size; } };
 async function makeThumb(bmp, m) {
   const k = Math.min(1, 192 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
@@ -657,12 +669,14 @@ async function makeThumb(bmp, m) {
 // info.meta가 null·없음이면(파일 머리만으로는 모름, 편집기가 NAI 그림에서 만든 그림) 미리보기를 만들려고 푼 그림에서 투명도 끝 비트에 숨은 NAI 정보를 함께 봐요 (두 번 풀지 않게).
 // '… 조각.png'·'… 고침.png'처럼 NAI 그림을 그대로 옮겨 만든 그림도 'NAI 정보 있음'이 붙어서 찾기·'모든 그림의 NAI 정보 지우기'에 들어가요. 보관함에 안 보이는 그림(붓질 등)은 빼요
 export async function addMedia(file, folder = null, info = {}) {
+  const sha = info.hidden ? null : shaOf(file);   // 그림을 푸는 사이에 같이 세요
   const bmp = await createImageBitmap(file);
   if (info.meta == null && !info.hidden) info = { ...info, meta: stealthIn(bmp) };
   const m = { id: uid('m'), name: file.name || '그림', type: 'image', w: bmp.width, h: bmp.height, size: file.size, folder, ...info };
   const thumb = await makeThumb(bmp, m); bmp.close();
   await idb.put('blobs', m.id, file);
   if (thumb) await idb.put('blobs', 't:' + m.id, thumb);
+  await putSha(m, sha, file.size);
   state.thumbs.set(m.id, URL.createObjectURL(thumb || file));
   state.project.media.push(m);
   return m;
@@ -691,10 +705,11 @@ async function audioThumb(file) {
   return { w: 0, h: 0, dur: +D.toFixed(3), thumb: await new Promise(r => c.toBlob(r, 'image/webp', 0.85)) };
 }
 export async function addAvMedia(file, folder = null, kind = 'video', info = {}) {
-  const r = kind === 'audio' ? await audioThumb(file) : await videoThumb(file);
+  const sha = info.hidden ? null : shaOf(file), r = kind === 'audio' ? await audioThumb(file) : await videoThumb(file);
   const m = { id: uid('m'), name: file.name || (kind === 'audio' ? '소리' : '영상'), type: kind, w: r.w, h: r.h, dur: r.dur, size: file.size, folder, meta: false, ...info };
   await idb.put('blobs', m.id, file);
   if (r.thumb) await idb.put('blobs', 't:' + m.id, r.thumb);
+  await putSha(m, sha, file.size);
   state.thumbs.set(m.id, URL.createObjectURL(r.thumb || new Blob()));
   state.project.media.push(m);
   return m;
@@ -703,7 +718,7 @@ export async function addAvMedia(file, folder = null, kind = 'video', info = {})
 export async function replaceMediaBlob(id, blob) {
   await idb.put('blobs', id, blob);
   const b = state.bitmaps.get(id); if (b) { b.close && b.close(); state.bitmaps.delete(id); await ensureBitmap(id); }
-  const m = state.project.media.find(m => m.id === id); if (m) m.size = blob.size;
+  const m = state.project.media.find(m => m.id === id); if (m) { m.size = blob.size; delete m.sha; delete m.shaN; }   // 내용이 바뀌었으니 같은 그림 지문도 다시 세요
 }
 
 // ---- 폴더: 나무 모양 { id, name, parent } ----

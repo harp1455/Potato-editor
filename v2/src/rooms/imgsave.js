@@ -7,7 +7,9 @@ import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
 import { appApi, writeInto, download, saveFiles } from '../core/files.js';
 import { toast, dialog, busy } from '../ui/overlay.js';
-import { bake, flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts } from './image.js';
+import { flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts } from './image.js';
+import { fitBake, fitField } from './imgfit.js';   // 용량 맞추기
+import { fitTail } from '../core/fitsize.js';
 
 // ---- 고친 그림판 알아보기 ----
 // 서명: 픽셀이 아니라 그림판 값(크기·바탕·레이어 목록)의 글을 짧게 줄인 것. 이름·검토 표시·안내선은 빼요 (이름만 바꾼 것은 고친 게 아니에요)
@@ -70,20 +72,21 @@ export function saveDialog(go = false) {
     const where = h('b.save-where'), pickB = h('button.btn.small', { onclick: async () => { if (await pickTarget()) show(); } });
     const show = () => { const t = target(); where.textContent = !can ? '내려받기' : t ? t.name : '아직 고르지 않았어요'; pickB.textContent = t ? '바꾸기…' : '폴더 고르기…'; pickB.hidden = !can; };
     const qv = h('span.field-unit', null, String(O.q)), qi = h('input.range', { type: 'range', min: 50, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; qv.textContent = e.target.value; } }), qrow = h('label.field', null, h('span.field-name.w', FW, '화질'), qi, qv);
-    const lossy = () => { const on = O.fmt !== 'png'; qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? 'JPG·WebP에만 쓰여요' : 'PNG는 화질을 낮추지 않아요'; };
+    const fit = fitField(O, () => O.fmt === 'png' || O.fmt === 'same');   // 용량 맞추기 (원래 형식이면 PNG일 수 있어요)
+    const lossy = () => { const on = O.fmt !== 'png'; qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? 'JPG·WebP에만 쓰여요' : 'PNG는 화질을 낮추지 않아요'; fit.sync(); };
     const chk = (k, label, title, off) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!O[k] && !off, disabled: !!off, 'aria-label': label, onchange: e => { O[k] = e.target.checked; } }), label);
     const body = h('div.vid-form', null,
       h('div.field', null, h('span.field-name.w', FW, '저장할 곳'), where, pickB),
       can ? null : h('p.dlg-text', null, '이 브라우저는 폴더에 바로 저장하지 못해서 내려받기(여러 장은 ZIP)로 저장해요. 크롬·엣지나 설치판은 고른 폴더에 바로, 같은 이름은 덮어써서 저장해요.'),
       h('div.field-row', null, pickField(O, '형식', 'fmt', [['same', '원래 형식'], ['png', 'PNG (가장 깨끗함)'], ['jpg', 'JPG (작은 용량)'], ['webp', 'WebP (작고 선명)']], false, lossy), pickField(O, '크기', 'k', [[0.5, '절반'], [1, '원래 크기'], [2, '2배']], true)),
-      qrow,
+      qrow, fit,
       pickField(O, 'NAI 정보', 'meta', metaOpts),
       h('label.field', null, h('span.field-name.w', FW, '파일 이름'), h('input.text', { type: 'text', value: O.suffix, placeholder: '그림판 이름 그대로 (뒤에 붙일 말: 예 _고침)', 'aria-label': '뒤에 붙일 말', maxlength: 40, oninput: e => { O.suffix = e.target.value; } })),
       can ? pickField(O, '같은 이름', 'clash', [['over', '덮어쓰기 (고친 것이 그 자리에 바로)'], ['num', '번호 붙여 새로 ((2), (3)…)']]) : null,
       chk('dirs', '보관함 폴더 모양대로 하위 폴더 만들기', '폴더째 연 그림은 보관함의 폴더 이름으로 하위 폴더를 만들어 그 안에 저장해요'),
       chk('auto', '고칠 때마다 바로 저장 (손을 멈추고 2초 뒤)', '저장할 폴더를 골랐을 때만 돼요. 고친 그림판을 한 장씩 조용히 저장해요. 자동 흰칠을 확인하지 않은 그림판과 AI 일이 도는 동안은 기다려요.', !can),
       h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요. 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
-    const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can });
+    const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can, cap: O.cap });
     const d = dialog({ title: '그림 저장 설정', body, onClose: () => res(ok), buttons: [{ label: '취소' }, { label: go ? '저장하기' : '확인', primary: true, run: () => {
       keep(); armAuto();
       if (go && can && !target()) { pickTarget().then(p => { if (p) { ok = true; d.close(); } else show(); }); return false; }   // 저장할 곳을 아직 안 골랐으면 지금 골라요 (누른 그 자리에서)
@@ -131,12 +134,12 @@ async function write(list, O, quiet) {
     for (const [i, c] of list.entries()) {
       const s = sigOf(c), src = originOf(c), ext = (O.fmt === 'same' ? extOf(src) || 'png' : O.fmt).toLowerCase();
       const dir = O.dirs && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
-      let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + ext, k = 2; const base = rel;
+      const r = await fitBake(c, await flatten(c), ext, O.k, O.q, keep, O.cap); n += r.n;   // 용량 맞추기로 PNG를 바꿨으면 이름 끝도 바뀌어요
+      let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + r.ext, k = 2; const base = rel;
       while (used.has(rel.toLowerCase())) rel = base.replace(/(\.[^./]+)$/, m => `(${k++})${m}`);   // 한 번에 저장하는 그림판끼리 이름이 같으면 서로 덮지 않게
       used.add(rel.toLowerCase());
-      const r = await bake(c, await flatten(c), ext, O.k, O.q, keep); n += r.n;
-      if (to) { const got = await writeInto(to, rel, r.blob, O.clash !== 'num'); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob }); used.add(got.toLowerCase()); }
-      else files.push({ name: rel, blob: r.blob });
+      if (to) { const got = await writeInto(to, rel, r.blob, O.clash !== 'num'); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit }); used.add(got.toLowerCase()); }
+      else files.push({ name: rel, blob: r.blob, fit: r.fit });
       done[c.id] = s; if (b) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
     }
   } catch (e) { err = e; }
@@ -155,7 +158,7 @@ async function write(list, O, quiet) {
   }
   if (!ok) return false;
   if (quiet) return true;   // 자동 저장은 탭의 ●가 사라지는 것으로 알려요
-  const tail = naiTail(list, files, keep, n) + (bumped ? ' 같은 이름이 있어서 번호를 붙였어요.' : '');
+  const tail = naiTail(list, files, keep, n) + fitTail(files, O.cap) + (bumped ? ' 같은 이름이 있어서 번호를 붙였어요.' : '');
   const what = files.length === 1 ? `그림 1장('${files[0].name.split('/').pop()}')을` : `그림 ${files.length}장을`;
   if (to) toast(`${what} '${nm}'에 저장했어요.` + tail);
   else toast(`${what} 내려받기로 저장했어요.` + tail);

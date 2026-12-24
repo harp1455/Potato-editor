@@ -53,26 +53,28 @@ export function planDeploy({ mode = 'new', only = 'all', src, dst, objects, edit
   src = normPrefix(src); dst = mode === 'over' ? src : normPrefix(dst); backup = mode === 'over' ? normPrefix(backup) : '';
   if (mode !== 'over') { const bad = clashWithSource(src, dst); if (bad) throw new Error(bad); }
   else { if (!src) throw new Error('원본 폴더가 없어요.'); if (backup && (backup.startsWith(src) || src.startsWith(backup))) throw new Error('백업 폴더는 원본 폴더 밖에 있어야 해요.'); }
-  const rows = [], taken = new Set(), strip = noExt && mode !== 'over';
+  const rows = [], taken = new Map(), strip = noExt && mode !== 'over';
+  const relOf = o => { const rel = o.key.startsWith(src) ? o.key.slice(src.length) : null; if (rel === null || rel === MANIFEST || o.key.startsWith(BACKUP_ROOT)) return null; const e = edited.get(o.key), isHeld = held.has(o.key); return (mode === 'over' && !e && !isHeld) || (mode !== 'over' && !e && !isHeld && !copyRest) ? null : rel; };
+  const toOf = (o, rel) => { const e = edited.get(o.key), isHeld = held.has(o.key); return dst + (strip && IMG_EXT.test(rel) ? rel.replace(/\.[a-z0-9]+$/i, '') : e && !isHeld ? swapExt(rel, e.ext) : rel); };
+  // 이름이 그대로인 파일이 그 자리를 먼저 가져요: WebP로 바꾼 01.png가 원래 있던 01.webp를 밀어내지 않게
+  const plain = new Set(); for (const o of objects) { const rel = relOf(o); if (rel !== null && !held.has(o.key) && toOf(o, rel) === dst + rel) plain.add(dst + rel); }
   for (const o of objects) {
-    if (!o.key.startsWith(src)) continue;
-    const rel = o.key.slice(src.length); if (rel === MANIFEST || o.key.startsWith(BACKUP_ROOT)) continue;
+    const rel = relOf(o); if (rel === null) continue;   // 덮어쓰기는 고친 그림만, '고친 그림만 올리기'면 손대지 않은 것은 빼요
     const e = edited.get(o.key), isHeld = held.has(o.key);
-    if (mode === 'over' && !e && !isHeld) continue;                 // 덮어쓰기는 고친 그림만
-    if (mode !== 'over' && !e && !isHeld && !copyRest) continue;    // 고친 그림만 올리기
-    const ext = (e && !isHeld && e.ext) || extOfKey(rel) || o.pic || '', bare = strip && IMG_EXT.test(rel);
-    const to = dst + (bare ? rel.replace(/\.[a-z0-9]+$/i, '') : e && !isHeld ? swapExt(rel, e.ext) : rel);
+    const ext = (e && !isHeld && e.ext) || extOfKey(rel) || o.pic || '';
+    const to = toOf(o, rel);
     const row = { key: o.key, to, etag: o.etag || '', size: o.size || 0, how: e ? 'put' : 'copy', clash: mode === 'over' ? true : existing.has(to), state: 'wait', why: '', note: notes.get(o.key) || '', tries: 0, img: IMG_EXT.test(rel) || !!o.pic };
     if (isHeld) { row.state = 'hold'; row.how = 'hold'; row.why = held.get(o.key); }
     else if (e) {
-      row.make = e.make; row.name = e.name || ''; row.sig = e.sig || '';
+      row.make = e.make; row.name = e.name || ''; row.sig = e.sig || ''; if (e.mark) row.mark = e.mark;
       row.type = TYPES[ext] || '';
       if (!CAN.test(ext)) { row.state = 'hold'; row.how = 'hold'; row.why = '이 형식은 고친 그림을 같은 이름으로 만들 수 없어요 (PNG·JPG·WebP만)'; }
       else if (mode === 'over' && to !== o.key) { row.state = 'hold'; row.how = 'hold'; row.why = '덮어쓰기에서는 파일 형식을 바꿀 수 없어요 (이름이 달라져요)'; }
       else if (mode === 'over') row.backup = backup ? backup + o.key : '';
     }
-    if (row.state === 'wait' && taken.has(to)) { row.state = 'hold'; row.how = 'hold'; row.why = '확장자를 떼면 이름이 같아지는 파일이 있어요'; }
-    taken.add(to);
+    const yield_ = to !== dst + rel && plain.has(to), other = taken.get(to) || (yield_ ? to.slice(dst.length) : '');   // yield_ = 이름이 그대로인 파일에 자리를 내줘요
+    if (row.state === 'wait' && other) { row.state = 'hold'; row.how = 'hold'; row.why = strip ? '확장자를 떼면 이름이 같아지는 파일이 있어요' : `형식을 바꾸면 이름이 같아지는 파일이 있어요 (${other})`; }
+    if (!taken.has(to) && !yield_) taken.set(to, rel);
     if (row.state === 'wait' && only === 'changed' && existing.has(to)) {
       const was = (last.get(o.key) || {})[to], now = existing.get(to).etag;
       row.mine = !!(was && was.et && was.et === now);   // 대상 파일이 지난번에 내가 올린 그대로인지 (남이 바꾼 파일을 모르고 덮지 않게)
@@ -109,7 +111,7 @@ export async function runDeploy(client, rows, { mode = 'new', src, signal, onSte
           if (info && r.etag && info.etag && info.etag !== r.etag) throw new R2Error('changed', '');
           if (r.backup && !r.backed) { await client.copy(r.key, r.backup, { ifMatch: r.etag, signal }); r.backed = true; }   // 덮어쓰기 전에 원본을 백업 폴더로
         }
-        const x = await client.put(r.to, blob, { type: r.type || TYPES[extOfKey(r.to)] || blob.type, meta: info ? info.meta : {}, cache: cache || (info && info.cache) || '', ifNone: !r.clash, ifMatch: mode === 'over' ? r.etag : '', signal });
+        const x = await client.put(r.to, blob, { type: r.type || TYPES[extOfKey(r.to)] || blob.type, meta: { ...(info ? info.meta : {}), ...(r.mark || {}) }, cache: cache || (info && info.cache) || '', ifNone: !r.clash, ifMatch: mode === 'over' ? r.etag : '', signal });
         r.outEtag = x.etag; r.outSize = blob.size; r.hash = await blobHash(blob);
       }
       r.state = 'ok'; r.why = ''; r.at = Date.now();

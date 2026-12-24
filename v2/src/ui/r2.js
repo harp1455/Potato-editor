@@ -15,6 +15,8 @@ import { cacheKey, cacheGet, cachePut, cacheUsage, cacheClear, cacheTrim, limitM
 import { normPrefix, clashWithSource, freeTarget, planDeploy, planCount, runDeploy, retryFailed, verifyDeploy, fillEtags, buildManifest, backupStamp, restoreRows, runRestore, MANIFEST, BACKUP_ROOT } from '../core/r2deploy.js';
 import { sigOf } from '../rooms/imgsave.js';
 import { APP_NAME_EN, NS } from '../core/brand.js';
+import { prepFields, prepKeep, deployPrep, deployItems, deployKinds, doneSize, sizeText, renameNotes, skipSame, estimate } from './r2prep.js';
+import { normPrep, prepBake, prepOver } from '../core/r2prep.js';
 
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
 const fmtDate = s => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -139,7 +141,9 @@ export const r2Media = () => state.project.media.filter(m => !m.hidden && m.r2);
 export async function importObjects(pfId, objects, { signal, onStep, client } = {}) {
   const pf = profileById(pfId); client = client || await clientOf(pfId);
   const have = new Map(r2Media().filter(m => m.r2.pf === pfId && m.r2.b === client.bucket).map(m => [m.r2.k, m]));
-  const list = objects.filter(isPic).sort((a, b) => byName(a.key, b.key)), todo = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
+  const list = objects.filter(isPic).sort((a, b) => byName(a.key, b.key)), todo0 = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
+  // 같은 그림 알림: 처음 가져오는 것(다른 경로) 가운데 내용이 보관함 그림과 똑같은 것은 한 번 물어서 건너뛰어요
+  const dup = await import('./dupes.js').then(d => d.askDupesR2(todo0.filter(o => !have.has(o.key)), o => fetchObject(client, pf, o, signal).then(r => r.blob))).catch(() => null), todo = dup ? todo0.filter(o => !dup.have.has(o)) : todo0;
   const made = [], failed = [], free = hold('R2에서 가져오기'); let done = 0, fresh = 0;
   try {
     for (let i = 0; i < todo.length && !(signal && signal.aborted); i += 6) {   // 여섯 장씩 같이 받고, 이름 차례대로 넣어요 (받아 둔 그림이 메모리에 쌓이지 않게)
@@ -157,8 +161,8 @@ export async function importObjects(pfId, objects, { signal, onStep, client } = 
         done++; if (onStep) onStep(done, todo.length);
       }
     }
-  } finally { free(); if (made.length) commit(`R2에서 그림 ${made.length}장 가져오기`); }
-  return { made, same: list.length - todo.length, fresh, failed, stopped: !!(signal && signal.aborted) };
+  } finally { free(); if (made.length) commit(`R2에서 그림 ${made.length}장 가져오기`); if (dup) dup.after(); }
+  return { made, same: list.length - todo0.length, dup: todo0.length - todo.length, fresh, failed, stopped: !!(signal && signal.aborted) };
 }
 
 // R2에서 원본이 바뀐 그림을 다시 가져왔을 때: 그 그림을 쓰던 그림판은 새 원본으로 바꿔 끼우고(고친 것은 그대로), 자동 흰칠은 다시 확인하게 해요.
@@ -326,7 +330,7 @@ export function r2Explorer() {
     catch (e) { toast(say(e), 'err'); }
     work = null;
     if (!r) { mark(); return; }
-    const msg = [r.made.length ? `그림 ${r.made.length}장을 보관함에 가져왔어요 (R2의 폴더 모양 그대로).` : '', r.fresh ? `그 가운데 ${r.fresh}장은 R2에서 바뀐 그림이라 새 원본으로 바꿔 끼웠어요 (고친 그림판은 다시 확인해 주세요).` : '', r.same ? `${r.same}장은 이미 가져온 그대로라 건너뛰었어요.` : '', r.failed.length ? `${r.failed.length}장은 가져오지 못해 오류 기록에 남겼어요.` : '', r.stopped ? '도중에 멈췄어요.' : ''].filter(Boolean).join(' ');
+    const msg = [r.made.length ? `그림 ${r.made.length}장을 보관함에 가져왔어요 (R2의 폴더 모양 그대로).` : '', r.fresh ? `그 가운데 ${r.fresh}장은 R2에서 바뀐 그림이라 새 원본으로 바꿔 끼웠어요 (고친 그림판은 다시 확인해 주세요).` : '', r.same ? `${r.same}장은 이미 가져온 그대로라 건너뛰었어요.` : '', r.dup ? `${r.dup}장은 보관함에 이미 있는 그림이라 건너뛰었어요.` : '', r.failed.length ? `${r.failed.length}장은 가져오지 못해 오류 기록에 남겼어요.` : '', r.stopped ? '도중에 멈췄어요.' : ''].filter(Boolean).join(' ');
     toast(msg || '가져올 그림이 없어요.', r.failed.length ? 'err' : '');
     if (r.made.length && !r.stopped && !r.failed.length) {
       d.close();
@@ -366,14 +370,14 @@ function editedCanvases(pfId, bucket, src) {
   return out;
 }
 // 보관함 그림 하나를 올릴 때 쓸 것 (폴더 나눠 올리기에서 써요): 고친 그림판이 있으면 처리본, 자동 흰칠을 확인하기 전이면 보류 까닭
-// keepNai를 주면 배포 창의 'NAI 정보' 대신 그것을 따라요
-export async function mediaOut(m, keepNai = null) {
+// keepNai를 주면 배포 창의 'NAI 정보' 대신 그것을 따라요. prep = 올릴 그림 준비(WebP·줄이기)를 구울 때 한 번에 해요
+export async function mediaOut(m, keepNai = null, prep = null) {
   const c = [...state.project.canvases].reverse().find(x => x.src === m.id && !pristine(x, m));
   if (!c) return { edited: false, held: '', make: () => mediaBlob(m.id) };
   if (c.czr && !c.czr.ok) return { edited: true, held: `그림판 '${c.name}'의 자동 흰칠을 아직 확인하지 않았어요 (검수 대기)`, make: null };
   const { flatten, bake } = await import('../rooms/image.js'), o = settings.get('r2DeployOpt') || {}, ext = extOfKey(m.name || '') || (m.r2 && m.r2.x) || 'png';
-  if (!/^(png|jpe?g|webp)$/.test(ext)) return { edited: true, held: '이 형식은 고친 그림을 올릴 수 없어요 (PNG·JPG·WebP만)', make: null };
-  return { edited: true, held: '', make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), ext, 1, o.q || 92, keepNai === null ? o.meta === 'keep' : keepNai)).blob; } };
+  if (!/^(png|jpe?g|webp)$/.test(prepBake(prep, 0, 0, ext).ext)) return { edited: true, held: '이 형식은 고친 그림을 올릴 수 없어요 (PNG·JPG·WebP만)', make: null };
+  return { edited: true, held: '', make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); const b = prepBake(prep, now.w, now.h, ext, o.q || 92); return (await bake(now, await flatten(now), b.ext, b.k, b.q, keepNai === null ? o.meta === 'keep' : keepNai)).blob; } };
 }
 // 배포할 수 있는 원본 폴더들: 가져온 그림이 든 맨 위 폴더와 그 아래 폴더
 function sourceChoices(pfId, bucket) {
@@ -417,7 +421,7 @@ async function compare(client, pf, row) {
 // 검수 뒤 배포(기본)인지 처리 뒤 바로 배포인지, 그리고 함께 쓸 일괄 처리 '내 방법'과 자동 흰칠 설정(찾는 모델·민감도·모양).
 const PK = 'r2Presets';
 export const presets = () => settings.get(PK) || [];
-const PRESET_KEYS = ['pf', 'bucket', 'src', 'dst', 'mode', 'only', 'copyRest', 'noExt', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl', 'when'];
+const PRESET_KEYS = ['pf', 'bucket', 'src', 'dst', 'mode', 'only', 'copyRest', 'noExt', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl', 'when', 'prep'];   // prep이 없는 옛 프리셋은 '원래 형식·크기 그대로'로 돌아요
 const DEP0 = { src: '', dst: '', mode: 'new', only: 'all', copyRest: true, noExt: false, clash: 'skip', meta: 'strip', q: 92, manifest: false, backup: true, checkUrl: true, when: 'review' };
 const binFolderOf = src => { const p = normPrefix(src).slice(0, -1); return folders().find(f => folderPath(f.id) === p) || null; };
 // 프리셋으로 돌리기: 자동 흰칠 설정과 일괄 처리 설정을 맞추고, 그 폴더를 일괄 처리해서 R2 배포 창까지 가요
@@ -457,10 +461,11 @@ export function r2Deploy(init = {}) {
   const pairs = [...new Set(all.map(m => m.r2.pf + '\n' + m.r2.b))].map(s => s.split('\n')).filter(([id]) => profileById(id));
   if (!pairs.length) { toast('가져온 그림의 R2 연결이 지워졌어요. 연결 설정에서 다시 만들어 주세요.', 'err'); return null; }
   const pre = init.preset ? presets().find(x => x.id === init.preset) : null, B = init.batch || null;
-  const O = { pf: pairs[0][0], bucket: pairs[0][1], ...DEP0, ...(settings.get('r2DeployOpt') || {}), src: '', dst: '', mode: 'new', only: 'all', ...(pre ? Object.fromEntries(PRESET_KEYS.map(k => [k, pre[k]])) : {}), ...(init.src ? { src: init.src } : {}), ...(init.dst ? { dst: init.dst } : {}), ...(init.only ? { only: init.only } : {}) };
+  const O = { pf: pairs[0][0], bucket: pairs[0][1], ...DEP0, ...(settings.get('r2DeployOpt') || {}), src: '', dst: '', mode: 'new', only: 'all', prep: settings.get('r2Prep') || null, ...(pre ? Object.fromEntries(PRESET_KEYS.map(k => [k, pre[k]])) : {}), ...(init.src ? { src: init.src } : {}), ...(init.dst ? { dst: init.dst } : {}), ...(init.only ? { only: init.only } : {}) };
   if (B && B.src && !init.preset) O.src = B.src;
   if (!pairs.some(([id, b]) => id === O.pf && b === O.bucket)) { O.pf = pairs[0][0]; O.bucket = pairs[0][1]; }
   let client = null, rows = null, run = null, phase = 'form', srcList = [], dstTouched = !!O.dst, seq = 0, check = null, presetId = pre ? pre.id : '', pubNote = '', auto = !!(pre && pre.when === 'auto' && B);
+  let est = null, mix = [];   // 올릴 그림 크기 어림, 섞인 형식
   const body = h('div.r2-dep'), stat = h('p.dlg-text.r2-status', { role: 'status' });
   const goBtn = h('button.btn.primary', { 'data-act': 'go', onclick: () => step() });
   const d = dialog({ title: B ? `R2로 배포 (${B.label || '일괄 처리 결과'})` : 'R2로 배포', wide: true, dismiss: false, body, buttons: [{ label: '닫기', run: () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } } }, { label: '', run: () => false }] });
@@ -503,8 +508,9 @@ export function r2Deploy(init = {}) {
             h('button.btn.small', { title: 'DH2, DH3처럼 비어 있는 다음 번호 폴더를 찾아요', onclick: () => { dstTouched = false; suggest(); } }, '다음 빈 번호')),
           !over && sel('only', '올릴 것', [['all', '모두'], ['changed', '바뀐 것만 (지난번에 올린 그대로면 건너뛰어요)']], () => draw()),
           !over && O.only !== 'changed' && sel('clash', '대상에 이미 있으면', [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']]),
-          sel('meta', 'NAI 정보', [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기기 (내려받은 누구나 볼 수 있어요)']]),
-          !B && h('label.field', null, h('span.field-name.r2-w', null, '화질 (JPG·WebP)'), h('input.num', { type: 'number', min: 50, max: 100, value: O.q, 'aria-label': '화질', 'data-k': 'q', onchange: e => { O.q = Math.max(50, Math.min(100, Math.round(+e.target.value || 92))); e.target.value = O.q; keepOpt(); } })),
+          sel('meta', 'NAI 정보', [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기기 (내려받은 누구나 볼 수 있어요)']], () => draw()),
+          prepFields(O.prep, p => { O.prep = p; prepKeep(p); draw(); }, { over, meta: O.meta }),
+          !B && !(normPrep(O.prep).to === 'webp' && !over) && h('label.field', null, h('span.field-name.r2-w', null, '화질 (JPG·WebP)'), h('input.num', { type: 'number', min: 50, max: 100, value: O.q, 'aria-label': '화질', 'data-k': 'q', onchange: e => { O.q = Math.max(50, Math.min(100, Math.round(+e.target.value || 92))); e.target.value = O.q; keepOpt(); } })),
           h('div.r2-row', null,
             !over && chk('copyRest', '손대지 않은 그림도 복사해서 폴더를 빠짐없이 만들기', '끄면 고친 그림만 올라가요'),
             !over && chk('noExt', '확장자 없이 올리기 (01.webp → 01)', '그림 파일의 이름에서 .webp·.png 같은 확장자를 떼고 올려요. 파일 종류 정보는 그대로 붙어서 그림으로 열려요. 그림이 아닌 파일은 이름 그대로예요'),
@@ -523,18 +529,20 @@ export function r2Deploy(init = {}) {
       const tag = r => r.state === 'ok' ? ['.ok', (r.how === 'put' ? '올림' : '복사함') + (r.pub ? ` · 공개 주소 ${PUB[r.pub] || '확인 못 함'}` : '')] : r.state === 'fail' ? ['.err', '실패'] : r.state === 'run' ? ['.run', '하는 중'] : r.state === 'skip' ? ['', '건너뜀'] : r.state === 'hold' ? ['.err', '보류'] : ['', r.how === 'put' ? (r.clash ? '덮어쓰기 (처리본)' : '처리본 올리기') : (r.clash ? '덮어쓰기 (복사)' : '원본 복사')];
       const order = { fail: 0, hold: 1, run: 2, wait: 3, skip: 5, ok: 4 };
       const view = rows.slice().sort((a, b) => order[a.state] - order[b.state] || (a.pub === 'ok' ? 1 : 0) - (b.pub === 'ok' ? 1 : 0) || (a.how === 'put' ? -1 : 1) - (b.how === 'put' ? -1 : 1) || byName(a.key, b.key)).slice(0, 400);
-      body.replaceChildren(
+      body.replaceChildren(...[   // 빈 칸(null)이 화면에 'null' 글자로 나오지 않게 걸러요
         h('p.dlg-text', null, h('b', null, O.mode === 'over' ? `${O.src} (원본 덮어쓰기)` : `${O.src} → ${O.dst}`), `  (${pf().name}, ${O.bucket})` + (O.only === 'changed' && O.mode !== 'over' ? ' · 바뀐 것만' : '')),
         h('div.r2-sum', null,
           h('span', null, '처리본 올리기 ', h('b', null, String(n.put))), O.mode !== 'over' ? h('span', null, '원본 복사 ', h('b', null, String(n.copy))) : null,
           n.over ? h('span.err', null, '덮어쓰기 ', h('b', null, String(n.over))) : null, n.skip ? h('span', null, '건너뜀 ', h('b', null, String(n.skip))) : null,
           n.hold ? h('span.err', null, '보류 ', h('b', null, String(n.hold))) : null, (phase !== 'plan') ? h('span.ok', null, '끝남 ', h('b', null, `${n.ok} / ${n.ok + n.fail + n.left}`)) : null, n.fail ? h('span.err', null, '실패 ', h('b', null, String(n.fail))) : null),
+        est || doneAll ? h('p.dlg-text', { 'data-k': 'prepSize' }, sizeText(est, O.prep, doneAll ? doneSize(rows) : null)) : null,
+        mix.length > 1 && phase === 'plan' && O.mode !== 'over' && normPrep(O.prep).to !== 'webp' ? h('div.r2-row', null, h('span.dlg-text.r2-note', { 'data-k': 'extWarn' }, `올라갈 그림의 형식이 섞여 있어요 (${mix.join(', ')}).`), h('button.btn.small', { 'data-act': 'toWebp', title: '올릴 그림 형식을 WebP로 바꾸고 다시 살펴봐요', onclick: () => { O.prep = { ...normPrep(O.prep), to: 'webp' }; prepKeep(O.prep); makePlan(); } }, 'WebP로 맞추기')) : null,
         h('div.r2-rows', { role: 'list' }, view.map(r => { const [cls, t] = tag(r); return h('div.r2-rowi', { role: 'listitem', 'data-state': r.state, 'data-key': r.key, title: r.why || r.note || '' }, h('span.r2-rk', null, r.to.slice(dstNow.length)), h('span.r2-rt' + cls, null, t), h('span.r2-rw', null, r.why || r.note || (r.how === 'put' && r.name ? r.name : '')), r.make ? h('button.btn.small', { 'data-act': 'cmp', title: '원본과 처리본을 나란히 봐요', onclick: () => compare(client, pf(), r) }, '비교') : h('span')); }), rows.length > view.length ? h('p.dlg-text', null, `… 그 밖에 ${rows.length - view.length}개`) : null),
         n.hold ? h('div.r2-row', null, h('span.dlg-text.r2-status.err', null, `보류 ${n.hold}개는 올리지 않아요 (원본 그대로 나가지도 않아요). 까닭은 줄에 적혀 있어요.`), h('button.btn.small', { 'data-act': 'pickHeld', title: '보류된 그림을 보관함에서 골라 둬요. 일괄 처리의 대상을 \'보관함에서 고른 그림\'으로 하면 그것만 다시 처리해요', onclick: pickHeld }, '보류된 그림을 보관함에서 고르기')) : null,
         check ? h('p.dlg-text.r2-status' + (check.missing.length ? '.err' : '.ok'), { 'data-k': 'check' }, check.missing.length ? `맞춰 보니 대상 폴더에 ${check.missing.length}개가 없어요 (원본 ${check.src}개, 대상 ${check.dst}개): ${check.missing.slice(0, 5).join(', ')}${check.missing.length > 5 ? ' …' : ''}` : `맞춰 봤어요. 원본 ${check.src}개가 대상 폴더에 같은 이름으로 모두 있어요.${check.extra.length ? ` (대상에만 있는 파일 ${check.extra.length}개)` : ''}`) : null,
         pubNote ? h('p.dlg-text.r2-status' + (/안 열|옛 그림/.test(pubNote) ? '.err' : '.ok'), { 'data-k': 'pub' }, pubNote) : null,
         doneAll && client.publicUrl('x') && O.mode !== 'over' ? h('div.r2-row', null, h('span.dlg-text', null, '새 기본 주소: ', h('code', null, client.publicUrl(O.dst.slice(0, -1)) + '/')), h('button.btn.small', { onclick: async () => { if (await copyText(client.publicUrl(O.dst.slice(0, -1)) + '/')) toast('새 기본 주소를 복사했어요. 이미지 주소의 폴더 이름만 이것으로 바꾸면 파일 이름·상황코드는 그대로 쓸 수 있어요.'); } }, '복사')) : null,
-        stat);
+        stat].filter(Boolean));
       goBtn.disabled = false;
       if (phase === 'plan') { goBtn.textContent = `배포 시작 (${n.put + n.copy}개)`; goBtn.disabled = !(n.put + n.copy); }
       else if (phase === 'run') goBtn.textContent = '멈추기';
@@ -567,7 +575,7 @@ export function r2Deploy(init = {}) {
         for (const [key, { c }] of editedCanvases(O.pf, O.bucket, O.src)) {
           if (stale(key)) held.set(key, 'R2의 원본이 가져온 뒤에 바뀌었어요. 다시 가져와서 고쳐 주세요');   // 옛 원본으로 만든 처리본이 새 원본 자리에 나가지 않게
           else if (c.czr && !c.czr.ok) held.set(key, `그림판 '${c.name}'의 자동 흰칠을 아직 확인하지 않았어요 (검수 대기)`);
-          edited.set(key, { name: `그림판 '${c.name}'`, ext: extOfKey(key) ? '' : (mine.get(key) || { r2: {} }).r2.x || '', sig: `c:${sigOf(c)}:${O.q}:${O.meta}`, make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); return (await bake(now, await flatten(now), extOfKey(key) || (mine.get(key) || { r2: {} }).r2.x || '', 1, O.q, O.meta === 'keep')).blob; } });
+          edited.set(key, { name: `그림판 '${c.name}'`, ext: extOfKey(key) ? '' : (mine.get(key) || { r2: {} }).r2.x || '', sig: `c:${sigOf(c)}:${O.q}:${O.meta}`, make: async () => { const now = state.project.canvases.find(x => x.id === c.id); if (!now) throw new Error('고친 그림판을 지웠어요'); const b = prepBake(O.mode === 'over' ? prepOver(O.prep) : O.prep, now.w, now.h, extOfKey(key) || (mine.get(key) || { r2: {} }).r2.x || '', O.q); return (await bake(now, await flatten(now), b.ext, b.k, b.q, O.meta === 'keep')).blob; } });
         }
       }
       // 손대지 않은 그림도 NAI 정보가 들어 있으면 R2 안 복사 대신, 프롬프트를 지운 그림을 올려요. 가져오지 않은 그림은 볼 수 없어서 수만 알려요
@@ -578,17 +586,25 @@ export function r2Deploy(init = {}) {
           const m = mine.get(o.key); tell(`NAI 정보가 든 그림을 찾는 중이에요. ${++n} / ${rest.length}`);
           if (!m || !sameAsRemote(m, o.etag)) { blind++; return; }
           const b = await mediaBlob(m.id); if (!b || !await hasMeta(b)) return;
-          edited.set(o.key, { name: 'NAI 정보 지움', ext: extOfKey(o.key) ? '' : m.r2.x || '', sig: `s:${o.etag}`, make: async () => stripMeta(await mediaBlob(m.id)) });
+          edited.set(o.key, { name: 'NAI 정보 지움', strip: true, ext: extOfKey(o.key) ? '' : m.r2.x || '', sig: `s:${o.etag}`, make: async () => stripMeta(await mediaBlob(m.id)) });
         });
       }
+      // 올릴 그림 준비 (WebP로 바꾸기·긴 쪽 줄이기): 손볼 그림은 처리본으로. 보관함에 없는 그림은 R2에서 받아서 (임시 저장을 먼저 봐요) 바꾸고 프롬프트도 지워요
+      const pr = await deployPrep({ objects, edited, held, notes, p: O.prep, over: O.mode === 'over', copyRest: O.copyRest, keepNai: O.meta === 'keep', src: normPrefix(O.src), tell,
+        local: o => { const m = mine.get(o.key); return m && sameAsRemote(m, o.etag) ? () => mediaBlob(m.id) : null; }, remote: async o => (await fetchObject(client, pf(), o)).blob, part: o => client.part(o.key), probe: list => client.probe(list) });
+      blind = Math.max(0, blind - pr.remote);
       const dstNow = O.mode === 'over' ? O.src : O.dst;
       const last = new Map([...mine].filter(([, m]) => m.r2.out).map(([k, m]) => [k, m.r2.out]));
       rows = planDeploy({ mode: O.mode, only: O.mode === 'over' ? 'all' : O.only, src: O.src, dst: O.dst, objects, edited, held, notes, existing: new Map(there.map(o => [o.key, o])), last, clash: O.only === 'changed' ? 'over' : O.clash, copyRest: O.copyRest, noExt: O.noExt, backup: O.mode === 'over' && O.backup ? backupStamp() : '' });
-      check = null; pubNote = ''; phase = 'plan';
+      if (O.only === 'changed' && O.mode !== 'over') await skipSame(rows, edited, k => client.head(k));
+      renameNotes(rows, k => (mine.get(k) || { r2: {} }).r2.out, normPrefix(dstNow));
+      check = null; pubNote = ''; phase = 'plan'; mix = deployKinds(rows, edited, objects);
       const c = planCount(rows);
       tell(O.mode === 'over' ? `고친 그림 ${c.put}장을 원본 자리에 덮어써요.${O.backup ? ' 덮어쓰기 전에 원본을 백업 폴더에 복사해 둬요.' : ' 백업을 꺼 두어서 덮어쓴 원본은 되돌릴 수 없어요.'}` : !(c.put + c.copy) ? '올릴 것이 없어요. 모두 지난번에 올린 그대로이거나 대상에 이미 있어요.' : there.length ? `대상 폴더에 이미 파일 ${there.length}개가 있어요. ${O.only === 'changed' ? '바뀐 것만 올려요.' : O.clash === 'over' ? '같은 이름은 덮어써요.' : '같은 이름은 건너뛰어요.'}` : '대상 폴더는 새로 만들어져요.');
       if (blind) stat.textContent += ` 보관함에 가져오지 않은 그림 ${blind}장은 R2 안에서 그대로 복사해서, 프롬프트가 들어 있으면 남아요.`;
-      draw();
+      if (pr.anim) stat.textContent += ` 움직이는 그림 ${pr.anim}장은 형식·크기를 바꾸지 않고 그대로 올려요.`;
+      est = auto ? null : 'wait'; draw();
+      if (!auto) { const mine0 = rows; estimate(deployItems(rows, edited), { stop: () => rows !== mine0 || phase !== 'plan' || !d.el.isConnected }).then(x => { if (rows === mine0) { est = x; draw(); } }).catch(() => { est = null; draw(); }); }   // 멈췄으면(올리기를 시작함) 어림 줄은 비워요
       if (auto) { auto = false; if (!c.hold && !c.overOther && O.mode !== 'over' && c.put + c.copy) start(true); else if (c.put + c.copy || c.hold) tell('바로 배포하지 않고 멈췄어요. 보류나 덮어쓰기가 있어서 한 번 보고 시작해 주세요.', 'err'); }   // 지난번에 내가 올린 파일을 새 처리본으로 바꾸는 것은 물어보지 않아요   // 처리 뒤 바로 배포: 걸리는 것이 없을 때만
     } catch (e) { tell(say(e), 'err'); goBtn.disabled = false; auto = false; }
   }
@@ -718,8 +734,9 @@ export function r2Status() {
   function draw() {
     const srcs = sourceChoices(pfId, bucket); if (!srcs.some(([p]) => p === src)) src = (srcs[0] || [''])[0];
     const n = k => (list || []).filter(x => x.st === k).length, need = (list || []).filter(x => x.need || (x.st === 'same' && x.edit === '고침' && !x.out)).length;
-    const lastDst = (() => { const c = new Map(); for (const x of list || []) if (x.m && x.m.r2.out) for (const k of Object.keys(x.m.r2.out)) { const dd = k.slice(0, k.length - x.key.slice(src.length).length); if (dd && dd !== src) c.set(dd, (c.get(dd) || 0) + 1); } return [...c.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0])[0] || ''; })();
-    body.replaceChildren(
+    // 지난번 대상 폴더: 이름이 바뀌어 올라간 것(01.png → 01.webp, 01)도 폴더 깊이로 봐요
+    const lastDst = (() => { const c = new Map(); for (const x of list || []) if (x.m && x.m.r2.out) for (const k of Object.keys(x.m.r2.out)) { const up = x.key.slice(src.length).split('/').length, parts = k.split('/'), dd = parts.length > up ? parts.slice(0, -up).join('/') + '/' : ''; if (dd && dd !== src) c.set(dd, (c.get(dd) || 0) + 1); } return [...c.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0])[0] || ''; })();
+    body.replaceChildren(...[
       h('div.r2-row', null,
         pairs.length > 1 && h('select.text', { 'aria-label': '연결', onchange: e => { [pfId, bucket] = e.target.value.split('\n'); client = null; list = null; draw(); } }, pairs.map(([id, b]) => h('option', { value: id + '\n' + b, selected: id === pfId && b === bucket }, `${profileById(id).name} (${b})`))),
         h('select.text', { 'aria-label': '폴더', 'data-k': 'src', onchange: e => { src = e.target.value; list = null; draw(); } }, srcs.map(([p, c]) => h('option', { value: p, selected: p === src }, `${p.slice(0, -1)} (가져온 그림 ${c}장)`))),
@@ -734,7 +751,7 @@ export function r2Status() {
         h('button.btn.small', { 'data-act': 'pullFresh', disabled: !n('fresh'), onclick: () => pull('fresh') }, `새 그림 ${n('fresh')}장 가져오기`),
         codesLeft(pfId, src) ? h('button.btn.small', { 'data-act': 'codesLeft', title: '폴더로 나눠 확정했지만 아직 R2에 올리지 않은 에셋이에요', onclick: async () => { d.close(); (await import('./imgcodes.js')).codesDialog({ pf: pfId, dir: src }); } }, `아직 안 올린 에셋 ${codesLeft(pfId, src)}개 올리기…`) : null, h('span.grow'),
         h('button.btn.small', { 'data-act': 'redeploy', disabled: !lastDst, title: lastDst ? `지난번에 올린 '${lastDst}' 폴더에, 그 뒤로 바뀐 것만 올려요` : '아직 배포한 적이 없어요', onclick: () => { d.close(); r2Deploy({ src, dst: lastDst, only: 'changed' }); } }, `바뀐 것만 다시 배포…${need ? ` (갱신 필요 ${need}장)` : ''}`)) : null,
-      stat);
+      stat].filter(Boolean));
   }
   draw();
   return d;
@@ -752,4 +769,4 @@ export function registerR2Cmds() {
 }
 // 시험용
 export const _t = { pristine, editedCanvases, sourceChoices, fetchObject, checkPublic };
-export { checkPublic, getClient };
+export { checkPublic, getClient, fetchObject };

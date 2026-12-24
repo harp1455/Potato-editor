@@ -186,13 +186,52 @@ async function learnExport(list, o, how) {
 // 자리: 찾기 모델(기본 deep·deepn을 같이 바꿔요), 모양 모델 빠르게(segN), 정밀하게(segM). 파일은 브라우저 저장 공간(IndexedDB)에 두어서 설치판·HTML판 모두 돼요
 export const SLOTS = [['det', '찾기 모델', ['deep', 'deepn']], ['segN', '모양 모델 (빠르게)', ['segN']], ['segM', '모양 모델 (정밀하게)', ['segM']]];
 const slotOf = key => SLOTS.find(s => s[2].includes(key));
+const labelOf = slot => (SLOTS.find(s => s[0] === slot) || [slot, slot])[1];
 export const mine = () => settings.get('czMine') || {};
 let flip = false;   // 비교하기 동안에만 켜고 끄기를 거꾸로 봐요
 export const useMine = slot => { const m = mine()[slot]; return !!m && !!m.on !== flip; };
+// 넣은 기록은 설정(localStorage)과 저장 공간(IndexedDB, 'czmine:info') 두 곳에 같이 적어요.
+// 설치판을 닫을 때 설정에 막 적은 것이 디스크에 덜 써진 채 끝나거나 저장 공간이 차서 설정이 안 써지면, 다시 켰을 때 모델 파일은 남았는데
+// 기록만 사라져 세 모델을 모두 다시 넣어야 했어요. 이제 켤 때 두 기록 가운데 새것을 쓰고, 기록이 없는 모델 파일도 되살려요 (healMine)
+const INFO = 'czmine:info', BLOB = slot => 'czmine:' + slot;
+async function saveMine(m) {
+  const at = Date.now();
+  settings.set('czMine', m); settings.set('czMineAt', at);
+  try { await idb.put('blobs', INFO, { at, m }); } catch (_) { /* 설정에는 적었어요 */ }
+}
+let healed = null;
+export const mineReady = () => healed || Promise.resolve();
+// 켤 때 한 번: 기록 두 곳을 맞추고, 파일이 없는 자리는 기본 모델로, 기록이 없는 파일은 다시 이어요. 돌려주는 값 = { back: 되살린 자리, lost: 파일이 없어 뺀 자리 }
+export function healMine() {
+  return (healed = (async () => {
+    let info = null, keys = [];
+    try { [info, keys] = await Promise.all([idb.get('blobs', INFO), idb.keys('blobs')]); } catch (_) { return { back: [], lost: [] }; }
+    const have = new Set(SLOTS.map(([s]) => s).filter(s => keys.includes(BLOB(s)))), localAt = +settings.get('czMineAt') || 0, local = mine();
+    const fromInfo = !!(info && info.m && typeof info.m === 'object' && (+info.at || 0) > localAt);
+    const known = fromInfo || localAt > 0 || !!info;   // 이 판부터 적은 기록이 있는지 (없으면 예전 판에서 넣은 모델: 파일만 있으면 되살려요)
+    const m = { ...(fromInfo ? info.m : local) }, back = [], lost = [];
+    for (const [s] of SLOTS) {
+      if (m[s] && !have.has(s)) { delete m[s]; lost.push(s); }
+      else if (!m[s] && have.has(s)) {
+        if (known) { try { await idb.del('blobs', BLOB(s)); } catch (_) { /* 다음에 다시 */ } continue; }   // 새 기록에 없는 파일 = 지우다 남은 것
+        let size = 0; try { const b = await idb.get('blobs', BLOB(s)); size = (b && b.size) || 0; } catch (_) { /* 크기만 몰라요 */ }
+        m[s] = { name: '전에 넣은 모델', size, at: Date.now(), on: true, imgsz: '' }; back.push(s);
+      }
+    }
+    const changed = JSON.stringify(m) !== JSON.stringify(local);
+    if (changed || !info || fromInfo) { await saveMine(m); if (changed) aiReset(); }
+    const say = [];
+    const gained = SLOTS.map(([s]) => s).filter(s => m[s] && JSON.stringify(m[s]) !== JSON.stringify(local[s]));   // 되살리거나 새 기록으로 바뀐 자리
+    if (gained.length) say.push(`다시 켜면서 사라졌던 내 검열 모델 기록(${gained.map(labelOf).join(', ')})을 되살렸어요. 다시 넣지 않아도 돼요.`);
+    if (lost.length) say.push(`내 ${lost.map(labelOf).join(', ')} 파일이 저장 공간에 없어서 기본 모델로 돌렸어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣어 주세요.`);
+    if (say.length) toast(say.join(' '), lost.length ? 'err' : '');
+    return { back, lost, gained, from: fromInfo ? 'info' : 'settings' };
+  })());
+}
 registerSource({   // 내 모델 묶음 하나로 (core/mymodels.js): 흰칠 자리는 예전 저장 그대로(czMine, czmine:자리)
-  mine: key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; return idb.get('blobs', 'czmine:' + s[0]).then(b => { if (!b) throw new Error('내 검열 모델 파일이 없어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣어 주세요.'); return b.arrayBuffer(); }); },
+  mine: key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; return idb.get('blobs', BLOB(s[0])).then(b => { if (!b) throw Object.assign(new Error(`내 ${s[1]} 파일이 저장 공간에 없어요. 설정 > AI 팩 > 내 검열 모델에서 다시 넣거나 기본 모델로 바꿔 주세요.`), { mineMissing: true }); return b.arrayBuffer(); }); },
   about: key => { const s = slotOf(key); if (!s || !useMine(s[0])) return null; const x = mine()[s[0]]; return { group: 'censor', slot: s[0], name: x.name, at: x.at }; },
-  label: key => { const s = slotOf(key); return s && useMine(s[0]) ? { what: '내 검열 모델', where: '내 검열 모델' } : null; },
+  label: key => { const s = slotOf(key); return s && useMine(s[0]) ? { what: `내 ${s[1]}`, where: '내 검열 모델' } : null; },
 });
 // 찾기 모델: 기본은 큰 모델·작은 모델을 그대로·뒤집어 네 번 본 평균이에요. 내 찾기 모델을 쓰면 그 모델 하나로 그대로·뒤집어 두 번 봐요
 export function syncMine(A) {
@@ -243,9 +282,20 @@ export async function judge(u8) {
   const sz = Math.max(0, ...(String(meta.imgsz || '').match(/\d+/g) || []).map(Number));
   return { slot: sz >= 1024 ? 'segM' : 'segN', meta };
 }
-function pickOnnx() { return new Promise(res => { const i = h('input', { type: 'file', accept: '.onnx' }); i.onchange = () => res(i.files[0] || null); i.oncancel = () => res(null); i.click(); }); }
-export async function addMine(file, redraw) {
+function pickOnnx() { return new Promise(res => { const i = h('input', { type: 'file', accept: '.onnx', multiple: true }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); }); }
+// 학습 도구의 결과 폴더에서 찾기·빠르게·정밀하게 모델을 한 번에 골라 넣어요 (자리는 모델을 돌려 보고 알아서 정해요)
+export async function addMany(files, redraw) {
+  const L = [...(files || [])].filter(Boolean); if (!L.length) return 0;
+  if (L.length === 1) return (await addMine(L[0], redraw)) ? 1 : 0;
+  let n = 0; const got = [];
+  for (const f of L) if (await addMine(f, null, true)) { n++; got.push(f.name); }
+  if (redraw) redraw();
+  if (n) toast(`내 검열 모델 ${n}개를 넣고 켰어요: ${SLOTS.filter(([s]) => mine()[s] && got.includes(mine()[s].name)).map(([s, t]) => `${t} = ${mine()[s].name}`).join(', ')}. 다시 켜도 그대로 남아요.`);
+  return n;
+}
+export async function addMine(file, redraw, quiet) {
   if (!file || busyNote()) return false;
+  await mineReady();
   if (!/\.onnx$/i.test(file.name)) { toast('.onnx로 끝나는 모델 파일을 넣어 주세요.', 'err'); return false; }
   if (!await ensureModels(['czWasm'], '모델을 살펴보려면 ')) return false;
   let r;
@@ -253,19 +303,20 @@ export async function addMine(file, redraw) {
   catch (e) { toast('내 검열 모델을 넣지 못했어요. ' + (e.message || ''), 'err'); return false; }
   if (!r) return false;
   const label = SLOTS.find(s => s[0] === r.slot)[1];
-  await idb.put('blobs', 'czmine:' + r.slot, new Blob([await file.arrayBuffer()]));
-  settings.set('czMine', { ...mine(), [r.slot]: { name: file.name, size: file.size, at: Date.now(), on: true, imgsz: r.meta.imgsz || '' } });
+  try { await idb.put('blobs', BLOB(r.slot), new Blob([await file.arrayBuffer()])); }
+  catch (e) { toast(`'${file.name}'을 저장 공간에 넣지 못했어요. 저장할 자리가 모자랄 수 있어요. (${String((e && e.message) || e).slice(0, 60)})`, 'err'); return false; }
+  await saveMine({ ...mine(), [r.slot]: { name: file.name, size: file.size, at: Date.now(), on: true, imgsz: r.meta.imgsz || '' } });
   aiReset(); if (redraw) redraw();
-  toast(`'${file.name}'을 내 ${label}로 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 검열 모델에서 바꿔요.`);
+  if (!quiet) toast(`'${file.name}'을 내 ${label}로 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 다시 켜도 그대로 남아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 검열 모델에서 바꿔요.`);
   return true;
 }
-export function setMine(slot, on, redraw) {
+export async function setMine(slot, on, redraw) {
   const m = mine(); if (!m[slot] || !!m[slot].on === on || busyNote()) return;
-  settings.set('czMine', { ...m, [slot]: { ...m[slot], on } }); aiReset(); if (redraw) redraw();   // 올려 둔 모델을 내려놓아요 (다음 AI 일부터 바뀐 모델로)
+  await saveMine({ ...m, [slot]: { ...m[slot], on } }); aiReset(); if (redraw) redraw();   // 올려 둔 모델을 내려놓아요 (다음 AI 일부터 바뀐 모델로)
 }
 export async function dropMine(slot, redraw) {
   const m = { ...mine() }; if (!m[slot] || busyNote()) return;
-  delete m[slot]; await idb.del('blobs', 'czmine:' + slot); settings.set('czMine', m); aiReset(); if (redraw) redraw();
+  delete m[slot]; await saveMine(m); try { await idb.del('blobs', BLOB(slot)); } catch (_) { /* 기록에서 뺐으니 켤 때 정리돼요 */ } aiReset(); if (redraw) redraw();   // 기록 먼저 빼고 파일을 지워요 (중간에 끊겨도 되살아나지 않게)
 }
 // 설정 > AI 팩 칸에 들어가는 '내 검열 모델'
 export function minePane(redraw) {
@@ -279,7 +330,7 @@ export function minePane(redraw) {
         x ? h('div.choice', { role: 'radiogroup', 'aria-label': label, style: 'display:flex;gap:4px' }, [[false, '기본'], [true, '내 모델']].map(([v, t]) => h('label.check', null, h('input', { type: 'radio', name: 'czmine-' + slot, checked: !!x.on === v, onchange: () => setMine(slot, v, redraw) }), t))) : null,
         x ? h('button.btn.small', { onclick: async () => { if (await confirmBox('내 검열 모델 지우기', `내 ${label}(${x.name})을 지울까요? 기본 모델로 돌아가요. 학습 도구의 결과 폴더에 있는 파일은 그대로예요.`, '지우기', true)) dropMine(slot, redraw); } }, '지우기') : null);
     })),
-    h('div.btn-row', null, h('button.btn', { onclick: async () => addMine(await pickOnnx(), redraw) }, '내 모델 넣기…')),
+    h('div.btn-row', null, h('button.btn', { title: '학습 도구의 결과 폴더에서 찾기·빠르게·정밀하게 모델(.onnx)을 한꺼번에 골라도 돼요. 어느 자리 모델인지는 알아서 정해요.', onclick: async () => addMany(await pickOnnx(), redraw) }, '내 모델 넣기… (여러 개 한 번에)')),
   ];
 }
 
@@ -310,5 +361,6 @@ async function compareHere() {
 export function registerCzLearn() {
   addCmd({ id: 'ai.czLearn', title: '흰칠 모델 가르칠 자료 내보내기…', menu: 'AI', group: 'cz', room: 'image', words: '학습 자료 데이터셋 파인튜닝 fine-tune 가르치기 yolo 내 모델 흰칠 고친 것 학습하기', enabled: () => inImg() && state.project.canvases.length > 0, run: learnDialog });
   addCmd({ id: 'ai.czCompare', get title() { return `${otherName()}과 비교하기 (자동 흰칠)`; }, menu: 'AI', group: 'cz', room: 'image', words: '내 검열 모델 기본 모델 비교 흰칠 견주기', enabled: () => inImg() && !!canvasOf() && anyMine(), run: compareHere });
-  return { learnDialog, learnFiles, sample, splitOf, fileBase, kitFiles, onnxMeta, judge, addMine, setMine, dropMine, mine, useMine, syncMine, compareHere, fromLayerFrac, toLayerFrac };
+  healMine();   // 켤 때 넣은 기록 맞추기 (기록이 사라졌으면 되살려요)
+  return { learnDialog, learnFiles, sample, splitOf, fileBase, kitFiles, onnxMeta, judge, addMine, addMany, healMine, mineReady, setMine, dropMine, mine, useMine, syncMine, compareHere, fromLayerFrac, toLayerFrac };
 }

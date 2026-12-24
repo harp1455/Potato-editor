@@ -2,11 +2,13 @@
 import { NS } from '../core/brand.js';
 import * as MB from 'mediabunny';
 import { generate, ready } from '../api/gemini.js';
-import { settings } from '../core/settings.js';
 import { textMask as vsMask } from '../core/textmask.js';
 import { addCmd } from '../core/cmd.js';
 import { download } from '../core/files.js';
-import { toast as say, confirmBox } from './overlay.js';
+import { toast as say, confirmBox, askText } from './overlay.js';
+import { moveSaved, dropMoved } from '../core/models.js';
+import { loadKey } from '../core/gkey.js';
+import { optionsHtml, noteOf, CUSTOM } from './modelpick.js';   // 요금이 보이는 모델 목록 (요금 계산과 같은 표)
 
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const uid = () => Math.random().toString(36).slice(2, 10), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r2 = v => Math.round(v * 100) / 100;
@@ -34,11 +36,12 @@ const vsOff = {}; // 이 모델이 안 받는 선택 항목
 const VS_SRC = [['auto', '자동으로 알아내기'], ['ja', '일본어'], ['en', '영어'], ['zh', '중국어'], ['ko', '한국어']];
 const VS_DST = [['ko', '한국어'], ['en', '영어'], ['ja', '일본어'], ['zh', '중국어']];
 const VS_FONT = '"Malgun Gothic","맑은 고딕","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",sans-serif';
-const vsCfg = { src: 'auto', dst: 'ko', fps: 4, x0: 4, x1: 96, y0: 68, y1: 98, dark: false, cover: true, gloss: '', notes: '', bitrate: 0, readModel: 'gemini-3.8-flash', trModel: 'gemini-4-argon' };
-// 글자 읽기(조각 그림이 많아요)와 번역에 쓰는 모델은 따로 골라요. 어느 쪽이든 아르곤·플래시 모두 쓸 수 있어요
-const VS_MODELS = [['gemini-4-argon', 'Gemini 4 Argon'], ['gemini-4-carbon', 'Gemini 4 Carbon'], ['gemini-3.8-flash', 'Gemini 3.8 Flash (빠르고 쌈)'], ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro']];
+const vsCfg = { src: 'auto', dst: 'ko', fps: 4, x0: 4, x1: 96, y0: 68, y1: 98, dark: false, cover: true, gloss: '', notes: '', bitrate: 0, readModel: 'gemini-3.8-flash', trModel: 'gemini-3.8-flash' };
+// 글자 읽기(조각 그림이 많아요)와 번역에 쓰는 모델은 따로 골라요. 목록은 core/models.js 표에서 와요 (끝난 모델은 빼고, 요금과 함께)
 try { Object.assign(vsCfg, JSON.parse(localStorage.getItem(NS + 'VsCfg') || '{}')); } catch (_) { }
 const vsSaveCfg = () => { try { localStorage.setItem(NS + 'VsCfg', JSON.stringify(vsCfg)); } catch (_) { } };
+// 예전 기본 번역 모델 gemini-4-argon은 구글이 12월 15일에 끝내고 비싼 모델(4 Carbon)로 보내요. 끝난 모델을 쓰던 설정은 한 번만 추천 모델로 옮기고, 창에서 그 까닭을 알려요
+for (const k of ['readModel', 'trModel']) { const m = moveSaved('vsub.' + k, vsCfg[k], 'text'); if (m) { vsCfg[k] = m; vsSaveCfg(); } }
 const vs = { built: false, file: null, url: '', W: 0, H: 0, D: 0, key: '', lines: [], scanned: false, busy: false, tk: null, cur: -2, raf: 0, from: '', to: '', msg: '', frac: 0, drop: 0 };
 const vsClock = (t, ms) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t) % 60, p = n => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : m) + ':' + p(s) + (ms ? '.' + String(Math.floor(t * 10) % 10) : ''); };
 const vsParseT = s => { s = String(s || '').trim(); if (!s) return null; const p = s.split(':').map(Number); if (p.some(x => !isFinite(x))) return null; return p.reduce((a, x) => a * 60 + x, 0); };
@@ -585,8 +588,10 @@ function vsBuild() {
   });
   d.addEventListener('change', e => {
     const t = e.target, f = t.dataset.f; if (!f) return;
+    if (t.tagName === 'SELECT' && t.value === CUSTOM) { askText('모델 이름 직접 입력', vsCfg[f] || '', '쓰기').then(v => { if (v) { vsCfg[f] = v; dropMoved('vsub.' + f); vsSaveCfg(); } vsRenderLeft(); }); return; }   // 목록에 없는 모델
     if (t.type === 'checkbox') vsCfg[f] = t.checked; else if (t.tagName === 'SELECT') vsCfg[f] = f === 'fps' ? +t.value : f === 'dark' ? !!t.value : t.value; else if (t.type === 'range') { vs.showRg = false; vsFit(); return; } else return;
-    vsSaveCfg(); vs.cur = -2; if (f === 'model' || f === 'fps' || f === 'dark') vsRenderLeft();
+    if (f === 'readModel' || f === 'trModel') dropMoved('vsub.' + f);   // 직접 고르면 옮긴 까닭 알림은 그만
+    vsSaveCfg(); vs.cur = -2; if (f === 'readModel' || f === 'trModel' || f === 'fps' || f === 'dark') vsRenderLeft();
   });
   for (const ev of ['seeked', 'timeupdate', 'play']) v.addEventListener(ev, vsTick);
   new ResizeObserver(vsFit).observe(stage);
@@ -596,7 +601,7 @@ function vsRenderLeft() {
   if (!vs.file) { box.innerHTML = `<div class="sec"><p class="muted small" style="margin:0;line-height:1.6">영상에 박혀 있는 자막(따로 꺼낼 수 없는 자막)을 찾아 읽고 번역해요.<br><br>영상은 이 컴퓨터에서만 읽어요. 제미나이에는 <b>자막 글자 둘레만 남긴 흑백 조각</b>과 읽은 글만 보내고, 장면은 보내지 않아요. 그래서 어떤 장면이 나와도 거절되지 않고 자막만 번역돼요.</p></div>`; return; }
   const has = vs.lines.length > 0, read = vs.lines.some(l => l.src !== undefined), left = vs.lines.some(l => l.src === undefined || (l.src && l.ko == null)), dn = vsDone().length, B = vs.busy ? 'disabled' : '';
   const sl = (f, l) => `<div class="row"><span class="l">${l}</span><input type="range" min="0" max="100" step="1" data-f="${f}" value="${vsCfg[f]}" ${B}></div>`;
-  const mopt = cur => [...VS_MODELS, ...[cur, settings.get('textModel')].filter((m, i, a) => m && a.indexOf(m) === i && !VS_MODELS.some(x => x[0] === m)).map(m => [m, m])].map(([a, b]) => `<option value="${esc(a)}" ${a === cur ? 'selected' : ''}>${esc(b)}</option>`).join('');
+  const mopt = cur => optionsHtml('text', cur, esc), mnote = ['readModel', 'trModel'].map(k => noteOf('text', 'vsub.' + k, vsCfg[k])).filter((t, i, a) => t && a.indexOf(t) === i).map(t => `<p class="muted small vs-mnote" role="status" style="margin:2px 0 4px">${esc(t)}</p>`).join('');
   const opt = (list, cur) => list.map(([a, b]) => `<option value="${a}" ${String(a) === String(cur) ? 'selected' : ''}>${b}</option>`).join('');
   box.innerHTML = `<div class="sec"><h3>① 자막 자리</h3><p class="muted small" style="margin:0 0 4px">자막이 나오는 장면으로 옮긴 뒤, 파란 점선 안에 자막이 다 들어오게 맞춰 주세요. 좁을수록 빠르고 정확해요.</p>
       ${sl('y0', '위')}${sl('y1', '아래')}${sl('x0', '왼쪽')}${sl('x1', '오른쪽')}
@@ -609,7 +614,7 @@ function vsRenderLeft() {
       <div class="row"><span class="l">번역할 말</span><select data-f="dst" ${B}>${opt(VS_DST, vsCfg.dst)}</select></div>
       <div class="row"><span class="l">읽기 모델</span><select data-f="readModel" ${B}>${mopt(vsCfg.readModel)}</select></div>
       <div class="row"><span class="l">번역 모델</span><select data-f="trModel" ${B}>${mopt(vsCfg.trModel)}</select></div>
-      <p class="muted small" style="margin:2px 0 4px">읽기는 자막 조각 그림에서 글자를 옮겨 적는 일이라 플래시로도 충분하고, 번역은 아르곤이 더 자연스러워요. 둘 다 바꿀 수 있어요.</p>
+      ${mnote}<p class="muted small" style="margin:2px 0 4px">읽기는 자막 조각 그림에서 글자를 옮겨 적는 일이라 3.8 Flash로 충분하고, 번역도 3.8 Flash면 자연스러워요. 더 매끄러운 번역이 필요하면 값이 더 드는 Gemini 4 Carbon을 골라요. 금액은 오늘 요금표로 어림한 값이에요.</p>
       <details style="margin:6px 0"><summary class="small" style="cursor:pointer">용어집·말투 메모</summary>
         <p class="muted small" style="margin:6px 0 4px">한 줄에 하나씩 '원문 = 번역' (이름·호칭 등)</p><textarea data-f="gloss" rows="3" spellcheck="false" style="width:100%" placeholder="カイ = 카이&#10;先輩 = 선배" ${B}>${esc(vsCfg.gloss)}</textarea>
         <p class="muted small" style="margin:6px 0 4px">말투·관계 메모</p><textarea data-f="notes" rows="2" spellcheck="false" style="width:100%" placeholder="예: 둘은 연인, 서로 반말" ${B}>${esc(vsCfg.notes)}</textarea></details>
@@ -650,7 +655,7 @@ async function vsLoad(file) {
 }
 async function vsStart(mode) {
   if (vs.busy || !vs.file) return;
-  try { ready(); } catch (e) { toast(e.message, 'err'); return; }
+  await loadKey(); try { ready(); } catch (e) { toast(e.message, 'err'); return; }
   if (mode === 'new' && vs.lines.length && !(await askYes('지금 있는 자막과 번역을 지우고 영상을 처음부터 다시 살펴요. 고친 번역문도 지워져요. 할까요?'))) return;
   if (mode === 'retr' && !(await askYes('읽어 둔 원문은 그대로 두고 번역만 모두 다시 해요. 고친 번역문은 지워져요. 할까요?'))) return;
   const tk = vs.tk = { stop: false, set: vsSay, ctl: new AbortController() };
