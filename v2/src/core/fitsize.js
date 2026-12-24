@@ -5,6 +5,8 @@
 
 export const MB = 1e6;   // 올리는 곳마다 MB 셈이 달라서(100만·약 105만 바이트) 작은 쪽으로 맞춰요. 어느 셈으로 봐도 넘지 않아요
 export const MIN_Q = 50;   // 이보다 낮은 화질은 뭉개져 보여서, 차라리 크기를 살짝 줄여요
+export const WEBP_MAX = 16383;   // WebP는 한 변이 16383px까지예요. 크롬은 더 긴 그림을 알리지 않고 잘라 버려요 (cut.js와 같아요)
+const TALL = `그림이 너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 만들 수 없어요. 크기를 줄이거나 PNG·JPG로 저장해 주세요.`;
 export const FIT0 = Object.freeze({ on: false, mb: 5, png: 'shrink' });
 export const FIT_PNG = [['shrink', '크기를 줄여서 PNG 그대로'], ['webp', 'WebP로 바꿔서 맞추기'], ['jpg', 'JPG로 바꿔서 맞추기 (투명한 곳은 흰색)']];
 const TYPES = { webp: 'image/webp', jpg: 'image/jpeg' };
@@ -25,8 +27,9 @@ export const mbText = b => (b < 0.1 * MB ? `${Math.max(1, Math.round(b / 1000))}
 // o = { max(바이트, 0이면 한 번만 만들어요), png, w, h(처음 크기: 너무 작게 줄이지 않게), limit(만들어 보는 횟수, 기본 9) }
 // 결과 { blob, out(enc가 준 것), type, q, k, tries, fit(넘지 않았는지), max, type0, q0 }
 export async function fitEncode(enc, type, q, o = {}) {
-  const max = o.max || 0, limit = o.limit || 9; let tries = 0;
-  const run = async (t, qq, k) => { tries++; const out = await enc(t, qq, k), blob = out && (out instanceof Blob ? out : out.blob); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)'); return { out, blob, type: t, q: qq, k }; };
+  const max = o.max || 0, limit = o.limit || 9, long = Math.max(o.w || 0, o.h || 0); let tries = 0;
+  const run = async (t, qq, k) => { if (t === 'image/webp' && long * k > WEBP_MAX + 0.5) throw Object.assign(new Error(TALL), { why: 'tall' });   // 잘린 WebP를 내지 않게
+    tries++; const out = await enc(t, qq, k), blob = out && (out instanceof Blob ? out : out.blob); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)'); return { out, blob, type: t, q: qq, k }; };
   const done = (r, fit = true) => ({ ...r, tries, fit, max, type0: type, q0: q });
   const shrink = async last => {   // 넘친 만큼 넓이를 줄여요 (한 번에 적어도 10%). 화질은 그대로
     const long = Math.max(o.w || 0, o.h || 0), kMin = long ? Math.min(1, 16 / long) : 0.02; let k = 1, cur = last, kBad = 1;   // kBad = 넘었던 가장 작은 배율
@@ -46,7 +49,9 @@ export async function fitEncode(enc, type, q, o = {}) {
   let t = type;
   if (t === 'image/png') {
     if (!TYPES[o.png]) return shrink(r);
-    t = TYPES[o.png]; r = await run(t, q, 1); if (r.blob.size <= max) return done(r);
+    t = TYPES[o.png];
+    if (t === 'image/webp' && Math.max(o.w || 0, o.h || 0) > WEBP_MAX) return { ...done(r, false), why: 'tall' };   // 바꾸면 아래가 잘린 WebP가 나와서, 맞췄다고 하지 않아요
+    r = await run(t, q, 1); if (r.blob.size <= max) return done(r);
   }
   const lo0 = Math.min(MIN_Q, q), low = q > lo0 ? await run(t, lo0, 1) : r;
   if (low.blob.size > max) return shrink(low);
@@ -56,6 +61,8 @@ export async function fitEncode(enc, type, q, o = {}) {
 }
 
 const NAME = { 'image/png': 'PNG', 'image/jpeg': 'JPG', 'image/webp': 'WebP' };
+// 맞추지 못한 까닭 (알림 글). name = 그림 이름 (없으면 '')
+export const fitFail = (r, mb, name = '') => (r && r.why === 'tall' ? `${name ? `'${name}' 그림은 ` : ''}너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 바꿀 수 없어요. 'PNG면'에서 크기 줄이기나 JPG로 바꾸기를 골라 주세요.` : `${name ? `'${name}' 그림은 ` : ''}${mb}MB 안으로 맞추지 못했어요. 용량을 조금 늘려 주세요.`);
 // 맞춘 일을 한 줄로: 'WebP로 바꿈 · 화질 92 → 78 · 크기 90%로 줄임'. 바꾼 게 없으면 ''
 export function fitHow(r) {
   if (!r || !r.max) return '';

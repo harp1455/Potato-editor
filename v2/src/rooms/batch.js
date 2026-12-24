@@ -15,7 +15,7 @@ import { censorTabs, czFinish, isAuto, RV, czBusy, czRunning } from '../ui/czrev
 import { picked, shown } from '../ui/bin.js';
 import { toast, dialog, askText, confirmBox } from '../ui/overlay.js';
 import { ADJ0, WM0, FIT0, fxOn, fxCheck, adjApply, wmDraw, fxFlow, fitFlow, fxRows, fitRows } from './batchfx.js';   // 보정·워터마크·용량 맞추기
-import { fitOf, fitMax, fitEncode, fitTail } from '../core/fitsize.js';
+import { fitOf, fitMax, fitEncode, fitTail, fitFail } from '../core/fitsize.js';
 
 // AI 도구: 시험에서는 가짜로 바꿔 끼워요 (__potato.batch.AI)
 export const AI = { packs: ensurePacks, cz: (c, job, say) => censorMask(c, job, say), mask: charMask, up: upscale, line: lineArt };   // 자동 흰칠은 이미지 작업실과 같은 찾기·설정이에요
@@ -156,7 +156,7 @@ async function makeOne(o, R, m, job, say, cover, pre) {
     return b;
   };
   const r = await fitEncode(enc, type, o.q, { max: fitMax(o.cap), png: F.png, w: c.width, h: c.height });
-  if (!r.fit) throw new Error(`${F.mb}MB 안으로 맞추지 못했어요`);
+  if (!r.fit) throw new Error(fitFail(r, F.mb));
   return { blob: r.blob, ext: EXT[r.type], found, missed, fit: fitMax(o.cap) ? r : null };
 }
 // 그림판에서 검토한 그림판 → 흰칠을 뺀 그림과 흰칠만 (흰칠은 맨 끝에 얹어요. 전체 보정은 화면처럼 흰칠에도 입혀요)
