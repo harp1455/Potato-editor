@@ -531,11 +531,11 @@ export async function importFiles(files, o) { return importList(byName(files).ma
 export const importList = (items, o) => pendRec(importList0(items, o));
 async function importList0(items, { toCanvas = false, asNew = false, lib = false } = {}) {
   items = await psdTake(items, lib); if (!items.length && items.jobs) return;   // PSD는 레이어째 새 그림판으로 (보관함에만 넣을 때는 합친 그림 한 장으로)
-  const av = items.filter(i => isAvFile(i.file) && !isImage(i.file)); if (av.length) { const keep = items.filter(i => !av.includes(i)); const r = await importItems(av); if (r.made.length) { commit(`영상·소리 ${r.made.length}개 넣기`); toast(`영상·소리 파일 ${r.made.length}개는 보관함에 넣었어요. 영상 작업실에서 써요.`); } items = Object.assign(keep, { jobs: items.jobs }); if (!items.length) return; }
+  const av = items.filter(i => isAvFile(i.file) && !isImage(i.file)); if (av.length) { const keep = items.filter(i => !av.includes(i)); const r = await importItems(av, null, null, 'skip'); if (r.made.length) { commit(`영상·소리 ${r.made.length}개 넣기`); toast(`영상·소리 파일 ${r.made.length}개는 보관함에 넣었어요. 영상 작업실에서 써요.`); } items = Object.assign(keep, { jobs: items.jobs }); if (!items.length) return; }
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   if (!toCanvas || !canvasOf()) keepRedo(state.project.activeCanvas);   // 새 탭·보관함에만 넣으면 지금 그림판은 그대로라 다시 하기도 남겨요 (보관함에 그림이 들어가기 전에)
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
-  const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)));
+  const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)), lib ? 'skip' : 'reuse');   // 보관함에 이미 있는 그림: 보관함에만 넣을 때는 물어서 건너뛰고, 열 때는 그 그림으로 열어요
   if (b) b.done('');
   failed.forEach(n => toast(`'${n}'은 열 수 없는 그림이에요.`, 'err'));
   if (!made.length) return;

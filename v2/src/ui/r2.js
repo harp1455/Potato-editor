@@ -139,7 +139,9 @@ export const r2Media = () => state.project.media.filter(m => !m.hidden && m.r2);
 export async function importObjects(pfId, objects, { signal, onStep, client } = {}) {
   const pf = profileById(pfId); client = client || await clientOf(pfId);
   const have = new Map(r2Media().filter(m => m.r2.pf === pfId && m.r2.b === client.bucket).map(m => [m.r2.k, m]));
-  const list = objects.filter(isPic).sort((a, b) => byName(a.key, b.key)), todo = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
+  const list = objects.filter(isPic).sort((a, b) => byName(a.key, b.key)), todo0 = list.filter(o => !(have.has(o.key) && have.get(o.key).r2.et === o.etag));
+  // 같은 그림 알림: 처음 가져오는 것(다른 경로) 가운데 내용이 보관함 그림과 똑같은 것은 한 번 물어서 건너뛰어요
+  const dup = await import('./dupes.js').then(d => d.askDupesR2(todo0.filter(o => !have.has(o.key)), o => fetchObject(client, pf, o, signal).then(r => r.blob))).catch(() => null), todo = dup ? todo0.filter(o => !dup.have.has(o)) : todo0;
   const made = [], failed = [], free = hold('R2에서 가져오기'); let done = 0, fresh = 0;
   try {
     for (let i = 0; i < todo.length && !(signal && signal.aborted); i += 6) {   // 여섯 장씩 같이 받고, 이름 차례대로 넣어요 (받아 둔 그림이 메모리에 쌓이지 않게)
@@ -157,8 +159,8 @@ export async function importObjects(pfId, objects, { signal, onStep, client } = 
         done++; if (onStep) onStep(done, todo.length);
       }
     }
-  } finally { free(); if (made.length) commit(`R2에서 그림 ${made.length}장 가져오기`); }
-  return { made, same: list.length - todo.length, fresh, failed, stopped: !!(signal && signal.aborted) };
+  } finally { free(); if (made.length) commit(`R2에서 그림 ${made.length}장 가져오기`); if (dup) dup.after(); }
+  return { made, same: list.length - todo0.length, dup: todo0.length - todo.length, fresh, failed, stopped: !!(signal && signal.aborted) };
 }
 
 // R2에서 원본이 바뀐 그림을 다시 가져왔을 때: 그 그림을 쓰던 그림판은 새 원본으로 바꿔 끼우고(고친 것은 그대로), 자동 흰칠은 다시 확인하게 해요.
@@ -326,7 +328,7 @@ export function r2Explorer() {
     catch (e) { toast(say(e), 'err'); }
     work = null;
     if (!r) { mark(); return; }
-    const msg = [r.made.length ? `그림 ${r.made.length}장을 보관함에 가져왔어요 (R2의 폴더 모양 그대로).` : '', r.fresh ? `그 가운데 ${r.fresh}장은 R2에서 바뀐 그림이라 새 원본으로 바꿔 끼웠어요 (고친 그림판은 다시 확인해 주세요).` : '', r.same ? `${r.same}장은 이미 가져온 그대로라 건너뛰었어요.` : '', r.failed.length ? `${r.failed.length}장은 가져오지 못해 오류 기록에 남겼어요.` : '', r.stopped ? '도중에 멈췄어요.' : ''].filter(Boolean).join(' ');
+    const msg = [r.made.length ? `그림 ${r.made.length}장을 보관함에 가져왔어요 (R2의 폴더 모양 그대로).` : '', r.fresh ? `그 가운데 ${r.fresh}장은 R2에서 바뀐 그림이라 새 원본으로 바꿔 끼웠어요 (고친 그림판은 다시 확인해 주세요).` : '', r.same ? `${r.same}장은 이미 가져온 그대로라 건너뛰었어요.` : '', r.dup ? `${r.dup}장은 보관함에 이미 있는 그림이라 건너뛰었어요.` : '', r.failed.length ? `${r.failed.length}장은 가져오지 못해 오류 기록에 남겼어요.` : '', r.stopped ? '도중에 멈췄어요.' : ''].filter(Boolean).join(' ');
     toast(msg || '가져올 그림이 없어요.', r.failed.length ? 'err' : '');
     if (r.made.length && !r.stopped && !r.failed.length) {
       d.close();

@@ -312,20 +312,23 @@ with sync_playwright() as pw:
     with zipfile.ZipFile(nz, 'w') as z:
         z.write(pb_, 'sub/p10.png', compress_type=zipfile.ZIP_DEFLATED); z.write(pa, 'p2.png'); z.write(pc, '__MACOSX/._p2.png'); z.writestr('readme.txt', 'x')
     page.keyboard.press('Alt+1'); m0 = len(P(page, "__potato.state.project.media")); c0 = len(P(page, "__potato.state.project.canvases"))
-    drop('.viewport-wrap', [['nai_batch.zip', b64(nz), 'application/zip']]); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 2))
+    drop('.viewport-wrap', [['nai_batch.zip', b64(nz), 'application/zip']])
+    same = lambda: page.click('.dlg:has-text("같은 그림이 있어요") .dlg-foot >> text=그래도 넣기')   # 보관함에 이미 있는 그림과 내용이 같은 파일이 들면 한 번 물어요 (같은 그림 알림)
+    same()   # a10.png와 내용이 같은 p10.png
+    page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 2))
     pr = P(page, "__potato.state.project"); fn = {f['id']: f for f in pr['folders']}
     fp = lambda fid: (fp(fn[fid]['parent']) + '/' if fn[fid]['parent'] else '') + fn[fid]['name']
     assert [(fp(m['folder']), m['name']) for m in pr['media'][m0:]] == [('nai_batch', 'p2.png'), ('nai_batch/sub', 'p10.png')] and len(pr['canvases']) == c0
     assert page.locator('.toast.err').count() == 0
     page.click('.fold >> text=nai_batch'); page.wait_for_timeout(100)   # 접어 둬요
-    drop('.fold[data-fold="%s"]' % next(f['id'] for f in pr['folders'] if f['name'] == 'nai_batch'), [['둘째.zip', b64(nz), 'application/zip']])
+    drop('.fold[data-fold="%s"]' % next(f['id'] for f in pr['folders'] if f['name'] == 'nai_batch'), [['둘째.zip', b64(nz), 'application/zip']]); same()
     page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 4))
     pr = P(page, "__potato.state.project"); fn = {f['id']: f for f in pr['folders']}; assert fp(pr['media'][-1]['folder']) == 'nai_batch/둘째/sub', fp(pr['media'][-1]['folder'])
     # 보관함의 '그림 넣기'로 ZIP을 골라도 돼요
     with page.expect_file_chooser() as fc: page.click('[aria-label="그림 넣기"]')
-    fc.value.set_files(nz); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 6))
+    fc.value.set_files(nz); same(); page.wait_for_function("__potato.state.project.media.length === %d" % (m0 + 6))
     # 받는 곳이 없는 오른쪽 패널에 그림을 놓아도 보관함으로 (브라우저가 그 파일을 열어 편집기를 떠나지 않아요)
-    drop('.zone.right .zone-body', [['옆에 놓음.png', b64(pa), 'image/png']]); page.wait_for_function("__potato.state.project.media.some(m => m.name === '옆에 놓음.png')")
+    drop('.zone.right .zone-body', [['옆에 놓음.png', b64(pa), 'image/png']]); same(); page.wait_for_function("__potato.state.project.media.some(m => m.name === '옆에 놓음.png')")
     assert page.url.endswith('index.html')
     # 작업 셋 만들기 (최근 작업 넘기기 시험용): 새 작업마다 그림 하나씩 넣어 빈 작업이 아니게
     def mkproj(nm):
@@ -540,7 +543,7 @@ with sync_playwright() as pw:
     assert zn(rawzip([('그림/01.png'.encode('utf-8'), px)], 0x800)) == ['그림/01.png']
     drop = lambda sel, files: page.evaluate("""(async ([sel, files]) => { const dt = new DataTransfer(); for (const [name, b, type] of files) { const bin = atob(b), u = Uint8Array.from(bin, c => c.charCodeAt(0)); dt.items.add(new File([u], name, { type })); }
       const el = document.querySelector(sel), r = el.getBoundingClientRect(); el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 })); })""", [sel, files])
-    m0 = len(names(page)); drop('.bin-tree', [['묶음.zip', base64.b64encode(rawzip([('1화/표정/01.png'.encode('cp949'), px)])).decode(), 'application/zip']])
+    m0 = len(names(page)); drop('.bin-tree', [['묶음.zip', base64.b64encode(rawzip([('1화/표정/01.png'.encode('cp949'), px)])).decode(), 'application/zip']]); same()   # 이미 넣은 그림(picks[0])과 내용이 같아요
     page.wait_for_function("__potato.state.project.media.filter(m => !m.hidden).length === %d" % (m0 + 1))
     assert {'묶음', '1화', '표정'} <= set(P(page, "__potato.state.project.folders.map(f => f.name)"))
 
