@@ -176,6 +176,7 @@ with sync_playwright() as pw:
 
     # ---- 6. 자동 자막 ----
     AC = "__potato.video.vautocap"
+    P(page, AC + ".sttUse(false)")   # 여기서는 예전 방식(글 모델에 받아 적기 부탁)을 봐요. 받아쓰기 전용 모델과 물러나기는 tests/gemmodels.py에서
     # 도우미: 받은 줄 다듬기(겹침·시간 글자)·긴 소리 나누기
     L = P(page, AC + ".linesOf([{ s: 0.5, e: 1.5, t: ' 가 ' }, { s: '0:02.0', e: 3.2, t: '나' }, { s: 3.0, e: 3.9, t: '다' }, { s: 2.5, e: 2.6, t: '' }, { s: 99, e: 100, t: '밖' }], 10, 4)")
     assert L == [{'t0': 10.5, 't1': 11.5, 'text': '가'}, {'t0': 12, 't1': 13, 'text': '나'}, {'t0': 13, 't1': 13.9, 'text': '다'}], L

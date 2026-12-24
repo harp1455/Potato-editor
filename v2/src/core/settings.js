@@ -17,7 +17,7 @@ const DEFAULTS = {
   askedAdult: false,
   apiKey: '',
   textModel: 'gemini-3.8-flash',
-  imageModel: 'gemini-3.1-flash-image',   // 말로 그림 고치기에 쓰는 모델
+  imageModel: 'gemini-nano-banana-3',   // 말로 그림 고치기에 쓰는 모델 (beta.16까지 gemini-3.1-flash-image: 그대로 쓰던 설정은 core/models.js가 한 번 옮겨요)
   hints: true,
   meta: 'strip',            // 그림판을 저장할 때 NAI 정보: strip = 지우기, keep = 남기기 (그림판 내보내기 창에서 골라요)
   binMeta: 'strip',         // 보관함 '폴더째 저장' 창의 NAI 정보 (그 창에서만 써요)

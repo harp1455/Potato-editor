@@ -11,6 +11,8 @@ import { runJob, stopJob } from '../core/ai.js';
 import { flatten, layerPic, layerFromBlob } from '../rooms/image.js';
 import { download, saveFiles, clearStealth } from '../core/files.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
+import { modelPick } from './modelpick.js';   // 요금이 보이는 모델 고르기
+import { hasKey } from '../core/gkey.js';
 
 export const DUB_MODELS = [['gemini-3.8-flash-tts', '3.8 Flash (연기력 좋음)'], ['gemini-3.8-flash-lite-tts', '3.8 Flash-Lite (빠르고 쌈)']];
 const VOICES = [['Charon', '남', '또렷한'], ['Puck', '남', '밝은'], ['Fenrir', '남', '들뜬'], ['Orus', '남', '단단한'], ['Enceladus', '남', '숨소리 섞인'], ['Iapetus', '남', '맑은'], ['Umbriel', '남', '느긋한'], ['Algieba', '남', '부드러운'], ['Algenib', '남', '거친'], ['Rasalgethi', '남', '차분히 설명하는'], ['Alnilam', '남', '단호한'], ['Schedar', '남', '고른'], ['Achird', '남', '친근한'], ['Zubenelgenubi', '남', '편한'], ['Sadachbia', '남', '생기 있는'], ['Sadaltager', '남', '지적인'],
@@ -149,7 +151,7 @@ function dubState(H) {
 }
 const VOPTS = cur => [...(VOICES.some(v => v[0] === cur) || !cur ? [] : [h('option', { value: cur, selected: true }, cur)]), h('optgroup', { label: '남자 목소리' }, VOICES.filter(v => v[1] === '남').map(([v, , t]) => h('option', { value: v, selected: v === cur }, `${v} · ${t}`))), h('optgroup', { label: '여자 목소리' }, VOICES.filter(v => v[1] === '여').map(([v, , t]) => h('option', { value: v, selected: v === cur }, `${v} · ${t}`)))];
 function dubRender(H) {
-  const { el, wide } = H, ready = settings.get('adult') && String(settings.get('apiKey') || '').trim();
+  const { el, wide } = H, ready = settings.get('adult') && hasKey();
   const sel = (label, val, list, on, cls = '') => h('label.field' + cls, null, h('span.field-name' + (wide ? '' : '.w'), null, label), h('select.text', { 'aria-label': label, onchange: e => on(e.target.value) }, list.map(([v, t]) => h('option', { value: v, selected: String(val) === String(v) }, t))));
   const lineRow = (l, i) => h('div.dub-line', { 'data-id': l.id, onfocusin: () => { if (DUB.focus !== l.id) { DUB.focus = l.id; el.querySelectorAll('.dub-line').forEach(r => r.classList.toggle('on', r.dataset.id === l.id)); } } },
     h('div.dub-lh', null, h('b.dub-no', null, String(i + 1)),
@@ -177,7 +179,7 @@ function dubRender(H) {
   el.replaceChildren(h('div.dub' + (wide ? '.wide' : ''), null,
     !ready ? h('p.empty', null, settings.get('adult') ? '제미나이 API 키를 넣으면 대사를 목소리로 만들 수 있어요.' : '성인 확인을 마치고 제미나이 API 키를 넣으면 쓸 수 있어요.') : null,
     !ready ? h('button.btn', { onclick: () => run('app.settings') }, '설정 열기') : null,
-    h('div.dub-top', null, sel('모델', D.model, DUB_MODELS, v => { D.model = v; keep(); dubState(H); }), sel('빠르기', D.speed, SPEED, v => { D.speed = v; keep(); dubState(H); }),
+    h('div.dub-top', null, modelPick({ use: 'tts', slot: 'dub', label: '모델', value: D.model, nameCls: wide ? '' : '.w', onChange: v => { D.model = v; keep(); dubState(H); } }), sel('빠르기', D.speed, SPEED, v => { D.speed = v; keep(); dubState(H); }),
       h('label.field', { title: '이어서 듣거나 이어 붙일 때 대사와 대사 사이에 두는 쉼' }, h('span.field-name' + (wide ? '' : '.w'), null, '대사 사이 쉼'), h('input.num', { type: 'number', min: 0, max: 5, step: 0.1, value: +D.gap || 0, 'aria-label': '대사 사이 쉼 (초)', onchange: e => { D.gap = Math.max(0, Math.min(5, +e.target.value || 0)); keep(); dubState(H); } }), h('span.field-unit', null, '초')),
       h('button.btn.small', { 'aria-expanded': String(!!D.charsOpen), title: '캐릭터마다 목소리와 기본 말투를 저장해 두고 대사에서 골라 써요', onclick: () => { D.charsOpen = !D.charsOpen; if (D.charsOpen && !D.chars.length) D.chars.push({ id: uid('v'), name: '', voice: D.voice, style: '' }); keep(); paintDub(true); } }, `캐릭터 목소리${D.chars.length ? ` (${D.chars.length})` : ''}`)),
     D.charsOpen ? h('div.dub-chars', null, charRows()) : null,
@@ -348,7 +350,7 @@ export function vidSettings() {
 const thumb = pic => { const k = 72 / Math.max(pic.width, pic.height), t = document.createElement('canvas'); t.width = Math.max(1, Math.round(pic.width * k)); t.height = Math.max(1, Math.round(pic.height * k)); t.getContext('2d').drawImage(pic, 0, 0, t.width, t.height); return t; };
 // from = { pic(첫 장면 그림), name, scene(영상 작업실 장면 id: 다 되면 그 장면을 이 영상으로 바꿔요), mode, end({ pic, name }: 끝 장면), bridge({ a, b }: 앞뒤 장면 잇기) }. 없으면 이미지 작업실 그림판
 function videoDialog(from) {
-  const saved = vidSettings(), okKey = () => settings.get('adult') && settings.get('apiKey').trim();
+  const saved = vidSettings(), okKey = () => settings.get('adult') && hasKey();
   let c = from && from.pic ? { name: from.name, w: from.pic.width, h: from.pic.height, flat: from.pic } : canvasOf();
   let end = from && from.end ? { ...from.end } : null;
   const scene = (from && from.scene) || null, bridge = (from && from.bridge) || null, refs = [], names = { A: '', B: '' }, flats = new WeakMap();
@@ -426,7 +428,7 @@ function videoDialog(from) {
         h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; showSend(); } }, RESES.map(([g, L]) => h('optgroup', { label: g }, L.map(([v, t]) => h('option', { value: v, selected: V.res === v }, t)))))),
         h('p.aiv-text', null, '처음에는 초안(360p·720p)으로 움직임을 보고, 마음에 드는 영상만 오른쪽에서 \'고화질로 완성하기\'를 누르면 돈이 덜 들어요. 1080p·4K는 구글이 늘려서 만든 화질이에요.'), est),
       sendBox,
-      h('details.aiv-adv', null, h('summary', null, '고급'), h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: V.model, 'aria-label': '영상 모델', onchange: e => { V.model = e.target.value.trim() || OMNI.model; showSend(); } })), h('p.aiv-text', null, `기본은 ${OMNI.model}이에요. 다른 모델 이름을 적으면 그 모델로 보내요.`)),
+      h('details.aiv-adv', null, h('summary', null, '고급'), modelPick({ use: 'video', slot: 'vid', label: '영상 모델', value: V.model, nameCls: '.w', onChange: v => { V.model = v || OMNI.model; showSend(); } }), h('p.aiv-text', null, `기본은 ${OMNI.model} 모델이에요. 목록에 없는 모델은 '직접 입력…'으로 이름을 적어요.`)),
       h('button.btn.primary', { onclick: go }, '영상 만들기'),
       h('p.dlg-text', null, '영상은 결제를 연결한 키에서만 만들 수 있고 요금이 커요. 만드는 동안 이 창을 닫아도 계속 만들어지고, 다 되면 알려 드려요. 구글의 영상 거름막은 끌 수 없어서 수위 있는 그림은 거절될 수 있어요.'));
     drawPre(); showSend();
@@ -563,7 +565,7 @@ function editDialog() {
   const est = h('p.panel-note.api-est'), paint = () => { const md = O.model.trim() || settings.get('imageModel'); est.textContent = estText(estEdit(md, O.text), '그림 1장', 'edit', md); }; paint();
   dialog({ title: '말로 그림 고치기', body: h('div.vid-form', null,
     h('p.dlg-text', null, layerOf() ? '고른 레이어를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요. 원래 레이어는 그대로 남아요.' : '그림판 전체를 제미나이에 보내고, 고친 그림을 새 레이어로 받아요.'),
-    ta, h('label.field', null, h('span.field-name.w', null, '모델'), h('input.text', { type: 'text', value: O.model, 'aria-label': '그림 모델', oninput: e => { O.model = e.target.value; paint(); } })), est,
+    ta, modelPick({ use: 'image', slot: settings.get('editByText') ? 'editByText' : 'imageModel', label: '그림 모델', value: O.model, nameCls: '.w', onChange: v => { O.model = v; paint(); } }), est,
     h('p.dlg-text', null, '구글의 그림 거름막은 안전 설정으로 끌 수 없어서, 수위 있는 그림은 거절될 수 있어요. 그럴 때는 가리기 붓이나 AI로 지우기로 직접 고쳐 주세요.')),
     buttons: [{ label: '취소' }, { label: '고치기', primary: true, run: () => { go(); } }] });
 }

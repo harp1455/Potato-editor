@@ -8,6 +8,7 @@ import { statusChips } from './aitools.js';
 import { aiHooks } from '../core/ai.js';
 import { usageAll, usageRaw } from '../api/gemini.js';
 import { monthOf, budget, krw } from '../core/cost.js';
+import { hasKey } from '../core/gkey.js';
 
 // 이번 달 API 금액: 제미나이 요금표로 어림한 원. 예산을 넘으면 빨갛게, 그달에 한 번 알려요
 // 상태 줄은 마우스를 움직일 때마다 다시 그려서, 기록은 바뀌었을 때만 다시 세요 (새 줄은 맨 앞에 붙어요. 달이 바뀌면 다시)
@@ -15,7 +16,8 @@ let memo = { k: '', M: null };
 const won = usd => Math.round(usd * krw()).toLocaleString('ko-KR') + '원';
 function monthNow() { const [raw, old] = usageRaw(), k = raw.length + '|' + raw.slice(0, 48) + '|' + old + '|' + new Date().getMonth(); if (memo.k !== k) memo = { k, M: monthOf(usageAll()) }; return memo.M; }
 function costChip() {
-  const gem = !!String(settings.get('apiKey') || '').trim(), M = monthNow(), b = budget(), over = b > 0 && M.usd * krw() > b;
+  const gem = hasKey(),   // 키가 보안 저장소에 있어도 보여요
+    M = monthNow(), b = budget(), over = b > 0 && M.usd * krw() > b;
   if (!gem && !M.usd && !b) return null;   // 제미나이 키가 없고 이번 달에 쓴 것도 없으면 숨겨요
   if (over && settings.get('apiBudgetWarned') !== M.key) { settings.set('apiBudgetWarned', M.key); setTimeout(() => toast(`이번 달 API 금액이 예산(${b.toLocaleString('ko-KR')}원)을 넘었어요: ${won(M.usd)}. 상태 줄의 API를 눌러 예산을 바꿀 수 있어요.`, 'err'), 300); }
   return h('button.st-cell.st-btn.st-api', { title: `이번 달 제미나이 API 금액(요금표로 어림)${b ? ` / 예산 ${b.toLocaleString('ko-KR')}원` : ''}. 눌러서 예산 정하기`, style: 'min-width:0;overflow:hidden' + (over ? ';color:var(--bad)' : ''), onclick: budgetDialog },   // 좁은 창에서는 줄여 보여요
