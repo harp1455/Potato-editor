@@ -18,7 +18,7 @@ export * as save from './imgsave.js';   // 시험용: __potato.image.save
 import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSaves } from './imgsave.js';
 import { psdTake, psdRow, psdCmds } from './imgpsd.js';   // PSD 열기·PSD로 내보내기
 import { fitBake, fitField } from './imgfit.js';   // 용량 맞추기
-import { fitTail } from '../core/fitsize.js';
+import { fitTail, WEBP_MAX } from '../core/fitsize.js';
 export * as psd from './imgpsd.js';   // 시험용: __potato.image.psd
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
@@ -620,6 +620,7 @@ async function sameAlpha(c, out, m) {
 export async function bake(c, flat, ext, k, q, keep) {
   const type = TYPE[ext] || 'image/png', jpg = type === 'image/jpeg', w = Math.max(1, Math.round(c.w * k)), hh = Math.max(1, Math.round(c.h * k));
   let out = flat, n = 0;
+  if (type === 'image/webp' && Math.max(w, hh) > WEBP_MAX) throw new Error(`'${c.name}' 그림은 너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 만들 수 없어요. 크기를 줄이거나 PNG·JPG로 저장해 주세요.`);   // 크롬은 더 긴 WebP를 알리지 않고 잘라요
   if (w !== flat.width || hh !== flat.height || jpg) { out = document.createElement('canvas'); out.width = w; out.height = hh; const g = out.getContext('2d'); g.imageSmoothingQuality = 'high'; if (jpg) { g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); } g.drawImage(flat, 0, 0, w, hh); }   // JPG는 투명한 곳이 흰색
   const src = keep && !jpg ? originOf(c) : null;
   if (keep) { if (src) await sameAlpha(c, out, src); } else if (!jpg) n = clearStealth(out);
