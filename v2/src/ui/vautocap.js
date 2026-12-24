@@ -1,11 +1,16 @@
 // 자동 자막: 영상에 넣은 소리(하나를 고르거나, 다 섞은 소리의 한 구간)의 말을 제미나이가 받아 적어 시간에 맞춘 자막으로 넣어요.
 // 보내는 것은 소리뿐이에요 (한 줄로 합치고 작게 줄인 WAV). 요청은 다른 제미나이 기능처럼 api/gemini.js 하나만 지나요.
+// 받아 적기는 받아쓰기 전용 모델(gemini-transcribe-1)로 해요: 낱말마다 시각과 말하는 사람이 붙어서, 자막을 말하는 때에 맞춰 나눠요.
+// 그 모델이 안 되면(이 키로 못 쓰거나 오류) 예전 방식(글 모델에 받아 적어 달라고 부탁)으로 스스로 물러나고, 어느 쪽으로 했는지 한 줄로 알려요.
 import { h, clamp } from './dom.js';
 import { state, commit, uid } from '../core/store.js';
 import { addCmd } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
-import { generate, ready } from '../api/gemini.js';
-import { costOf, estText, costRun, spentText } from '../core/cost.js';
+import { generate, ready, transcribe, STT_LANG } from '../api/gemini.js';
+import { costOf, estText, estStt, estTx, costRun, spentText } from '../core/cost.js';
+import { REC } from '../core/models.js';
+import { loadKey } from '../core/gkey.js';
+import { logErr } from '../core/errlog.js';
 import { dialog, toast, busy } from './overlay.js';
 
 let R = null;   // 영상 작업실이 건네준 것 (vsound.js와 같은 것)
@@ -79,6 +84,88 @@ async function ask(model, wav, o, len, kind, ai) {
     throw new Error('제미나이의 답을 읽지 못했어요. 다시 해 주세요.');
   }
 }
+// ---- 받아쓰기 전용 모델로: 낱말 시각 → 자막 나누기 ----
+export const STT = REC.stt;
+let sttOff = '';   // 이 키로 받아쓰기 모델을 쓸 수 없었던 까닭 (이번에 켠 동안은 바로 예전 방식으로)
+export const sttUse = (on = true) => { sttOff = on ? '' : '시험에서 껐어요'; };   // 시험용: 예전 방식만 따로 볼 때 끄고, 다시 켜요
+// 자막 나누기 규칙 (방송·OTT 자막 지침을 따랐어요): 한 줄에 한국어·중국어 16자, 일본어 13자, 그 밖 42자쯤, 한 자막은 두 줄까지.
+// 한 자막은 0.8~7초. 말이 0.6초 넘게 쉬거나 말하는 사람이 바뀌면 나누고, 문장이 끝나면(. ? ! 。) 웬만하면 나눠요.
+// 말이 끝난 뒤 0.3초까지 더 남겨 읽을 틈을 주고, 글이 길면 읽는 빠르기(1초에 한국어 12자·중국어 9자·일본어 7자·그 밖 17자)만큼 더 남겨요. 다음 자막과는 겹치지 않아요
+export const CUE = { gap: 0.6, minDur: 0.8, maxDur: 7, tail: 0.3, line: { ko: 16, zh: 16, ja: 13, en: 42 }, cps: { ko: 12, zh: 9, ja: 7, en: 17 } };
+const HANGUL = /[가-힯ᄀ-ᇿ㄰-㆏]/g, KANA = /[぀-ヿ]/g, HAN = /[㐀-鿿]/g, END = /[.?!。？！…]["'”’」』)]*$/, MID = /[,、，;；:]$/;
+const cnt = (t, re) => (String(t).match(re) || []).length;
+// 글자 모양으로 언어 어림 (모르면 '')
+export function langGuess(t) {
+  t = String(t || ''); const h = cnt(t, HANGUL), k = cnt(t, KANA), c = cnt(t, HAN), l = cnt(t, /[A-Za-z]/g), n = h + k + c + l; if (!n) return '';
+  return h / n > 0.5 ? 'ko' : k > 0 && (k + c) / n > 0.5 ? 'ja' : c / n > 0.5 ? 'zh' : l / n > 0.7 ? 'en' : '';
+}
+const zone = t => (t.match(/[぀-ヿ㐀-鿿]/) ? 'jz' : '');   // 낱말 사이에 띄어 쓰지 않는 글자 (일본어·중국어)
+// 낱말 잇기: 문장 부호와 일본어·중국어는 붙이고, 나머지는 한 칸 띄워요
+export function joinWord(a, b) {
+  if (!a) return b; if (!b) return a;
+  if (/^[.,!?;:…、。，！？；：」』)\]}”’%]/.test(b) || /[(\[{「『“‘]$/.test(a)) return a + b;
+  return zone(a.slice(-1)) && zone(b[0]) ? a + b : a + ' ' + b;
+}
+// 두 줄로 나누기: 가운데에 가까운 빈칸(없으면 문장 부호 뒤, 그것도 없으면 가운데)에서
+export function wrapCue(t, max) {
+  t = String(t || '').replace(/\s+/g, ' ').trim(); if (t.length <= max) return t;
+  const mid = t.length / 2; let best = -1, bd = Infinity;
+  for (let i = 1; i < t.length - 1; i++) { const sp = t[i] === ' ', pu = /[,、，。.!?！？]/.test(t[i - 1]); if (!sp && !pu) continue; const dd = Math.abs(i - mid) - (pu ? 2 : 0); if (dd < bd) { bd = dd; best = i; } }
+  if (best < 0 || bd > t.length / 3) best = Math.round(mid);
+  return (t.slice(0, best).trim() + '\n' + t.slice(best).trim()).trim();
+}
+// 낱말들 → 자막 [{ t0, t1, text }]. off = 이 조각이 시작하는 시각, len = 조각 길이, lang = 자막 언어 (모르면 글자로 어림)
+export function cuesOf(words, off = 0, len = Infinity, lang = '') {
+  const W = (words || []).filter(w => w && String(w.t || '').trim() && isFinite(w.s)).map(w => ({ t: String(w.t).trim(), s: +w.s, e: isFinite(w.e) && w.e >= w.s ? +w.e : +w.s + 0.25, spk: String(w.spk || '') })).sort((a, b) => a.s - b.s);
+  if (!W.length) return [];
+  const L = lang || langGuess(W.map(w => w.t).join(' ')) || 'en', LINE = CUE.line[L] || CUE.line.en, MAX = LINE * 2, CPS = CUE.cps[L] || CUE.cps.en;
+  const out = []; let c = null;
+  for (const w of W) {
+    if (c) {
+      const t = joinWord(c.t, w.t), brk = w.s - c.e > CUE.gap || (w.spk && c.spk && w.spk !== c.spk) || t.length > MAX || w.e - c.s > CUE.maxDur
+        || (END.test(c.t) && (c.t.length >= LINE / 2 || c.e - c.s >= 1.2)) || (MID.test(c.t) && t.length > LINE && c.t.length >= LINE / 2);
+      if (!brk) { c.t = t; c.e = Math.max(c.e, w.e); continue; }
+      out.push(c);
+    }
+    c = { t: w.t, s: w.s, e: w.e, spk: w.spk };
+  }
+  out.push(c);
+  return out.map((x, i) => {
+    const s = clamp(x.s, 0, Math.max(0, len - 0.1)), nx = out[i + 1], lim = Math.min(nx ? Math.max(s + 0.1, nx.s - 0.04) : Infinity, Math.max(s + 0.1, len), s + CUE.maxDur);
+    const e = Math.min(lim, Math.max(x.e + CUE.tail, s + Math.max(CUE.minDur, x.t.length / CPS)));
+    return { t0: +(off + s).toFixed(3), t1: +(off + Math.max(e, Math.min(lim, x.e), s + 0.1)).toFixed(3), text: wrapCue(x.t, LINE) };
+  });
+}
+// 받아쓰기로 나눈 자막을 글 모델로 번역해요 (시각은 그대로, 글만). 한 번에 80줄씩, 줄 수가 맞을 때만 받아요
+async function trCues(cues, o, model, kind, ai) {
+  const out = [];
+  for (let i = 0; i < cues.length; i += 80) {
+    const part = cues.slice(i, i + 80), src = part.map(c => c.text.replace(/\s*\n\s*/g, ' '));
+    const text = [`Translate these subtitle lines into natural ${LN[o.dst]}.`, o.src && LN[o.src] ? `They are spoken ${LN[o.src]}.` : '',
+      'Give exactly one translated line for each input line, in the same order. Do not merge, split, skip or explain lines. Keep each line short, like a subtitle.',
+      'Return JSON only: {"items":["...","..."]}', 'Lines:', JSON.stringify(src)].filter(Boolean).join('\n');
+    let got = null;
+    for (let n = 0; n < 2 && !got; n++) {
+      const r = await generate(kind, model, { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json' } }, ai);
+      const j = jsonOf(r.text), L = Array.isArray(j) ? j : j && Array.isArray(j.items) ? j.items : null;
+      if (L && L.length === src.length) got = L.map(x => String(x ?? '').trim());
+    }
+    if (!got) { const e = new Error('번역한 줄 수가 맞지 않았어요.'); e.code = 'trlines'; throw e; }
+    part.forEach((c, k) => out.push({ ...c, text: wrapCue(got[k] || c.text, CUE.line[o.dst] || CUE.line.en) }));
+  }
+  return out;
+}
+// 조각 하나를 받아쓰기 모델로 → 자막. 말이 없으면 [], 낱말 시각을 주지 않으면 오류(예전 방식으로 물러나요)
+async function viaStt(wav, o, tm, kind, ai, off, len) {
+  const r = await transcribe(kind, STT, await b64Of(wav), 'audio/wav', { lang: STT_LANG[o.src] || '' }, ai);
+  if (!r.words.length) { if (r.text) { const e = new Error('받아쓰기 모델이 낱말 시각을 주지 않았어요.'); e.code = 'nowords'; throw e; } return []; }
+  const said = o.src || langGuess(r.words.map(w => w.t).join(' ')) || String((r.words.find(w => w.lang) || {}).lang || '').slice(0, 2);
+  const cues = cuesOf(r.words, off, len, o.src || said);
+  return o.dst && said !== o.dst ? trCues(cues, { ...o, src: o.src || said }, tm, kind, ai) : cues;
+}
+const whyOf = e => ({ model: '이 키에서 그 모델을 찾지 못했어요', key: '이 키로는 쓸 수 없는 모델이에요', quota: '사용량 한도에 걸렸어요', bad: '구글이 요청을 받지 않았어요', blocked: '구글이 거절했어요', nowords: '낱말 시각을 주지 않았어요', empty: '알 수 없는 답이 왔어요', trlines: '번역한 줄 수가 맞지 않았어요', time: '답이 너무 늦었어요' })[e && e.code] || '오류가 났어요';
+// 예상 금액 (받아쓰기 모델 + 번역할 때는 글 모델로 번역): 번역할 글은 3초에 한 줄(12자)쯤으로 어림해요
+const estNew = (sec, dst, tm) => { const a = estStt(sec, STT, Math.ceil(sec / CHUNK)), b = dst ? estTx(tm, [Array(Math.max(1, Math.ceil(sec / 3))).fill('가나다라마바사아자차카타')]) : 0; return a == null || b == null ? null : a + b; };
 // 예상 금액: 소리 1초에 32토큰쯤 보내고, 받아 적은 글을 받아요
 const estOf = (model, sec) => costOf({ model, in: 250 * Math.ceil(sec / CHUNK) + sec * 32, out: sec * 8 + 300 });
 // 어느 소리를 얼마나 들을지 → 섞을 것과 구간. o = { id(소리 하나, 없으면 영상 전체 소리), t0, t1 }
@@ -93,10 +180,12 @@ function planOf(s, o) {
 // 자동 자막 만들기. 돌려주는 것: 넣은 자막 수 (못 했으면 0). 넣기는 되돌리기 한 번이에요
 export async function autoCaps(o = {}) {
   const s = R.seqOf(), P0 = state.project; if (!s) return 0;
-  try { ready(); } catch (e) { toast(e.message, 'err'); return 0; }
+  await loadKey(); try { ready(); } catch (e) { toast(e.message, 'err'); return 0; }   // 설치판은 키를 보안 저장소에서 읽은 뒤에 봐요
   const P = planOf(s, o); if (!P) { toast('그 소리를 찾지 못했어요.', 'err'); return 0; }
   if (P.t1 - P.t0 < 0.3) { toast('자막을 만들 구간이 너무 짧아요.'); return 0; }
-  const model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', b = busy('소리를 모으는 중이에요…', { stop: true }), cost = costRun('autocap', model, estOf(model, P.t1 - P.t0), kind);
+  const model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', sec = P.t1 - P.t0, plan = sttOff || o.old ? 'old' : 'new', b = busy('소리를 모으는 중이에요…', { stop: true });
+  const cost = plan === 'new' ? costRun('autocap', STT, estNew(sec, o.dst, model), kind) : costRun('autocap', model, estOf(model, sec), kind);
+  let how = plan, why = sttOff, mixed = false;   // how: 'new' 받아쓰기 모델 | 'old' 예전 방식
   try {
     const buf = await R.audioBuffer(P.src, P.t1);
     if (!buf) { b.done('들을 소리가 없어요. 소리 파일이나 소리가 든 영상 장면을 먼저 넣어 주세요.'); return 0; }
@@ -104,18 +193,26 @@ export async function autoCaps(o = {}) {
     if (!cuts.length) { b.done('이 구간에서는 소리가 들리지 않아요.'); return 0; }
     const made = [];
     for (let i = 0; i < cuts.length; i++) {
-      const [p, q] = cuts[i], len = (q - p) / RATE; b.set(`제미나이가 말을 받아 적는 중이에요…${cuts.length > 1 ? ` (${i + 1}/${cuts.length})` : ''}`);
-      made.push(...linesOf(await ask(model, wavOf(d.subarray(p, q)), o, len, kind, b.ai), P.t0 + p / RATE, len));
+      const [p, q] = cuts[i], len = (q - p) / RATE, wav = wavOf(d.subarray(p, q)); b.set(`제미나이가 말을 받아 적는 중이에요…${cuts.length > 1 ? ` (${i + 1}/${cuts.length})` : ''}`);
+      if (how === 'new') {
+        try { made.push(...await viaStt(wav, o, model, kind, b.ai, P.t0 + p / RATE, len)); continue; }
+        catch (e) {
+          if (e.code === 'stop' || e.code === 'net' || e.code === 'adult') throw e;   // 멈췄거나 인터넷이 끊겼으면 예전 방식도 안 돼요
+          how = 'old'; why = whyOf(e); mixed = i > 0; if (e.code === 'model' || e.code === 'key') sttOff = why;
+          logErr('자동 자막', `받아쓰기 모델(${STT}) 대신 예전 방식으로 받아 적었어요: ${why}`, `${e.code || ''} / ${e.detail || e.message || ''}`);
+        }
+      }
+      made.push(...linesOf(await ask(model, wav, o, len, kind, b.ai), P.t0 + p / RATE, len));
     }
     if (state.project !== P0 || R.seqOf() !== s) { b.done('그사이 다른 작업을 열어서 자막을 넣지 않았어요.'); return 0; }
-    const spent = spentText(cost.end(true));
-    if (!made.length) { b.done('말소리를 찾지 못했어요. 음악이나 효과음만 있으면 자막이 만들어지지 않아요.' + (spent ? ` ${spent}` : '')); return 0; }
+    const spent = spentText(cost.end(how === plan)), way = how === 'new' ? `받아쓰기 전용 모델(${STT})로 낱말마다 시각을 맞췄어요${o.dst ? `. 번역은 ${model} 모델이 했어요` : ''}.` : mixed ? `앞부분은 받아쓰기 전용 모델로, 나머지는 그 모델이 안 돼서(${why}) 예전 방식(${model} 모델)으로 받아 적었어요.` : why ? `받아쓰기 전용 모델을 쓸 수 없어서(${why}) 예전 방식(${model} 모델)으로 받아 적었어요.` : `예전 방식(${model} 모델)으로 받아 적었어요.`;   // 어느 쪽으로 했는지 한 줄로
+    if (!made.length) { b.done('말소리를 찾지 못했어요. 음악이나 효과음만 있으면 자막이 만들어지지 않아요. ' + way + (spent ? ` ${spent}` : '')); return 0; }
     // 자막 모양은 고르고 있던 자막을 따라가요 (없으면 아래 가운데, 보통 크기)
     const c0 = R.V.focus && R.V.focus.k === 'cap' ? (s.caps || []).find(c => c.id === R.V.focus.id) : null, look = c0 ? JSON.parse(JSON.stringify(c0)) : { pos: 'bottom', size: 5 };
     const caps = made.map(l => ({ ...look, id: uid('k'), text: l.text, t0: l.t0, dur: +Math.max(0.1, l.t1 - l.t0).toFixed(3) }));
     (s.caps || (s.caps = [])).push(...caps); R.V.focus = { k: 'cap', id: caps[0].id };
     commit(`자동 자막 ${caps.length}개`);
-    b.done(`자막 ${caps.length}개를 넣었어요. 틀린 글자는 아래 줄에서 자막을 눌러 고쳐요. 되돌리기(Ctrl+Z) 한 번이면 모두 사라져요.${spent ? ` ${spent}` : ''}`);
+    b.done(`자막 ${caps.length}개를 넣었어요. ${way} 틀린 글자는 아래 줄에서 자막을 눌러 고쳐요. 되돌리기(Ctrl+Z) 한 번이면 모두 사라져요.${spent ? ` ${spent}` : ''}`);
     return caps.length;
   } catch (e) {
     const used = spentText(cost.end(false)); if (e.code === 'stop') { b.done('자동 자막을 멈췄어요. 넣은 자막은 없어요.' + (used ? ` ${used}.` : '')); return 0; }
@@ -127,7 +224,7 @@ function autoCapDialog() {
   if (!L.length && !hasClip) { toast('들을 소리가 없어요. 소리 파일이나 소리가 든 영상 장면을 먼저 넣어 주세요.'); return; }
   const sel = R.picks(s), F = { id: c && c.k === 'aud' ? c.o.id : '', t0: 0, t1: +T.toFixed(2), ...(settings.get('autoCap') || {}) };
   if (F.id && !L.some(a => a.id === F.id)) F.id = ''; F.t0 = 0; F.t1 = +T.toFixed(2);
-  const model = settings.get('textModel'), est = h('p.panel-note', { style: 'margin-top:10px' }), paint = () => { est.textContent = estText(estOf(model, Math.max(0, F.t1 - F.t0)), `${Math.max(0, F.t1 - F.t0).toFixed(1)}초 · 모델 ${model}`, 'autocap', model); };
+  const model = settings.get('textModel'), est = h('p.panel-note', { style: 'margin-top:10px' }), paint = () => { const sec = Math.max(0, F.t1 - F.t0); est.textContent = sttOff ? estText(estOf(model, sec), `${sec.toFixed(1)}초 · 이번에는 받아쓰기 모델이 안 돼서(${sttOff}) 예전 방식, 모델 ${model}`, 'autocap', model) : estText(estNew(sec, F.dst, model), `${sec.toFixed(1)}초 · 받아쓰기 ${STT}${F.dst ? ` · 번역 ${model}` : ''}`, 'autocap', STT); };
   const pick = (label, val, opts, on) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { on(e.target.value); paint(); } }, opts.map(([v, t]) => h('option', { value: v, selected: String(val ?? '') === String(v) }, t))));
   const num = (label, k) => { const i = h('input.num', { type: 'number', min: 0, max: +T.toFixed(2), step: 0.1, value: F[k], 'aria-label': label, oninput: () => { const v = parseFloat(i.value); if (!isNaN(v)) { F[k] = clamp(v, 0, T); paint(); } } }); return h('label.field', null, h('span.field-name.w', null, label), i, h('span.field-unit', null, '초')); };
   const a = num('어디부터', 't0'), bEl = num('어디까지', 't1'), setSpan = (p, q) => { F.t0 = +p.toFixed(2); F.t1 = +q.toFixed(2); a.querySelector('input').value = F.t0; bEl.querySelector('input').value = F.t1; paint(); };
@@ -135,6 +232,7 @@ function autoCapDialog() {
   paint();
   dialog({ title: '자동 자막', body: h('div', null,
     h('p.dlg-text', null, '영상에 넣은 소리의 말을 제미나이가 받아 적어, 말하는 때에 맞춘 자막으로 넣어요. 소리만 보내고 화면은 보내지 않아요.'),
+    h('p.panel-note', null, `받아쓰기 전용 모델(${STT})이 낱말마다 시각과 말하는 사람을 알려 줘서, 자막을 말하는 때에 맞춰 알맞은 길이로 나눠요. 그 모델을 쓸 수 없으면 예전 방식(글 모델)으로 스스로 바꿔서 해요.`),
     h('div', { style: 'display:grid;gap:8px;margin-top:10px' },
       pick('들을 소리', F.id, [['', '영상 전체 소리 (모두 섞어서)'], ...L.map(x => [x.id, x.name || '소리'])], v => { F.id = v; }),
       h('div.field-row', null, a, bEl),

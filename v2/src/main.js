@@ -30,6 +30,9 @@ import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core
 import { costOf, money, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
 import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, RETRY, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
+import { geminiKey, setKey as setGeminiKey, loadKey, keyNote } from './core/gkey.js';   // 제미나이 키: 설치판은 보안 저장소에
+import { modelPick } from './ui/modelpick.js';   // 요금이 보이는 모델 고르기
+import { moveModels } from './core/models.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -935,9 +938,9 @@ function settingsDialog(tab = 'screen') {
           ? h('p.set-note', null, `확인을 마쳤어요 (${new Date(settings.get('adultAt')).toLocaleDateString('ko-KR')}). `, h('button.link', { onclick: () => { settings.set('adult', false); show('api'); } }, '확인 취소'))
           : h('div', null, h('p.set-note', null, 'AI 기능을 쓰려면 성인 확인이 필요해요.'), h('button.btn.primary', { onclick: () => adultDialog(() => show('api')) }, '성인 확인하기')),
         h('h3', null, '구글 제미나이 API 키'),
-        h('input.text.wide', { type: 'password', value: settings.get('apiKey'), placeholder: 'AIza…', autocomplete: 'off', 'aria-label': 'API 키', onchange: e => settings.set('apiKey', e.target.value.trim()) }),
-        h('p.set-note', null, '키는 이 컴퓨터에만 저장되고, 구글 제미나이 서버로만 보내요.'),
-        h('label.field', null, h('span.field-name', null, '글 모델'), h('input.text', { type: 'text', value: settings.get('textModel'), 'aria-label': '글 모델', onchange: e => settings.set('textModel', e.target.value.trim()) })),
+        h('input.text.wide', { type: 'password', value: geminiKey(), placeholder: 'AIza…', autocomplete: 'off', 'aria-label': 'API 키', onchange: e => setGeminiKey(e.target.value).then(() => tab === 'api' && pane.isConnected && show('api')) }),
+        h('p.set-note.key-place', null, keyNote()),   // 키를 어디에 두었는지 (설치판: 보안 저장소)
+        modelPick({ use: 'text', slot: 'textModel', label: '글 모델', value: settings.get('textModel'), onChange: v => settings.set('textModel', v) }),
         h('div.btn-row', null, h('button.btn', { onclick: async e => { e.target.disabled = true; out.textContent = '확인하는 중이에요.'; try { await check(); out.textContent = '연결됐어요. 안전 설정을 끈 요청을 서버가 받았어요.'; } catch (err) { out.textContent = err.message; } e.target.disabled = false; } }, '연결 확인')), out,
         h('h3', null, '사용 기록'),
         (() => { const L = gemLog(), m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0); const M = L.filter(r => r.t >= +m0), tin = M.reduce((a, r) => a + (r.in || 0), 0), tout = M.reduce((a, r) => a + (r.out || 0), 0);
@@ -974,6 +977,7 @@ function settingsDialog(tab = 'screen') {
 // ---------- 시작 ----------
 async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+  loadKey(); for (const [k, a, b] of moveModels()) setTimeout(() => toast(`${k}로 고른 ${a} 모델은 구글이 끝내서, 추천하는 ${b} 모델로 바꿨어요. 설정 > AI와 API에서 바꿀 수 있어요.`), 600);   // 키를 미리 읽고, 끝난 모델은 한 번만 옮겨요
   setUseTag(() => state.project && state.project.name);   // API 기록에 작업 이름을 붙여요
   applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
   swatchList();
@@ -995,6 +999,7 @@ async function start() {
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
   renderChrome(); mountRoom(); refresh();
   onChange(refresh); onTick(renderStatus);
+  loadKey().then(() => { if (geminiKey()) refresh(); });   // 보안 저장소에서 키를 읽고 나면 키가 있어야 보이는 칸(더빙·API 금액)을 다시 그려요
   const guard = () => { if (!isBlank()) { askPersist(); off(); } }, off = onChange(() => guard()); guard(); startAutoBackup();   // 작업이 생기면 저장 공간 보호를 한 번 부탁하고, 때가 되면 자동 백업을 해요
   settings.on(k => {
     if (k === 'room' || k === 'lab' || k === 'keys' || k === 'statusBar') renderChrome();
@@ -1054,6 +1059,7 @@ async function start() {
   Promise.all([import('./core/imgcodes.js'), import('./ui/imgcodes.js')]).then(([core, ui]) => { window.__potato.codes = { core, ui }; });   // 이미지 코드 폴더 정리 (시험용)
   import('./ui/autobackup.js').then(f => { window.__potato.autoBackup = f; }); import('./core/backup.js').then(f => { window.__potato.backup = f; });   // 자동 백업 (시험용)
   import('./ui/coverfit.js').then(f => { window.__potato.cfit = f; });   // 흰칠 넓히기·흐리게 (시험용)
+  Promise.all([import('./core/models.js'), import('./core/gkey.js'), import('./ui/modelpick.js'), import('./ui/vautocap.js'), import('./api/gemini.js')]).then(([table, key, pick, autocap, api]) => { window.__potato.models = { table, key, pick, autocap, api }; });   // 모델 표·키 보관·자동 자막 (시험용)
   import('./core/motion.js').then(f => { window.__potato.motion = f; });   // 내 움직임·꾸밈 파일 (시험용)
   import('./core/motioncalc.js').then(f => { window.__potato.mcalc = f; });   // 움직임 계산 (영상에서 따오기 시험용)
   window.__potato.liq = { makeField, stroke, warp };

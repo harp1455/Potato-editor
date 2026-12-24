@@ -1,34 +1,11 @@
-// API 금액 어림: 제미나이 요금표(100만 토큰당 달러, 2026-12-22에 확인한 값)로 계산해요. 실제 청구는 구글이 정해요.
+// API 금액 어림: 제미나이 요금표(100만 토큰당 달러)로 계산해요. 실제 청구는 구글이 정해요.
+// 모델 이름과 요금은 core/models.js 표 하나에 모여 있어요 (모델 고르기 목록도 같은 표를 써요)
 import { NS } from './brand.js';
 import { settings } from './settings.js';
 import { usageLog } from '../api/gemini.js';
-// [모델 이름, [[이날까지(그날 포함), 입력, 출력, 그림 출력] …]] 마지막 줄은 그 뒤로 계속. 그림을 만드는 모델만 그림 출력 요금이 따로 있어요. 위에서부터 맞는 첫 줄을 써요
-const PRICES = [
-  [/^gemini-nano-banana-3/, [[null, 1.5, 7.5, 30]]],   // 1K 한 장 $0.0336
-  [/^gemini-3\.1-flash-lite-image/, [[null, 0.25, 1.5, 30]]],
-  [/^gemini-3\.1-flash-image/, [[null, 0.5, 3, 60]]],   // 1K 한 장 $0.067
-  [/^gemini-3-pro-image/, [[null, 2, 12, 120]]],   // 1K·2K 한 장 $0.134
-  [/^gemini-2\.5-flash-image/, [[null, 0.3, 2.5, 30]]],   // 한 장 $0.039
-  [/^gemini-2\.5-flash.*-tts/, [[null, 0.5, 10]]],
-  [/^gemini-2\.5-pro.*-tts/, [[null, 1, 20]]],
-  [/^gemini-transcribe-1/, [[null, 1.25, 7.5]]],
-  [/^gemini-4-hydrogen/, [[null, 1.5, 7.5]]],
-  [/^gemini-4-neon/, [[null, 3, 15]]],
-  [/^gemini-4-carbon/, [['2026-11-30', 2, 10], [null, 4, 20]]],
-  [/^gemini-4-argon/, [['2026-11-30', 2, 10], [null, 4, 20]]],
-  [/^gemini-3\.8-flash-lite-tts/, [['2026-12-31', 0.5, 6], [null, 1, 12]]],
-  [/^gemini-3\.8-flash-tts/, [['2026-12-31', 0.5, 9], [null, 1, 18]]],
-  [/^gemini-3\.[678]-flash(?!-lite)/, [['2026-12-31', 0.75, 3.75], [null, 1.5, 7.5]]],
-  [/^gemini-3\.1-flash-lite/, [[null, 0.25, 1.5]]],
-  [/^gemini-3\.1-pro/, [[null, 2, 12]]],
-  [/^gemini-3\.5-flash-lite/, [[null, 0.3, 2.5]]],
-  [/^gemini-3\.5-flash/, [[null, 1.5, 9]]],
-  [/^gemini-2\.5-pro/, [[null, 1.25, 10]]],
-  [/^gemini-2\.5-flash-lite/, [[null, 0.1, 0.4]]],
-  [/^gemini-2\.5-flash/, [[null, 0.3, 2.5]]],
-  [/^gemini-omni-1\.2/, [[null, 1.5, 12]]],   // 2026-12-07에 확인: 영상 1초 360p $0.023, 720p $0.07, 1080p $0.104, 4K $0.209
-  [/^gemini-omni/, [['2026-12-02', 1.5, 17.5], [null, 1.5, 12]]],   // 1.1: 12월 3일부터 구글이 1.2로 보내고 1.2 요금으로 받아요
-];
+import { priceTable, REC } from './models.js';
+// [모델 이름, [[이날까지(그날 포함), 입력, 출력, 그림 출력] …]] 마지막 줄은 그 뒤로 계속. 위에서부터 맞는 첫 줄을 써요
+const PRICES = priceTable();
 const dayOf = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // 기록 한 줄 → 달러 (요금을 모르는 모델은 null)
 export function costOf(row) {
@@ -61,6 +38,8 @@ function speechSec(s) {
 export const estDub = (model, lines, style = '') => costOf({ model, in: lines.reduce((a, t) => a + 30 + tokOf(t) + tokOf(style), 0), out: lines.reduce((a, t) => a + speechSec(t) * 25, 0) });
 // 말로 그림 고치기: 그림 한 장(약 1,120토큰)과 글을 보내고 1K 그림 한 장을 받아요 (구글 요금표: 1K 한 장 1,120토큰)
 export const estEdit = (model, text = '') => costOf({ model, in: 1120 + tokOf(text), out: 1120, img: 1120 });
+// 받아쓰기(자동 자막): 소리 1초에 25토큰을 보내고, 1분에 약 175토큰의 글을 받아요 (구글 요금표의 어림: 1분 약 $0.0032)
+export const estStt = (sec, model = REC.stt, parts = 1) => costOf({ model, in: sec * 25 + parts * 60, out: sec * 175 / 60 + parts * 20 });
 // AI 영상: 영상 1초당 받는 토큰 (구글 요금표: 360p 1,931 · 720p 5,792 · 1080p 8,688 · 4K 17,376)
 export const VID_TOK = { '360p': 1931, '720p': 5792, '1080p': 8688, '4k': 17376 };
 // o = { imgs(보내는 그림 수, 기본 1), text(보내는 글), prevSec·prevRes(이어서 고칠 때 앞 영상: 다시 읽는 값은 어림) }

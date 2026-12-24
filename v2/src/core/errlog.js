@@ -1,14 +1,15 @@
 // 오류 기록: 오류나 거절이 생기면 화면을 막지 않고 여기에 남겨요 (가장 새것 400개, 이 컴퓨터에만).
 import { NS, APP_NAME } from './brand.js';
+import { maskKey } from './gkey.js';   // 키처럼 보이는 글자는 가려서 남겨요
 const KEY = NS + '.errlog';
 let last = '', lastAt = 0;
 export function errLog() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) { return []; } }
 export function errClear() { try { localStorage.removeItem(KEY); } catch (_) { /* 건너뜀 */ } }
 // where = 어디서(기능 이름), msg = 화면에 보인 말, detail = 서버가 준 말·코드 등
 export function logErr(where, msg, detail) {
-  const m = String(msg || '').slice(0, 600), now = Date.now(); if (!m) return;
+  const m = maskKey(msg || '').slice(0, 600), now = Date.now(); if (!m) return;
   if (m === last && now - lastAt < 1500) return; last = m; lastAt = now;   // 같은 말이 연달아 오면 한 번만
-  const row = { t: now, where: String(where || ''), msg: m, detail: String(detail || '').slice(0, 1500), ver: typeof __VERSION__ === 'string' ? __VERSION__ : '' };
+  const row = { t: now, where: String(where || ''), msg: m, detail: maskKey(detail || '').slice(0, 1500), ver: typeof __VERSION__ === 'string' ? __VERSION__ : '' };
   try { localStorage.setItem(KEY, JSON.stringify([row, ...errLog()].slice(0, 400))); } catch (_) { /* 저장 공간이 막혀 있으면 건너뜀 */ }
 }
 export function errText(rows = errLog()) {
