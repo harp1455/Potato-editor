@@ -90,7 +90,7 @@ with sync_playwright() as pw:
         let text; if (/Give 3 different/.test(sys)) { __sent.push({ one: b.contents[0].parts[0].text, sys }); text = JSON.stringify({ options: [pre + '하나', pre + '둘', pre + '셋'] }); } else if (im) { __sent.push({ img: true, sys }); text = JSON.stringify([{ box: [100, 100, 200, 400], text: 'こんにちは', translation: pre + '그림' }]); }
         else { const t = b.contents[0].parts.map(p => p.text || '').find(t => t.trim().startsWith('[')).split('\\nOther lines')[0], L = JSON.parse(t); __sent.push({ lines: L, sys }); text = JSON.stringify(L.map(x => pre + x)); }
         return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] }), { status: 200 }); }; })()""" % PG)
-    page.wait_for_timeout(150); TOP = '.cut-bar select[aria-label="보는 말"]'; SIDE = '.vid-side select[aria-label="보는 말"]'
+    page.wait_for_timeout(150); TOP = '.cut-bar select[aria-label="보는 언어"]'; SIDE = '.vid-side select[aria-label="보는 언어"]'   # 검수 85: 언어는 '언어'라고 불러요
     assert page.locator(TOP).count() == 0 and P(page, "__potato.cut.langView()") == 'src'   # 번역이 없는 작업은 위쪽 줄이 예전 그대로
     b0 = P(page, EL('b1'))
     def translate(lang, img=False, only=None, wait='번역했어요'):
@@ -128,7 +128,7 @@ with sync_playwright() as pw:
     P(page, "(() => { %s.push({ id: 'b2', type: 'bubble', shape: 'ellipse', x: 300, y: 600, w: 240, h: 150, text: '새 대사', size: 28, color: '#111111', fill: '#ffffff', bc: '#111111', bw: 3 }); __potato.store.commit('시험'); })()" % ELS)
     P(page, "__potato.cut.setLang('src')"); P(page, "__potato.cut.setLang('ja')"); b2 = P(page, EL('b2')); assert b2['text'] == '새 대사' and b2['trf'] == 1 and b2['tv'] == 'ja', b2
     P(page, "__potato.cut.pick('b2')"); page.wait_for_selector('.vid-side >> text=아직 일본어 번역이 없어서'); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80)
-    opts = page.locator(SIDE + ' option').all_inner_texts(); assert opts[:2] == ['원문', '일본어 (2/3)'] and '영어' in opts, opts
+    opts = page.locator(SIDE + ' option').all_inner_texts(); assert opts[:2] == ['원문 (처음 쓴 대사)', '일본어 (2/3)'] and '영어' in opts, opts
     P(page, "(() => { const e = %s; e.text = 'JA새'; __potato.store.commit('시험: 고치기'); })()" % EL('b2')); assert P(page, "__potato.cutx.langs.hasLang(%s, 'ja')" % EL('b2'))
     P(page, "__potato.cut.setLang('src')"); b2 = P(page, EL('b2')); assert b2['text'] == '새 대사' and b2['tr'] == {'ja': 'JA새'} and 'trf' not in b2, b2
     # 일본어로 보는 중에 영어로 번역해도 원문에서 옮겨요. 일본어 번역은 그대로

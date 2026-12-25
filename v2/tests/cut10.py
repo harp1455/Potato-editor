@@ -265,7 +265,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); assert len([e for e in P(page, ELS) if e['type'] == 'panel']) == 1
     # 돌린 컷도 선으로 잘라요 (예전에는 건너뛰었어요)
     P(page, "(() => { const e = %s; delete e.layers; e.rot = 30; __potato.store.commit('시험'); __potato.cut.pick(null); })()" % EL('c1')); S2 = "[[250, 160], [350, 240], [220, 230], [380, 170]]"; before = P(page, RP % S2)
-    page.keyboard.press('Escape'); page.keyboard.press('k'); page.mouse.move(SX(300), SY(40)); page.mouse.down(); page.mouse.move(SX(300), SY(360), steps=6); page.mouse.up()
+    page.keyboard.press('Escape'); page.keyboard.press('s'); page.mouse.move(SX(300), SY(40)); page.mouse.down(); page.mouse.move(SX(300), SY(360), steps=6); page.mouse.up()
     ps = [e for e in P(page, ELS) if e['type'] == 'panel']; assert len(ps) == 2 and all(e.get('rot') == 30 for e in ps) and P(page, RP % S2) == before, ps
     page.keyboard.press('v'); page.keyboard.press('Control+z'); P(page, "(() => { const e = %s; e.rot = 0; __potato.store.commit('시험'); })()" % EL('c1'))
     # ---- CUT-M2: 빈 곳에 놓은 투명한 그림은 테두리·바탕 없는 컷이 돼요 (뒤가 비쳐요) ----
@@ -317,10 +317,10 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); page.keyboard.press('p'); page.mouse.move(SX(100), SY(900)); page.mouse.down(); page.mouse.move(SX(300), SY(950), steps=4); page.mouse.up(); d1 = SEL(); assert P(page, EL(d1) + ".type") == 'draw'
     page.fill('.vid-side input[aria-label="테두리"]', '4'); page.keyboard.press('Tab'); assert P(page, "__potato.settings.get('cutPen').ol") == 4
     page.keyboard.press('Escape'); P(page, "__potato.cut.pick(null)"); page.keyboard.press('p'); page.mouse.move(SX(100), SY(1050)); page.mouse.down(); page.mouse.move(SX(300), SY(1100), steps=4); page.mouse.up(); d2 = SEL(); assert d2 != d1 and P(page, EL(d2) + ".ol") == 4
-    page.keyboard.press('Escape'); page.keyboard.press('x'); page.wait_for_selector('.vid-side >> text=가리기 도구'); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'rect')
+    page.keyboard.press('Escape'); page.keyboard.press('k'); page.wait_for_selector('.vid-side >> text=가리기 도구'); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'rect')
     page.mouse.move(SX(450), SY(900)); page.mouse.down(); page.mouse.move(SX(600), SY(980), steps=3); page.mouse.up(); v1 = SEL(); assert P(page, EL(v1) + ".type") == 'cover'
     page.fill('.vid-side input[aria-label="세기"]', '44'); page.keyboard.press('Tab'); page.fill('.vid-side input[aria-label="부드럽게"]', '6'); page.keyboard.press('Tab')
-    page.keyboard.press('Escape'); P(page, "__potato.cut.pick(null)"); page.keyboard.press('x'); page.mouse.move(SX(450), SY(1050)); page.mouse.down(); page.mouse.move(SX(600), SY(1120), steps=3); page.mouse.up(); v2 = P(page, ELS + ".at(-1)")
+    page.keyboard.press('Escape'); P(page, "__potato.cut.pick(null)"); page.keyboard.press('k'); page.mouse.move(SX(450), SY(1050)); page.mouse.down(); page.mouse.move(SX(600), SY(1120), steps=3); page.mouse.up(); v2 = P(page, ELS + ".at(-1)")
     assert v2['id'] != v1 and v2['type'] == 'cover' and v2['str'] == 44 and v2['soft'] == 6, v2
     page.keyboard.press('Escape'); page.keyboard.press('v'); P(page, "__potato.settings.set('cutPen', {}); __potato.settings.set('cutCover', {})")
     # ---- CUT-6: 여럿을 고르면 오른쪽 칸이 모두에 들어가요. 값이 다르면 '여러 값'. 둘레 상자로 함께 키우고 돌려요 ----
@@ -431,7 +431,7 @@ with sync_playwright() as pw:
     assert d['type'] == 'draw' and len(ws) > 10 and all(len(q) == 3 for q in d['strokes'][0]) and ws[0] < max(ws) and ws[-1] < max(ws) * 0.5, ws   # 처음과 끝이 가늘어요
     s0 = P(page, "(__potato.settings.get('cutPen') || {}).size || 5"); page.keyboard.press(']'); assert P(page, "__potato.settings.get('cutPen').size") > s0; page.keyboard.press('['); assert P(page, "__potato.settings.get('cutPen').size") == s0
     # ---- CUT-16: 가리기 지우개(E)는 붓·네모 가리기와 자동 흰칠을 덜어 내요. 한 번 그은 것은 Ctrl+Z로 ----
-    page.keyboard.press('x'); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'brush'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'white')
+    page.keyboard.press('k'); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'brush'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'white')
     page.mouse.move(SX(150), SY(300)); page.mouse.down(); page.mouse.move(SX(650), SY(300), steps=8); page.mouse.up(); P(page, "__potato.cut.pick(null)"); page.wait_for_timeout(80)
     page.select_option('.vid-side select[aria-label="가릴 모양"]', 'rect'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'mosaic'); page.mouse.move(SX(150), SY(500)); page.mouse.down(); page.mouse.move(SX(650), SY(650), steps=4); page.mouse.up()
     P(page, """(async () => { const c = document.createElement('canvas'); c.width = 720; c.height = 1000; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(260, 760, 200, 200); const b = await new Promise(r => c.toBlob(r, 'image/png')), m = await __potato.store.addMedia(new File([b], 'cz.png', { type: 'image/png' }), null, { hidden: true }); await __potato.store.ensureBitmap(m.id); __potato.cut.addCz('q1', m.id); __potato.store.commit('시험: 흰칠'); __potato.cut.pick(null); })()""")
