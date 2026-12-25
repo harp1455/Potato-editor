@@ -188,7 +188,8 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); page.keyboard.press('Control+z')
     # 컷 자동 배치: 고른 그림 수만큼 컷이 나뉘고 그림이 채워져요
     mids = P(page, "__potato.state.project.media.filter(m => !m.hidden).slice(0, 3).map(m => m.id)"); assert len(mids) >= 2, mids
-    P(page, "(ids => { const B = __potato.picked; B.clear(); ids.forEach(i => B.add(i)); })(%s)" % mids); np = P(page, "(__potato.state.project.pages || []).length"); P(page, "__potato.run('cut.auto')")
+    P(page, "(ids => { const B = __potato.picked; B.clear(); ids.forEach(i => B.add(i)); })(%s)" % mids); np = P(page, "(__potato.state.project.pages || []).length"); P(page, "{ window.__ca = __potato.run('cut.auto'); }")
+    page.wait_for_selector('.dlg >> text=그림판에서 고친 그림이 있어요'); page.click('.dlg-foot >> text=원래 그림으로'); P(page, "window.__ca")   # 첫 그림판에 '네모 조각' 레이어가 보여서 고친 그림판이에요: 묻고, 원래 그림으로 (끝까지 써 보기 검증: 얹은 그림 레이어도 고친 것)
     pg2 = P(page, "__potato.state.project.pages.at(-1)"); assert P(page, "__potato.state.project.pages.length") == np + 1 and len(pg2['els']) == len(mids) and all(e['mediaId'] and e['w'] > 50 and e['h'] > 50 for e in pg2['els']) and max(e['y'] + e['h'] for e in pg2['els']) <= pg2['h'], pg2['els']
     page.keyboard.press('Control+z'); P(page, "__potato.picked.clear()")
     # 안 쓰는 그림 정리: 아무 데도 안 쓰는 보이지 않는 그림만 지우고, 쓰는 그림과 되돌리기에 필요한 그림은 그대로

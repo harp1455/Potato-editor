@@ -139,7 +139,11 @@ def s1(pw):
     page.click('.dlg-foot >> text=번호 붙여 새로'); wait_toast(page, '번호를 붙였어요')
     ok(files(page) == ['내 그림/가(2).png', '내 그림/가.png', '내 그림/잡음.png'] and read(page, '내 그림/가.png') == NAI, "번호 붙여 새로: 원래 파일은 그대로, '가(2).png'로", files(page))
     ok('Comment' in texts(read(page, '내 그림/가(2).png')), '새 파일에도 NAI 정보가 남아요')
-    # 다시 고치고 저장: 아직 덮어쓰기를 고르지 않았으니 또 물어요 → 덮어쓰기
+    # 다시 고치고 저장: '번호 붙여 새로'를 고른 그림판은 묻지 않고 그 '가(2).png'에 다시 써요 (저장할 때마다 (3)·(4)… 사본이 늘지 않게, 끝까지 써 보기 검증)
+    edit(page, '가'); clear_toasts(page); key(page, 'Control+s'); wait_toast(page, "그림 1장('가(2).png')")
+    ok(page.locator('.dlg').count() == 0 and files(page) == ['내 그림/가(2).png', '내 그림/가.png', '내 그림/잡음.png'] and read(page, '내 그림/가.png') == NAI, "번호 붙여 새로 뒤: 다음 저장은 묻지 않고 '가(2).png'에 (사본이 늘지 않아요)", files(page))
+    # 그 사본을 지우면 처음처럼 같은 이름을 보고 또 물어요 → 덮어쓰기
+    P(page, "delete FS['내 그림/가(2).png']")
     edit(page, '가'); clear_toasts(page); key(page, 'Control+s'); page.wait_for_selector('.dlg >> text=원래 파일을 덮어쓸까요?'); page.click('.dlg-foot >> text=덮어쓰기'); wait_toast(page, "그림 1장('가.png')")
     g = read(page, '내 그림/가.png'); ok(g != NAI and 'Comment' in texts(g) and P(page, STEALTH + "('내 그림/가.png')") is True, '덮어써도 NAI 정보(글자 칸·숨은 정보)는 남아요', texts(g))
     ok(P(page, "__potato.settings.get('imgSave').overOk") == ['over'], '같은 이름 덮어쓰기는 한 번 답하면 기억해요', P(page, "__potato.settings.get('imgSave')"))

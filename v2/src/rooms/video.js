@@ -806,7 +806,7 @@ function mvPresetDialog(s, scene, layer) {
     options=catalog();current=options[0];V.mvPreset=current.id;rebuild();
   };
   box.append(h('label.field',null,h('span.field-name',null,'프리셋'),choose), note, h('label.field',null,h('span.field-name',null,'글자 대상'),target),
-    h('p.panel-note',null,'장면 적용 위치: '+sceneLabel+'. 체크한 항목만 교체합니다. 원본 그림·문구·기존 글자의 위치와 크기는 유지합니다.'),
+    h('p.panel-note',null,'장면 적용 위치: '+sceneLabel+'. 체크한 항목만 바꿔요. 원래 그림·문구·있던 글자의 위치와 크기는 그대로 둬요.'),
     partBox, h('div.btn-row',null,
       h('button.btn.small',{onclick:()=>{PARTS.forEach(([p])=>available(p)&&check.add(p));refresh();}},'가능한 항목 모두'),
       h('button.btn.small',{onclick:()=>{check.clear();refresh();}},'선택 해제'),
@@ -899,8 +899,8 @@ function beatRows(PU,s,o) {
       h('p.panel-note',null,endless?'24fps 기준 '+row[2]+'프레임마다 되풀이돼요 · 현재 영상 '+fpsOf(s)+'fps.':
         '24fps 기준 '+(+len.toFixed(1))+'프레임 · 지연 포함 '+seconds.toFixed(2)+'초 · 현재 영상 '+fpsOf(s)+'fps. '+(end?'클립이 더 짧아 뒷부분이 잘려요.':'시작 지연 1f는 1/24초예요.')),
       h('div.btn-row',null,btn('이 구간 재생',()=>playSpan(o.t0,o.t0+o.dur)),btn('연출 끄기',()=>select(''))),
-      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 유지됩니다.'+(endless||has('S')?'':' 연출이 끝나면 마지막 움직임 그대로(퍼지던 글자는 더 퍼지고, 내려앉던 글자는 아래로) 아주 천천히 이어 가요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
-    ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 보간합니다.')])
+      h('p.panel-note',null,'연출을 켜면 기존 등장·반복·퇴장 효과는 잠시 쉬어요. 위치·크기 키와 카메라는 그대로예요.'+(endless||has('S')?'':' 연출이 끝나면 마지막 움직임 그대로(퍼지던 글자는 더 퍼지고, 내려앉던 글자는 아래로) 아주 천천히 이어 가요. 완전히 세우려면 잔움직임을 0으로 두세요.'))
+    ]:[h('p.panel-note',null,'처음과 끝을 다르게 움직여요. 24fps 기준 동작을 영상 설정에 따라 30·60fps로 사이를 메워 움직여요.')])
   ],!!row);
 }
 
@@ -921,11 +921,11 @@ function mvTextRows(PU,s,o) {
     pickOne('글자 채움 무늬',o.mvPattern||'',[['','단색'],['hatch','대각선']],v=>set('mvPattern',v)),
     num('글자 채움 진하기',Math.round((o.mvFill??1)*100),1,0,v=>set('mvFill',clamp(v,0,100)/100),'%'),
     num('글자 모션 프레임 간격',o.mvCadence??1,1,1,v=>set('mvCadence',clamp(Math.round(v),1,12)),'프레임'),
-    PU.tick('짧은 채움 강조',o.mvInkBeat,v=>set('mvInkBeat',v),'외곽선·빗금에서 밝은 채움으로 바뀌었다 돌아오는 한 번의 강조입니다.'),
+    PU.tick('짧은 채움 강조',o.mvInkBeat,v=>set('mvInkBeat',v),'외곽선·빗금에서 밝은 채움으로 바뀌었다 돌아오는 한 번의 강조예요.'),
     o.mvInkBeat?h('div.field-row',null,
       num('채움 강조 시작',o.mvBeatAt??6,1,0,v=>set('mvBeatAt',clamp(Math.round(v),0,3600)),'장'),
       num('채움 강조 길이',o.mvBeatFrames??8,1,1,v=>set('mvBeatFrames',clamp(Math.round(v),1,3600)),'장')):null,
-    h('p.panel-note',null,'프레임은 글자 클립 시작과 프로젝트 FPS 기준입니다. 모션 간격은 글자 애니메이션에만 적용됩니다.'),
+    h('p.panel-note',null,'프레임은 글자 클립 시작과 작업의 FPS가 기준이에요. 모션 간격은 글자 애니메이션에만 쓰여요.'),
   ],!!o.mvFlow||!!o.mvWeight);
 }
 
