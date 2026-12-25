@@ -246,7 +246,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % B['id'])
     assert P(page, HL) == hB and P(page, "__potato.settings.get('room')") == 'image'
     # 파일 메뉴와 이름 옆 단추의 최근 작업
-    page.click('.mb-item >> text=파일'); menu = page.locator('.menu').inner_text(); assert '최근 작업' in menu and '시험 웹툰' in menu and '바로 전 작업으로' in menu, menu
+    page.click('.mb-item >> text=파일'); page.hover('.menu-more >> text=최근 작업'); page.wait_for_selector('.menu-sub'); menu = page.locator('.menu-sub').inner_text(); assert '시험 웹툰' in menu and '바로 전 작업으로' in menu, menu   # 검수 24: 최근 작업은 '최근 작업 ▸' 안에
     page.keyboard.press('Escape'); page.click('.proj-btn'); page.click('.menu >> text=시험 웹툰'); page.wait_for_function("__potato.state.project.id === '%s'" % id0)
     assert P(page, HL) == hA
     # 손대지 않은 빈 작업은 다른 작업으로 떠나면 남지 않아요 (같은 이름의 빈 작업이 쌓이지 않게)

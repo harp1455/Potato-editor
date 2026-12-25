@@ -52,7 +52,10 @@ const ANY = new Set(['batch.stop']);
 export const blind = c => { const r = roomOf(c); return !!r && r !== settings.get('room') && !ANY.has(c.id); };
 export const canUse = c => !blind(c) && canRun(c);
 // 지금 못 쓰는 까닭 한 줄 (흐린 메뉴 줄·명령 찾기 줄에 마우스를 올리거나 골랐을 때 보여요). c.why = 먼저 할 일(글이나 함수). 다른 작업실 명령은 그 작업실을 알려요
-export const whyNot = c => { if (!c || canUse(c)) return ''; if (blind(c)) { const r = roomOf(c); return `${ROOM_NAMES[r] || r} 작업실에서 할 수 있어요`; } const w = typeof c.why === 'function' ? c.why() : c.why; return w || ''; };
+// c.why가 없으면 whyMore(c)가 지금 상태(그림판·보관함·페이지·장면이 비었는지 등)를 보고 알려요 (ui/whynot.js가 넣어요)
+let whyMore = null;
+export const setWhyMore = f => { whyMore = f; };
+export const whyNot = c => { if (!c || canUse(c)) return ''; if (blind(c)) { const r = roomOf(c); return `${ROOM_NAMES[r] || r} 작업실에서 할 수 있어요`; } const w = typeof c.why === 'function' ? c.why() : c.why; return w || (whyMore && whyMore(c)) || ''; };
 // 이 작업실에서는 못 하고 다른 작업실에서 하는 명령이면 그 작업실 (메뉴 끝의 '○○ 작업실에서 ▸'와 명령 찾기에 써요). c.homes = 하는 작업실 목록 (AI 명령 등)
 export const awayRoom = c => { const here = settings.get('room'), r = roomOf(c); if (r) return r !== here && !canUse(c) ? r : null; return c.homes && !c.homes.includes(here) ? c.homes[0] : null; };
 // 이름 없이 숨은 명령은 원래 명령의 '다른 키'예요 (Ctrl+Y = 다시 하기). 단축키 창은 원래 명령 줄에 함께 보여 줘요

@@ -10,6 +10,8 @@ import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy,
 import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js';
 import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
 import { menuOf, menusFor, aiCmds, subOf } from './ui/menus.js';
+import { whyNot } from './core/cmd.js';
+import './ui/whynot.js';   // 흐린 명령의 까닭: 명령마다 적지 않은 것은 지금 상태를 보고 알려요 (검수 57)
 import { PANELS } from './ui/panels.js';
 import { imageRoom, registerImageCmds, setMenuItem, openMedia, flatten } from './rooms/image.js';
 import { cutRoom, registerCutCmds, renderPage } from './rooms/cut.js';
@@ -89,7 +91,7 @@ function registerCmds() {
   addCmd({ id: 'view.full', title: '전체 화면', menu: '보기', keys: 'F11', checked: () => !!document.fullscreenElement, run: async () => { const T = window.__TAURI__; try { if (T && T.window) { const w = T.window.getCurrentWindow(); await w.setFullscreen(!(await w.isFullscreen())); } else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (_) { toast('전체 화면으로 바꾸지 못했어요.', 'err'); } } });
   addCmd({ id: 'help.guide', title: '사용법', menu: '도움말', keys: 'F1', run: helpDialog });
   addCmd({ id: 'help.changes', title: '업데이트 기록', menu: '도움말', run: () => { const u = 'https://github.com/harp1455/Potato-editor/releases', T = window.__TAURI__; if (T && T.opener && T.opener.openUrl) T.opener.openUrl(u); else window.open(u, '_blank', 'noopener'); } });
-  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
+  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', group: 'bin', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
   addCmd({ id: 'help.errors', title: '오류 기록…', menu: '도움말', words: '로그 log 에러 거절', run: errDialog });
   // 단추 달린 알림('그래도 새로 넣기' 등)에 키보드로 가요. 명령 찾기가 떠 있는 동안 알림은 기다려요 (검수 71)
   addCmd({ id: 'view.toastAct', title: '방금 뜬 알림의 단추로 가기', menu: null, words: '알림 단추 알림 버튼 토스트 그래도 새로 넣기 키보드 누르기', enabled: () => !!actToast(), run: focusActToast });
@@ -103,7 +105,7 @@ function registerCmds() {
     ['dup', '복제', { image: 'layer.dup', cut: 'cut.dup', video: 'video.dup' }], ['delete', '지우기', { image: () => (hasSel() ? 'sel.erase' : 'layer.delete'), cut: 'cut.delete', video: 'video.delete' }], ['all', '모두 고르기', { image: 'sel.all', cut: 'cut.selectAll', video: 'video.selectAll' }]];
   EDIT.forEach(([k, t, by]) => {
     const to = () => { const v = by[settings.get('room')]; return cmd(typeof v === 'function' ? v() : v) || null; };
-    addCmd({ id: 'edit.' + k, get title() { const c = to(); return c ? c.title : t; }, menu: '편집', group: 'clip', nopal: true, enabled: () => { const c = to(); return !!c && canRun(c); }, run: () => { const c = to(); if (c) run(c.id); }, showKeys: () => { const c = to(); return c ? keysOf(c.id) : ''; } });
+    addCmd({ id: 'edit.' + k, get title() { const c = to(); return c ? c.title : t; }, menu: '편집', group: 'clip', nopal: true, enabled: () => { const c = to(); return !!c && canRun(c); }, why: () => { const c = to(); return c ? whyNot(c) : '이 작업실에서는 쓰지 않아요'; }, run: () => { const c = to(); if (c) run(c.id); }, showKeys: () => { const c = to(); return c ? keysOf(c.id) : ''; } });   // why: 그 작업실 명령의 까닭 (검수 57)
   });
   // 포테 스튜디오: 이미지 작업실의 Ctrl+D는 고르기 풀기만 (포토샵처럼, 비교표 확정). 레이어 복제는 Ctrl+J
   // 긴 메뉴는 같은 갈래를 옆으로 펼치는 작은 메뉴(▸)로 접어요 (720px 화면에서도 메뉴가 거의 다 보이게). 작업실이 이미 접어 둔 것은 그대로
@@ -182,7 +184,7 @@ const outCmd = () => { const id = OUT[roomOf().id]; return id ? cmd(id) : null; 
 function exportNow() { const c = outCmd(); if (c && canRun(c)) run(c.id); else toast('지금은 내보낼 것이 없어요.'); }
 const LAST = new Set(['packs']);
 const FIRST = { '컷': ['page', undefined, 'split', 'bubble'] };
-const JOIN = new Set(['naiinfo', 'rig', 'gemini']);   // 작은 메뉴(▸) 하나뿐인 묶음끼리는 줄을 긋지 않아요 (AI 메뉴가 720px 화면에 들어가게)   // 메뉴마다 먼저 보일 묶음 (컷: 페이지·컷 나누기·말풍선을 위에. 화면·AI는 그 아래)
+const JOIN = new Set(['naiinfo', 'rig', 'gemini', 'canvas', 'bin', 'r2', 'import']);   // 작은 메뉴(▸) 하나뿐인 묶음끼리는 줄을 긋지 않아요 (AI 메뉴가 720px 화면에 들어가게. 파일 메뉴의 그림판·보관함 관리, R2·백업도 한 덩어리로)   // 메뉴마다 먼저 보일 묶음 (컷: 페이지·컷 나누기·말풍선을 위에. 화면·AI는 그 아래)
 // 메뉴 줄 만들기: 같은 묶음(group)은 처음 나온 자리에 모아요 (여러 작업이 차례로 명령을 넣어도 묶음이 흩어지지 않게).
 // 같은 c.sub 이름의 명령은 옆으로 펼치는 작은 메뉴 하나에 모아요 (처음 나온 자리에, 묶음이 바뀌면 줄을 그어요)
 function menuRows(list) {
@@ -191,7 +193,7 @@ function menuRows(list) {
   list.map((c, i) => [c, i]).sort((a, b) => gi.get(a[0].group) - gi.get(b[0].group) || a[1] - b[1]).forEach(([c]) => {
     const cs = subOf(c), sub = cs && items.find(x => x.subOf === cs);
     if (sub) { if (sub.g !== c.group) sub.sub.push('-'); sub.g = c.group; sub.sub.push(cmdItem(c)); return; }
-    if (items.length && c.group !== g && !(JOIN.has(c.group) && JOIN.has(g))) items.push('-'); g = c.group; items.push(cs ? { label: cs, subOf: cs, g: c.group, sub: [cmdItem(c)] } : cmdItem(c)); if (c.id === 'file.projects') items.push(...recentItems(5)); });
+    if (items.length && c.group !== g && !(JOIN.has(c.group) && JOIN.has(g))) items.push('-'); g = c.group; items.push(cs ? { label: cs, subOf: cs, g: c.group, sub: [cmdItem(c)] } : cmdItem(c)); if (c.id === 'file.nextProject' && cs) items[items.length - 1].sub.push(...recentItems(5).slice(1).flatMap((x, i) => (i ? [x] : ['-', x]))); });   // 최근 작업은 '최근 작업 ▸' 안에 (작업이 많아도 파일 메뉴가 길어지지 않게)
   return items;
 }
 // 지금 작업실 것과 어디서나 쓰는 것을 보여 주고, 다른 작업실에서만 하는 명령(여기서는 꺼진 것)은 끝의 '○○ 작업실에서 ▸'로 접어요 (8.x처럼 메뉴가 작업실에 맞게 짧아요)
@@ -315,7 +317,7 @@ function helpSections() {
       ['그림 넣기', '그림이나 폴더를 창에 끌어다 놓거나, 파일 메뉴의 그림 열기·폴더째 넣기를 써요. 넣은 그림은 왼쪽 보관함에 이름의 숫자 차례(1, 2, 10)로 모여요.'],
       ['작업실', '위쪽 단추나 Alt+숫자로 ' + shownRooms().map(r => `${r.title}(${ROOM_KEY[r.id]})`).join(', ') + ' 작업실을 오가요.'],
       ['명령 찾기', `${K('view.palette')}를 누르고 하고 싶은 일을 적으면 어느 메뉴에 있든 바로 찾아요.`],
-      ['메뉴', `메뉴는 지금 작업실에 맞게 바뀌어요. ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요(마우스를 올리거나 →로 열고, ←나 Esc로 닫아요). 다른 작업실에서만 하는 명령은 메뉴 맨 아래 '○○ 작업실에서 ▸'에 꺼진 채 있어요(그 작업실로 가서 써요. 그 키도 그 작업실에서만 들어요). 메뉴는 메뉴 줄 바로 아래에 열리고, 길면 그 안에서 굴려요. 파일 메뉴의 R2 일과 그림판 관리(새 빈 그림판·복제·지우기)는 'R2 ▸'·'그림판 관리 ▸' 작은 메뉴에 모여 있어요. 흐리게 꺼진 줄에 마우스를 올리면(명령 찾기에서는 골라 Enter를 누르면) 먼저 할 일을 알려 줘요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
+      ['메뉴', `메뉴는 지금 작업실에 맞게 바뀌어요. ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요(마우스를 올리거나 →로 열고, ←나 Esc로 닫아요). 다른 작업실에서만 하는 명령은 메뉴 맨 아래 '○○ 작업실에서 ▸'에 꺼진 채 있어요(그 작업실로 가서 써요. 그 키도 그 작업실에서만 들어요). 메뉴는 메뉴 줄 바로 아래에 열리고, 길면 그 안에서 굴려요. 파일 메뉴의 R2 일, 그림판 관리(새 빈 그림판·복제·닫기), 보관함 관리(찾기·새 폴더·폴더째 저장·NAI 정보 지우기·차례·안 쓰는 그림 정리), 최근 작업(바로 전 작업으로)은 'R2 ▸'·'그림판 관리 ▸'·'보관함 관리 ▸'·'최근 작업 ▸' 작은 메뉴에 모여 있어요. 흐리게 꺼진 줄에 마우스를 올리면(명령 찾기에서는 골라 Enter를 누르면) 먼저 할 일을 알려 줘요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
       ['저장', `작업은 저절로 저장돼요. 이미지 작업실에서 고친 그림은 ${K('file.saveChanged')}로 고른 폴더에 그림 파일로 저장해요(아래 그림판 저장). 작업을 파일로 따로 남기거나 다른 컴퓨터로 옮기려면 파일 메뉴의 이 작업 백업을 써요.`],
       ['단축키', '이 창 아래의 단축키 보기(도움말 메뉴의 단축키 보기·바꾸기)에서 작업실마다 묶어 보고 바꿔요. 같은 키라도 작업실이 다르면 따로 쓰고, 지금 작업실 것이 먼저예요. 한글 자판으로 둔 채 눌러도 단축키가 들어요(글자 칸에 적는 동안은 빼고요).'],
       ['HTML판과 설치판', app ? '지금은 설치판이에요. 브라우저가 가져가는 키가 없어서 Ctrl+Tab으로 작업을 바꿔요.' : `지금은 HTML판이에요. 브라우저가 Ctrl+W·Ctrl+Tab 같은 키를 먼저 가져가서 작업 바꾸기는 ${K('file.nextProject')}, 자동 흰칠은 ${K('ai.censor')}예요. 설치판은 작업 바꾸기가 Ctrl+Tab이에요.`]]],
@@ -339,8 +341,8 @@ function helpSections() {
       ['찾기와 거르기', `${K('bin.find')}(어느 작업실에서든)나 보관함 위쪽 찾기 칸에 적으면 그림 이름·폴더 이름·그림에 든 NAI 프롬프트에서 찾아요. 여러 낱말을 적으면 모두 들어간 그림만, 태그처럼 찾으려면 쉼표로 나눠요(blue eyes, smile). 밑줄은 띄어쓰기로 봐요. ↓나 Enter는 찾은 첫 그림으로 가고, Esc는 적은 말을 지워요. 옆의 거르기(깔때기) 단추로 NAI 정보 있는 그림·사용 중인 그림·안 쓰는 그림·새로 온 그림(NEW)만 봐요. 찾는 동안 Ctrl+A와 '모두 고르기'는 보이는 그림만 골라요. 예전에 넣은 그림의 프롬프트는 쉬는 틈에 읽어요.`],
       ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 미리 보기 오른쪽 위의 주황 점은 NAI 정보(프롬프트)가 든 그림이에요.'],
       ['빼기', `쓰는 그림을 빼면 쓰는 곳을 모두 세어서, 보관함에서만 뺄지 쓰는 곳에서도 지울지 물어요(그림판 레이어, 컷, 스티커, 영상 장면과 묶은 움직임 장면의 장, 장면 위에 얹은 그림, 움직임 장면의 원본, 일괄 처리 '내 방법'). 움직임 장면에서는 그 장만 빠져요. 쓰는 곳에서도 지웠으면 어느 작업실에서든 ${K('edit.undo')} 한 번에 그림판·컷·장면까지 모두 돌아와요. 그 뒤에 그 그림판·컷·영상을 또 고쳤으면 무엇을 먼저 되돌릴지 알려 줘요(한 곳만 돌아오지 않게).`],
-      ['NAI 정보', "PNG 글자 칸뿐 아니라 투명도 끝 비트에만 숨은 정보(다른 프로그램을 거친 NAI 그림)도 알아보고 점으로 표시해요. NAI 그림에서 만든 조각·고침 그림도 같아요. 예전에 넣은 그림은 작업을 열면 뒤에서 다시 살펴요. 우클릭이나 파일 메뉴의 'NAI 정보 지우기'는 보관함의 파일에서 지워서 되돌리기로 돌아오지 않고, 찾기에 쓰려고 적어 둔 프롬프트도 같이 지워요(복제한 작업 것까지)."],
-      ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요. R2로 올릴 때도 처음엔 지우기예요. 예전에 올린 그림은 파일 메뉴의 'R2에서 프롬프트가 남은 그림 찾기…'로 폴더째 살펴보고 그 자리에서 지울 수 있어요."],
+      ['NAI 정보', "PNG 글자 칸뿐 아니라 투명도 끝 비트에만 숨은 정보(다른 프로그램을 거친 NAI 그림)도 알아보고 점으로 표시해요. NAI 그림에서 만든 조각·고침 그림도 같아요. 예전에 넣은 그림은 작업을 열면 뒤에서 다시 살펴요. 우클릭이나 파일 → '보관함 관리 ▸'의 'NAI 정보 지우기'는 보관함의 파일에서 지워서 되돌리기로 돌아오지 않고, 찾기에 쓰려고 적어 둔 프롬프트도 같이 지워요(복제한 작업 것까지)."],
+      ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요. R2로 올릴 때도 처음엔 지우기예요. 예전에 올린 그림은 파일 → 'R2 ▸'의 'R2에서 프롬프트가 남은 그림 찾기…'로 폴더째 살펴보고 그 자리에서 지울 수 있어요."],
       ['차례와 정리', '위쪽 차례 단추로 이름 차례·넣은 차례·큰 그림부터 바꿔요. 보관함에서 뺀 그림의 파일은 되돌리기가 끝난 뒤(다음에 켤 때) 저장 공간에서 지워져요.'],
       ["같은 그림 알림", "보관함에 그림을 넣을 때(파일 고르기, 끌어 놓기, 폴더, ZIP, R2에서 가져오기) 이미 보관함에 있는 그림과 내용이 똑같은 파일이 있으면 '이미 보관함에 있는 그림 N장이 있어요'라고 한 번만 물어요. 파일 이름이 달라도 내용이 같으면 알아봐요. '건너뛰기'(기본, Enter)를 누르면 그 그림은 넣지 않고 보관함에 있던 그림을 골라 반짝여 보여 줘요. 하나 더 두고 싶으면 '그래도 넣기'를 눌러요. 이미지 작업실에서 그림을 열거나 컷·영상 작업실에 놓을 때는 묻지 않고, 이름까지 같은 그림이 보관함에 있으면 그 그림을 그대로 써요. 알림의 '그래도 새로 넣기'로 따로 넣을 수도 있어요."],
       ["R2에 올릴 그림 준비", "파일 메뉴의 'R2 ▸'에 있는 'R2로 배포…'와 '이미지 코드 폴더 정리'의 ③ R2에 올리기에서 '올릴 그림 형식'을 WebP로 고르면 올릴 때 한 번에 WebP로 바꿔요(화질은 처음 90). WebP로 바꾸면 오히려 커지는 그림(작은 그림·색이 적은 PNG)은 원래 형식 그대로 올리고 줄에 적어 둬요. '긴 쪽 줄이기'로 2048·1536·1024를 고르면 그보다 큰 그림만 비율을 지켜 줄이고, 줄인 뒤 크기를 줄에 적어요. 프롬프트 지우기는 'NAI 정보' 설정을 따라요. 투명한 곳은 그대로이고, 움직이는 그림(GIF·움직이는 WebP)은 바꾸지 않고 그대로 올려요. 이미 작은 WebP도 그대로 둬요. 일괄 처리에서 용량을 맞춘 그림은 다시 굽지 않고 맞춘 그대로 올려요. '무엇이 올라가는지 보기'에서 올릴 그림 크기가 얼마나 줄지 어림해 보여 주고, 다 올린 뒤에는 실제로 올린 크기를 보여 줘요. 고른 값은 다음에도 그대로예요."],
@@ -355,7 +357,7 @@ function helpSections() {
       ['고르기', '네모·동그라미·올가미·마법봉·마법 붓·AI로 고르기. Shift는 더하기, Alt는 빼기예요. 고르는 도구 위쪽 줄에서 경계 흐림을 정하면 새 레이어로·지우기·복사·모자이크·흐리게·가림막의 가장자리가 그만큼 부드러워져요.'],
       ['고른 곳에 하는 일', '고르기 메뉴에서 새 레이어로, 지우기, 흐리게, 모자이크, 색 채우기, 그림판 자르기, 가림막.'],
       ['복사·붙여넣기', 'Ctrl+C·X·V로 고른 레이어를, 고른 곳이 있으면 그 조각을 복사해요. 다른 탭에 붙이면 같은 자리에 들어가요. 고른 곳이 있을 때 Delete는 그곳만 지우고, Esc는 고르기를 풀어요.'],
-      ['기본 편집', `새 빈 레이어(${K('layer.new')}, 레이어 칸의 + 단추)는 고른 레이어 바로 위에 투명한 그리기 레이어를 만들어요. 붓·채우기·가리기 붓은 고른 그리기 레이어에 그려요. 채우기(페인트통, ${K('tool.fill')})는 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채우고, ${K('layer.fillColor')}은 고른 곳(없으면 그림판 전체)을 채워요. 파일 메뉴의 새 빈 그림판(${K('canvas.new')})으로 크기와 바탕을 정해 빈 그림판을 만들어요. 레이어 메뉴에 그림판 전체 좌우·위아래 뒤집기, 레이어 맨 위로(${K('layer.top')})·맨 아래로(${K('layer.bottom')})가 있어요. 클리핑(${K('layer.clip')})을 켠 레이어는 바로 아래 레이어가 그려진 곳에만 보여서, 삐져나오지 않게 색이나 그림자를 입힐 수 있어요. 투명 잠금(${K('layer.lockA')})을 켠 그리기 레이어는 이미 그려진 곳에만 칠해져요. 그라디언트(${K('tool.gradient')})는 끌어서 색이 서서히 바뀌게 칠해요. 붓과 지우개의 '손떨림 보정'을 올리면 선이 매끈해지고, 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.`],
+      ['기본 편집', `새 빈 레이어(${K('layer.new')}, 레이어 칸의 + 단추)는 고른 레이어 바로 위에 투명한 그리기 레이어를 만들어요. 붓·채우기·가리기 붓은 고른 그리기 레이어에 그려요. 채우기(페인트통, ${K('tool.fill')})는 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로 채우고, ${K('layer.fillColor')}은 고른 곳(없으면 그림판 전체)을 채워요. 파일 → '그림판 관리 ▸'의 새 빈 그림판(${K('canvas.new')})으로 크기와 바탕을 정해 빈 그림판을 만들어요. 레이어 메뉴에 그림판 전체 좌우·위아래 뒤집기, 레이어 맨 위로(${K('layer.top')})·맨 아래로(${K('layer.bottom')})가 있어요. 클리핑(${K('layer.clip')})을 켠 레이어는 바로 아래 레이어가 그려진 곳에만 보여서, 삐져나오지 않게 색이나 그림자를 입힐 수 있어요. 투명 잠금(${K('layer.lockA')})을 켠 그리기 레이어는 이미 그려진 곳에만 칠해져요. 그라디언트(${K('tool.gradient')})는 끌어서 색이 서서히 바뀌게 칠해요. 붓과 지우개의 '손떨림 보정'을 올리면 선이 매끈해지고, 펜 태블릿은 누르는 힘에 따라 굵기가 바뀌어요.`],
       ['색 고르기', `붓·도형·채우기·그라디언트 도구의 위쪽 줄에서 '색…'을 누르거나 ${K('tool.colors')}를 누르면 색 고르기 창이 열려요. 무지개 띠에서 색을 고르고 네모에서 밝기와 선명함을 맞춰요. 최근에 쓴 색과 색 견본도 여기서 꺼내고, ${K('tool.swapColors')}로 지금 색과 바탕색을 서로 바꿔요. 창은 띄워 둔 채로 그릴 수 있어요.`],
       ['붓 종류', "붓 도구의 위쪽 줄에서 '딱딱한 붓 ▾'을 누르면 부드러운 붓(가장자리가 흐려요)과 에어브러시(지나갈수록, 머물수록 쌓여요)로 바꿀 수 있어요. 펜 태블릿을 쓰면 누르는 힘으로 굵기와 진하기가 바뀌게 켤 수 있어요. 마음에 드는 붓은 이름을 적어 '내 붓'으로 담아 둬요. 지우개도 '부드럽기'를 올리면 가장자리가 부드럽게 지워져요."],
       ['여러 색 그라디언트', "그라디언트 도구에서 '여러 색…'을 누르면 색을 셋 넘게 넣고, 색마다 자리와 진하기를 정할 수 있어요. 무지개·노을 같은 미리 만든 것을 고르거나, 만든 것을 '내 그라디언트'로 담아 둬요. '두 색으로'를 누르면 시작 색과 끝 색만 쓰는 모양으로 돌아가요."],
@@ -363,7 +365,7 @@ function helpSections() {
       ['채우기의 틈 막기·참고할 곳', "선이 살짝 끊겨 색이 새어 나가면 채우기 도구 위쪽 줄의 '틈 막기'를 켜 보세요. '참고할 곳'을 '선화 레이어'로 두면 색을 칠한 뒤에도 선만 보고 채워요. 선이 그려진 레이어를 고르고 레이어 메뉴의 '선화 레이어로 쓰기'를 누르면 선화로 정해져요."],
       ['자유 변형', `${K('layer.warp')}를 누르면 레이어의 네 모서리를 따로 끌어 비틀거나, '원근'을 골라 멀어지는 것처럼 기울여요. Enter로 적용하고 Esc로 그만둬요. 글자·말풍선·도형은 적용하면 그림이 되고, ${K('edit.undo')}로 되돌릴 수 있어요.`],
       ['좌우 대칭·자', `붓과 지우개의 위쪽 줄 '대칭·자 ▾'에서 '좌우 대칭'(${K('tool.sym')})을 켜면 그림판 가운데 선 맞은편에도 똑같이 그려져요. '자'를 가로·세로나 45도씩으로 두면 끄는 방향으로 선이 곧게 그어져요. 좌우 대칭은 딱딱한 붓과 지우개에서 돼요.`],
-      ['PSD 열기와 내보내기', "포토샵 파일(PSD)을 그림처럼 열거나 끌어다 놓으면 레이어·묶음·불투명도·섞는 법·클리핑이 그대로 들어온 새 그림판이 열려요. 글자·스마트 오브젝트는 그림으로 들어오고, 그림이 없는 보정 레이어는 건너뛰어요. 파일 메뉴 '여러 크기로 내보내기·PSD ▸'의 'PSD로 내보내기 (레이어째)'나 내보내기 창의 '레이어째 PSD로 내보내기'를 누르면 레이어를 합치지 않고 저장해요. 16비트·CMYK 파일과 PSB는 열 수 없어요."],
+      ['PSD 열기와 내보내기', "포토샵 파일(PSD)을 그림처럼 열거나 끌어다 놓으면 레이어·묶음·불투명도·섞는 법·클리핑이 그대로 들어온 새 그림판이 열려요. 글자·스마트 오브젝트는 그림으로 들어오고, 그림이 없는 보정 레이어는 건너뛰어요. 파일 메뉴 'PSD 열기·내보내기, 여러 크기로 내보내기 ▸'의 'PSD로 내보내기 (레이어째)'나 내보내기 창의 '레이어째 PSD로 내보내기'를 누르면 레이어를 합치지 않고 저장해요. 16비트·CMYK 파일과 PSB는 열 수 없어요."],
       ['레이어 정리', '레이어 목록에서 Ctrl을 누르고 누르면 여러 개, Shift는 이어서 골라요. 그림판에서는 Shift를 누르고 눌러 여러 개를 골라 같이 옮겨요. 줄을 끌어 순서를 바꾸고, 아래 칸에서 불투명도·섞는 법·아래와 합치기·모두 합치기를 해요. 오른쪽 단추로 이름 바꾸기·숨기기·잠그기·그림판에 맞추기도 돼요. 레이어가 많아도 끌거나 붓으로 그리는 동안은 그림판만 다시 그려서 부드럽게 움직이고, 레이어·속성 패널은 손을 떼면 바뀌어요.'],
       ['레이어 묶기', `레이어를 여러 개 골라 ${K('layer.group')}로 묶어요(풀기는 ${K('layer.ungroup')}). 그림판에서 누르면 묶음째 골라져 같이 움직이고, 하나만 고르려면 Alt를 누르고 눌러요. 레이어 목록에서 묶음을 접고 펴고, 묶음째 숨기기·잠그기·불투명도를 바꿔요. 줄을 묶음 안으로 끌어 넣을 수도 있어요.`],
       ['글자', '글자 도구(T)로 그림을 누르면 그 자리에 바로 적어요. 넣은 글자는 다시 누르거나 두 번 누르면(Enter도) 그 자리에서 고치고, 모서리를 끌어 키우면 또렷하게 다시 그려요. 네온·자막 띠·금빛·효과음 같은 모양과 글꼴·테두리·후광·그림자는 위쪽 줄과 속성 탭에서 바꿔요. 글자의 일부를 지우거나 뒤틀면 그림이 되고, Ctrl+Z로 다시 글자로 돌아와요.'],
@@ -735,7 +737,7 @@ async function projectsDialog() {
     const q = find.value.trim().toLowerCase(), all = await mru(), ps = q ? all.filter(p => p.name.toLowerCase().includes(q)) : all;
     list.replaceChildren(...ps.map(row));
     if (!ps.length) list.append(h('p.empty', null, all.length ? '그 이름의 작업이 없어요.' : '저장된 작업이 아직 없어요. 그림을 넣거나 고치면 저절로 저장돼요.'));
-    if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(u => { if (u && u.usage != null) use.textContent = `작업 ${all.length}개 · 이 컴퓨터의 저장 공간 ${mbText(u.usage)} 쓰는 중${u.quota ? `, 남은 공간 약 ${mbText(Math.max(0, u.quota - u.usage))}` : ''}. 안 쓰는 그림은 파일 메뉴의 '안 쓰는 그림 정리'로 비워요.`; }).catch(() => {});
+    if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(u => { if (u && u.usage != null) use.textContent = `작업 ${all.length}개 · 이 컴퓨터의 저장 공간 ${mbText(u.usage)} 쓰는 중${u.quota ? `, 남은 공간 약 ${mbText(Math.max(0, u.quota - u.usage))}` : ''}. 안 쓰는 그림은 파일 → '보관함 관리 ▸'의 '안 쓰는 그림 정리'로 비워요.`; }).catch(() => {});
   };
   draw();
 }

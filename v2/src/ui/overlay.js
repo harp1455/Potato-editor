@@ -15,7 +15,8 @@ function fillMenu(m, items) {
     if (it === '-') return m.append(h('div.menu-sep'));
     if (it.head) return m.append(h('div.menu-head', null, it.head));
     if (it.sub) {   // 마우스를 올리거나 누르면 펼쳐져요. 키보드는 → 나 Enter로 열고 ← 로 닫아요
-      const b = h('button.menu-item.menu-more' + (it.peek ? '.menu-away' : ''), { role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false', disabled: !it.peek && !it.sub.some(x => x.run && !x.disabled), onclick: () => subMenu(m, b, it.sub, true), onpointerenter: () => subMenu(m, b, it.sub) },
+      const off = !it.peek && !it.sub.some(x => x.run && !x.disabled), why = off ? (it.sub.find(x => x.why) || {}).why : '';   // 다 꺼진 작은 메뉴도 마우스를 올리면 먼저 할 일을 알려요 (검수 57)
+      const b = h('button.menu-item.menu-more' + (it.peek ? '.menu-away' : ''), { role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false', disabled: off, title: why || null, onclick: () => subMenu(m, b, it.sub, true), onpointerenter: () => subMenu(m, b, it.sub) },
         h('span.menu-check'), h('span.menu-label', null, it.label), h('span.menu-keys', null, '▸'));
       return m.append(b);
     }

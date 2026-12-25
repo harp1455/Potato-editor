@@ -471,7 +471,9 @@ export function r2Deploy(init = {}) {
   const goBtn = h('button.btn.primary', { 'data-act': 'go', onclick: () => step() });
   // 올리는 중에만 닫기를 막아요. 그 밖에는 ×·Esc·'닫기'로 닫혀요 (바깥을 잘못 눌러 계획이 사라지지는 않게)
   const busyNow = () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } };
-  const d = dialog({ title: B ? `R2로 배포 (${B.label || '일괄 처리 결과'})` : 'R2로 배포', wide: true, outside: false, guard: busyNow, body, buttons: [{ label: '닫기', run: busyNow }, { label: '', run: () => false }] });
+  // 처리 뒤 바로 배포인데 계획을 세우는 중에 창을 닫으면 올리지 않고 멈춰요 (창이 없는데 몰래 올리지 않게), 그리고 그렇다고 알려요
+  const onClose = () => { if (auto) { auto = false; toast('창을 닫아서 바로 배포를 멈췄어요. R2에는 아무것도 올리지 않았어요.'); } };
+  const d = dialog({ title: B ? `R2로 배포 (${B.label || '일괄 처리 결과'})` : 'R2로 배포', wide: true, outside: false, guard: busyNow, onClose, body, buttons: [{ label: '닫기', run: busyNow }, { label: '', run: () => false }] });
   d.el.classList.add('r2-dlg'); d.el.querySelector('.dlg-foot .btn:last-child').replaceWith(goBtn); goBtn.focus();   // 처음 고른 단추는 주 단추
   const tell = (t, kind = '') => { stat.textContent = t; stat.className = 'dlg-text r2-status' + (kind ? ' ' + kind : ''); };
   const keepOpt = () => settings.set('r2DeployOpt', Object.fromEntries(['copyRest', 'noExt', 'clash', 'meta', 'q', 'manifest', 'backup', 'checkUrl'].map(k => [k, O[k]])));
@@ -560,8 +562,12 @@ export function r2Deploy(init = {}) {
     toast(`보류된 그림 ${picked.size}장을 보관함에서 골랐어요. 일괄 처리의 대상을 '보관함에서 고른 그림'으로 하면 그것만 다시 처리해요.`);
   }
   async function makePlan() {
+    // 창을 닫으면 계획 세우기도 멈춰요: 진행 글을 쓸 때마다 보고, 닫혔으면 멈춤 오류로 빠져나가요 (R2에서 받기·WebP로 바꿔 보기를 더 하지 않게)
+    const live = () => { if (!d.el.isConnected) { const e = new Error('창을 닫았어요'); e.kind = 'stop'; throw e; } };
+    const tell = (t, k = '') => { live(); stat.textContent = t; stat.className = 'dlg-text r2-status' + (k ? ' ' + k : ''); };
     if (O.mode !== 'over') { const bad = clashWithSource(O.src, O.dst); if (bad) { tell(bad, 'err'); auto = false; return; } }
     if (!client) { client = await getClient(O.pf); if (!client) return; }
+    if (!d.el.isConnected) return;
     goBtn.disabled = true; tell('R2의 원본 폴더와 대상 폴더를 살펴보는 중이에요.');
     try {
       const objects = await client.listAll(O.src, { onPage: n => tell(`원본 폴더를 살펴보는 중이에요. ${n}개`) }), there = O.mode === 'over' ? objects : await client.listAll(O.dst, { onPage: n => tell(`대상 폴더를 살펴보는 중이에요. ${n}개`) });
@@ -615,7 +621,7 @@ export function r2Deploy(init = {}) {
       est = auto ? null : 'wait'; draw();
       if (!auto) { const mine0 = rows; estimate(deployItems(rows, edited), { stop: () => rows !== mine0 || phase !== 'plan' || !d.el.isConnected }).then(x => { if (rows === mine0) { est = x; draw(); } }).catch(() => { est = null; draw(); }); }   // 멈췄으면(올리기를 시작함) 어림 줄은 비워요
       if (auto) { auto = false; if (!c.hold && !c.overOther && O.mode !== 'over' && c.put + c.copy) start(true); else if (c.put + c.copy || c.hold) tell('바로 배포하지 않고 멈췄어요. 보류나 덮어쓰기가 있어서 한 번 보고 시작해 주세요.', 'err'); }   // 지난번에 내가 올린 파일을 새 처리본으로 바꾸는 것은 물어보지 않아요   // 처리 뒤 바로 배포: 걸리는 것이 없을 때만
-    } catch (e) { tell(say(e), 'err'); goBtn.disabled = false; auto = false; }
+    } catch (e) { if (!d.el.isConnected) { auto = false; return; } tell(say(e), 'err'); goBtn.disabled = false; auto = false; }   // 창을 닫아 멈췄으면 조용히 끝내요 (바로 배포도 하지 않아요)
   }
   async function start(again) {   // again = 실패한 것만 다시 (덮어쓰기는 처음에 이미 물었어요)
     const n = planCount(rows);
