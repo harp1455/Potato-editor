@@ -168,7 +168,7 @@ with sync_playwright() as pw:
     P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); hush(page)
     # 이 키로 받아쓰기 모델을 못 쓰면(404) 그 키로는 예전 방식만, 키를 바꾸면 다시 받아쓰기 모델로
     P(page, "STT.status = 404; SENT.length = 0"); P(page, AC + ".autoCaps({ t0: 0, t1: 4, src: 'ko' })")
-    ok('이 키에서 그 모델을 찾지 못했어요' in toasts(page) and '(Gemini 3.8 Flash 모델)' in toasts(page), '받아쓰기 모델이 없으면 예전 방식으로 하고 모델 이름으로 알려요', toasts(page))
+    ok('이 키에서 그 모델을 찾지 못했어요' in toasts(page) and '예전 방식인 Gemini 3.8 Flash 모델로' in toasts(page), '받아쓰기 모델이 없으면 예전 방식으로 하고 모델 이름으로 알려요', toasts(page))
     page.keyboard.press('Control+z'); hush(page); P(page, "SENT.length = 0"); P(page, AC + ".autoCaps({ t0: 0, t1: 4, src: 'ko' })")
     ok(not [x for x in P(page, "SENT") if x['u'].endswith('/interactions')], '같은 키로는 못 쓰는 받아쓰기 모델에 다시 보내지 않아요')
     page.keyboard.press('Control+z'); hush(page); P(page, "STT.status = 200; __potato.settings.set('apiKey', 'good2'); SENT.length = 0"); P(page, AC + ".autoCaps({ t0: 0, t1: 4, src: 'ko' })")
