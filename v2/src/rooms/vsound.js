@@ -4,6 +4,7 @@ import { h, clamp } from '../ui/dom.js';
 import { state, commit, idb } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
 import { dialog, toast, busy } from '../ui/overlay.js';
+import { withJo } from '../core/josa.js';
 
 let R = null;   // 작업실이 건네준 것 { V, inRoom, seqOf, total, picks, curItem, audioBuffer, focusItem, maxDur, tracksOf, ownTracks }
 export const soundInit = api => { R = api; };
@@ -28,11 +29,11 @@ export async function soundCheck(blob) {
   } catch (_) { return null; }
 }
 // 열 수 없는 소리 파일 알림 (오류 기록에도 남아요)
-export const badSounds = L => L.length && toast(`${L.slice(0, 3).map(x => `'${x}'`).join(', ')}${L.length > 3 ? ` 외 ${L.length - 3}개` : ''}은 열 수 없는 소리 파일이라 넣지 않았어요. 고장 났거나 이 컴퓨터가 모르는 형식이에요. mp3·wav·m4a 파일로 다시 넣어 주세요.`, 'err');
+export const badSounds = L => L.length && toast(`${withJo(`${L.slice(0, 3).map(x => `'${x}'`).join(', ')}${L.length > 3 ? ` 외 ${L.length - 3}개` : ''}`, '은/는')} 열 수 없는 소리 파일이라 넣지 않았어요. 고장 났거나 이 컴퓨터가 모르는 형식이에요. mp3·wav·m4a 파일로 다시 넣어 주세요.`, 'err');
 // MP4로 내보낸 뒤 알림 끝에 붙는 소리 말 (검수 14: 실제로 섞인 소리가 없어도 '소리도 넣었어요'라고 하던 것)
 // mix = 섞을 때 센 것 { n(섞인 소리 수), bad(열 수 없던 소리 파일 이름) }, audio = 섞은 소리(없으면 null), noAudio = 저장 도구가 소리를 못 넣었는지
 export function soundNote(mix, audio, noAudio) {
-  const bad = (mix && mix.bad) || [], badT = bad.length ? `'${bad[0]}'${bad.length > 1 ? ` 외 ${bad.length - 1}개` : ''}은 열 수 없는 소리 파일이라 빠졌어요.` : '';
+  const bad = (mix && mix.bad) || [], badT = bad.length ? `${withJo(`'${bad[0]}'${bad.length > 1 ? ` 외 ${bad.length - 1}개` : ''}`, '은/는')} 열 수 없는 소리 파일이라 빠졌어요.` : '';
   if (!audio) return ' 소리 없이 화면만 저장했어요.' + (badT ? ' ' + badT : ' (소리를 꺼 두었거나, 넣은 영상에 소리가 없어요.)');
   if (noAudio) return ' 이 컴퓨터에서는 소리를 넣지 못해서 화면만 저장했어요.';
   return ' 소리도 넣었어요.' + (badT ? ' ' + badT : '');

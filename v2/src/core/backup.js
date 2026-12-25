@@ -33,7 +33,7 @@ export async function backupZip(ids, onStep, allowMissing = false, o = {}) {
       if (onStep) onStep(++done, ps.length, 'project');
     }
     if (missing.length && !allowMissing) {
-      const e = new Error(`'${missing[0].project}' 작업의 필수 파일 '${missing[0].name}'${missing.length > 1 ? ` 등 ${missing.length}개` : ''}이 없어요. 창을 닫지 말고 원본을 확인해 주세요.`);
+      const e = new Error(`'${missing[0].project}' 작업의 필수 파일이 없어요 ('${missing[0].name}'${missing.length > 1 ? ` 등 ${missing.length}개` : ''}). 창을 닫지 말고 원본을 확인해 주세요.`);
       e.missing = missing; throw e;
     }
     const set = o.settings ? await settingsFiles(o.settings === true ? 'all' : o.settings) : null; if (set) files.push(...set.files);

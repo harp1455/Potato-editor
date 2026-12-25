@@ -1,6 +1,6 @@
 // 이름 뒤 토씨(을/를, 이/가, 은/는, 과/와, 으로/로 …)를 끝소리 받침에 맞게 골라요.
 // 한글은 글자의 받침으로, 숫자는 읽는 소리로(1 일, 2 이, 3 삼, 10 십, 100 백), 영어는 읽는 소리를 어림해서(PNG 피엔지, zip 집, model 모델) 봐요.
-// 끝의 따옴표·괄호·점은 건너뛰어요 ('고른 곳 2'를, '그림 3장'을, 'a.onnx'를)
+// 끝의 따옴표·괄호·점은 건너뛰어요 ('고른 곳 2'를, '그림 3장'을, 'a.onnx'를). 끝에 붙은 괄호 풀이는 그 앞 낱말로 봐요 ('관절 점 찾기 (133점)'를)
 
 // 숫자 끝자리를 읽을 때 받침: 0 영 · 1 일(ㄹ) · 3 삼 · 6 육 · 7 칠(ㄹ) · 8 팔(ㄹ)은 받침, 2 이 · 4 사 · 5 오 · 9 구는 받침 없음
 const DIGIT = [1, 2, 0, 1, 0, 0, 1, 2, 2, 0];
@@ -11,7 +11,9 @@ const WORD = { zip: 1, jpeg: 1, json: 1, mp3: 1, gemini: 0, webp: 0, png: 0, jpg
 
 // 끝소리: 0 = 받침 없음, 1 = 받침, 2 = ㄹ 받침 ('으로/로'는 ㄹ 받침이면 '로')
 export function coda(word) {
-  const s = String(word == null ? '' : word).replace(/[\s'"‘’“”)\]}>」』.…,!?·:;~-]+$/u, '');
+  let s = String(word == null ? '' : word).replace(/[\s'"‘’“”\]}>」』.…,!?·:;~-]+$/u, '');
+  const bare = s.replace(/\s*\([^()]*\)$/, ''); if (bare && bare !== s) s = bare.replace(/[\s'"‘’“”\]}>」』.…,!?·:;~-]+$/u, '');   // 'a (b)' → 'a'
+  s = s.replace(/[)]+$/, '');
   const ch = s.slice(-1); if (!ch) return 0;
   const c = ch.charCodeAt(0);
   if (c >= 0xac00 && c <= 0xd7a3) { const j = (c - 0xac00) % 28; return j === 0 ? 0 : j === 8 ? 2 : 1; }

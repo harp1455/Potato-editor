@@ -114,13 +114,13 @@ def s2(br):   # 검수 30
     ok(n == 3 and names(A) == {'det': 'a-det.onnx', 'segN': 'b-seg-fast.onnx', 'segM': 'c-seg-precise.onnx'}, '그림 크기가 같아도 파일 이름(fast·precise)으로 빠른·정밀 자리를 나눠요', n, names(A))
     t = ' '.join(toasts(A))
     ok('내 흰칠 모델 3개를 넣고 켰어요. 찾기 모델은 a-det.onnx, 빠른 모양 모델은 b-seg-fast.onnx, 정밀 모양 모델은 c-seg-precise.onnx예요.' in t and '=' not in t, "넣은 수와 자리를 '은/는'으로 알려요 (검수 103)", t)
-    ok('d-det.onnx은 같은 자리에 들어갈 다른 파일을 먼저 골라서 넣지 않았어요' in t, '넣지 않은 파일을 알려요', t)
+    ok('d-det.onnx는 같은 자리에 들어갈 다른 파일을 먼저 골라서 넣지 않았어요' in t, '넣지 않은 파일을 알려요', t)   # onnx(오닉스) 뒤는 '는' (검수 96)
     P(A, "document.querySelectorAll('.toast').forEach(t => t.remove())")
     # 이름·크기로 못 가리면 물어봐요
     P(A, "() => { window.__r = %s.addMany(%s); }" % (HK, files_js([('one.onnx', SEG), ('two.onnx', SEG)])))
     A.wait_for_selector('.dlg >> text=정밀 모양 모델로 쓸 파일을 골라 주세요'); A.click('.dlg-foot >> text=one.onnx')
     ok(P(A, "window.__r") == 2 and names(A)['segM'] == 'one.onnx' and names(A)['segN'] == 'two.onnx', '물어본 대로 정밀 모양 모델을 정해요', names(A))
-    t = ' '.join(toasts(A)); ok('전에 넣은 b-seg-fast.onnx, c-seg-precise.onnx은 새 모델로 바꿨어요' in t, '덮인 파일을 알려요', t)
+    t = ' '.join(toasts(A)); ok('전에 넣은 b-seg-fast.onnx, c-seg-precise.onnx는 새 모델로 바꿨어요' in t, '덮인 파일을 알려요', t)   # onnx(오닉스) 뒤는 '는' (검수 96)
     # 파일 크기가 다르면 큰 쪽이 정밀 모양 모델
     P(A, HK + ".addMany(%s)" % files_js([('m1.onnx', onnx('seg', [SEGN], 400)), ('m2.onnx', SEG)]))
     ok(names(A)['segM'] == 'm1.onnx' and names(A)['segN'] == 'm2.onnx', '이름으로 못 가리면 더 큰 파일을 정밀 모양 모델로 넣어요', names(A))
@@ -136,7 +136,7 @@ def s3(br):   # 검수 53·54
     gz = P(A, "__potato.packs.filesOf(['czWasm'])[0].file")
     P(A, """async n => { const z = await __potato.files.makeZip([{ name: '받은 팩/' + n, blob: new Blob([new Uint8Array(100)]) }]), dt = new DataTransfer(); dt.items.add(new File([z], '기본 팩.zip', { type: 'application/zip' }));
       document.querySelector('.dlg .pack-drop').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); }""", gz)
-    A.wait_for_function("n => document.querySelector('.dlg [role=status]').textContent.includes(n + '은 맞는 팩 파일이 아니거나')", arg=gz)
+    A.wait_for_function("n => document.querySelector('.dlg [role=status]').textContent.includes(n) && document.querySelector('.dlg [role=status]').textContent.includes('맞는 팩 파일이 아니거나')", arg=gz)   # 토씨는 이름 끝소리에 맞춰요 (검수 96)
     ok(True, 'ZIP 하나로 묶은 팩 파일도 꺼내서 살펴봐요 (이 시험의 파일은 가짜라 맞지 않다고 해요)')
     A.keyboard.press('Escape'); wait_toast(A, '기본 팩이 없어서 내 흰칠 모델을 넣지 않았어요')
     ok(P(A, "window.__r") == 0, '창을 닫으면 나머지도 멈춰요')

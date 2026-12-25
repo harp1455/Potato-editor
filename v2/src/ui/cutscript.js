@@ -4,6 +4,7 @@ import { h, clamp } from './dom.js';
 import { settings } from '../core/settings.js';
 import { state } from '../core/store.js';
 import { dialog, toast } from './overlay.js';
+import { jo } from '../core/josa.js';
 import { parseScript, readOrder, assign, stackIn } from '../core/script.js';
 
 const MAX = 150;   // 한 번에 넣는 대사
@@ -124,7 +125,7 @@ export function scriptDialog(K) {
         h('select.text', { 'aria-label': `${label} 글꼴`, style: 'flex:1 1 0;min-width:90px', onchange: ev => set('font', ev.target.value) }, fonts().map(([v, t]) => h('option', { value: v, selected: (c.font ?? 'keep') === v }, t))),
         s && s.nar ? '' : h('select.text', { 'aria-label': `${label} 꼬리 방향`, title: '말풍선 꼬리가 향할 쪽이에요. 이 사람이 컷의 어느 쪽에 있는지에 맞춰 고르면 다음에도 기억해요', style: 'flex:0 0 auto;width:auto;min-width:0', onchange: ev => set('tail', ev.target.value) }, TAILS.map(([v, t]) => h('option', { value: v, selected: (c.tail || 'auto') === v }, t))),
         h('input', { type: 'color', 'aria-label': `${label} 글자색`, title: '글자색', value: c.color || lookOf(K, pg, c.st || 'def').color || '#111111', onchange: ev => set('color', ev.target.value) }),
-        s && doubtful(s) ? h('button.btn.small', { title: `'${s.name}'이 사람 이름이 아니라 문장의 앞부분이면 눌러요. 그 줄을 통째로 앞 사람의 대사로 넣어요`, onclick: () => { O.plain.push(s.name); paint(); } }, '이름 아니에요') : ''); };
+        s && doubtful(s) ? h('button.btn.small', { title: `'${s.name}'${jo(s.name, '이/가')} 사람 이름이 아니라 문장의 앞부분이면 눌러요. 그 줄을 통째로 앞 사람의 대사로 넣어요`, onclick: () => { O.plain.push(s.name); paint(); } }, '이름 아니에요') : ''); };
     const groups = R.panels.length ? R.panels.map((_, j) => [j, R.items.map((it, i) => [it, i]).filter(([, i]) => R.where[i] === j)]).filter(([, l]) => l.length) : [[-1, R.items.map((it, i) => [it, i])]];
     const tag = it => (it.kind === 'nar' ? ' · 해설' : it.kind === 'think' ? ' · 생각' : '');
     const heads = R.P.heads, row0 = 'background:var(--panel);';

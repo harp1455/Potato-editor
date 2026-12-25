@@ -1,6 +1,7 @@
 // 이미지 작업실의 저장·내보내기 창에 붙는 '용량 맞추기' 칸과, 그 값으로 굽기 (화질·크기 찾기는 core/fitsize.js)
 // 값은 창의 설정에 cap = { on, mb, png }로 남아요 (imgExport·imgSave). 옛 설정에는 없어서 꺼진 채로 열려요
 import { h, clamp } from '../ui/dom.js';
+import { foldText } from '../ui/dom.js';
 import { fitOf, fitMax, fitEncode, fitFail, FIT_PNG, MIN_Q } from '../core/fitsize.js';
 import { bake, FW, naiLost } from './image.js';
 import { clearStealth } from '../core/files.js';
@@ -26,10 +27,11 @@ export function fitField(O, pngNow, save = false) {
   const png = h('select.text', { 'aria-label': 'PNG가 넘을 때', onchange: e => { F.png = e.target.value; } }, FIT_PNG.map(([v, t]) => h('option', { value: v, selected: F.png === v }, t)));
   const pngRow = h('label.field', null, h('span.field-name.w', FW, 'PNG가 넘을 때'), png), note = h('p.dlg-text', { style: 'margin:0' });
   const el = h('div', { style: 'display:grid;gap:8px' },
-    h('div.field', null, h('label.check', { title: '올리는 곳의 용량 제한에 맞춰요. 넘지 않게 조금 넉넉히 맞춰요.' }, on, '용량 맞추기'), mb, h('span.field-unit', null, 'MB 이하')), pngRow, note);
+    h('div.field', null, h('label.check', { title: '올리는 곳의 용량 제한에 맞춰요. 넘지 않게 조금 넉넉히 맞춰요.' }, on, '용량 맞추기'), mb, h('span.field-unit', null, 'MB 이하 (파일 용량)')), pngRow, note);
   function sync() {
     const p = F.on && pngNow(); mb.disabled = !F.on; pngRow.hidden = !p; note.hidden = !F.on;
-    note.textContent = (p ? `PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌고, NAI 정보(프롬프트 글)는 남지 않아요.${save ? ' 크기를 줄이면 줄인 그림이 같은 이름으로 저장돼요 (원래 파일 자리에 덮어쓰기 전에 한 번 물어요).' : ''} ` : '') + `JPG·WebP는 넘을 때만 화질을 낮춰 맞추고, 화질 ${MIN_Q}으로도 넘으면 크기를 조금 줄여요. 다 되면 용량을 알려 드려요.`;
+    const jw = `JPG·WebP는 넘을 때만 화질을 낮춰 맞추고, 화질 ${MIN_Q}으로도 넘으면 크기를 조금 줄여요. 다 되면 용량을 알려 드려요.`;   // PNG일 때 긴 설명은 '자세히'로 (검수 105)
+    note.replaceChildren(p ? foldText('PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 NAI 정보(프롬프트 글)는 남지 않아요.', `바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.${save ? ' 크기를 줄이면 줄인 그림이 같은 이름으로 저장돼요 (원래 파일 자리에 덮어쓰기 전에 한 번 물어요).' : ''} ${jw}`) : jw);
   }
   el.sync = sync; sync(); return el;
 }

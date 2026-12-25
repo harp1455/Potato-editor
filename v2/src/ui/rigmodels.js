@@ -1,6 +1,7 @@
 // 설정 > AI 팩의 '내 리깅 모델' 칸과 명령: 넣기(자리마다 .onnx), 기본/내 모델, 이전 판으로, 판 고르기·지우기, 모델팩 넣기·만들기, 팩 넣기 전으로, 견주기.
 import { h } from './dom.js';
 import { toast, confirmBox } from './overlay.js';
+import { jo, withJo } from '../core/josa.js';
 import { addCmd, dropped } from '../core/cmd.js';
 import { runJob, aiErrText } from '../core/ai.js';
 import { download } from '../core/files.js';
@@ -25,7 +26,7 @@ export async function addRig(slot, file, redraw) {
   if (!r) return false;
   const ver = await M.addVersion(slot, file.name, u8, r);
   if (redraw) redraw();
-  toast(`'${file.name}'을 ${R.label} 자리의 ${ver}판으로 넣고 켰어요.${M.personalOnly(r.meta) ? ' ' + PERSONAL : ''} 마음에 안 들면 "이전 판으로"나 "기본"을 눌러요.`);
+  toast(`'${file.name}' 파일을 ${R.label} 자리의 ${ver}판으로 넣고 켰어요.${M.personalOnly(r.meta) ? ' ' + PERSONAL : ''} 마음에 안 들면 "이전 판으로"나 "기본"을 눌러요.`);
   return true;
 }
 export async function importPackFile(file, redraw) {
@@ -36,7 +37,7 @@ export async function importPackFile(file, redraw) {
   catch (e) { toast('모델팩을 넣지 못했어요. 아무것도 바꾸지 않았어요. ' + (e.message || ''), 'err'); return false; }
   if (!r) return false;
   if (redraw) redraw();
-  toast(`모델팩 '${file.name}'에서 ${r.slots.map(s => M.rigSlot(s).label).join(', ')}을 넣고 켰어요.${r.personal ? ' ' + PERSONAL : ''} 되돌리려면 "팩 넣기 전으로"를 눌러요.`);
+  toast(`모델팩 '${file.name}'에서 ${withJo(r.slots.map(s => M.rigSlot(s).label).join(', '), '을/를')} 넣고 켰어요.${r.personal ? ' ' + PERSONAL : ''} 되돌리려면 "팩 넣기 전으로"를 눌러요.`);
   return true;
 }
 export async function exportPackFile() {
@@ -62,7 +63,7 @@ export function rigPane(redraw) {
     h('div.btn-row', null,
       h('button.btn', { onclick: async () => importPackFile(await pick('.potatomodel,.zip'), redraw) }, '모델팩 넣기…'),
       h('button.btn', { disabled: !M.RIG.some(R => M.curOf(R.slot)), onclick: exportPackFile }, '모델팩 만들기'),
-      packs.length ? h('button.btn', { onclick: async () => { if (busyNote()) return; const p = await M.undoPack(); if (p) toast(`'${p.name}'을 넣기 전으로 돌렸어요.`); redraw(); } }, '팩 넣기 전으로') : null,
+      packs.length ? h('button.btn', { onclick: async () => { if (busyNote()) return; const p = await M.undoPack(); if (p) toast(`'${p.name}'${jo(p.name, '을/를')} 넣기 전으로 돌렸어요.`); redraw(); } }, '팩 넣기 전으로') : null,
       dropped('ai.rigBench') ? null : h('button.btn', { disabled: !BENCH_SLOTS.some(s => M.curOf(s)), onclick: () => benchDialog() }, '견주기…')),
   ];
 }

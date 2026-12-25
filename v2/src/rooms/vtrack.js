@@ -96,7 +96,7 @@ export async function addOverClip(f) {
     const T = C.total(s), t0 = +(C.V.t >= T - 0.05 ? 0 : C.V.t).toFixed(2);
     const o = { id: uid('o'), clip: id, name: f.name, from: 0, cd: D, vw: v.videoWidth, vh: v.videoHeight, t0, dur: +Math.min(D, Math.max(0.5, T - t0)).toFixed(2), x: 50, y: 50, size: 40, opacity: 1 };
     (s.overs || (s.overs = [])).push(o); C.V.focus = { k: 'over', id: o.id }; ovOf(o); commit('영상 얹기');
-    b.done(`영상 '${f.name}'을 장면 위에 얹었어요 (${D.toFixed(1)}초). 미리 보기에서 끌어 옮기고 모서리로 크기를 바꿔요. 영상의 소리도 같이 나와요 (레이어 줄의 스피커 단추로 꺼요).`); return o;
+    b.done(`영상 '${f.name}' 파일을 장면 위에 얹었어요 (${D.toFixed(1)}초). 미리 보기에서 끌어 옮기고 모서리로 크기를 바꿔요. 영상의 소리도 같이 나와요 (레이어 줄의 스피커 단추로 꺼요).`); return o;
   } catch (e) { b.done(e.message || '영상을 얹지 못했어요.', 'err'); return null; }
   finally { URL.revokeObjectURL(url); }
 }

@@ -130,7 +130,7 @@ export async function dubIntoVideo(how = D.into) {
   else { let t = t0; for (const l of L) { const b = await dubBlob(l); if (!b) continue; const at = how === 'sync' && l.t != null ? l.t : t; items.push({ blob: b, name: lineName(l) + '.wav', t0: at }); t = +(at + l.dur + gap).toFixed(2); } }
   const n = await V.addSounds(items, how === 'one' ? '더빙 넣기' : `더빙 ${items.length}개 넣기`); if (!n) return 0;
   if (settings.get('room') !== 'video') settings.set('room', 'video');
-  toast(`더빙${n > 1 ? ` ${n}개` : ''}를 영상 작업실 소리 줄에 넣었어요${s && s.scenes.length ? '' : '. 장면을 넣으면 같이 들려요'}. MP4로 내보내면 같이 들어가요.`); return n;
+  toast(`더빙${n > 1 ? ` ${n}개를` : '을'} 영상 작업실 소리 줄에 넣었어요${s && s.scenes.length ? '' : '. 장면을 넣으면 같이 들려요'}. MP4로 내보내면 같이 들어가요.`); return n;
 }
 // 그리기: 칸 모양이 바뀔 때만 통째로(render), 만드는 중·다 됨 같은 상태는 그 자리만(paintDub) 고쳐요 (적던 칸·한글 조합이 그대로)
 // (패널 자리에 다른 탭이 그려졌으면 손대지 않아요)

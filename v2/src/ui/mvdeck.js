@@ -2,6 +2,7 @@
 // 고르면 예전 자리(오른쪽 칸 단추·목록)와 똑같이 입혀요: 같은 대상, 되돌리기 한 번. 연출 계산은 건드리지 않고 그리기(renderSeq)만 빌려 써요.
 import { h, clamp } from './dom.js';
 import { dialog, toast } from './overlay.js';
+import { withJo } from '../core/josa.js';
 import { settings } from '../core/settings.js';
 import { CUES, cueLength } from '../core/mvbeats.js';
 import { STUDIO, GRADE_KINDS, FRAME_KINDS, PARTS, TEXT_PARTS, recipeValue, applyParts } from '../core/mvstudio.js';
@@ -41,7 +42,7 @@ export function deckItems(c) {
     for (const [id, name] of FRAME_KINDS) L.push({ key: 'frame:' + id, kind: 'frame', id, name: id ? name : '화면 장식 없음', note: id ? '화면 가장자리에 고정된 장식을 둘러요. 색·여백은 오른쪽 칸에서 바꿔요.' : '화면 장식을 빼요.', off: !id, words: '장식 테두리 프레임 frame border' });
     // 효과: 효과 넣기 창과 같은 것 (빠른 묶음 → 떠다니는 것 → 화면 효과 → 카메라 화면). 누르면 지금 시각부터 넣어요
     const K = Object.fromEntries(A.fxKinds().map(x => [x[0], x[1]])), FXN = { p: '화면 위를 떠다녀요.', s: '화면 전체에 걸려요.', c: '카메라로 찍은 것 같은 화면 틀을 둘러요.' };
-    A.FX_PRE.forEach(([n, X], i) => L.push({ key: 'fxpre:' + n, kind: 'fxpre', id: i, name: n, note: `${X.map(([k]) => K[k] || k).join(' + ')}를 지금 시각부터 한 번에 넣어요. 넣은 뒤 오른쪽 칸에서 양·색·시간을 바꿔요.`, fx: X, words: fxPreWords(n, X.map(x => x[0])) }));
+    A.FX_PRE.forEach(([n, X], i) => L.push({ key: 'fxpre:' + n, kind: 'fxpre', id: i, name: n, note: `${withJo(X.map(([k]) => K[k] || k).join(' + '), '을/를')} 지금 시각부터 한 번에 넣어요. 넣은 뒤 오른쪽 칸에서 양·색·시간을 바꿔요.`, fx: X, words: fxPreWords(n, X.map(x => x[0])) }));
     for (const [k, n, g] of A.fxKinds()) L.push({ key: 'fx:' + k, kind: 'fx', id: k, g, name: n, note: `${FXN[g] || ''} 지금 시각부터 넣어요. 넣은 뒤 오른쪽 칸에서 양·크기·색·시간을 바꿔요.`, fx: [[k, {}]], words: fxWords(k, g) });
   }
   return L;

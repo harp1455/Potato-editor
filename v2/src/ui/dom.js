@@ -13,6 +13,12 @@ export function h(tag, props, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
 }
+// 긴 설명 접기 (검수 105): 요점(head)은 늘 보이고, 나머지(rest)는 끝의 '자세히'를 누르면 그 자리에 이어서 펼쳐져요 ('접기'로 다시 접어요)
+export function foldText(head, ...rest) {
+  const more = h('span.note-more', { hidden: true }, ' ', ...rest);
+  const b = h('button.note-btn', { type: 'button', 'aria-expanded': 'false', onclick: () => { const open = more.hidden; more.hidden = !open; b.textContent = open ? '접기' : '자세히'; b.setAttribute('aria-expanded', String(open)); } }, '자세히');
+  return h('span.note-fold', null, head, more, ' ', b);
+}
 
 // 선으로 그린 그림 글자. 굵기와 모서리를 한 가지로 맞춰서 직접 그렸어요 (16칸 기준).
 const P = {

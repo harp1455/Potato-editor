@@ -76,7 +76,7 @@ def sounds(br):
     hush()
     with page.expect_file_chooser() as fc: P("__potato.run('video.audio')")
     fc.value.set_files(WAV); page.wait_for_function("(%s.audios || []).length === 1" % SQ)
-    ok("'삐.wav'을 넣었어요" in toasts(), '열리는 소리는 그대로 넣어요', toasts())
+    ok("'삐.wav' 파일을 넣었어요" in toasts(), '열리는 소리는 그대로 넣어요', toasts())   # 토씨가 이름 끝소리와 상관없게 '파일을' (검수 96)
     page.wait_for_timeout(300)
     wave_px = P(PAINTED, '.vid-side canvas.wave')
     ok(wave_px and wave_px[0] > 1, '파형이 그려져요 (넣을 때 풀어 본 것을 그대로 써요)', wave_px)

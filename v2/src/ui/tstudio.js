@@ -3,6 +3,7 @@
 // 탭: 사람 / 부위 / 관절 / 앞뒤 / 검수. 그림과 정답은 이 컴퓨터에만 저장돼요. 무대는 Canvas 2D (리깅 창과 동시에 띄우지 않아요).
 import { h } from './dom.js';
 import { dialog, toast, confirmBox, askText, busy } from './overlay.js';
+import { jo } from '../core/josa.js';
 import { baseKey } from '../core/cmd.js';
 import { samMask, samIds, aiErrText } from '../core/ai.js';
 import * as T from '../core/tsdata.js';
@@ -339,11 +340,11 @@ export async function openStudio(id, opts = {}) {
   function addPerson() {
     before(); const s = S.s; let n = 1; while (s.persons.some(p => p.pid === 'p' + n)) n++;
     const p = { pid: 'p' + n, name: '캐릭터 ' + n, order: S.P.length, ai: null, gt: null }; s.persons.push(p);
-    const E = makeE(p); S.P.push(E); gtOf(E); s.depth.personOrder.push(p.pid); S.sel = S.P.length - 1; changed(); toast(`'${p.name}'를 더했어요. 붓으로 이 사람이 보이는 곳을 칠해 주세요.`);
+    const E = makeE(p); S.P.push(E); gtOf(E); s.depth.personOrder.push(p.pid); S.sel = S.P.length - 1; changed(); toast(`'${p.name}'${jo(p.name, '을/를')} 더했어요. 붓으로 이 사람이 보이는 곳을 칠해 주세요.`);
   }
   async function delPerson() {
     const E = E0(); if (!E) return;
-    if (!(await confirmBox('사람 지우기', `'${E.p.name}'를 지울까요? AI가 처음 찾은 값은 기록으로 남고, 고친 정답만 빠져요.`, '지우기', true))) return;
+    if (!(await confirmBox('사람 지우기', `'${E.p.name}'${jo(E.p.name, '을/를')} 지울까요? AI가 처음 찾은 값은 기록으로 남고, 고친 정답만 빠져요.`, '지우기', true))) return;
     before(); const s = S.s;
     if (E.p.ai) E.p.removed = true; else s.persons = s.persons.filter(p => p !== E.p);
     S.P = S.P.filter(x => x !== E); s.depth.personOrder = s.depth.personOrder.filter(pid => pid !== E.p.pid); S.sel = Math.max(0, Math.min(S.sel, S.P.length - 1)); changed();
@@ -355,7 +356,7 @@ export async function openStudio(id, opts = {}) {
     E.ver.vis++; E.ver.lab++; E.ver.am++;
     const s = S.s; if (other.p.ai) other.p.removed = true; else s.persons = s.persons.filter(p => p !== other.p);
     S.P = S.P.filter(x => x !== other); s.depth.personOrder = s.depth.personOrder.filter(pid => pid !== other.p.pid); S.sel = S.P.indexOf(E); changed();
-    toast(`'${other.p.name}'를 '${E.p.name}'에 합쳤어요.`);
+    toast(`'${other.p.name}'${jo(other.p.name, '을/를')} '${E.p.name}'에 합쳤어요.`);
   }
   function mergeDialog() {
     const E = E0(); const others = S.P.filter(x => x !== E); if (!E || !others.length) { toast('합칠 다른 사람이 없어요.'); return; }
@@ -365,7 +366,7 @@ export async function openStudio(id, opts = {}) {
   async function rename() { const E = E0(); if (!E) return; const v = await askText('사람 이름', E.p.name); if (!v) return; before(); E.p.name = v; changed(false); renderSide(); }
   function moveOrder(pid, dir) { before(); const o = S.s.depth.personOrder, i = o.indexOf(pid), j = i + dir; if (i < 0 || j < 0 || j >= o.length) { S.undo.pop(); return; } [o[i], o[j]] = [o[j], o[i]]; changed(false); renderSide(); }
   function movePart(name, dir) { const E = E0(); if (!E) return; collect(); before(); const o = gtOf(E).partOrder, i = o.indexOf(name), j = i + dir; if (i < 0 || j < 0 || j >= o.length) { S.undo.pop(); return; } [o[i], o[j]] = [o[j], o[i]]; changed(false); renderSide(); }
-  function aiPartIn(q) { const E = E0(); if (!E || noEdit()) return; before(); gtOf(E); const m = rle.decode(q.rle), part = S.part + 1; for (let i = 0; i < m.length; i++) if (m[i] && E.vis[i]) E.lab[i] = part; E.ver.lab++; changed(); toast(`AI가 뗀 '${q.name}' 모양을 '${T.PARTS_KO[S.part]}'로 가져왔어요.`); }
+  function aiPartIn(q) { const E = E0(); if (!E || noEdit()) return; before(); gtOf(E); const m = rle.decode(q.rle), part = S.part + 1; for (let i = 0; i < m.length; i++) if (m[i] && E.vis[i]) E.lab[i] = part; E.ver.lab++; changed(); toast(`AI가 뗀 '${q.name}' 모양을 '${T.PARTS_KO[S.part]}'${jo(T.PARTS_KO[S.part], '으로/로')} 가져왔어요.`); }
 
   // ---- 검수 ----
   async function confirmNext() {
@@ -437,7 +438,7 @@ export async function openStudio(id, opts = {}) {
         h('div.ts-parts', null, pairs.map(btn)),
         tools(),
         h('label.check', null, h('input', { type: 'checkbox', checked: S.showEmpty, onchange: e => { S.showEmpty = e.target.checked; ovAll(); draw(); } }), `빈 곳 보기 (부위가 없는 곳 약 ${E ? Math.round(empty * 5 / Math.max(1, E.vis.reduce((a, v) => a + v, 0)) * 100) : 0}%)`),
-        E && E.p.ai && E.p.ai.parts && E.p.ai.parts.length ? h('div.ts-box', null, h('b', null, 'AI가 뗀 부위 (리깅이 자동으로 뗀 것)'), ...E.p.ai.parts.map(q => h('div.ts-row', null, h('span', null, q.name), h('button.btn.small', { onclick: () => aiPartIn(q) }, `'${T.PARTS_KO[S.part]}'로 가져오기`)))) : null);
+        E && E.p.ai && E.p.ai.parts && E.p.ai.parts.length ? h('div.ts-box', null, h('b', null, 'AI가 뗀 부위 (리깅이 자동으로 뗀 것)'), ...E.p.ai.parts.map(q => h('div.ts-row', null, h('span', null, q.name), h('button.btn.small', { onclick: () => aiPartIn(q) }, `'${T.PARTS_KO[S.part]}'${jo(T.PARTS_KO[S.part], '으로/로')} 가져오기`)))) : null);
     } else if (S.tab === 'kp') {
       const gt = E && E.p.gt, kp = gt ? gt.kp : null, P = kpView();
       const gst = gid => (gt ? gt.kpGroups[gid] : 'todo'), GS = { todo: '아직', checked: '다 봤어요', na: '안 보여요' };

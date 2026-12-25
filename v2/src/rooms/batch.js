@@ -555,7 +555,7 @@ function linePreview() {
   return lineDialog({
     run: async (title, packs, body) => { if (!await AI.packs(packs)) return; try { await runJob(title + ' 미리 보기', (j, say) => body(j, say), { key: '일괄 선화:' + m.id }); } catch (e) { toast(e.message || '선을 따지 못했어요.', 'err'); } },
     pic: async () => { if (!pic) { const b = await mediaBlob(m.id); if (!b) throw new Error('그림 파일이 없어요'); pic = await prep(R, m, b); } return pic; }, key: 'batch:' + m.id, check: j => check(j),
-    modes: LINES.map(([v, , tip, sh]) => [v, sh, tip]), cfg: { model: B.lineM, gain: +B.lineG || 1.4, mode: B.line || 'replace' }, ok: '이대로 쓰기', note: `'${m.name}'로 미리 봐요. '이대로 쓰기'를 누르면 일괄 처리의 선화가 이 값으로 바뀌어요. 굵은 선은 처음 고를 때 한 번 더 따요.`,
+    modes: LINES.map(([v, , tip, sh]) => [v, sh, tip]), cfg: { model: B.lineM, gain: +B.lineG || 1.4, mode: B.line || 'replace' }, ok: '이대로 쓰기', note: `'${m.name}' 그림으로 미리 봐요. '이대로 쓰기'를 누르면 일괄 처리의 선화가 이 값으로 바뀌어요. 굵은 선은 처음 고를 때 한 번 더 따요.`,
     put: (_, mode, L) => { Object.assign(B, { line: mode, lineM: L.model, lineG: Math.round(L.gain * 10) / 10 }); keep(); emit(); toast(`일괄 처리의 선화를 '${(LINES.find(x => x[0] === mode) || ['', '선화'])[1]}', ${L.model === 'C' ? '굵은 선' : '가는 선'}, 진하기 ${L.gain.toFixed(1)}로 정했어요.`); },
   });
 }
