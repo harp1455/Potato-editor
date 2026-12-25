@@ -33,6 +33,7 @@ import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CA
 import { geminiKey, setKey as setGeminiKey, loadKey, keyNote } from './core/gkey.js';   // 제미나이 키: 설치판은 보안 저장소에
 import { modelPick } from './ui/modelpick.js';   // 요금이 보이는 모델 고르기
 import { moveModels } from './core/models.js';
+import { guardClose, beforeClose } from './core/setkeep.js';   // 설정 한 벌 더(읽으면 바로 되살려요), 설치판은 닫기 전에 다 적기 (검수 55·122)
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -296,8 +297,8 @@ function helpSections() {
       ['일이 도는 동안 바꾸기', `AI 일이나 내보내기처럼 하던 일이 도는 동안 다른 작업으로 바꾸려 하면(작업 목록·최근 작업·${K('file.nextProject')}·새 작업·백업 들여오기) '기다리기 / 멈추고 바꾸기'를 물어요. 기다리면 끝났을 때 알려 드려요. 멈추고 바꾸기는 작업 바꾸기를 막는 일만 멈춰요. AI 영상·더빙·AI 팩 받기는 그대로 계속되고, AI 영상은 시작한 작업에 들어가요.`],
       ['작업실마다 되돌리기', `컷·영상 작업실의 ${K('edit.undo')}는 그 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 몰래 되돌아가지 않고, 어디서 되돌리는지 알려 줘요. 캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 되돌리지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 이 작업실의 다시 하기(${redo})는 그대로 남아요.`],
       ['작업 목록', `${K('file.projects')}. 미리보기, 담긴 것(그림·페이지·장면), 고친 때, 크기를 보고 이름 바꾸기·복제·백업·지우기를 해요. 복제는 번역판·수정판을 만들 때 써요(그림 파일은 함께 써요).`],
-      ['백업', '파일 메뉴의 이 작업 백업·모든 작업 백업으로 ZIP 하나에 그림까지 담아요. 백업 들여오기에서 같은 작업이 이미 있으면 사본으로, 덮어쓰기, 건너뛰기 중에 골라요. 아주 큰 백업(4GB 넘게)도 돼요.'],
-      ['자동 백업', '파일 메뉴의 자동 백업 설정…(또는 설정 › 백업)에서 폴더를 한 번 고르면, 하루 한 번 바뀐 작업만 그 폴더에 저절로 백업해요. 작업마다 최근 몇 개만 남기고 옛것은 지워요. 되살릴 때는 백업 들여오기에서 그 ZIP을 골라요. 다른 드라이브나 클라우드 폴더를 고르면 PC가 고장 나도 되찾을 수 있어요.'],
+      ['백업', '파일 메뉴의 이 작업 백업·모든 작업 백업으로 ZIP 하나에 그림까지 담아요. 모든 작업 백업에는 설정, 이미지 코드 표, 내 꾸밈, 내 흰칠 모델도 들어가서 새 PC로 옮길 때 함께 되살려요. 제미나이 키와 R2 열쇠는 넣지 않아요. 백업 들여오기에서 같은 작업이 이미 있으면 사본으로, 덮어쓰기, 건너뛰기 중에 골라요. 아주 큰 백업(4GB 넘게)도 돼요.'],
+      ['자동 백업', '파일 메뉴의 자동 백업 설정…(또는 설정 › 백업)에서 폴더를 한 번 고르면, 하루 한 번 바뀐 작업만 그 폴더에 저절로 백업해요. 작업마다 최근 몇 개만 남기고 옛것은 지워요. 되살릴 때는 백업 들여오기에서 그 ZIP을 골라요. 설정, 이미지 코드 표, 내 꾸밈, 내 흰칠 모델도 \'포테 설정\'과 \'포테 내 흰칠 모델\' ZIP으로 함께 남아요. 제미나이 키와 R2 열쇠는 넣지 않아서 새 PC에서 다시 적어요. 다른 드라이브나 클라우드 폴더를 고르면 PC가 고장 나도 되찾을 수 있어요.'],
       ['파일 끌어 놓기', 'ZIP을 창이나 보관함에 놓으면 풀어서 ZIP 이름 폴더로 넣어요. 윈도우·알집·반디집으로 묶은 ZIP의 한글 폴더 이름도 그대로예요. 백업 ZIP은 들여와요.']]],
     ['보기', [
       ['자리 접기', '보기 메뉴의 왼쪽·오른쪽·아래 자리 접기, 또는 경계를 두 번 눌러요. 탭 이름만 가장자리에 남고, 누르면 그 패널로 펼쳐져요. 작업실마다 따로 기억해요.'],
@@ -486,17 +487,17 @@ function helpSections() {
       ['입체 움짤', '기본은 보이는 그대로(흰칠, 글자, 보정 포함) 움직여요. 창의 그림 칸에서 고른 레이어만으로 바꿀 수 있어요. 크기(긴 쪽 360~1080, 그림보다 크게는 안 돼요)를 골라요. 처음에는 미리보기 크기예요. 영상 작업실에는 고른 장면 바로 뒤에 움직임 장면 한 칸으로 들어가요.'],
       ['컷 그림 고치기', `컷 작업실에서 컷을 고르고 ${K('ai.cutEdit')}를 누르면 그 컷 그림이 이미지 작업실 그림판으로 열려요. 다 고치면 ${K('ai.toCut')}로 컷으로 돌려보내요. 자세한 것은 컷 작업실의 '이미지 작업실에서 고치기'를 봐요.`],
       ['윤곽 따서 가리기', '가리기 붓의 끌어서 윤곽 따기는 같은 그림이면 그림을 다시 읽지 않아서, 여러 곳을 연달아 끌면 두 번째부터 바로 가려져요.'],
-      ['내 검열 모델', "설정 > AI 팩 > 내 검열 모델의 '내 모델 넣기… (여러 개 한 번에)'에서 찾기 모델·모양 모델(빠르게)·모양 모델(정밀하게) 파일을 한 번에 골라 넣어요. 넣은 모델은 다시 켜도 그대로 남아요. 켤 때 기록이 사라진 것을 보면 스스로 되살리고 알려 드려요. 모델을 한 번 올리지 못하면 한 번 더 해 보고, 그래도 안 되면 기본 모델로 바꾸는 곳을 알려 드려요. 모델 파일이 깨졌거나 저장 공간에서 없어졌을 때만 다시 넣으면 돼요."]]],
+      ['내 흰칠 모델', "설정 > AI 팩 > 내 흰칠 모델의 '내 모델 넣기… (여러 개 한 번에)'에서 찾기·빠른 모양·정밀 모양 모델 파일을 한 번에 골라 넣어요. 자리는 알아서 정하고, 헷갈리면 물어봐요. 넣은 모델은 다시 켜도 그대로 남고 모든 작업 백업·자동 백업에도 들어가요. 켤 때 기록이 사라진 것을 보면 스스로 되살려요. 모델을 불러오지 못하면 기본 모델로 바꾸는 곳을 알려 드려요. 파일이 깨졌거나 없어졌을 때만 다시 넣으면 돼요."]]],
     ['흰칠 모델 직접 가르치기', [
       ['무엇인가요', '자동 흰칠이 자꾸 놓치거나 모양을 삐뚤게 칠하면, 내가 고친 흰칠로 자동 흰칠 모델을 더 가르쳐서 내 그림에 맞춰요. 그림은 내 컴퓨터(또는 내 코랩) 안에서만 써요. NVIDIA 그래픽카드(GTX 1650 4GB 정도면 돼요)가 있으면 내 컴퓨터에서, 없으면 구글 코랩(무료)에서 가르쳐요.'],
       ['1. 흰칠을 고치고 확인 끝', `여러 장을 자동 흰칠한 뒤(${K('ai.censorAll')}) 검토 줄에서 넘기며 놓친 곳은 칠하기(B), 넘친 곳은 지우기(E)로 고치고 Enter(확인 끝)를 눌러요. 확인 끝을 누른 그림판이 정답이 돼요. 흰칠할 곳이 없는 그림도 확인 끝을 눌러 두면 '여기는 찾지 마' 자료가 돼요.`],
       ['2. 학습 자료 내보내기', "AI 칸 > 자동 흰칠 더 > '흰칠 모델 가르칠 자료 내보내기…'(명령 찾기에서 '학습')를 눌러요. 확인 끝난 그림판만 넣는 게 좋아요. 가리기 붓으로 직접 칠한 흰칠은 어느 부위인지 몰라서 창에서 고른 부위(처음엔 성기(남))로 넣어요. 자동 흰칠이 찾은 곳은 찾은 부위 그대로예요. ZIP으로 받기를 누르면 학습 도구까지 든 ZIP이 만들어져요."],
       ['3. 풀고 두 번 누르기', "ZIP을 풀어 '포테흰칠학습' 폴더를 넉넉한 곳(예: D 드라이브)에 두고 학습하기.bat을 두 번 눌러요. 파이썬이 없으면 받는 곳이 열려요: Python 3.12의 Windows installer (64-bit)를 받아, 설치 첫 화면 아래 'Add python.exe to PATH'를 꼭 체크하고 설치한 뒤 다시 눌러요. 처음에는 학습 도구(약 3GB)를 받느라 10~30분 걸려요."],
-      ['4. 무엇을 가르칠지 고르기', '창에서 번호를 눌러요. 1 찾기 모델(놓치는 곳 줄이기), 2 모양 모델 빠르게(삐뚤삐뚤한 모양 바로잡기), 3 둘 다(추천). GTX 1650이면 그림 100장에 모델 하나당 30분~1시간쯤 걸려요. 중간에 닫아도 다시 누르면 이어서 해요. 다 되면 결과 폴더가 열리고, 결과-요약.txt에 가르치기 전과 뒤의 점수가 있어요.'],
-      ['5. 내 검열 모델 넣기', "설정 > AI 팩 > 내 검열 모델 > '내 모델 넣기…'에서 결과 폴더의 내-찾기-모델.onnx, 내-모양-모델-빠르게.onnx를 하나씩 넣어요. 넣을 때 한 번 돌려 보고 맞는 모델인지 확인해요. 넣으면 바로 켜지고, '기본 / 내 모델'로 언제든 바꾸거나 지워요."],
+      ['4. 무엇을 가르칠지 고르기', '창에서 번호를 눌러요. 1 찾기 모델(놓치는 곳 줄이기), 2 빠른 모양 모델(삐뚤삐뚤한 모양 바로잡기), 3 둘 다(추천). GTX 1650이면 그림 100장에 모델 하나당 30분~1시간쯤 걸려요. 중간에 닫아도 다시 누르면 이어서 해요. 다 되면 결과 폴더가 열리고, 결과-요약.txt에 가르치기 전과 뒤의 점수가 있어요.'],
+      ['5. 내 흰칠 모델 넣기', "설정 > AI 팩 > 내 흰칠 모델 > '내 모델 넣기…'에서 결과 폴더의 내-찾기-모델.onnx, 내-모양-모델-빠르게.onnx를 한꺼번에 골라 넣어요. 넣을 때 한 번 돌려 보고 맞는 모델인지 확인해요. 넣으면 바로 켜지고, '기본 / 내 모델'로 언제든 바꾸거나 지워요."],
       ['6. 견줘 보기', "AI 칸 > 자동 흰칠 더 > '기본 모델과 비교하기'로 지금 그림판을 다른 쪽 모델로 찾아 나란히 봐요(그림판은 바뀌지 않아요). 내 모델이 못하면 기본 모델로 돌려요."],
       ['자료 더하기', "다음에 또 내보내면 새 ZIP 속 data-로 시작하는 폴더만 처음 '포테흰칠학습' 폴더 안에 넣고 학습하기.bat을 다시 눌러요. 자료를 모두 합쳐 가르쳐요. 설치판에서는 내보내기 창의 '폴더에 넣기…'로 그 폴더를 고르면 바로 더해져요. 같은 그림을 다시 내보내면 나중 것만 써요."],
-      ['코랩에서', "그래픽카드가 없거나 정밀하게(큰 모델)를 가르치려면 ZIP 속 코랩에서-학습하기.ipynb를 구글 코랩에서 열어요. 런타임 유형을 T4 GPU로 바꾸고 칸을 위에서부터 차례로 켜면, 학습 자료 ZIP을 올리고 가르친 뒤 결과 ZIP을 내려받아요."],
+      ['코랩에서', "그래픽카드가 없거나 정밀 모양 모델(큰 모델)을 가르치려면 ZIP 속 코랩에서-학습하기.ipynb를 구글 코랩에서 열어요. 런타임 유형을 T4 GPU로 바꾸고 칸을 위에서부터 차례로 켜면, 학습 자료 ZIP을 올리고 가르친 뒤 결과 ZIP을 내려받아요."],
       ['잘 배우려면', '그림이 많을수록 좋아요(100장 넘게 추천). 틀린 흰칠을 정답으로 넣으면 틀리게 배우니, 확인 끝을 누른 그림판만 넣어요. 흰칠을 넉넉하게 칠하면 모델도 넉넉하게 칠하는 법을 배워요.']]],
     ['Training Studio (학습 데이터 만들기)', [
       ['무엇인가요', "캐릭터 움직이기의 AI(사람 찾기, 관절 점 찾기, 윤곽 따기)가 내 그림에서 틀린 곳을 직접 고쳐 '정답'으로 모아 두는 곳이에요. 모은 정답으로 AI를 내 그림에 맞게 더 가르치고(학습 자료 ZIP에 든 학습 도구), 가르친 모델을 넣어 쓰고, 정말 나아졌는지 기본 모델과 견줘 봐요."],
@@ -685,18 +686,18 @@ async function backup(ids, name) {
   try {
     const { backupZip } = await import('./core/backup.js'), step = (a, n, k) => b.set(k === 'zip' ? `파일을 묶는 중이에요. ${a} / ${n}` : `백업 파일을 만드는 중이에요. 작업 ${a} / ${n}`);
     let r;
-    try { r = await backupZip(ids, step); }
+    try { r = await backupZip(ids, step, false, { settings: !ids }); }   // 모든 작업 백업에는 설정·코드 표·내 흰칠 모델도 (검수 15)
     catch (e) {
       // 필수 파일이 없으면 멈추고 알려요. 그래도 나머지를 건지고 싶으면 사용자가 골라서 빼고 묶어요 (하나가 없다고 작업 전체를 못 옮기면 안 되니까요)
       if (!e.missing) throw e;
       const names = e.missing.slice(0, 5).map(x => `'${x.name}'`).join(', ') + (e.missing.length > 5 ? ` 외 ${e.missing.length - 5}개` : '');
       if (!await confirmBox('없는 파일이 있어요', `백업에 꼭 들어가야 할 파일 ${e.missing.length}개(${names})를 이 컴퓨터에서 찾지 못했어요. 이대로 묶으면 그 그림·소리는 백업에 빠져요. 없는 파일은 빼고 나머지만 백업할까요?`, '빼고 백업', true)) { b.done('백업하지 못했어요. ' + e.message, 'err'); return; }
-      r = await backupZip(ids, step, true);
+      r = await backupZip(ids, step, true, { settings: !ids });
     }
     b.set('저장하는 중이에요.');
     const ok = await download(r.blob, `${APP_NAME} 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
     const lost = r.missing && r.missing.length ? ` 없는 파일 ${r.missing.length}개는 빠졌어요.` : '';
-    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `작업 ${r.count}개를 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.` + lost : '', ok && lost ? 'err' : '');
+    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `작업 ${r.count}개${r.set ? '와 설정·이미지 코드 표·내 흰칠 모델' : ''}을 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.${r.set ? ' 제미나이 키와 R2 열쇠는 넣지 않았어요.' : ''}` + lost : '', ok && lost ? 'err' : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
 // 파일 고르기 → 작업 파일 열기 (백업 ZIP)
@@ -725,7 +726,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
     if (items.length) { toast(`'${file.name}'은 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
     toast(e.message || '들여오지 못했어요.', 'err'); return;
   }
-  if (!info.projects.length) { toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); return; }
+  if (!info.projects.length) { if (info.settings) await restoreSet(info); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
   if (held() && !await askLeave('백업을 들여올 수 있어요')) return;
   const dup = info.projects.filter(x => x.exists); let how = 'skip';
   if (dup.length) { how = await askHow(dup, info.projects.length - dup.length); if (!how) return; }
@@ -737,8 +738,19 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
     if (r.ids.includes(state.project.id)) await openProject(state.project.id, true);   // 덮어쓴 것이 지금 작업이면 다시 읽어요
     else if (!stay && r.ids.length === 1) await switchTo(r.ids[0]);
     loadRecent();
+    if (info.settings) await restoreSet(info);
   } catch (e) { b.done('백업을 들여오다가 멈췄어요. ' + (e.message || ''), 'err'); }
   finally { if (info.close) info.close(); }
+}
+// 백업에 든 설정·이미지 코드 표·내 흰칠 모델 되살리기: 지금 설정이 바뀌니 먼저 물어요 (검수 15)
+async function restoreSet(info) {
+  const w = info.settings.what || {}, has = [w.settings && '설정', w.tables && `이미지 코드 표 ${w.tables}개`, w.mine && `내 흰칠 모델 ${w.mine}개`].filter(Boolean).join(', ');
+  if (!(await import('./core/setpack.js')).packChanges(info.settings)) return;   // 이 PC와 다 같으면 묻지 않아요
+  if (!await confirmBox('설정도 되살릴까요?', `이 백업에는 ${has || '설정'}도 들어 있어요. 이 컴퓨터에 되살리면 지금 설정이 백업 때 설정으로 바뀌어요. 이 컴퓨터에 있는 코드 표는 백업 것이 더 새것일 때만 바꿔요. 제미나이 키와 R2 열쇠는 백업에 없어서 다시 적어 주세요.`, '되살리기')) return;
+  try {
+    const [{ applyPack }, cz] = await Promise.all([import('./core/setpack.js'), import('./ui/czlearn.js')]), r = await applyPack(info.settings, cz.putMineFiles);
+    toast(`설정을 되살렸어요.${r.tables ? ` 이미지 코드 표 ${r.tables}개를 넣었어요.` : ''}${r.mine ? ` 내 흰칠 모델 ${r.mine}개를 넣었어요.` : ''}${r.fail ? ` ${r.fail}개는 적지 못했어요. 설정 칸이 꽉 찼을 수 있어요.` : ''}`, r.fail ? 'err' : '');
+  } catch (e) { toast('설정을 되살리지 못했어요. ' + ((e && e.message) || ''), 'err'); }
 }
 // 새 작업 창: 이름, 시작할 작업실, (컷이면) 페이지 크기. 그림·폴더·ZIP을 이 창에 끌어 놓으면 바로 시작해요
 const NEW_SIZES = [['webtoon', 800, 4000, '웹툰 세로 스크롤', '아래로 길게'], ['screen', 800, 1280, '웹툰 한 화면', '휴대폰 한 화면'], ['manga', 1000, 1414, '만화 페이지', '책처럼 한 장씩'], ['a4', 1240, 1754, 'A4 세로', '인쇄용'], ['insta', 1080, 1350, '인스타툰 세로', '4:5'], ['square', 1080, 1080, '정사각형', '1:1'], ['custom', 0, 0, '직접 정하기', ''], ['later', 0, 0, '나중에 정하기', '컷 작업실에서']];
@@ -827,6 +839,7 @@ async function selfUpdate() {
     if (busyNow) return; busyNow = true;
     try {
       if (!await saveSure()) throw new Error('현재 작업을 저장하지 못했어요.');
+      await beforeClose();   // 설치하는 동안 앱이 닫혀요: 설정·기록도 다 적어 두고 (검수 122)
       let total = 0, got = 0;
       await up.downloadAndInstall(ev => {
         if (ev.event === 'Started') total = (ev.data && ev.data.contentLength) || 0;
@@ -1016,7 +1029,8 @@ async function start() {
   setTellHandler(t => toast(t));   // 컷·영상 작업실의 되돌리기가 알릴 것 (다른 작업실에서 한 일이라 여기서는 안 되돌리는 것 등)
   let warned = false; setOtherTabHandler(k => { if (k === 'reloaded') toast('다른 탭에서 고친 내용을 불러왔어요.'); else if (!warned) { warned = true; toast('이 작업이 다른 탭에도 열려 있어요. 한쪽에서 고치면 다른 쪽이 그 내용을 따라가요. 두 탭에서 동시에 고치지는 마세요.'); } });
   loadMyFonts();   // 받아 둔 글꼴(글꼴 모음)을 글꼴 목록에 올려요. 파일은 쓸 때 읽어요
-  settings.onFail(() => toast('설정을 저장하지 못했어요. 저장 공간이 꽉 찼을 수 있어요. 이번에 켜 둔 동안은 그대로지만, 다시 켜면 방금 바꾼 설정이 예전으로 돌아갈 수 있어요.', 'err'));
+  settings.onFail(() => idb.get('blobs', 'settings:failTold').catch(() => 0).then(t => { if (Date.now() - (+t || 0) < 20 * 36e5) return; idb.put('blobs', 'settings:failTold', Date.now()).catch(() => {}); toast('설정 칸이 꽉 차서 설정을 그곳에 적지 못했어요. 대신 다른 저장 공간에 한 벌 적어 두어서 다시 켜도 그대로예요. 설정 칸을 비우면 제자리에 다시 적어요.', 'err', { label: '설정 칸 보기', run: () => import('./ui/lsview.js').then(f => f.openStoreView()) }); }));   // 하루에 한 번만 (켤 때마다 되풀이하지 않게, 검수 55)
+  guardClose();   // 설치판: 창을 닫기 전에 설정·기록·작업을 다 적어요 (검수 122)
   const bootErr = await boot(); tidyMedia().catch(() => {}); setTimeout(() => gcBlobs().catch(() => {}), 8000);   // 켤 때 저장 공간 정리: 보관함에서 뺀 그림처럼 어디에도 안 쓰는 조각을 지워요
   loadRecent(); addEventListener('visibilitychange', () => { if (document.hidden) thumbNow(); });   // 창을 내릴 때 작업 목록 미리보기를 새로
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
@@ -1047,6 +1061,7 @@ async function start() {
   for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => document.body.removeAttribute('data-busy-hand'), true);
   document.addEventListener('focusout', e => { if (!isRendering() && e.target.closest && e.target.closest('.zone-body')) { if (down) addEventListener('pointerup', () => setTimeout(() => updatePanels()), { once: true }); else setTimeout(() => updatePanels()); } });
   addEventListener('beforeunload', e => {
+    settings.flush();
     if (state.saved) return;
     if (state.saveErr) { e.preventDefault(); e.returnValue = true; }
     saveNow();

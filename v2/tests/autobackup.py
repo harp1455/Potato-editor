@@ -36,7 +36,9 @@ def png(rgb): b = io.BytesIO(); Image.new('RGB', (80, 60), rgb).save(b, 'PNG'); 
 
 ADD = """async ([name, b64]) => { const u = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), S = __potato.store; await S.addMedia(new File([u], name, { type: 'image/png' })); S.commit('시험: 그림'); await S.saveSure(); }"""
 DAY = 864e5
-files = lambda page: sorted(P(page, "Object.keys(FS)"))   # 0바이트로 남은 파일도 세요
+SETZ = lambda f: f.endswith('[settings].zip') or f.endswith('[czmodels].zip')   # 설정·내 흰칠 모델 ZIP (작업 ZIP과 따로 세요)
+files = lambda page: sorted(f for f in P(page, "Object.keys(FS)") if not SETZ(f))   # 0바이트로 남은 파일도 세요
+sets = lambda page: sorted(f for f in P(page, "Object.keys(FS)") if SETZ(f))
 run = lambda page, day=0, **o: P(page, "([t, o]) => __potato.autoBackup.tick({ now: t, ...o })", [NOW + day * DAY, o])
 wait_toast = lambda page, t: page.wait_for_function("t => [...document.querySelectorAll('.toast')].some(e => e.textContent.includes(t))", arg=t)
 
@@ -63,7 +65,8 @@ with sync_playwright() as pw:
     ok(run(page) == 'done', '폴더를 정하면 백업해요')
     f1 = files(page); ok(f1 == [f'외장/{SUB}/우리 집_ 1_2 2027-01-05 1030 [{pid}].zip'], f'작업 이름과 때가 든 ZIP 하나가 생겨요 {f1}')
     ok(run(page) == 'wait' and files(page) == f1, '같은 날에는 다시 하지 않아요')
-    ok(run(page, 1) == 'done' and files(page) == f1, '다음 날이어도 바뀐 것이 없으면 새로 만들지 않아요')
+    ok(sets(page) == [f'외장/{SUB}/포테 설정 2027-01-05 1030 [settings].zip'], f'설정·이미지 코드 표는 포테 설정 ZIP 하나로 따로 남겨요 (넣은 내 흰칠 모델이 없으면 모델 ZIP은 없어요) {sets(page)}')
+    ok(run(page, 1) == 'done' and files(page) == f1 and len(sets(page)) == 1, '다음 날이어도 바뀐 것이 없으면 새로 만들지 않아요 (설정 ZIP도)')
 
     print('3. 최근 몇 개만 남기기')
     P(page, "p => { FS[p + '/내가 넣은 파일.zip'] = new Uint8Array([1]); FS[p + '/다른 작업 2020-01-01 0000 [pzzzzzzzzzz].zip'] = new Uint8Array([1]); FS[p + '/우리 집 최종 [백업].zip'] = new Uint8Array([1]); }", f'외장/{SUB}')
@@ -90,7 +93,7 @@ with sync_playwright() as pw:
     print('6. 설치판: 파일로 바로')
     P(page, APP); P(page, "__potato.settings.set('autoBackup', null)"); P(page, "__potato.run('file.autoBackup')"); page.click('.set-pane [data-act="abPick"]')
     page.wait_for_function("document.querySelector('.set-pane [data-k=abDir]').textContent.includes('백업')"); page.click('.set-pane [data-act="abNow"]')
-    page.wait_for_function("DISK.size >= 2"); wait_toast(page, '백업했어요'); names = P(page, "[...DISK.keys()]")
+    page.wait_for_function("DISK.size >= 2"); wait_toast(page, '백업했어요'); names = [x for x in P(page, "[...DISK.keys()]") if not SETZ(x)]
     ok(len(names) == 2 and all(x.startswith(f'D:\\백업\\{SUB}\\') and x.endswith('].zip') for x in names), f"'지금 백업하기'로 두 작업 모두 백업하고, 쓰다 만 파일은 남기지 않아요 {names}")
     ok('마지막 백업' in page.inner_text('.set-pane'), '설정 창에 마지막 백업한 때가 보여요')
     page.uncheck('.set-pane [data-k="abOn"]'); ok(run(page, 40) == 'off', '끄면 하지 않아요')

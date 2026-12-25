@@ -52,7 +52,7 @@ export function subOf(c) {
 
 // AI 칸에 보일 명령을 묶음으로: [{ title, list: [명령] }]. 지금 작업실에서 쓰는 것만
 const SECTIONS = [
-  ['가리기', /^(ai\.(censor|cz)|cut\.(censor|cz))/],
+  ['가리기', /^(ai\.(censor|cz)|cut\.(censor|cz)|cover\.)/],   // cover. = 흰칠 넓히기·흐리게 (검수 79)
   ['번역', /(translate|aiText|trPage|tr[A-Z]|\.tr$|vsub|draft)/],
   ['고르기·지우기', /^ai\.(bgSelect|erase|bgCut|people|peopleAuto|bgSplit|parts|iopaint)/],
   ['화질·효과', /^ai\.(up|line|dof|parallax)/],
