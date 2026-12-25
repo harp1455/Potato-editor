@@ -17,6 +17,7 @@ import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
 import { addCmd, run, cmd, canRun, keysOf as keyOf, labOn } from '../core/cmd.js';
 import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/encode.js';
+import { openClipReader } from '../core/clipread.js';   // 내보낼 때 클립을 차례로 풀어 쓰기 (검수 25)
 import { download, canvasBlob, byName } from '../core/files.js';
 import { importItems } from '../core/library.js';
 import { picked, pics } from '../ui/bin.js';
@@ -101,6 +102,7 @@ function clipOf(id) {
 // 미리 보기: 재생 중이면 영상을 같이 틀고(어긋나면 맞추고), 멈춰 있으면 그 시각의 화면을 찾아 둬요
 function clipFrame(x, p) {
   const o = clipOf(x.clip); if (!o.ok) return null;
+  if (o.pic && o.picAt === PREP && grabbing()) { o.used = drawN; return o.pic; }   // 내보낼 때 차례로 풀어 둔 그 시각의 장면 (clipPrep)
   if (x.ramp) return rampFrame(x, p, o, drawN);   // 서서히 바뀌는 빠르기 (vspeed.js)
   const v = o.el, at = clamp((x.from || 0) + p * x.dur, 0, Math.max(0, (v.duration || 1e9) - 0.02)); o.used = drawN;
   if (v.playbackRate !== 1) v.playbackRate = 1;   // 빠르기가 바뀌는 장면이 쓰던 영상이면 보통 빠르기로
@@ -109,13 +111,26 @@ function clipFrame(x, p) {
   else { if (!v.paused) v.pause(); if (!v.seeking && Math.abs(v.currentTime - at) > 0.02) v.currentTime = at; }
   return v;
 }
+// 내보낼 때: 클립 파일을 처음부터 차례로 풀어 그 시각의 장면을 o.pic에 둬요 (장마다 <video>를 옮기면 기준 장면부터 다시 풀어서 아주 느렸어요, 검수 25).
+// 고르는 장면은 <video>를 옮겼을 때와 같아요. 이 컴퓨터가 못 푸는 형식이거나 풀다 막히면 예전처럼 <video>를 옮겨 찾아요
+let PREP = 0, CLIP_FAST = true;   // PREP = 지금 그리는 장 번호 (o.pic은 그 장에만 써요)
+export const clipFast = v => { CLIP_FAST = !!v; };   // 시험용: false면 예전처럼 장마다 옮겨 찾아요
+async function fastPic(o, id, st, tok) {
+  if (!CLIP_FAST || o.rd === false) return false;
+  try {
+    if (!o.rd) { const b = await idb.get('blobs', 'clip:' + id); o.rd = (b && await openClipReader(b)) || false; if (!o.rd) return false; }
+    const c = await o.rd.at(st); if (!c) return false;
+    o.pic = c; o.picAt = tok; return true;
+  } catch (_) { if (o.rd) o.rd.close(); o.rd = false; return false; }
+}
+function closeReaders() { for (const o of CLIP.values()) { if (o.rd) o.rd.close(); o.rd = null; o.pic = null; } PREP++; }
 const clipSeek = (v, t) => new Promise(res => { if (Math.abs(v.currentTime - t) < 0.001 && !v.seeking) return res(); let done = false; const ok = () => { if (!done) { done = true; res(); } }; v.addEventListener('seeked', ok, { once: true }); setTimeout(ok, 4000); v.currentTime = t; });
 // 내보낼 때: t초에 보이는 클립 장면(겹쳐 바뀌는 중이면 앞 장면도)을 정확히 그 화면에 맞춰 둬요
 async function clipPrep(s, t) {
   await picPrep(s, t);   // 얹은 영상·장면 필터 파일 (vpic.js)
   let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
-  const x = s.scenes[i], prev = s.scenes[i - 1]; if (!x) return;
-  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); await clipSeek(o.el, clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02))); };
+  const x = s.scenes[i], prev = s.scenes[i - 1], tok = ++PREP; if (!x) return;
+  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); const st = clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02)); if (!await fastPic(o, y.clip, st, tok)) await clipSeek(o.el, st); };
   if (x.clip) await go(x, clamp(t - a, 0, x.dur));
   if (prev && prev.clip && prev.clip !== x.clip && t - a < Math.min(x.fade || 0, x.dur)) await go(prev, prev.dur);
 }
@@ -169,7 +184,7 @@ const maxDur = x => rampMax(x, x.clip ? Math.max(0.02, (x.cd || 36000) - (x.from
 const picId = x => (x.seq ? x.seq[0] : x.mediaId);   // 장면의 (첫) 그림
 const thumbOf = x => (x.clip ? x.thumb : state.thumbs.get(picId(x))) || '';
 function scenePic(x, p) {
-  if (x.clip) { const v = clipFrame(x, p); return v && v.videoWidth ? { width: v.videoWidth, height: v.videoHeight, pic: v } : null; }
+  if (x.clip) { const v = clipFrame(x, p); return v && v.videoWidth ? { width: v.videoWidth, height: v.videoHeight, pic: v.pic || v } : null; }   // 내보낼 때는 차례로 풀어 둔 장면 { videoWidth, videoHeight, pic } (clipread.js)
   if (x.seq) { const id = seqAt(x, p), b = state.bitmaps.get(id); warmSeq(x, id); if (!b) picLoad(id); return b || x.seq.map(i => state.bitmaps.get(i)).find(Boolean) || null; }   // 아직 안 풀린 장은 풀린 장으로 대신 (검게 깜빡이지 않게)
   const b = state.bitmaps.get(x.mediaId); if (!b) picLoad(x.mediaId); return b || null;
 }
@@ -553,10 +568,18 @@ onChange(() => {
   const id = state.project && state.project.id; if (id === cachePid || grabbing()) return; cachePid = id; cacheGen++;
   // 앞 작업의 재생 막대·고른 장면·고른 글자는 새 작업에 맞지 않아요 (넣는 자리가 엉뚱한 곳이 되지 않게 처음부터)
   if (V.playing) { V.playing = false; cancelAnimationFrame(V.raf); } V.rate = 1; V.stopAt = null; V.t = 0; V.sel = new Set(); V.focus = null;
-  for (const o of CLIP.values()) if (o.el) letGo(o.el); for (const o of AUD.values()) letGo(o.el);
+  closeReaders(); for (const o of CLIP.values()) if (o.el) letGo(o.el); for (const o of AUD.values()) letGo(o.el);
   CLIP.clear(); AUD.clear(); AUDP.clear(); AUDBAD.clear(); AUDTRY.clear(); warmAt.clear();
 });
 export const mediaCache = () => ({ clips: CLIP.size, sounds: AUD.size });   // 시험용
+// 시험용: 내보낼 때와 똑같이 t초마다 그린 화면 (fast = 클립을 차례로 풀어 쓰기, false면 예전처럼 장마다 옮겨 찾기). 돌려주는 것 = 장마다 화소(ImageData)
+export async function exportFrames(times, w, h, fast = true) {
+  const s = seqOf(); if (!s) return []; await loadAll(s); const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }), src = exportSrc(s), out = [];
+  GRAB++; CLIP_FAST = fast;
+  try { for (const t of times) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); await src.render(g, t, w, h); out.push(g.getImageData(0, 0, w, h)); } }
+  finally { GRAB--; CLIP_FAST = true; if (!grabbing()) closeReaders(); }
+  return out;
+}
 // 파일에서 쓰는 부분의 길이 (양 끝을 자른 것). 되풀이하면 이 부분을 되풀이해요
 const lenOf = (a, o) => Math.max(0.05, a.dur ?? ((o && o.len) || 0) - (a.from || 0));
 // 시간 막대에서 차지하는 길이: 되풀이하면 정한 만큼(정하지 않으면 영상 끝까지), 아니면 쓰는 부분만큼
@@ -1279,7 +1302,7 @@ const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90,
 const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
 const mbOf = b => (b / 1048576 < 0.1 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1048576).toFixed(1)}MB`);
 // 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
-const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t); renderSeq(g, s, t, w, hh); trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
+const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t); renderSeq(g, s, t, w, hh); PREP++; trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
 // 내보내기 전에 다 올려 둬요: 장면 그림·영상 클립·얹는 그림, 그리고 글자·자막에 쓴 글꼴 파일 (처음 몇 장이 기본 글꼴로 나오지 않게)
 async function fontsLoad(s) {
   const L = [...(s.overs || []).filter(o => o.text != null && o.font), ...(s.caps || []).filter(c => c.font)]; if (!L.length || !document.fonts) return;
@@ -1319,7 +1342,7 @@ function exportDialog() {
   const guess = async () => {
     const my = ++ask, o = opts(); est.textContent = '재는 중이에요…';
     try {
-      await loadAll(s); GRAB++; let r = null; try { r = await estimate(exportSrc(s), F.fmt, o, () => my !== ask || !box.isConnected, p => { if (my === ask) est.textContent = `재는 중이에요… ${Math.round(p * 100)}%`; }); } finally { GRAB--; draw(); } if (!r || my !== ask) return;
+      await loadAll(s); GRAB++; let r = null; try { r = await estimate(exportSrc(s), F.fmt, o, () => my !== ask || !box.isConnected, p => { if (my === ask) est.textContent = `재는 중이에요… ${Math.round(p * 100)}%`; }); } finally { GRAB--; if (!grabbing()) closeReaders(); draw(); } if (!r || my !== ask) return;
       const mb = (+O().mb || 0) * 1048576;
       est.textContent = `예상 약 ${mbOf(r.bytes)} (${r.frames}장)` + (mb && r.bytes > mb ? ` · ${O().mb}MB보다 커서 저장할 때 줄여요` : '');
     } catch (e) { if (my === ask) est.textContent = '재지 못했어요.'; }
@@ -1372,7 +1395,7 @@ function exportDialog() {
         const au = !allTracks(s).length ? '' : fmt !== 'mp4' ? ' 움짤에는 소리가 들어가지 않아요.' : soundNote(mix, audio, blob.noAudio);   // 실제로 섞인 소리를 보고 알려요 (vsound.js)
         toast(`'${file}'로 내보냈어요 (${mbOf(blob.size)}${fmt !== 'mp4' ? `, ${blob.frames}장` : ''}).` + (less.length ? ` 용량에 맞추려고 ${less.join(', ')} 줄였어요.` : '') + (max && blob.size > max ? ` 그래도 ${O().mb}MB보다 커요. ${fmt === 'mp4' ? '크기(해상도)를 낮추거나 영상 길이를 줄여 보세요.' : '크기나 초당 장 수를 낮춰 보세요.'}` : '') + au);
       } catch (e) { pd.close(); const m = String(e && e.message); if (stop || m === 'stopped') toast('내보내기를 멈췄어요.'); else toast(m === 'nomp4' ? '이 컴퓨터에서는 MP4를 만들 수 없어요. WebP나 GIF로 저장해 주세요.' : '파일을 만들지 못했어요. ' + ((e && e.message) || ''), 'err'); }
-      finally { free(); EXPORTING = false; draw(); }
+      finally { free(); EXPORTING = false; if (!grabbing()) closeReaders(); draw(); }
     })();
   } }] });
 }
