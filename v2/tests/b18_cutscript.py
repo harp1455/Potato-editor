@@ -54,12 +54,28 @@ with sync_playwright() as pw:
     for head in ['# 1화', '1화', '제1화 만남', '1화. 만남', '<2화>', '[3화]', 'S#3', 'S#1. 체육관', '씬 1 체육관', 'EP.1', '## 장면', '* * *']:
         assert T(head + '\n민수: 안녕') == [['안녕', '민수', 'say', 0]], head
     assert T('강태오: a\n# 2화\n윤재혁: b') == [['a', '강태오', 'say', 0], ['b', '윤재혁', 'say', 1]] and T('2화 보자') == [['2화 보자', '', 'say', 0]]
+    for head in ['(2화)', '[제3화 그날의 약속]', '1화 - 첫 만남', '제1화 이웃집 남자', 'S#1. 체육관 - 밤', 'Chapter 1']:
+        assert T(head + '\n민수: 안녕') == [['안녕', '민수', 'say', 0]], head
+    # 26(2차): 'N화'·'씬 N'이 들어 있어도 문장인 줄은 대사 그대로 (사라지거나 컷을 나누지 않아요)
+    for line, kind in [('(1화에서 처음 만났을 때부터 좋아했어)', 'think'), ('(3화 때 그 녀석인가…)', 'think'), ('제 2화 같은 소리 하네', 'say'), ('장면 3 다시 찍자', 'say'), ('EP 3 보자', 'say'),
+                       ('1화에서 봤잖아', 'say'), ('제2화에서 봤잖아', 'say'), ('씬 2 다시 가요', 'say'), ('제1화 끝났어?', 'say')]:
+        R = P(page, "s => __potato.cutx.script.parseScript(s)", '민수: 가\n' + line + '\n지은: 나')
+        got = [[i['text'], i['name'], i['kind'], i['blk']] for i in R['items']]
+        assert got == [['가', '민수', 'say', 0], [line.strip('()'), '민수', kind, 0], ['나', '지은', 'say', 0]] and R['heads'] == [], (line, got, R['heads'])
+    assert T('민수: 가\n  (2화 보고 와)\n지은: 나') == [['가\n(2화 보고 와)', '민수', 'say', 0], ['나', '지은', 'say', 0]]   # 들여 쓴 줄은 제목으로 보지 않아요
+    assert T('# 1화\n민수: 가', {'titles': False}) == [['# 1화', '', 'say', 0], ['가', '민수', 'say', 0]]   # '대사로 넣기'를 누르면
+    assert T('— 지은: 나\n– 민수: 가') == [['나', '지은', 'say', 0], ['가', '민수', 'say', 0]]   # 13: 긴 줄표 목록
     # 27: 대괄호 지문은 해설 상자, 다음 줄은 앞 사람 그대로. '[민수]' 다음 줄은 민수
     assert T('민수: 안녕\n[문이 열린다]\n쾅!\n누구지?') == [['안녕', '민수', 'say', 0], ['문이 열린다', '', 'nar', 0], ['쾅!', '민수', 'say', 0], ['누구지?', '민수', 'say', 0]]
     assert T('【쾅】') == [['쾅', '', 'nar', 0]] and T('[정적]\n민수: 응') == [['정적', '', 'nar', 0], ['응', '민수', 'say', 0]] and T('[민수]\n안녕') == [['안녕', '민수', 'say', 0]]
     # 27: 문장 속 쌍점은 '이름 아니에요'(plain)로 통째로 대사. 들여 쓴 줄도 이름이 있으면 새 말풍선
     assert T('민수: 안녕\n그러니까 결론은: 안 간다는 거야', {'plain': ['그러니까 결론은']}) == [['안녕', '민수', 'say', 0], ['그러니까 결론은: 안 간다는 거야', '민수', 'say', 0]]
     assert T('민수: 첫\n  지은: 둘') == [['첫', '민수', 'say', 0], ['둘', '지은', 'say', 0]] and T('민수: 응?\n   진짜로?') == [['응?\n진짜로?', '민수', 'say', 0]]
+    # 27(2차): 들여 쓴 줄에서만 나온 한 낱말 이름도 '이름 아니에요'를 받을 수 있게 표시해요. 누르면(plain) 위 말풍선에 이어 붙어요
+    R = P(page, "s => __potato.cutx.script.parseScript(s)", '민수: 오늘 할 일\n  준비물: 물, 수건')
+    assert [(s['name'], s['ind']) for s in R['speakers']] == [('민수', False), ('준비물', True)], R['speakers']
+    assert T('민수: 오늘 할 일\n  준비물: 물, 수건', {'plain': ['준비물']}) == [['오늘 할 일\n준비물: 물, 수건', '민수', 'say', 0]]
+    R = P(page, "s => __potato.cutx.script.parseScript(s)", '민수: 첫\n  지은: 둘\n지은: 셋'); assert [s['ind'] for s in R['speakers']] == [False, False], R['speakers']
 
     # ---- 28: 컷 읽는 차례 ----
     RO = lambda b, d: P(page, "([b, d]) => __potato.cutx.script.readOrder(b, d)", [b, d])
@@ -81,6 +97,12 @@ with sync_playwright() as pw:
     P(page, """(() => { const pg = %s; pg.w = 800; pg.h = 1280; pg.els = [[20, 20, 'c1'], [410, 20, 'c2'], [20, 660, 'c3'], [410, 660, 'c4']].map(([x, y, id]) => ({ id, type: 'panel', x, y, w: 370, h: 600, mediaId: null, ix: 0, iy: 0, is: 1, bw: 4, bc: '#111111' }));
       __potato.store.commit('시험: 네 컷'); __potato.cut.pick(null); __potato.settings.set('cutScript', null); })()""" % PG); page.wait_for_timeout(150)
     open_dlg = lambda: (page.click('.vid-side >> text=대사 한꺼번에 넣기'), page.wait_for_selector('.dlg textarea[aria-label="대사들"]'))
+    # 70(2차): 밝은 화면에서 고른 도구(.tool.on)의 그림도 짙은 금색 위 흰색이라 잘 보여요 (컷·이미지 작업실)
+    P(page, "document.documentElement.dataset.theme = 'light'"); page.wait_for_timeout(400)   # 도구 단추의 색 바뀜(80ms)이 끝난 뒤에 재요
+    c = page.locator('.tool.on').first.evaluate(COLORS); assert ratio(c['fg'], c['bg']) >= 4.5, ('cut', c)
+    page.keyboard.press('Alt+1'); page.wait_for_selector('.tool.on'); page.wait_for_timeout(400)
+    c = page.locator('.tool.on').first.evaluate(COLORS); assert ratio(c['fg'], c['bg']) >= 4.5, ('image', c)
+    P(page, "document.documentElement.dataset.theme = ''"); page.keyboard.press('Alt+2'); page.wait_for_selector('.vid-side >> text=대사 한꺼번에 넣기')
     open_dlg(); page.fill('.dlg textarea', SCRIPT); page.wait_for_selector('.dlg >> text=2번 컷')
     # 90: 실제로 쓰는 컷 수. 48: 빈 컷 알림
     title = page.locator('.dlg h3.sec', has_text='미리 보기').inner_text()
@@ -157,15 +179,56 @@ with sync_playwright() as pw:
     lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 2 and lines[1].startswith('민수') and '그러니까 결론은: 안 간다는 거야' in lines[1], lines
     assert page.locator('.dlg select[aria-label="그러니까 결론은 말풍선 종류"]').count() == 0
     page.click('.dlg >> text=이름으로 읽기'); page.wait_for_selector('.dlg select[aria-label="그러니까 결론은 말풍선 종류"]')
+    # 27(2차): 들여 쓴 줄의 '준비물:'도 '이름 아니에요'로 위 말풍선에 붙이고, 창을 닫았다 열어도 그 고름이 남아요
+    page.fill('.dlg textarea', '민수: 오늘 할 일\n  준비물: 물, 수건'); page.wait_for_selector('.dlg select[aria-label="준비물 말풍선 종류"]')
+    page.click('.dlg button:has-text("이름 아니에요")'); page.wait_for_selector('.dlg >> text=이름으로 읽기')
+    lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 1 and '오늘 할 일\n준비물: 물, 수건' in lines[0], lines
+    page.keyboard.press('Escape'); page.wait_for_selector('.dlg-back', state='detached'); open_dlg(); page.wait_for_selector('.dlg >> text=이름으로 읽기')
+    assert page.locator('.dlg .cs-line').count() == 1 and page.locator('.dlg select[aria-label="준비물 말풍선 종류"]').count() == 0
+    # 26(2차): 제목 줄로 읽힌 줄은 '대사로 넣기'로 말풍선에 넣을 수 있어요
+    page.fill('.dlg textarea', '# 1화\n민수: 가'); page.wait_for_selector('.dlg button:has-text("대사로 넣기")')
+    page.click('.dlg button:has-text("대사로 넣기")'); page.wait_for_selector('.dlg button:has-text("제목 줄은 빼기")')
+    lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 2 and '# 1화' in lines[0], lines
+    page.click('.dlg button:has-text("제목 줄은 빼기")'); page.wait_for_selector('.dlg button:has-text("대사로 넣기")'); assert page.locator('.dlg .cs-line').count() == 1
+    # 50(2차): 창 둘레의 어두운 바탕에 끌어다 놓아도 대본이 들어가요
+    P(page, """([bytes]) => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(bytes)], '바깥.txt', { type: 'text/plain' })); const b = document.querySelector('.dlg-back');
+      for (const t of ['dragenter', 'dragover', 'drop']) b.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true })); }""", [list('지은: 바깥에서'.encode('utf-8'))])
+    page.wait_for_function("document.querySelector('.dlg textarea').value === '지은: 바깥에서'")
 
     # ---- 49: 150줄이 넘으면 넣은 뒤 알림에 남은 줄 수, 이어서 넣기 ----
     big = '민수:\n' + '\n'.join('대사 %d번' % i for i in range(500))
+    insert = lambda: page.click('.dlg-foot >> text=말풍선으로 넣기')
+    undo = lambda: (page.locator('canvas.viewport').focus(), page.keyboard.press('Control+z'))
     page.fill('.dlg textarea', big); page.wait_for_selector('.dlg >> text=남은 350줄은 넣은 뒤에')
-    page.click('.dlg-foot >> text=말풍선으로 넣기'); t = page.locator('.toast', has_text='남은 350줄은 넣지 않았어요'); t.wait_for()
-    assert P(page, ELS + ".length") == nb + 150
+    insert(); page.locator('.toast', has_text='남은 350줄은 넣지 않았어요').first.wait_for(); assert P(page, ELS + ".length") == nb + 150
+    # 넣은 것을 되돌리면 다음에 열 때 대본 전체가 다시 들어 있어요 (남은 줄만 있지 않아요)
+    undo(); page.wait_for_function(ELS + ".length === %d" % nb); open_dlg()
+    assert page.locator('.dlg textarea').input_value() == big and page.locator('.dlg >> text=대본 전체를 다시 넣어 두었어요').count() == 1
+    insert(); t = page.locator('.toast', has_text="'남은 줄 이어서 넣기'를 누르면 다음 페이지에서").last; t.wait_for(); assert P(page, ELS + ".length") == nb + 150
+    # 단추: 다음 페이지가 없으면 같은 컷 모양(그림 없이)으로 만들어 그 페이지에서 창을 열어요
     t.locator('button', has_text='남은 줄 이어서 넣기').click(); page.wait_for_selector('.dlg textarea[aria-label="대사들"]')
+    pgs = P(page, "__potato.state.project.pages.map(p => ({ id: p.id, n: p.els.length, ps: p.els.filter(e => e.type === 'panel').map(e => [e.x, e.y, e.w, e.h, e.mediaId]) }))")
+    act = P(page, "__potato.state.project.activePage")
+    assert len(pgs) == 2 and act == pgs[1]['id'] and pgs[1]['n'] == 4 and pgs[1]['ps'] == [[20, 20, 370, 600, None], [410, 20, 370, 600, None], [20, 660, 370, 600, None], [410, 660, 370, 600, None]], (pgs, act)
     v = page.locator('.dlg textarea').input_value(); assert v.startswith('민수:\n대사 150번\n') and v.endswith('대사 499번') and v.count('\n') == 350, v[:60]
+    assert page.locator('.dlg >> text=지난번에 넣지 못한 남은 대사 350줄이에요').count() == 1 and page.locator('.dlg >> text=앞부분 대사').count() == 0
     assert page.locator('.dlg select[aria-label="민수 말풍선 종류"]').count() == 1   # 이어 넣어도 같은 사람
+    insert(); page.locator('.toast', has_text='남은 200줄은 넣지 않았어요').last.wait_for()
+    assert P(page, "__potato.state.project.pages[1].els.length") == 154 and P(page, ELS + ".length") == nb + 150
+    # 앞부분이 든 페이지에서 다시 열면 겹친다고 알려요. 창이 열린 채 알림 단추를 눌러도 창 하나가 다음 페이지로 옮겨 가요 (새 페이지)
+    P(page, "__potato.cut.pick(null); [...document.querySelectorAll('.toast')].filter(t => !t.textContent.includes('남은 200줄')).forEach(t => t.remove())")
+    open_dlg(); page.wait_for_selector('.dlg >> text=이 페이지에는 앞부분 대사 150개가 이미 들어 있어요')
+    page.locator('.toast', has_text='남은 200줄').last.locator('button', has_text='남은 줄 이어서 넣기').click()
+    page.wait_for_function("__potato.state.project.pages.length === 3 && __potato.state.project.activePage === __potato.state.project.pages[2].id")
+    page.wait_for_selector('.dlg textarea[aria-label="대사들"]'); assert page.locator('.dlg-back').count() == 1
+    v = page.locator('.dlg textarea').input_value(); assert v.startswith('민수:\n대사 300번\n') and v.count('\n') == 200 and page.locator('.dlg >> text=앞부분 대사').count() == 0, v[:60]
+    page.click('.dlg-foot >> text=취소')
+    # 창 안의 '다음 페이지에서 넣기': 다음 페이지가 이미 있으면 그 페이지로 (새로 만들지 않아요)
+    P(page, "(() => { __potato.state.project.activePage = __potato.state.project.pages[1].id; __potato.store.emit(); __potato.cut.pick(null); document.querySelectorAll('.toast').forEach(t => t.remove()); })()"); page.wait_for_timeout(150)
+    open_dlg(); page.wait_for_selector('.dlg >> text=이 페이지에는 앞부분 대사 150개가 이미 들어 있어요')
+    page.click('.dlg button:has-text("다음 페이지에서 넣기")'); page.wait_for_function("__potato.state.project.activePage === __potato.state.project.pages[2].id")
+    page.wait_for_selector('.dlg textarea[aria-label="대사들"]'); assert page.locator('.dlg-back').count() == 1 and P(page, "__potato.state.project.pages.length") == 3
+    assert page.locator('.dlg textarea').input_value().startswith('민수:\n대사 300번\n')
     page.click('.dlg-foot >> text=취소')
 
     # ---- 1280×720보다 낮은 창은 대본 칸을 줄여요 ----
