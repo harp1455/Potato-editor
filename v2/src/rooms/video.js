@@ -2489,6 +2489,7 @@ function splitAt(t) {
 // MV 꾸미기 모음(ui/mvdeck.js)에 건네는 것: 입히는 법은 예전 자리(오른쪽 칸 단추·목록)와 같아요 (같은 대상, 같은 되돌리기 이름, 한 번)
 const deckApi = () => ({
   seqOf, curItem, picks, sceneNow, startOf, total, renderSeq, textPic, overClipSize, PIC_FS, CUE_KEYS, TPRE, myLooks, showOver, addTextOver, applyPre, wearLook, pickCue,
+  fxKinds: () => fxLib().FX_KINDS, FX_PRE, FX_ICON, fxNew, addFx, addFxPre,   // 효과 넣기 창과 같은 효과 (검수 23)
   t: () => V.t, pause: () => { if (V.playing) play(false); }, bitmap: id => state.bitmaps.get(id),
   dress: (o, L) => { const P = L.look || {}; for (const k of MINE) { delete o[k]; if (P[k] != null) o[k] = JSON.parse(JSON.stringify(P[k])); } for (const k of ['ain', 'aloop', 'aout']) if (o[k] && isMy(o[k].n)) o[k].n = liveName(o[k].n); return o; },   // 미리보기용 wearLook 앞부분 (작업·글꼴은 건드리지 않아요)
   pre: (o, P) => { applyPre(o, P); commit('빠른 꾸미기'); },

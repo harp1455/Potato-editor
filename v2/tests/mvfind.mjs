@@ -68,7 +68,7 @@ test('빠른 꾸미기·내 꾸밈 묶음은 담긴 값으로 정해요', () => 
   const mine = { key: 'mine:a', kind: 'mine', id: 'a', name: '빨간 네온', tags: [] }, myp = { key: 'studio:b', kind: 'studio', id: 'b', name: '내 MV', my: true }, sp = { key: 'studio:paper', kind: 'studio', id: 'paper', name: '판화' };
   assert.ok(inTab(mine, 'mine') && inTab(myp, 'mine') && !inTab(sp, 'mine') && inTab(sp, 'studio'));
   assert.ok(matches(mine, '내 꾸밈'));   // 종류 이름
-  assert.ok(KIND.cue && KIND.shot && TABS.length === 14 && TABS.some(t => t[0] === 'cue' && t[1] === '프레임 연출'));
+  assert.ok(KIND.cue && KIND.shot && TABS.length === 15 && TABS.some(t => t[0] === 'cue' && t[1] === '프레임 연출'));
 });
 test('즐겨찾기·최근: 새것이 앞, 같은 것은 한 번만, 개수 제한, 없어진 것은 빼요', () => {
   let f = toggleIn([], 'cue:pop'); f = toggleIn(f, 'cue:wave');
