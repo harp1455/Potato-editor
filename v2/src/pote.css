@@ -132,6 +132,7 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 :root[data-theme="light"] .tool { color: var(--dim); }
 .tool:hover { background: var(--raise); color: var(--text); }
 .tool.on, .tool.on:hover { background: var(--potato); color: var(--potato-ink); }
+:root[data-theme="light"] .tool.on { color: var(--potato-ink); }   /* 밝은 화면의 '.tool' 글자색보다 앞서게: 고른 도구는 짙은 금색에 흰 그림 (5.6:1) */
 .tool-sep { width: 22px; height: 1px; margin: 4px 0; background: var(--line); }
 .doc-tabs { height: 34px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .doc-tab { color: var(--faint); font-size: 12px; border-right: 1px solid var(--line); }

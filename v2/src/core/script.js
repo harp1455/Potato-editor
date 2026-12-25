@@ -12,15 +12,28 @@ const NOTE_THINK = /생각|속마음|속으로|독백|마음/;   // '민수(속�
 // 줄 앞이나 대사 앞에 붙인 생각 표시: '(속마음) 민수: …', '민수: (속마음) …', '[생각] …'
 const THINK_TAG = /^[(（[【]\s*(?:독백|생각|속마음|속으로|마음의 ?소리|마음 ?속)\s*[)）\]】]\s*/;
 const SEP = /^\s*(?:-{3,}|(?:- ){2,}-|={3,}|—{2,}|_{3,}|\*{3,}|(?:\* ){2,}\*|#\s*\d+\s*|\[?\s*(?:컷|panel|Panel|PANEL)\s*\d+\s*\]?|\[?\s*\d+\s*(?:컷|번\s*컷)\s*\]?)\s*$/;
-// 제목·회차 줄: '# 1화', '## 체육관', '1화', '제2화 만남', '1화. 만남', '<2화>', '[3화]', 'S#3', 'S#1. 체육관', '씬 2', 'EP.1', 'Chapter 1'
-const TITLE = /^(?:#{1,6}\s+\S.*|S\s*#\s*\d+.*|[<〈《[【(（][^<>〈〉《》[\]【】()（）]{0,30}?\d+\s*화[^<>〈〉《》[\]【】()（）]{0,30}[>〉》\]】)）]|제\s*\d+\s*화(?:\s.*)?|\d+\s*화(?:\s*[.:：\-–—|]\s*.*)?|(?:씬|장면|scene|ep|episode|에피소드|chapter|챕터)\s*[.#]?\s*\d+(?:[\s.:：\-–—|].*)?)$/i;
+// 제목·회차 줄: '# 1화', '## 체육관', '1화', '제2화 만남', '1화. 만남', '<2화>', '[3화]', '(2화)', 'S#3', 'S#1. 체육관', '씬 2', 'EP.1', 'Chapter 1'
+// 짧고 문장처럼 끝나지 않는 줄만이에요: '제 2화 같은 소리 하네', '장면 3 다시 찍자', '(1화에서 처음 만났을 때부터 좋아했어)'는 대사
+const HEAD_MD = /^#{1,6}\s+\S/;   // 마크다운 제목 ('# 1화')
+const HEAD = /^(?:S\s*#\s*\d+|제\s*\d+\s*화|\d+\s*화(?=\s*(?:[.:：\-–—|]|$))|(?:씬|장면|scene|ep|episode|에피소드|chapter|챕터)\s*[.#]?\s*\d+)(?=[\s.:：\-–—|]|$)(.*)$/i;
+const BOX = /^[<〈《[【]([^<>〈〉《》[\]【】()（）]{0,30})[>〉》\]】]$/;   // '<2화>', '[3화 그날의 약속]' (괄호 '( )'는 생각 말풍선이라 빼요)
+const PAREN = /^[(（]\s*(?:제\s*)?\d+\s*화\s*[)）]$/;   // '(2화)'처럼 회차만 괄호에 싼 줄
+// 문장처럼 끝나는 말: 물음표·느낌표·말줄임, '~다·요·야·해·네·자·어…'로 끝나는 말 ('남자·바다·편지' 같은 낱말은 빼요)
+const ENDS = /(?:[?!？！…~～]|\.{2,}|[다요야해네자지까냐니어아죠래걸군데게]\.?)$/, NOUN_END = /(?:남자|여자|바다|편지|반지)$/;
+const sentence = t => { t = t.trim(); return ENDS.test(t) && !NOUN_END.test(t); };
+function isTitle(t) {
+  t = t.trim(); if (HEAD_MD.test(t) || PAREN.test(t)) return true;
+  if (t.length > 32) return false;
+  let m = BOX.exec(t); if (m) return /\d+\s*화/.test(m[1]) && !sentence(m[1]);
+  m = HEAD.exec(t); return !!m && !sentence(m[1]);
+}
 const BAD = '\\s:：\\[\\]【】()（）「」『』"\'“”‘’<>/';
 const WORD = `[^${BAD}]{1,12}`;
 // 이름: 대사 (이름은 한두 낱말, 쌍점 뒤는 비어도 돼요: '민수:' 다음 줄부터 민수의 대사)
 const CO = new RegExp(`^(${WORD}(?: ${WORD})?)\\s*(?:[(（]\\s*([^)）\\n]{1,10}?)\\s*[)）])?\\s*[:：]\\s*(.*)$`);
 const BR = /^[[【]\s*([^\]】\n]{1,16}?)\s*[\]】]\s*[:：]?\s*(.*)$/;   // [민수] 대사
 // AI가 쓴 대본의 줄머리: 목록 기호('- ', '* ', '• '), 번호('1. ', '2) ', '(3) ', '①'), 굵게('**민수:**', '**민수**:')
-const LEAD = /^(?:[-*+•·▪◦‣–]\s+|[•·▪◦‣]\s*|\d{1,3}\.\s+|\(?\d{1,3}\)\s*|[①-⑳]\s*)/;
+const LEAD = /^(?:[-*+•·▪◦‣–—]\s+|[•·▪◦‣]\s*|\d{1,3}\.\s+|\(?\d{1,3}\)\s*|[①-⑳]\s*)/;
 const BOLD = /^\*\*([^*\n]{1,24}?)\*\*/;
 const QUOTES = [['"', '"'], ['“', '”'], ['\'', '\''], ['‘', '’'], ['「', '」'], ['『', '』']];
 const unquote = t => { for (const [a, b] of QUOTES) if (t.length > 1 && t.startsWith(a) && t.endsWith(b) && !t.slice(1, -1).includes(b)) return t.slice(1, -1).trim(); return t; };
@@ -51,26 +64,29 @@ function nameOf(line, plain) {
 }
 
 // 대본 읽기. o.names = false면 이름을 떼지 않아요 (줄 전체가 대사). o.plain: 이름으로 읽지 않을 이름들 ('그러니까 결론은: …' 같은 문장)
+// o.titles = false면 제목·회차 줄로 보이는 줄도 대사로 넣어요
 // 돌려주는 것: { items: [{ text, who: 이름 열쇠('' = 이름 없음), name, kind: 'say' | 'nar' | 'think', blk: 몇 번째 덩어리, line: 대본의 몇 번째 줄(0부터), hd: 앞에서 이어받은 이름('민수:', 줄에 이름이 있으면 '') }],
-//   speakers: [{ key, name, n, nar }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지, heads: 말풍선으로 넣지 않은 제목·회차 줄 }
+//   speakers: [{ key, name, n, nar, ind: 앞 말풍선 아래로 들여 쓴 줄에서만 읽은 이름 }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지, heads: 말풍선으로 넣지 않은 제목·회차 줄 }
 export function parseScript(raw, o = {}) {
-  const names = o.names !== false, plain = o.plain && o.plain.length ? new Set(o.plain.map(keyOf)) : null, items = [], speakers = new Map(), heads = [];
+  const names = o.names !== false, titles = o.titles !== false, plain = o.plain && o.plain.length ? new Set(o.plain.map(keyOf)) : null, items = [], speakers = new Map(), heads = [];
   let blk = 0, seen = false, last = 'none', cur = null, prev = null;
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
   const brk = n => { if (seen) blk += n; };   // 첫 대사 앞의 나누기는 셈하지 않아요
   const nameAt = L => (names ? nameOf(L, plain) : null);
-  const isSep = L => SEP.test(L) || TITLE.test(L.trim());
+  const isSep = L => SEP.test(L) || (titles && isTitle(L));
   // 다음 줄이 이름 없는 대사인지 (대괄호 이름 줄 '[민수]' 다음에 그 사람 대사가 오는지)
   const nextSays = ln => { for (let j = ln + 1; j < lines.length; j++) if (lines[j].trim()) return !isSep(lines[j]) && !nameAt(lines[j]); return false; };
   const add = (it, L) => { items.push(it); prev = { it, ind: indent(L) }; seen = true; last = 'text'; };
   for (let ln = 0; ln < lines.length; ln++) {
     const L = lines[ln];
     if (!L.trim()) { if (last === 'text') { brk(1); last = 'blank'; } prev = null; continue; }   // 빈 줄 여러 개는 한 번만
-    if (TITLE.test(L.trim())) heads.push(L.trim());   // 제목·회차 줄은 말풍선이 아니라 다음 컷
-    if (isSep(L)) { if (last !== 'blank') brk(1); last = 'sep'; prev = null; continue; }   // 빈 줄 바로 뒤의 '---'는 같은 나누기
+    const under = !!prev && last === 'text' && indent(L) > prev.ind;   // 앞 말풍선 아래로 더 들여 쓴 줄 ('  (2화 보고 와)'도 제목이 아니라 이어지는 말)
+    const title = titles && !under && isTitle(L);
+    if (title) heads.push(L.trim());   // 제목·회차 줄은 말풍선이 아니라 다음 컷
+    if (SEP.test(L) || title) { if (last !== 'blank') brk(1); last = 'sep'; prev = null; continue; }   // 빈 줄 바로 뒤의 '---'는 같은 나누기
     const nm = nameAt(L);
     // 앞 말풍선보다 더 들여 쓴 줄은 그 말풍선의 다음 줄이에요 (이름이나 생각 표시가 붙은 줄은 들여 써도 새 말풍선)
-    if (prev && last === 'text' && indent(L) > prev.ind && !nm && thinkTag(L.trim()) == null) { prev.it.text += '\n' + L.trim(); continue; }
+    if (under && !nm && thinkTag(L.trim()) == null) { prev.it.text += '\n' + L.trim(); continue; }
     let text = L.trim(), who = cur, kind = 'say', own = false;
     if (nm) {
       if (!nm.text.trim()) {
@@ -87,7 +103,8 @@ export function parseScript(raw, o = {}) {
     if (who && NAR.test(who.name)) kind = 'nar';
     if (!text) continue;
     const key = who && !THINK.test(who.name) ? keyOf(who.name) : '';
-    if (key && !speakers.has(key)) speakers.set(key, { key, name: who.name, n: 0, nar: kind === 'nar' });
+    if (key && !speakers.has(key)) speakers.set(key, { key, name: who.name, n: 0, nar: kind === 'nar', ind: under && own });   // ind: '  준비물: 물'처럼 들여 쓴 줄에서 읽은 이름 ('이름 아니에요'로 앞 말풍선에 붙일 수 있어요)
+    else if (key && !(under && own)) speakers.get(key).ind = false;
     if (key) speakers.get(key).n++;
     add({ text, who: key, name: key ? speakers.get(key).name : '', kind, blk, line: ln, hd: !own && who ? `${who.name}${who.note ? `(${who.note})` : ''}:` : '' }, L);
   }

@@ -2,7 +2,7 @@
 // 넣기 전에 어느 컷에 어떤 대사가 들어가는지 미리 보여 주고, 넣는 것은 되돌리기 한 번이에요. 컷 작업실의 도구는 K로 받아요 (서로 불러 쓰는 고리를 피해서)
 import { h, clamp } from './dom.js';
 import { settings } from '../core/settings.js';
-import { state } from '../core/store.js';
+import { state, uid, emit } from '../core/store.js';
 import { dialog, toast } from './overlay.js';
 import { parseScript, readOrder, assign, stackIn } from '../core/script.js';
 
@@ -16,10 +16,24 @@ const saved = () => ({ alt: true, names: true, dir: 'ltr', who: {}, even: false,
 const TAILS = [['auto', '꼬리 아래로'], ['dl', '꼬리 왼쪽 아래'], ['dr', '꼬리 오른쪽 아래'], ['l', '꼬리 왼쪽'], ['r', '꼬리 오른쪽'], ['u', '꼬리 위로']];
 const TAIL_DIR = { dl: [-0.75, 0.66], dr: [0.75, 0.66], l: [-1, 0.2], r: [1, 0.2], u: [0, -1] };
 let draft = '';   // 창을 닫아도 적던 대본은 남겨 둬요 (다음에 열면 그대로). 넣고 나면 못 넣은 나머지 줄만
+let keep = { plain: [], titles: true };   // 적던 대본과 함께 남기는 이 창의 고름 ('이름 아니에요', 제목 줄도 대사로)
+// 150줄 넘게 넣은 뒤: { ids: 넣은 말풍선, full: 넣기 전 대본 전체, rest: 못 넣은 나머지, n: 넣은 수, left: 남은 대사 수 }
+// 넣은 것을 되돌렸으면(말풍선이 하나도 없으면) 다음에 열 때 대본 전체를 다시 넣어 둬요
+let cont = null, live = null;   // live: 지금 열린 이 창 ('남은 줄 이어서 넣기'를 창이 열린 채 누르면 창을 다음 페이지로 옮겨요)
+const holds = p => !!(cont && p && p.els.some(e => cont.ids.has(e.id)));   // 이 페이지에 앞부분 대사가 들어 있는지
+// 다음 페이지로 가요. 없으면 같은 컷 모양(그림은 빼고)의 새 페이지를 바로 뒤에 만들어요
+function nextPage(K, pg) {
+  const all = K.pages(), i = all.indexOf(pg), n = all[i + 1];
+  if (n) { state.project.activePage = n.id; K.setSel([]); emit(); return false; }
+  const blank = e => { const c = JSON.parse(JSON.stringify(e)); for (const k of ['layers', 'ir', 'ifx', 'io', 'fromCv', 'sent', 'gid']) delete c[k]; return Object.assign(c, { id: uid('e'), mediaId: null, ix: 0, iy: 0, is: 1 }); };
+  const np = { id: uid('g'), name: `${all.length + 1}쪽`, w: pg.w, h: pg.h, bg: pg.bg || '#ffffff', els: pg.els.filter(e => e.type === 'panel').map(blank) };
+  all.splice(i + 1, 0, np); state.project.activePage = np.id; K.setSel([]); K.commit('새 페이지 (대사 이어 넣기)');
+  return true;   // 새로 만들었어요
+}
 const warnInk = () => (document.documentElement.dataset.theme === 'light' ? '#8a4500' : '#e8862a');   // 주의 글: 밝은 화면에서는 짙은 주황
 const dot = col => h('span', { 'aria-hidden': 'true', style: `display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:baseline;flex:none;background:${col}` });
-// 이름이 아니라 문장일 수도 있는 이름: 한 번만 나오고 두 낱말 ('그러니까 결론은: …', '잘 들어: …')
-const doubtful = s => !s.nar && s.n === 1 && /\s/.test(s.name);
+// 이름이 아니라 문장일 수도 있는 이름: 한 번만 나오고 두 낱말 ('그러니까 결론은: …', '잘 들어: …'), 앞 말풍선 아래로 들여 쓴 줄에서만 읽은 이름 ('  준비물: 물, 수건')
+const doubtful = s => !s.nar && s.n === 1 && (/\s/.test(s.name) || s.ind);
 // 글자 파일(.txt) 읽기: UTF-8이 아니면 윈도 메모장의 옛 한글(EUC-KR)로, UTF-16 표시가 있으면 그것으로
 async function readText(f) {
   const b = new Uint8Array(await f.arrayBuffer());
@@ -47,7 +61,7 @@ const boxOf = (K, e) => { const pts = K.cornersOf(e), xs = pts.map(q => q[0]), y
 
 // 넣을 모양 셈: 말풍선을 만들고 컷마다 자리를 잡아요 (페이지에는 아직 안 넣어요)
 export function scriptPlan(K, pg, raw, O, who) {
-  const P = parseScript(raw, { names: O.names, plain: O.plain }), items = P.items.slice(0, MAX), W = who || whoOf(K, P, O), start = O.dir === 'rtl' ? 'r' : 'l', end = start === 'l' ? 'r' : 'l';
+  const P = parseScript(raw, { names: O.names, plain: O.plain, titles: O.titles }), items = P.items.slice(0, MAX), W = who || whoOf(K, P, O), start = O.dir === 'rtl' ? 'r' : 'l', end = start === 'l' ? 'r' : 'l';
   const order = new Map(P.speakers.filter(s => !s.nar).map((s, i) => [s.key, i]));
   const bubbles = items.map(it => { const c = it.kind === 'nar' && !it.who ? { st: NAR_ST } : W[it.who] || W[''], b = K.newBubble(pg, { x: 0, y: 0, w: Math.round(pg.w * 0.3), h: Math.round(pg.w * 0.174) });
     Object.assign(b, lookOf(K, pg, c.st || 'def')); if (it.kind === 'think') Object.assign(b, THINK);
@@ -105,17 +119,27 @@ function miniMap(pg, R) {
 
 export function scriptDialog(K) {
   const pg = K.pageOf(); if (!pg) return;
-  const O = saved(), twin = innerWidth >= 1100, back0 = draft;   // twin: 넓은 화면은 대본 칸과 미리 보기를 나란히 (낮은 화면에서도 미리 보기가 보이게)
-  O.plain = [];   // 이 창에서 '이름 아니에요'를 누른 이름 (그 줄은 통째로 대사)
-  const ta = h('textarea.text.area', { rows: twin || innerHeight >= 820 ? 10 : 6, 'aria-label': '대사들', spellcheck: false, value: draft, placeholder: '민수: 안녕?\n지은: 오랜만이야.\n\n(빈 줄이나 --- 를 넣으면 다음 컷으로 넘어가요)\nN: 그날 밤.\n민수(속마음): 뭐라고 하지…' });
+  const O = saved(), twin = innerWidth >= 1100;   // twin: 넓은 화면은 대본 칸과 미리 보기를 나란히 (낮은 화면에서도 미리 보기가 보이게)
+  // 처음 넣어 둘 글: 적던 대본, 150줄 넘게 넣고 남은 줄, 그것을 되돌렸으면 대본 전체
+  let back0 = draft, how = draft.trim() ? 'draft' : '';
+  if (cont) {
+    if (draft !== cont.rest) cont = null;   // 남은 줄을 고쳐 적었으면 그냥 적던 대본이에요
+    else if (!K.pages().some(holds)) { back0 = cont.full; how = 'undone'; cont = null; }   // 넣은 말풍선이 없어졌으면(되돌리기) 대본 전체를 다시
+    else how = 'rest';
+  }
+  O.plain = back0.trim() ? keep.plain.slice() : [];   // 이 창에서 '이름 아니에요'를 누른 이름 (그 줄은 통째로 대사). 적던 대본과 함께 남아요
+  O.titles = back0.trim() ? keep.titles !== false : true;   // false = 제목·회차 줄도 대사로
+  let moving = false;   // '다음 페이지에서 넣기'로 닫는 중 (알림 없이)
+  const ta = h('textarea.text.area', { rows: twin || innerHeight >= 820 ? 10 : 6, 'aria-label': '대사들', spellcheck: false, value: back0, placeholder: '민수: 안녕?\n지은: 오랜만이야.\n\n(빈 줄이나 --- 를 넣으면 다음 컷으로 넘어가요)\nN: 그날 밤.\n민수(속마음): 뭐라고 하지…' });
   const who = {}, prev = h('div', { 'aria-live': 'polite' });   // who: 이 창에서 고른 모양 (말하는 사람 열쇠 → { st, font, color, tail })
   let done = false;
   const check = (label, k, title) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!O[k], onchange: ev => { O[k] = ev.target.checked; paint(); } }), label);
   const fonts = () => [['keep', '글꼴 그대로'], ...K.FONTS, ...(state.project.fonts || []).map(f => [`"${f.name}"`, f.name])];
-  const plan = () => { const P = parseScript(ta.value, { names: O.names, plain: O.plain }), W = whoOf(K, P, O); for (const k of Object.keys(who)) if (W[k]) Object.assign(W[k], who[k]); return scriptPlan(K, pg, ta.value, O, W); };
+  const plan = () => { const P = parseScript(ta.value, { names: O.names, plain: O.plain, titles: O.titles }), W = whoOf(K, P, O); for (const k of Object.keys(who)) if (W[k]) Object.assign(W[k], who[k]); return scriptPlan(K, pg, ta.value, O, W); };
   const paint = () => {
     const R = plan(), keys = R.P.speakers.map(s => s.key), opts = choices(K), bare = it => !it.who && it.kind !== 'nar', noName = R.items.some(bare), col = key => DOTS[keys.indexOf(key) % DOTS.length];
-    const plainRows = O.plain.map(n => h('p.panel-note', { style: 'margin:2px 0' }, `'${n}: …' 줄은 이름 없이 통째로 대사로 넣어요. `, h('button.btn.small', { onclick: () => { O.plain = O.plain.filter(x => x !== n); paint(); } }, '이름으로 읽기')));
+    const named = new Set(parseScript(ta.value, { names: O.names, titles: O.titles }).speakers.map(s => s.key));   // 지금 대본에 나오는 이름만 보여요
+    const plainRows = O.plain.filter(n => named.has(n.replace(/\s+/g, ' ').trim().toLowerCase())).map(n => h('p.panel-note', { style: 'margin:2px 0' }, `'${n}: …' 줄은 이름 없이 통째로 대사로 넣어요. `, h('button.btn.small', { onclick: () => { O.plain = O.plain.filter(x => x !== n); paint(); } }, '이름으로 읽기')));
     if (!R.items.length) { prev.replaceChildren(h('p.panel-note', null, '대사를 적으면 어느 컷에 어떻게 들어가는지 여기에 보여요.'), ...plainRows); return; }
     const row = key => { const s = R.P.speakers.find(x => x.key === key), c = R.who[key], set = (k, v) => { (who[key] || (who[key] = {}))[k] = v; paint(); }, label = s ? s.name : '이름 없는 대사';
       return h('div.cs-who', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0' },
@@ -124,7 +148,7 @@ export function scriptDialog(K) {
         h('select.text', { 'aria-label': `${label} 글꼴`, style: 'flex:1 1 0;min-width:90px', onchange: ev => set('font', ev.target.value) }, fonts().map(([v, t]) => h('option', { value: v, selected: (c.font ?? 'keep') === v }, t))),
         s && s.nar ? '' : h('select.text', { 'aria-label': `${label} 꼬리 방향`, title: '말풍선 꼬리가 향할 쪽이에요. 이 사람이 컷의 어느 쪽에 있는지에 맞춰 고르면 다음에도 기억해요', style: 'flex:0 0 auto;width:auto;min-width:0', onchange: ev => set('tail', ev.target.value) }, TAILS.map(([v, t]) => h('option', { value: v, selected: (c.tail || 'auto') === v }, t))),
         h('input', { type: 'color', 'aria-label': `${label} 글자색`, title: '글자색', value: c.color || lookOf(K, pg, c.st || 'def').color || '#111111', onchange: ev => set('color', ev.target.value) }),
-        s && doubtful(s) ? h('button.btn.small', { title: `'${s.name}'이 사람 이름이 아니라 문장의 앞부분이면 눌러요. 그 줄을 통째로 앞 사람의 대사로 넣어요`, onclick: () => { O.plain.push(s.name); paint(); } }, '이름 아니에요') : ''); };
+        s && doubtful(s) ? h('button.btn.small', { title: s.ind ? `'${s.name}'이 사람 이름이 아니면 눌러요. 그 들여 쓴 줄을 위 말풍선에 이어 붙여요` : `'${s.name}'이 사람 이름이 아니라 문장의 앞부분이면 눌러요. 그 줄을 통째로 앞 사람의 대사로 넣어요`, onclick: () => { O.plain.push(s.name); paint(); } }, '이름 아니에요') : ''); };
     const groups = R.panels.length ? R.panels.map((_, j) => [j, R.items.map((it, i) => [it, i]).filter(([, i]) => R.where[i] === j)]).filter(([, l]) => l.length) : [[-1, R.items.map((it, i) => [it, i])]];
     const tag = it => (it.kind === 'nar' ? ' · 해설' : it.kind === 'think' ? ' · 생각' : '');
     const heads = R.P.heads, row0 = 'background:var(--panel);';
@@ -135,7 +159,9 @@ export function scriptDialog(K) {
         h('div.el-list', { role: 'list', 'aria-label': '넣을 대사', style: 'flex:1;max-height:260px;overflow:auto' }, groups.flatMap(([j, l]) => [
           h('div', { style: row0 + 'padding:4px 6px;font-weight:600' }, j < 0 ? '컷이 없어서 화면에 보이는 곳부터 아래로 놓아요' : `${j + 1}번 컷`),
           ...l.map(([it]) => h('div.cs-line', { role: 'listitem', style: row0 + 'padding:2px 6px 2px 14px;white-space:pre-wrap' }, h('span', { style: 'font-size:12px;font-weight:600;display:inline-flex;align-items:center' }, it.who ? dot(col(it.who)) : '', (it.name || (it.kind === 'nar' ? '지문' : '이름 없음')) + tag(it)), ' ' + it.text))]))),
-      heads.length ? h('p.panel-note', null, `제목·회차 줄 ${heads.length}개(${heads.slice(0, 2).map(t => `'${t}'`).join(', ')}${heads.length > 2 ? ' 등' : ''})는 말풍선으로 넣지 않고 다음 컷으로 넘겨요.`) : '',
+      heads.length ? h('p.panel-note', null, `제목·회차 줄 ${heads.length}개(${heads.slice(0, 2).map(t => `'${t}'`).join(', ')}${heads.length > 2 ? ' 등' : ''})는 말풍선으로 넣지 않고 다음 컷으로 넘겨요. `,
+        h('button.btn.small', { title: '제목처럼 보이는 줄도 대사라면 눌러요. 그 줄들을 말풍선으로 넣어요', onclick: () => { O.titles = false; paint(); } }, '대사로 넣기')) : '',
+      !O.titles && parseScript(ta.value, { names: O.names, plain: O.plain }).heads.length ? h('p.panel-note', null, '제목·회차 줄도 말풍선으로 넣어요. ', h('button.btn.small', { onclick: () => { O.titles = true; paint(); } }, '제목 줄은 빼기')) : '',
       ...R.warn.map(w => h('p.panel-note', { style: `color:${warnInk()}` }, w)),
       R.panels.length > 1 && R.P.cut && R.P.blocks < R.panels.length ? check('빈 컷 없이 나눠 넣기 (대사가 많은 덩어리를 여러 컷에 고르게)', 'even', '빈 줄·---로 나눈 차례는 그대로 두고, 남는 컷에도 대사를 나눠 넣어요') : '');
   };
@@ -149,17 +175,23 @@ export function scriptDialog(K) {
     toast(`'${f.name}' 대본을 넣었어요.`, '', old.trim() && old !== ta.value ? { label: '되돌리기', run: () => { if (ta.isConnected) { ta.value = old; paint(); } } } : null);
   };
   const fileBtn = h('button.btn.small', { type: 'button', style: 'flex:none', title: '컴퓨터에 있는 대본 파일(.txt)을 골라 칸에 넣어요', onclick: () => { const i = h('input', { type: 'file', accept: '.txt,.text,.md,text/plain' }); i.onchange = () => loadFile(i.files[0]); i.click(); } }, '대본 파일 열기…');
-  const restored = back0.trim() ? h('p.panel-note', null, '지난번에 적던 대본을 그대로 두었어요. ', h('button.btn.small', { onclick: ev => { ta.value = ''; ev.currentTarget.parentNode.remove(); paint(); ta.focus(); } }, '비우기')) : '';
+  const said = { draft: '지난번에 적던 대본을 그대로 두었어요. ', rest: `지난번에 넣지 못한 남은 대사 ${cont ? cont.left : 0}줄이에요. `, undone: '앞에서 넣은 말풍선이 페이지에 없어서(되돌리기 등), 대본 전체를 다시 넣어 두었어요. ' }[how];
+  const restored = said && back0.trim() ? h('p.panel-note', null, said, h('button.btn.small', { onclick: ev => { ta.value = ''; O.plain = []; O.titles = true; ev.currentTarget.parentNode.remove(); paint(); ta.focus(); } }, '비우기')) : '';
+  // 남은 줄을 앞부분이 들어 있는 같은 페이지에 넣으려 하면: 같은 컷에 겹쳐 들어가니 다음 페이지로 가자고 알려요
+  const goNext = () => { moving = true; draft = ta.value; keep = { plain: O.plain.slice(), titles: O.titles }; d.close(); nextPage(K, pg); scriptDialog(K); };
+  const mine = () => (holds(pg) ? goNext() : ta.focus());   // 창이 열린 채 알림의 '남은 줄 이어서 넣기'를 누르면
+  const crowded = how === 'rest' && holds(pg) ? h('p.panel-note', { style: `color:${warnInk()}` }, `이 페이지에는 앞부분 대사 ${cont.n}개가 이미 들어 있어요. 여기에 넣으면 같은 컷에 겹쳐 들어가요. `,
+    h('button.btn.small', { title: '다음 페이지로 가서 이 창을 다시 열어요. 다음 페이지가 없으면 같은 컷 모양의 새 페이지를 만들어요', onclick: () => goNext() }, '다음 페이지에서 넣기')) : '';
   let t = 0; ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(paint, 220); });
   const dirSel = h('label.field', { title: '컷을 읽는 차례예요. 일본 만화처럼 오른쪽부터 읽으면 첫 대사가 오른쪽 위 컷에 들어가요.' }, h('span.field-name.w', null, '읽는 차례'), h('select.text', { 'aria-label': '읽는 차례', onchange: ev => { O.dir = ev.target.value; paint(); } }, [['ltr', '왼쪽부터 (웹툰·한국 만화)'], ['rtl', '오른쪽부터 (일본 만화)']].map(([v, tt]) => h('option', { value: v, selected: O.dir === v }, tt))));
   const left = h('div.vid-form', null,
     h('p.dlg-text', null, '대사를 한 줄에 하나씩 적거나 붙여넣으세요. 줄마다 말풍선이 하나씩 생겨요. "민수: 안녕"처럼 앞에 이름을 붙이면 이름은 빼고 대사만 넣고, 말하는 사람마다 말풍선 모양을 정할 수 있어요.'),
-    restored, ta,
+    crowded, restored, ta,
     h('div', { style: 'display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center' }, fileBtn, h('span.panel-note', null, '대본 파일(.txt)을 이 창에 끌어다 놓아도 돼요.')),
     h('p.panel-note', null, "빈 줄이나 '---'를 넣으면 다음 컷으로 넘어가요. 없으면 컷마다 고르게 나눠요. '# 1화' 같은 제목 줄은 넣지 않아요. 'N:'이나 '내레이션:'은 해설 상자, 괄호로 감싼 대사와 '민수(속마음): …'·'(속마음) 민수: …'는 생각 말풍선이 돼요. 한 말풍선에 두 줄을 넣으려면 다음 줄을 띄어쓰기로 들여 써요. 문장 속 쌍점(:) 앞이 이름으로 읽히면 '이름 아니에요'를 누르거나 줄 앞에 말하는 사람 이름을 붙여요."),
     h('div.field-row', { style: 'flex-wrap:wrap;gap:4px 14px' }, check('좌우로 번갈아 놓기 (끄면 가운데에 한 줄로)', 'alt'), check('줄 앞의 이름을 말하는 사람으로 읽기', 'names', "끄면 '민수:' 같은 앞부분도 대사로 넣어요")), dirSel);
   const d = dialog({ title: '대사 한꺼번에 넣기', wide: true, body: twin ? h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px;align-items:start' }, left, prev) : h('div.vid-form', null, left, prev),
-    onClose: () => { if (done) return; draft = ta.value; if (ta.value.trim() && ta.value !== back0) toast('적던 대본은 남겨 뒀어요. 다시 열면 그대로 있어요.'); },   // Esc·창 바깥·취소로 닫아도 적던 것은 안 사라져요
+    onClose: () => { if (live === mine) live = null; if (done || moving) return; draft = ta.value; keep = { plain: O.plain.slice(), titles: O.titles }; if (ta.value.trim() && ta.value !== back0) toast('적던 대본은 남겨 뒀어요. 다시 열면 그대로 있어요.'); },   // Esc·창 바깥·취소로 닫아도 적던 것은 안 사라져요
     buttons: [{ label: '취소' }, { label: '말풍선으로 넣기', primary: true, run: () => {
       const R = plan(); if (!R.items.length) { toast('대사를 적어 주세요.'); return false; }
       const mem = { ...O.who }; for (const s of R.P.speakers) mem[s.key] = R.who[s.key]; const ks = Object.keys(mem); for (const k of ks.slice(0, Math.max(0, ks.length - 80))) delete mem[k];   // 사람마다 고른 모양은 다음에도 (최근 80명)
@@ -167,12 +199,17 @@ export function scriptDialog(K) {
       pg.els.push(...R.bubbles); if (R.grow) pg.h = R.grow;
       K.setSel(R.bubbles.map(b => b.id)); K.commit(`대사 ${R.bubbles.length}개 넣기`);
       done = true; draft = R.rest;   // 못 넣은 나머지 줄은 다음에 열 때 들어 있어요
+      cont = R.left > 0 ? { ids: new Set(R.bubbles.map(b => b.id)), full: ta.value, rest: R.rest, n: R.bubbles.length, left: R.left } : null;
+      keep = R.left > 0 ? { plain: O.plain.slice(), titles: O.titles } : { plain: [], titles: true };
       const into = R.used > 1 ? `컷 ${R.used}개에 나눠 ` : '';
-      if (R.left > 0) toast(`말풍선 ${R.bubbles.length}개를 ${into}넣었어요. 남은 ${R.left}줄은 넣지 않았어요. 다음 페이지에서 이 창을 다시 열면 남은 줄이 들어 있어요.`, '', { label: '남은 줄 이어서 넣기', run: () => scriptDialog(K) });
+      // '남은 줄 이어서 넣기': 앞부분을 넣은 페이지에 있으면 다음 페이지로 가서(없으면 같은 컷 모양으로 새로 만들어) 창을 열어요
+      if (R.left > 0) toast(`말풍선 ${R.bubbles.length}개를 ${into}넣었어요. 남은 ${R.left}줄은 넣지 않았어요. '남은 줄 이어서 넣기'를 누르면 다음 페이지에서 이어서 넣어요.`, '', { label: '남은 줄 이어서 넣기', run: () => { if (live) { live(); return; } const at = K.pageOf(); if (holds(at)) nextPage(K, at); scriptDialog(K); } });
       else toast(`말풍선 ${R.bubbles.length}개를 ${into}넣었어요. 끌어서 자리를 잡고, 꼬리의 노란 점을 말하는 사람 쪽으로 돌려 주세요.`);
     } }] });
   if (twin) d.el.style.width = 'min(1180px, calc(100vw - 48px))';
-  d.el.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
-  d.el.addEventListener('drop', e => { const fs = e.dataTransfer ? [...e.dataTransfer.files] : []; if (!fs.length) return; e.preventDefault(); e.stopPropagation(); loadFile(fs.find(isText) || fs[0]); });
+  live = mine;
+  const back = d.el.parentNode || d.el;   // 창 둘레의 어두운 바탕에 놓아도 돼요
+  back.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  back.addEventListener('drop', e => { const fs = e.dataTransfer ? [...e.dataTransfer.files] : []; if (!fs.length) return; e.preventDefault(); e.stopPropagation(); loadFile(fs.find(isText) || fs[0]); });
   paint(); setTimeout(() => ta.focus(), 30);
 }
