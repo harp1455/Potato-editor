@@ -108,7 +108,7 @@ with sync_playwright() as pw:
     title = page.locator('.dlg h3.sec', has_text='미리 보기').inner_text()
     assert title == '미리 보기 · 대사 8개를 컷 2개에 넣어요 (이 페이지 컷 4개)', title
     notes = page.locator('.dlg .panel-note').all_inner_texts()
-    assert any('컷 4개 가운데 2개에만' in n and '빈 컷 없이 나눠 넣기' in n for n in notes) and any("제목·회차 줄 1개('# 1화')" in n for n in notes), notes
+    assert any('컷 4개 가운데 2개에만' in n and '빈 컷 없이 나눠 넣기' in n for n in notes) and any('제목·회차 줄 1개는' in n for n in notes) and page.locator('.dlg .cs-head').all_inner_texts() == ["'# 1화'\n대사로 넣기"], notes
     lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 8 and lines[2].startswith('윤재혁 · 생각') and '사실은 일부러' in lines[2] and '# 1화' not in ' '.join(lines), lines
     # 73: 1280×720에서도 미리 보기 그림과 목록이 창 안에 보여요 (대본 칸과 나란히)
     vis = P(page, """(() => { const body = document.querySelector('.dlg .dlg-body').getBoundingClientRect(), mm = document.querySelector('.dlg canvas[aria-label="놓일 자리 미리 보기"]').getBoundingClientRect(), li = document.querySelector('.dlg .el-list').getBoundingClientRect(), ta = document.querySelector('.dlg textarea').getBoundingClientRect();
@@ -185,11 +185,11 @@ with sync_playwright() as pw:
     lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 1 and '오늘 할 일\n준비물: 물, 수건' in lines[0], lines
     page.keyboard.press('Escape'); page.wait_for_selector('.dlg-back', state='detached'); open_dlg(); page.wait_for_selector('.dlg >> text=이름으로 읽기')
     assert page.locator('.dlg .cs-line').count() == 1 and page.locator('.dlg select[aria-label="준비물 말풍선 종류"]').count() == 0
-    # 26(2차): 제목 줄로 읽힌 줄은 '대사로 넣기'로 말풍선에 넣을 수 있어요
+    # 26(2차·3차): 제목 줄로 읽힌 줄은 그 줄의 '대사로 넣기'로 말풍선에 넣고, '제목으로 빼기'로 되돌려요
     page.fill('.dlg textarea', '# 1화\n민수: 가'); page.wait_for_selector('.dlg button:has-text("대사로 넣기")')
-    page.click('.dlg button:has-text("대사로 넣기")'); page.wait_for_selector('.dlg button:has-text("제목 줄은 빼기")')
+    page.click('.dlg button:has-text("대사로 넣기")'); page.wait_for_selector('.dlg button:has-text("제목으로 빼기")')
     lines = page.locator('.dlg .cs-line').all_inner_texts(); assert len(lines) == 2 and '# 1화' in lines[0], lines
-    page.click('.dlg button:has-text("제목 줄은 빼기")'); page.wait_for_selector('.dlg button:has-text("대사로 넣기")'); assert page.locator('.dlg .cs-line').count() == 1
+    page.click('.dlg button:has-text("제목으로 빼기")'); page.wait_for_selector('.dlg button:has-text("대사로 넣기")'); assert page.locator('.dlg .cs-line').count() == 1
     # 50(2차): 창 둘레의 어두운 바탕에 끌어다 놓아도 대본이 들어가요
     P(page, """([bytes]) => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(bytes)], '바깥.txt', { type: 'text/plain' })); const b = document.querySelector('.dlg-back');
       for (const t of ['dragenter', 'dragover', 'drop']) b.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true })); }""", [list('지은: 바깥에서'.encode('utf-8'))])
