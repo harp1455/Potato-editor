@@ -26,11 +26,12 @@ export const hasKey = () => !!geminiKey();
 export const keyPlace = () => (invoke() ? { where, why } : { where: tabOnly() ? 'tab' : 'plain', why: 'web' });
 // HTML판에서 키를 어디에 둘지 ('save' 이 브라우저에 저장 | 'tab' 이 창에만 기억). 설치판은 늘 보안 저장소라 고르지 않아요
 export const keepMode = () => (settings.get('keyKeep') === 'tab' ? 'tab' : 'save');
-export function setKeep(mode) {
-  if (invoke()) return;
-  const k = geminiKey(); settings.set('keyKeep', mode === 'tab' ? 'tab' : 'save'); why = 'web';
+export function setKeep(mode) { if (!invoke()) settings.set('keyKeep', mode === 'tab' ? 'tab' : 'save'); }   // 키를 옮기는 일은 아래 settings.on이 해요
+// 고른 방식대로 지금 키를 옮겨요. 설정 칸 keyKeep이 바뀔 때마다 (키 칸의 고르기, 백업·한 벌 더에서 되살린 설정) 불러요
+function keep(mode) {
+  const k = geminiKey(); why = 'web';
   if (mode === 'tab') { mem = k; where = 'tab'; if (plain()) settings.set('apiKey', ''); }   // 브라우저에 저장해 둔 키는 지우고 이 창에만
-  else { where = 'plain'; mem = ''; if (k) settings.set('apiKey', k); }
+  else { where = 'plain'; mem = ''; if (k && k !== plain()) settings.set('apiKey', k); }
 }
 // 앱을 켤 때 한 번 (요청 전에도 기다려요). 여러 번 불러도 한 번만 읽어요
 export function loadKey() {
@@ -56,7 +57,10 @@ export async function setKey(v) {
   settings.set('apiKey', v); return 'plain';
 }
 // 다른 곳(예전 코드·시험)이 설정에 키를 적으면, 금고를 쓰는 중일 때 금고로, '이 창에만 기억'일 때 메모리로 옮겨요
-settings.on((k, v) => { if (k === 'apiKey' && (where === 'os' || where === 'tab') && String(v || '').trim()) setKey(v).catch(() => {}); });
+settings.on((k, v) => {
+  if (k === 'keyKeep' && !invoke()) keep(v === 'tab' ? 'tab' : 'save');   // 되살린 설정이 '이 창에만 기억'을 가져와도 안내 글과 실제가 같게 (검수 17)
+  if (k === 'apiKey' && (where === 'os' || where === 'tab') && String(v || '').trim()) setKey(v).catch(() => {});
+});
 // 키처럼 보이는 글자를 가려요 (오류 기록·알림에 섞여 들어가지 않게). 구글 키는 'AIza'로 시작해요
 export const maskKey = s => { let t = String(s ?? ''); const k = geminiKey(); if (k && k.length >= 8) t = t.split(k).join('(API 키 가림)'); return t.replace(/AIza[0-9A-Za-z_-]{20,}/g, '(API 키 가림)'); };
 // 키 칸 아래에 쓸 말 (어디에 두었는지, 무엇을 조심할지). '이 PC'와 '이 컴퓨터'를 섞지 않고 '이 컴퓨터'로 써요

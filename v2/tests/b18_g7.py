@@ -1,5 +1,6 @@
 """beta.17 검수 고침 — 제미나이·키·AI 문구 묶음 (진짜 제미나이·구글로는 보내지 않아요: 흉내 응답, 가짜 보안 저장소).
   17) HTML판: 키를 '이 창에만 기억'으로 고를 수 있고(브라우저 저장 공간에 남지 않아요), 다른 HTML 파일이 읽을 수 있다고 솔직하게 알려요
+      키를 치고 Tab·Enter 없이 바로 '이 창에만 기억'을 한 번 눌러도 먹어요. 되살린 설정이 '이 창에만 기억'을 가져오면 키도 그대로 옮겨요
   33) 구글이 다른 모델로 보내는 3.5 Flash는 그 모델(3.6 Flash)의 요금으로 세요
   35) 키가 틀려서 실패한 뒤 키를 고치면 자동 자막이 다시 받아쓰기 모델로 해요. '이 키로 못 쓰는 모델'은 그 키에만 기억해요
   40) 보안 저장소에 넣지 못한 뒤 키를 지우면, 다시 켜도 예전 키가 되살아나지 않아요
@@ -7,7 +8,8 @@
   78) 영상 작업실 AI 칸의 '번역·자막'에 자동 자막이 있어요 (자막·글자 메뉴에도 그대로)
   81·82) 사용법: 글 모델은 설정에서, 나머지는 그 창에서 고른다고 나눠 적고, 말로 그림 고치기는 실험실에서 켠다고 알려요
   83) 자동 자막 창은 '자막·글자 메뉴 › 더 얹기·자막'을 가리켜요
-  84) 알림·창에는 'gemini-…' 코드 대신 목록의 모델 이름을 써요
+  84) 알림·창·API 사용 기록에는 'gemini-…' 코드 대신 목록의 모델 이름을 써요
+  (2차) 긴 모델 이름을 골라도 설정 창의 모델 칸이 창 밖으로 나가지 않아요
   92) HTML판 키 안내가 어디에 저장되고 무엇을 조심할지 적어요 ('예전과 같은 곳' 없음)
   101) 모델 설명은 해요체, 날짜에 해(2026년)를 붙여요
 python3 -I tests/b18_g7.py"""
@@ -64,6 +66,11 @@ VAULT = """(() => { const S = () => JSON.parse(sessionStorage.getItem('__vault')
     if (cmd === 'r2_secret_get') return S()[a.id] || null;
     if (cmd === 'r2_secret_del') { const o = S(); delete o[a.id]; W(o); return null; }
     throw new Error('no ' + cmd); } } }; })()"""
+LS = "JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])))"
+# 다른 HTML 파일이 읽는 저장 공간 (IndexedDB 'pote'의 설정 한 벌 더 포함)
+IDB = """async () => { const db = await new Promise((r, j) => { const q = indexedDB.open('pote'); q.onsuccess = () => r(q.result); q.onerror = j; });
+  const out = []; for (const n of db.objectStoreNames) out.push(await new Promise(r => { const q = db.transaction(n).objectStore(n).getAll(); q.onsuccess = () => r(JSON.stringify(q.result.filter(v => !(v instanceof Blob)))); q.onerror = () => r(''); }));
+  db.close(); return out.join(' '); }"""
 MEASURE = """sel => [...document.querySelectorAll(sel)].filter(s => s.offsetParent).map(s => { const c = document.createElement('canvas').getContext('2d'), cs = getComputedStyle(s); c.font = cs.fontSize + ' ' + cs.fontFamily; const t = s.options[s.selectedIndex].text; return [t, Math.round(c.measureText(t).width), s.clientWidth - 28]; })"""
 
 
@@ -115,6 +122,12 @@ with sync_playwright() as pw:
     m = P(page, MEASURE, '.dlg select[aria-label="글 모델"]')
     ok(m and m[0][1] <= m[0][2], '62) 설정 칸에서는 글 모델 이름과 값이 잘리지 않아요', m)
     ok(page.locator('.dlg .model-price').inner_text().startswith('고른 모델: 대사 20줄 번역 약'), '62) 고른 모델의 값을 칸 아래 한 줄로')
+    page.select_option('.dlg select[aria-label="글 모델"]', 'gemini-3.1-flash-lite')
+    fit = P(page, "() => { const s = document.querySelector('.dlg select[aria-label=\"글 모델\"]'), p = document.querySelector('.set-pane'), b = document.querySelector('.dlg-body'); return [s.getBoundingClientRect().right, p.getBoundingClientRect().right, p.scrollWidth - p.clientWidth, b.scrollWidth - b.clientWidth]; }")
+    ok(fit[0] <= fit[1] and fit[2] <= 0 and fit[3] <= 0, '(2차) 가장 긴 모델 이름을 골라도 칸이 설정 창 밖으로 나가지 않아요 (화살표가 보여요)', fit)
+    ok('약 4.3원' in page.locator('.dlg .model-price').inner_text() or '원' in page.locator('.dlg .model-price').inner_text(), '긴 이름일 때도 값은 아래 줄에 다 보여요')
+    ok(not P(page, "[...document.querySelectorAll('.dlg select option')].filter(o => /gemini-/.test(o.title)).length"), "84) 목록 위에 마우스를 올려도 'gemini-…' 코드가 뜨지 않아요")
+    page.select_option('.dlg select[aria-label="글 모델"]', 'gemini-3.8-flash')
     K1 = 'AIzaSyKEEPONE' + 'a' * 26
     page.fill('.dlg input[aria-label="API 키"]', K1); page.keyboard.press('Tab'); page.wait_for_function("k => JSON.parse(localStorage.getItem('pote.settings')).apiKey === k", arg=K1)
     spy = ctx.new_page(); spy.goto('file://' + SPY)
@@ -129,6 +142,9 @@ with sync_playwright() as pw:
     ok(P(page, SETTINGS)['apiKey'] == '' and 'AIza' not in spy.evaluate("JSON.stringify(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])))"), '17) 이 창에만 기억하는 동안 새로 넣은 키도 어디에도 적지 않아요')
     P(page, MOCK); P(page, "__potato.settings.set('adult', true)"); P(page, "__potato.models.api.generate('write', 'gemini-3.8-flash', { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] })")
     ok(P(page, "SENT.at(-1).key") == K2, '17) 요청은 이 창에 기억한 키로 보내요')
+    page.keyboard.press('Escape'); P(page, "__potato.run('help.usage')"); page.wait_for_selector('.dlg[aria-label="API 사용 기록"]'); ut = page.locator('.dlg[aria-label="API 사용 기록"]').inner_text()
+    ok('Gemini 3.8 Flash' in ut and 'gemini-' not in ut, "84) API 사용 기록 표에도 모델 이름으로 (코드 없음)", ut[-300:])
+    page.keyboard.press('Escape'); api_tab(page)
     # 다른 곳(예전 코드)이 설정에 키를 적어도 곧 이 창의 메모리로 옮겨요
     P(page, "__potato.settings.set('apiKey', 'AIzaSyOTHER' + 'c'.repeat(28))"); page.wait_for_function("JSON.parse(localStorage.getItem('pote.settings')).apiKey === ''")
     ok(P(page, KEY + ".geminiKey()").startswith('AIzaSyOTHER'), '17) 설정에 적힌 키도 이 창의 메모리로 옮겨요')
@@ -176,6 +192,28 @@ with sync_playwright() as pw:
     assert not errs, errs
     ctx.close()
 
+    # ---- 17) 키를 치고 Tab·Enter 없이 바로 '이 창에만 기억'을 한 번 누르면 (흔히 하는 차례) ----
+    ctx, page, errs = boot(br); api_tab(page)
+    K0 = 'AIzaSyCLICK' + 'e' * 28
+    page.click('.dlg input[aria-label="API 키"]'); page.keyboard.type(K0)
+    page.click('.dlg label:has-text("이 창에만 기억")'); page.wait_for_timeout(900)   # 설정 한 벌 더(IndexedDB)는 0.4초 모았다가 적어요
+    ok(page.is_checked('.dlg input[name="keyKeep"] >> nth=1') and P(page, SETTINGS).get('keyKeep') == 'tab' and P(page, KEY + ".geminiKey()") == K0, "17) 키를 넣고 바로 누른 '이 창에만 기억' 한 번이 먹어요", P(page, SETTINGS).get('keyKeep'))
+    ok('이 창에만 기억하고' in page.locator('.dlg .key-place').inner_text() and page.input_value('.dlg input[aria-label="API 키"]') == K0, '안내 글도 바뀌고 키 칸의 키도 그대로예요')
+    spy = ctx.new_page(); spy.goto('file://' + SPY)
+    ok('AIza' not in spy.evaluate(LS) and 'AIza' not in spy.evaluate(IDB), '17) 다른 HTML 파일은 브라우저 저장 공간(설정·한 벌 더) 어디에서도 키를 못 읽어요')
+    page.keyboard.press('Escape'); reload(page)
+    ok(P(page, KEY + ".geminiKey()") == '' and 'AIza' not in spy.evaluate(LS) and 'AIza' not in spy.evaluate(IDB), '17) 새로 고치면 키를 잊어요')
+    # 되살린 설정(백업·설정 한 벌 더)이 '이 창에만 기억'을 가져오면, 브라우저에 저장해 둔 키도 이 창으로 옮겨요 (안내 글과 실제가 같게)
+    api_tab(page); page.click('.dlg label:has-text("이 브라우저에 저장")'); page.wait_for_timeout(100)
+    page.click('.dlg input[aria-label="API 키"]'); page.keyboard.type(K0); page.keyboard.press('Enter'); page.wait_for_function("k => JSON.parse(localStorage.getItem('pote.settings')).apiKey === k", arg=K0)
+    page.keyboard.press('Escape'); reload(page)
+    ok(P(page, "__potato.settings.adopt({ keyKeep: 'tab' })") == ['keyKeep'] and P(page, SETTINGS)['apiKey'] == '' and P(page, KEY + ".geminiKey()") == K0 and P(page, KEY + ".keyPlace().where") == 'tab', "17) 되살린 설정이 '이 창에만 기억'이면 저장해 둔 키를 지우고 이 창에서만 써요")
+    page.wait_for_timeout(700); ok('AIza' not in spy.evaluate(LS) and 'AIza' not in spy.evaluate(IDB), '그 뒤에는 다른 HTML 파일이 키를 못 읽어요')
+    api_tab(page); ok('이 창에만 기억하고' in page.locator('.dlg .key-place').inner_text() and page.is_checked('.dlg input[name="keyKeep"] >> nth=1'), '안내 글도 이 창에만 기억한다고 적어요')
+    page.keyboard.press('Escape'); spy.close()
+    assert not errs, errs
+    ctx.close()
+
     # ---- 40) 설치판: 금고에 넣지 못한 뒤 지운 키가 되살아나지 않아요 ----
     ctx, page, errs = boot(br, app=True)
     A, B = 'AIzaSyVAULTA' + 'a' * 27, 'AIzaSyPLAINB' + 'b' * 27
@@ -196,6 +234,10 @@ with sync_playwright() as pw:
     api_tab(page); kn = page.locator('.dlg .key-place').inner_text()
     ok(page.locator('.dlg input[name="keyKeep"]').count() == 0, '설치판에는 고르기가 없어요 (늘 보안 저장소)')
     ok('이 컴퓨터의 보안 저장소' in kn and '이 PC' not in kn, "92) 설치판 안내도 '이 컴퓨터'로", kn)
+    P(page, "sessionStorage.setItem('__vaultMode', 'store')"); page.fill('.dlg input[aria-label="API 키"]', A); page.keyboard.press('Tab')
+    page.wait_for_function("() => document.querySelector('.dlg .key-place').innerText.includes('보안 저장소에 키를 넣지 못해서')")
+    ok(P(page, SETTINGS)['apiKey'] == A, '설치판: 키 칸에서 넣다가 보안 저장소가 안 되면 안내 글이 바로 바뀌어요')
+    P(page, "sessionStorage.setItem('__vaultMode', '')")
     page.keyboard.press('Escape')
     assert not errs, errs
     ctx.close()

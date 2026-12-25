@@ -879,7 +879,7 @@ function usageDialog() {
       h('table.plan.use-proj', null, h('tbody', null, [...byProj].sort((a, b) => b[1] - a[1]).map(([n, v]) => h('tr', null, h('th', { scope: 'row' }, n), h('td', null, money(v)))))),
       h('p.dlg-text', null, '금액은 제미나이 요금표로 어림한 값이에요. 실제 청구액은 구글이 정해요.'),
       h('label.field', null, h('span.field-name', null, '1달러 ='), rate, h('span.field-unit', null, '원')),
-      h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, r.model || ''), h('td.plan-when', null, `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, money(costOf(r))))))))
+      h('table.plan', null, h('tbody', null, L.slice(0, 200).map(r => h('tr', null, h('td.plan-when', null, new Date(r.t).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })), h('th', { scope: 'row' }, KIND[r.kind] || r.kind), h('td', null, modelName(r.model)), h('td.plan-when', null, `보냄 ${(r.in || 0).toLocaleString('ko-KR')} / 받음 ${((r.out || 0) + (r.th || 0)).toLocaleString('ko-KR')} 토큰`), h('td.plan-when', null, money(costOf(r))))))))
       : h('p.dlg-text', null, '아직 기록이 없어요. 제미나이를 쓰면 여기에 남고, 금액도 어림해 보여 줘요.') });
 }
 // 새 판 확인: 깃허브에 올라온 포테 스튜디오 판(태그 pote-v…) 중 가장 새것과 견줘요. 알파(v2.0.0-alpha.…)는 보지 않아요
@@ -1035,7 +1035,7 @@ function settingsDialog(tab = 'screen') {
           ? h('p.set-note', null, `확인을 마쳤어요 (${new Date(settings.get('adultAt')).toLocaleDateString('ko-KR')}). `, h('button.link', { onclick: () => { settings.set('adult', false); show('api'); } }, '확인 취소'))
           : h('div', null, h('p.set-note', null, 'AI 기능을 쓰려면 성인 확인이 필요해요.'), h('button.btn.primary', { onclick: () => adultDialog(() => show('api')) }, '성인 확인하기')),
         h('h3', null, '구글 제미나이 API 키'),
-        h('input.text.wide', { type: 'password', value: geminiKey(), placeholder: 'AIza…', autocomplete: 'off', 'aria-label': 'API 키', onchange: e => setGeminiKey(e.target.value).then(() => tab === 'api' && pane.isConnected && show('api')) }),
+        h('input.text.wide', { type: 'password', value: geminiKey(), placeholder: 'AIza…', autocomplete: 'off', 'aria-label': 'API 키', onchange: e => setGeminiKey(e.target.value).then(() => { const n = pane.querySelector('.key-place'); if (n) n.textContent = keyNote(); }) }),   // 안내 글만 고쳐요: 칸을 통째로 다시 그리면 키를 넣고 바로 누른 '이 창에만 기억'이 사라져요 (검수 17)
         h('p.set-note.key-place', null, keyNote()),   // 키를 어디에 두었는지 (설치판: 보안 저장소)
         keyPlace().why === 'web' ? radio('keyKeep', keepMode(), [['save', '이 브라우저에 저장', '다음에 열어도 키가 남아 있어요.'], ['tab', '이 창에만 기억', '어디에도 저장하지 않아요. 창을 닫거나 새로 고치면 잊어서 다시 넣어야 해요.']], setKeep) : null,   // HTML판만: 키를 어디에 둘지
         modelPick({ use: 'text', slot: 'textModel', label: '글 모델', value: settings.get('textModel'), onChange: v => settings.set('textModel', v) }),
