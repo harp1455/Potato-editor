@@ -121,7 +121,7 @@ function registerCmds() {
     'cut.group': '묶기·가운데', 'cut.ungroup': '묶기·가운데', 'cut.centerX': '묶기·가운데', 'cut.addPic': '스티커·효과음', 'cut.sfxPack': '스티커·효과음', 'cut.sfx': '스티커·효과음', 'cut.export': '바로 저장', 'cut.exportAll': '바로 저장' };   // 레이어·컷 메뉴도 720px 화면에 들어가게 (레이어 메뉴 맨 위의 말풍선·효과음·도형·카메라 틀 넣기는 그대로)
   for (const c of cmds()) { const f = FOLD_ID[c.id] || (FOLD[c.menu] || {})[c.group]; if (f && !c.sub && c.title) c.sub = f; }
   // 사용법이나 8.x에서 쓰던 다른 이름으로도 명령 찾기(Ctrl+K)에서 찾게
-  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'tool.cfill': '흰칠 채우기 메우기 테두리 안 수동 흰칠 모자이크 bucket', 'layer.dup': '복제 Ctrl+D' };
+  const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'tool.cfill': '흰칠 채우기 메우기 테두리 안 수동 흰칠 모자이크 bucket', 'layer.dup': '복제 Ctrl+D', 'app.settings': '글씨 크기 글자 크기 글씨 크게 글자 크게 큰 글씨 글씨 확대' };   // 설정 > 화면의 글씨 크기도 찾게 (끝까지 써 보기 검증)
   for (const [id, w] of Object.entries(SAME)) { const c = cmd(id); if (c) c.words = ((c.words || '') + ' ' + w).trim(); }
   // 검수 56: 용량 맞추기·R2에 올릴 그림 준비를 '용량'·'MB'·'작게'·'카톡'·'webp'로도 찾게 (그 칸이 있는 창을 여는 명령에 붙여요)
   const FIT = '용량 맞추기 용량 줄이기 mb 메가 가볍게 작게 압축 카톡 카카오톡 트위터 webp 웹피';
