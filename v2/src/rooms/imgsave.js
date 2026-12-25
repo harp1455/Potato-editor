@@ -6,6 +6,7 @@ import { foldText } from '../ui/dom.js';
 import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath, shaOf, shaKnown, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
+import { jo } from '../core/josa.js';
 import { appApi, writeInto, download, saveFiles, fileInfo, cleanRel, hasMeta } from '../core/files.js';
 import { toast, dialog, busy } from '../ui/overlay.js';
 import { logErr } from '../core/errlog.js';
@@ -260,7 +261,7 @@ export const AUTO = { ms: 2000 };
 let autoT = 0, autoStop = null, down = false, lastIt = null;
 // 바로 저장이 멈추면 한 번 알려요 (탭 줄 칩의 '!'와 마우스를 올려야 보이는 풀이만으로는 잘 안 보여서). 같은 까닭으로 멈춰 있는 동안은 다시 알리지 않아요
 function autoTell(why, leaf = '') {
-  const k = fmtKeys(keysOf('file.saveChanged')), how = k ? `${k}로 저장하면` : '저장하면';
+  const k = fmtKeys(keysOf('file.saveChanged')), how = k ? `${k}${jo(k, '으로/로')} 저장하면` : '저장하면';   // 단축키를 바꿨으면 끝소리가 다를 수 있어요 (Ctrl+M으로)
   const msg = why === 'ask' ? `바로 저장을 멈췄어요. 폴더에 같은 이름의 파일${leaf ? `('${leaf}')` : ''}이 있어서 덮어쓸지 먼저 물어봐야 해요. ${how} 물어요.`
     : why === 'perm' ? `바로 저장을 멈췄어요. 폴더에 쓸 허락이 필요해요. ${how} 허락을 물어요.` : `바로 저장을 멈췄어요. 저장할 폴더를 찾지 못했어요. ${how} 폴더를 다시 골라요.`;
   toast(msg, '', { label: '지금 저장', run: () => saveChanged(), drop: true });
