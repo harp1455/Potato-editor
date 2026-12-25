@@ -10,7 +10,8 @@ import * as C from '../core/imgcodes.js';
 import { profiles, profileById, currentProfile } from '../core/r2vault.js';
 import { normPrefix } from '../core/r2deploy.js';
 import { getClient, checkPublic, mediaOut, r2Media, fetchObject } from './r2.js';
-import { prepNow, prepKeep, prepFields, codesPrep, sizeText, estimate, prepBlob, prepDecide, mixedKinds } from './r2prep.js';
+import { prepNow, prepKeep, prepFields, codesPrep, sizeText, estimate, prepBlob, prepDecide, mixedKinds, prepOn } from './r2prep.js';
+import { prepSig, grew, noWebp, GREW } from '../core/r2prep.js';
 import { picked } from './bin.js';
 
 // ---- 작품 코드표 저장 (이 PC에만. 키는 들어가지 않아요) ----
@@ -44,7 +45,9 @@ export function codesDialog(init = {}) {
   const urls = [];
   const U = { only: 'changed', clash: 'skip', backup: false, checkUrl: true, meta: 'strip', ...(settings.get('codeUp') || {}) };
   const body = h('div.ic'), stat = h('p.dlg-text.r2-status', { role: 'status' });
-  const d = dialog({ title: '이미지 코드 폴더 정리', wide: true, dismiss: false, body, buttons: [{ label: '닫기', run: () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } } }], onClose: () => { urls.forEach(u => URL.revokeObjectURL(u)); } });
+  // 올리는 중에만 닫기를 막아요. 그 밖에는 ×·Esc·'닫기'로 닫혀요 (바깥을 잘못 눌러 넣은 그림이 사라지지는 않게)
+  const busyNow = () => { if (run) { toast('올리는 중이에요. 먼저 \'멈추기\'를 눌러 주세요.'); return false; } };
+  const d = dialog({ title: '이미지 코드 폴더 정리', wide: true, outside: false, guard: busyNow, body, buttons: [{ label: '닫기', run: busyNow }], onClose: () => { urls.forEach(u => URL.revokeObjectURL(u)); } });
   d.el.classList.add('r2-dlg', 'r2-big', 'ic-dlg');
   const tell = (t, kind = '') => { stat.textContent = t; stat.className = 'dlg-text r2-status' + (kind ? ' ' + kind : ''); };
   const keep = () => { if (T) saveTable(T); };
@@ -291,10 +294,19 @@ export function codesDialog(init = {}) {
   const lockWhy = () => (T.suffix && !/^\.webp$/i.test(T.suffix) ? `작품의 확장자가 ${T.suffix}라서 WebP로 바꾸지 않아요. 확장자를 .webp로 하거나 '확장자 없이 올리기'를 켜면 바꿀 수 있어요.` : '');
   const prepFor = () => { const p = prepNow(); return lockWhy() ? { ...p, to: 'keep' } : p; };
   // 밖으로 나가는 그림: NAI가 그림 속에 적어 둔 프롬프트를 지워요 (남기기를 고르면 원본 그대로). 지우다 실패하면 그 그림은 올리지 않아요. 그다음 준비(WebP·줄이기)
-  const ready = async b => { if (!b) return b; const x = U.meta === 'keep' ? b : await stripMeta(b); return prepBlob(x, prepFor(), { keepNai: U.meta === 'keep' }); };
-  const outOf = async s => ready(await s.get());
+  // WebP로 바꾸니 오히려 커지면 원래 형식으로 올려요 (검수 37. 확장자 없는 주소만: 주소에 .webp가 붙는 작품은 이름과 형식이 어긋나지 않게 WebP 그대로). r = 그 줄 (까닭을 적어요)
+  const ready = async (b, r = null) => {
+    if (!b) return b; const keepN = U.meta === 'keep', x = keepN ? b : await stripMeta(b), p = prepFor(), y = await prepBlob(x, p, { keepNai: keepN });
+    if (T.suffix || !grew(x, y)) return y;
+    const p2 = noWebp(p), z = p2 ? await prepBlob(x, p2, { keepNai: keepN }) : x; if (r) r.note = GREW; return z;
+  };
+  const outOf = async (s, r) => ready(await s.get(), r);
   // R2에 있던 그림을 받아서 준비해 올려요 (R2 안 복사 대신. 받은 것은 임시 저장에 남아 다시 받지 않아요)
-  const outR2 = async r => ready((await fetchObject(client, pfNow(), { key: r.r2src.key, etag: r.r2src.etag })).blob);
+  const outR2 = async r => ready((await fetchObject(client, pfNow(), { key: r.r2src.key, etag: r.r2src.etag })).blob, r);
+  // 이미 올린 에셋이 지금 준비 값(WebP·줄이기·NAI 정보)과 다르게 올라갔을 수 있는지 (검수 7). R2의 그림을 받아 바꾸지는 않아서, 그림을 다시 넣어야 바뀌어요
+  const upSig = () => prepSig(prepFor()) + (U.meta === 'keep' ? ':n' : '');
+  const oldPrep = () => T.assets.filter(a => a.cur && !a.gone && a.up === 'yes' && (a.prep ? a.prep !== upSig() : prepOn(prepFor())));
+  const OLD_PREP = '바꾸려면 \'② 그림 맞추기\'에서 그 그림을 다시 넣고, \'올릴 것: 전체\'와 \'같은 이름이 있으면: 덮어쓰기\'를 골라 주세요';
   async function makePlan() {
     if (C.pending(T).length) { toast('확정하지 않은 변경이 있어요. \'① 폴더 나누기\'에서 먼저 확정해 주세요.', 'err'); return; }
     const dir = normPrefix(T.r2.dir); if (!dir) { tell('작품 폴더를 적어 주세요.', 'err'); return; }
@@ -309,11 +321,13 @@ export function codesDialog(init = {}) {
         else local.set(a.id, { name: s.name });
       }
       rows = C.planUpload(T, { dir, only: U.only, local, remote, clash: U.clash }); for (const r of rows) r.img = true;
+      const old = new Set(oldPrep().map(a => a.id));   // 지금 준비 값과 다르게 올라간 에셋: 건너뛰는 줄에 까닭을 적어요
+      for (const r of rows) if (r.state === 'skip' && old.has(r.id)) r.why += r.how === 'put' ? ' (덮어쓰기를 고르면 지금 준비 값으로 바꿔 올려요)' : ' (준비 값을 바꿔도 그대로예요. 바꾸려면 그림을 다시 넣어 주세요)';
       const pp = prepFor(), byKey = new Map(remote.map(o => [o.key, o])), mine0 = rows;
       await codesPrep(rows, { p: pp, part: k => client.part(k), tell });   // R2 안 복사 가운데 손볼 그림은 받아서 바꿔 올려요
       for (const r of rows) { const s = r.how === 'put' && !r.r2src ? chosen(r.id) : null; r.size = s ? (s.file ? s.file.size : (s.media && s.media.size) || 0) : (byKey.get(r.from) || {}).size || 0; }
-      phase = 'plan'; tell(''); est = 'wait'; draw();
-      const items = rows.filter(r => r.state === 'wait').map(r => ({ size: r.size, work: !!r.r2src || (r.how === 'put' && prepDecide(null, pp, (r.from.match(/\.([A-Za-z0-9]{1,5})(?: |$)/) || [])[1]).act === 'work'), make: () => (r.r2src ? outR2(r) : outOf(chosen(r.id))) }));
+      phase = 'plan'; tell(old.size && !rows.some(r => old.has(r.id) && r.state === 'wait') ? `이미 올린 에셋 ${old.size}개는 지금 준비 값과 다르게 올라갔을 수 있어요. ${OLD_PREP}.` : ''); est = 'wait'; draw();
+      const items = rows.filter(r => r.state === 'wait').map(r => ({ size: r.size, work: !!r.r2src || (r.how === 'put' && prepDecide(null, pp, (r.from.match(/\.([A-Za-z0-9]{1,5})(?: |$)/) || [])[1]).act === 'work'), make: () => (r.r2src ? outR2(r) : outOf(chosen(r.id), r)) }));
       estimate(items, { stop: () => rows !== mine0 || phase !== 'plan' || !d.el.isConnected }).then(x => { if (rows === mine0) { est = x; drawRows(); } }).catch(() => { est = null; drawRows(); });   // 멈췄으면(올리기를 시작함) 어림 줄은 비워요
     } catch (e) { tell((e && e.message) || 'R2와 이야기하지 못했어요.', 'err'); }
   }
@@ -321,10 +335,11 @@ export function codesDialog(init = {}) {
     const sum = C.planSum(rows);
     if (sum.over && !await confirmBox('덮어쓰기', `R2에 이미 있는 파일 ${sum.over}개를 덮어써요. 되돌릴 수 없어요.`, '덮어쓰기', true)) return;
     run = new AbortController(); phase = 'run'; draw();
-    await C.runUpload(client, rows, { blobOf: r => (r.r2src ? outR2(r) : outOf(chosen(r.id))), signal: run.signal, onStep: () => drawRows() });
+    await C.runUpload(client, rows, { blobOf: r => (r.r2src ? outR2(r) : outOf(chosen(r.id), r)), signal: run.signal, onStep: () => drawRows() });
     const stopped = run.signal.aborted; run = null;
     const now = Date.now();
-    for (const r of rows) { const a = T.assets.find(x => x.id === r.id); if (!a) continue; if (r.state === 'ok') { a.up = 'yes'; a.upAt = now; } else if (r.state === 'skip' && r.have && a.up !== 'redo') a.up = 'yes'; }
+    const sigUp = upSig();   // 어떤 준비 값으로 올렸는지 적어 둬요 (나중에 준비 값을 바꾸면 알려 주려고)
+    for (const r of rows) { const a = T.assets.find(x => x.id === r.id); if (!a) continue; if (r.state === 'ok') { a.up = 'yes'; a.upAt = now; a.prep = sigUp; } else if (r.state === 'skip' && r.have && a.up !== 'redo') a.up = 'yes'; }
     for (const rd of T.rounds) if (rd.changes.every(c => c.type === 'del' || (T.assets.find(a => a.id === c.id) || { up: 'yes' }).up === 'yes')) rd.out = true;
     const p = pfNow();
     if (U.backup && !stopped) { try { await client.put(normPrefix(T.r2.dir) + '_pote/codes.json', new Blob([JSON.stringify(T)], { type: 'application/json' }), { type: 'application/json' }); } catch (_) { toast('코드표 백업은 올리지 못했어요.', 'err'); } }
@@ -363,7 +378,7 @@ export function codesDialog(init = {}) {
       h('p.dlg-text', null, '확정한 에셋을 R2에 올려요. 올라가는 이름은 \'작품 폴더/폴더 코드/번호\'예요. R2에서는 아무것도 지우지 않아요. 옛 주소의 그림은 그대로 남아요.'),
       pend ? h('p.dlg-text.r2-status.err', null, '확정하지 않은 변경이 있어요. \'① 폴더 나누기\'에서 먼저 확정해 주세요.') : null,
       h('div.r2-form', null,
-        field('R2 연결', h('select.text', { 'aria-label': 'R2 연결', 'data-k': 'pf', onchange: e => { T.r2.pf = e.target.value; autoPrefix(false); keep(); draw(); } }, [h('option', { value: '' }, profiles().length ? '고르지 않음' : '연결이 없어요 (파일 → R2 연결 설정)'), ...profiles().map(x => h('option', { value: x.id, selected: x.id === T.r2.pf }, `${x.name} (${x.bucket})`))])),
+        field('R2 연결', h('select.text', { 'aria-label': 'R2 연결', 'data-k': 'pf', onchange: e => { T.r2.pf = e.target.value; autoPrefix(false); keep(); draw(); } }, [h('option', { value: '' }, profiles().length ? '고르지 않음' : '연결이 없어요 (파일 → R2 ▸ R2 연결 설정)'), ...profiles().map(x => h('option', { value: x.id, selected: x.id === T.r2.pf }, `${x.name} (${x.bucket})`))])),
         field('작품 폴더', h('input.text', { type: 'text', value: T.r2.dir.replace(/\/$/, ''), placeholder: '예: DH', 'aria-label': '작품 폴더', 'data-k': 'dir', spellcheck: 'false', onchange: e => { T.r2.dir = normPrefix(e.target.value); autoPrefix(false); keep(); draw(); } })),
         field('주소 앞부분', h('input.text', { type: 'text', value: T.prefix, placeholder: '예: https://k7m.kr/DH/', 'aria-label': '주소 앞부분', 'data-k': 'prefix', spellcheck: 'false', onchange: e => { T.prefix = e.target.value.trim(); keep(); draw(); } }), h('button.btn.small', { 'data-act': 'autoPrefix', disabled: !(p && p.publicUrl && T.r2.dir), title: '연결의 공개 주소와 작품 폴더로 채워요', onclick: () => { autoPrefix(true); keep(); draw(); } }, '연결의 공개 주소로')),
         field('확장자', h('input.text', { type: 'text', value: T.suffix, placeholder: '예: .webp', 'aria-label': '확장자', 'data-k': 'suffix', spellcheck: 'false', disabled: !T.suffix && noExt, onchange: e => setSuffix(e.target.value.trim().replace(/^(?=[A-Za-z0-9])/, '.')) }),
@@ -371,6 +386,11 @@ export function codesDialog(init = {}) {
         extWarn(),
         field('NAI 정보', h('select.text', { 'aria-label': 'NAI 정보', 'data-k': 'meta', title: 'NAI는 그림 파일 속에 프롬프트를 적어 둬요. 남기고 올리면 그림을 내려받은 사람이 프롬프트를 볼 수 있어요', onchange: e => { U.meta = e.target.value; keepU(); draw(); } }, [['strip', '프롬프트를 지우고 올리기 (기본)'], ['keep', '남기고 올리기 (내려받은 누구나 볼 수 있어요)']].map(([v, t]) => h('option', { value: v, selected: U.meta === v }, t)))),
         prepFields(prepNow(), p => { prepKeep(p); draw(); }, { lock: lockWhy(), meta: U.meta, names: '주소(이름)는 그대로이고 그림 형식만 WebP가 돼요.' }),
+        (() => {   // 이미 올린 에셋이 지금 준비 값과 다르게 올라갔으면 알려요 (그림을 다시 넣어야 바뀌어요)
+          const old = oldPrep(), n = old.filter(a => !(F.get(a.id) || []).length).length; if (!old.length) return null;
+          return h('div.r2-row', null, h('p.dlg-text.ic-note', { 'data-k': 'oldPrep' }, n ? `이미 올린 에셋 ${n}개는 R2에 올린 그대로예요. 지금 고른 준비 값(WebP·줄이기)은 새로 올리는 그림에만 들어가요. ${OLD_PREP}.` : `이미 올린 에셋 ${old.length}개의 그림을 다시 넣었어요. 지금 준비 값으로 바꿔 올리려면 '올릴 것: 전체'와 '같은 이름이 있으면: 덮어쓰기'를 골라 주세요.`),
+            n ? h('button.btn.small', { 'data-act': 'toFiles', onclick: () => { tab = 'files'; tell(''); draw(); } }, '그림 다시 넣으러 가기') : null);
+        })(),
         field('올릴 것', h('select.text', { 'aria-label': '올릴 것', 'data-k': 'only', onchange: e => { U.only = /^\d+$/.test(e.target.value) ? +e.target.value : e.target.value; keepU(); } }, [['changed', `바뀐 것만 (아직 안 올린 ${left}개)`], ['all', '전체'], ...T.rounds.map((r, i) => [String(i + 1), `${i + 1}회차 분 (${r.changes.length}건)`])].map(([v, t]) => h('option', { value: v, selected: String(U.only) === v }, t)))),
         field('같은 이름이 있으면', h('select.text', { 'aria-label': '같은 이름이 있으면', 'data-k': 'clash', onchange: e => { U.clash = e.target.value; keepU(); } }, [['skip', '건너뛰기 (있는 파일은 그대로 둬요)'], ['over', '덮어쓰기 (올리기 전에 한 번 더 물어요)']].map(([v, t]) => h('option', { value: v, selected: U.clash === v }, t)))),
         h('div.r2-row', null,
@@ -442,5 +462,6 @@ export function codesDialog(init = {}) {
 
   const L = tableList(), want = init.id ? loadTable(init.id) : init.pf && init.dir ? L.map(x => loadTable(x.id)).find(t => t && t.r2 && t.r2.pf === init.pf && normPrefix(t.r2.dir) === normPrefix(init.dir)) : null;
   open(want || (init.pf || !L.length ? C.newTable(init.dir ? normPrefix(init.dir).replace(/\/$/, '').split('/').pop() : '새 작품') : loadTable(L[0].id) || C.newTable('새 작품')), true);
+  { const f0 = body.querySelector('.ic-pane [data-k=paste], .ic-pane textarea, .ic-pane input.text') || body.querySelector('.ic-step.on'); if (f0) f0.focus(); }   // 처음 고른 칸은 '닫기'가 아니라 첫 입력 칸
   return { ...d, table: () => T, addSources, srcOfFile };
 }

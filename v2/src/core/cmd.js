@@ -26,7 +26,7 @@ export const labOfCmd = id => LAB_OF.get(id) || null;
 const hidden = c => { const k = LAB_OF.get(c.id) || c.lab; return !!k && !labOn(k); };
 
 export function addCmd(c) {
-  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, checked?, hint?, room?: 'image' | 'cut' | 'video', of?: 다른 키로 이어 주는 원래 명령 id, lab?: 실험실 이름 }
+  // c = { id, title, menu: '파일' | null, group, keys: 'Ctrl+O', run, enabled?, why?: 못 쓸 때 먼저 할 일, checked?, hint?, room?: 'image' | 'cut' | 'video', of?: 다른 키로 이어 주는 원래 명령 id, lab?: 실험실 이름 }
   if (DROP.has(c.id)) return c;
   list.set(c.id, c);
   return c;
@@ -51,6 +51,8 @@ export const ROOM_NAMES = { image: '이미지', cut: '컷', video: '영상', cha
 const ANY = new Set(['batch.stop']);
 export const blind = c => { const r = roomOf(c); return !!r && r !== settings.get('room') && !ANY.has(c.id); };
 export const canUse = c => !blind(c) && canRun(c);
+// 지금 못 쓰는 까닭 한 줄 (흐린 메뉴 줄·명령 찾기 줄에 마우스를 올리거나 골랐을 때 보여요). c.why = 먼저 할 일(글이나 함수). 다른 작업실 명령은 그 작업실을 알려요
+export const whyNot = c => { if (!c || canUse(c)) return ''; if (blind(c)) { const r = roomOf(c); return `${ROOM_NAMES[r] || r} 작업실에서 할 수 있어요`; } const w = typeof c.why === 'function' ? c.why() : c.why; return w || ''; };
 // 이 작업실에서는 못 하고 다른 작업실에서 하는 명령이면 그 작업실 (메뉴 끝의 '○○ 작업실에서 ▸'와 명령 찾기에 써요). c.homes = 하는 작업실 목록 (AI 명령 등)
 export const awayRoom = c => { const here = settings.get('room'), r = roomOf(c); if (r) return r !== here && !canUse(c) ? r : null; return c.homes && !c.homes.includes(here) ? c.homes[0] : null; };
 // 이름 없이 숨은 명령은 원래 명령의 '다른 키'예요 (Ctrl+Y = 다시 하기). 단축키 창은 원래 명령 줄에 함께 보여 줘요

@@ -2,7 +2,7 @@
 import { menuOf, isAi } from './menus.js';
 import { logErr, takeDetail } from '../core/errlog.js';
 import { h, icon, fmtKeys } from './dom.js';
-import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES, blind } from '../core/cmd.js';
+import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES, blind, whyNot } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
 import { hold } from '../core/store.js';
 
@@ -19,7 +19,7 @@ function fillMenu(m, items) {
         h('span.menu-check'), h('span.menu-label', null, it.label), h('span.menu-keys', null, '▸'));
       return m.append(b);
     }
-    const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, onclick: () => { closeMenu(); it.run(); }, onpointerenter: () => subLater(m) },
+    const b = h('button.menu-item', { role: 'menuitem', disabled: !!it.disabled, title: it.disabled && it.why ? it.why : null, onclick: () => { closeMenu(); it.run(); }, onpointerenter: () => subLater(m) },   // 흐린 줄은 왜 못 쓰는지 마우스를 올리면 보여요
       h('span.menu-check', null, it.checked ? '✓' : ''), h('span.menu-label', null, it.label), h('span.menu-keys', null, it.keys ? fmtKeys(it.keys) : ''));
     m.append(b);
   });
@@ -64,7 +64,7 @@ export function showMenu(items, x, y, owner) {
   openMenu = m;
   return m;
 }
-export const cmdItem = c => ({ label: c.title, keys: blind(c) ? '' : c.showKeys ? c.showKeys() : keysOf(c.id), run: () => run(c.id), disabled: !canUse(c), checked: c.checked && c.checked() });   // 다른 작업실 것을 몰래 고치는 명령은 꺼요 (canUse). 그 키는 이 작업실에서 다른 일을 해서 적지 않아요
+export const cmdItem = c => ({ label: c.title, keys: blind(c) ? '' : c.showKeys ? c.showKeys() : keysOf(c.id), run: () => run(c.id), disabled: !canUse(c), why: whyNot(c), checked: c.checked && c.checked() });   // 다른 작업실 것을 몰래 고치는 명령은 꺼요 (canUse). 그 키는 이 작업실에서 다른 일을 해서 적지 않아요
 // 메뉴는 어디에 초점이 있든 Esc로 닫혀요. 키보드로 열었으면 첫 줄을 붙잡아 화살표로 고를 수 있어요
 let lastKeyboard = false;
 addEventListener('keydown', e => { lastKeyboard = true; if (e.key === 'Escape' && openMenu) { e.preventDefault(); e.stopPropagation(); const s = document.activeElement && document.activeElement.closest('.menu-sub'); if (s && openMenu.contains(s)) { subClose(openMenu); s.owner.focus(); } else closeMenu(); } }, true);   // 펼친 작은 메뉴 안이면 그것만 닫아요
@@ -92,20 +92,22 @@ export function toast(text, kind = '', act = null) {
 }
 
 // ---- 대화 창 ----
-export function dialog({ title, body, buttons = [], wide = false, onClose, dismiss = true }) {
+// guard() = ×·Esc·바깥 누르기로 닫기 전에 물어요 (false면 닫지 않아요: 올리는 중 등). outside = 창 바깥을 눌러도 닫을지 (큰 작업 창은 잘못 눌러 닫히지 않게 끄기도 해요)
+export function dialog({ title, body, buttons = [], wide = false, onClose, dismiss = true, guard = null, outside = dismiss }) {
   const prev = document.activeElement;
   const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' });
   const back = h('div.dlg-back', null, box);
   const close = v => { if (!back.isConnected) return; back.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
+  const shut = () => { if (!guard || guard() !== false) close(); };
   const onKey = e => {
     const top = [...document.querySelectorAll('.dlg-back')].at(-1) === back; if (!top) return;   // 겹쳐 뜬 창은 맨 위 것만
-    if (e.key === 'Escape' && dismiss) { e.stopPropagation(); e.preventDefault(); close(); }
+    if (e.key === 'Escape' && dismiss) { e.stopPropagation(); e.preventDefault(); shut(); }
     else if (e.key === 'Tab') { const fs = [...box.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(x => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null); if (!fs.length) return; const a = document.activeElement, first = fs[0], last = fs.at(-1); if (!box.contains(a) || (e.shiftKey && a === first) || (!e.shiftKey && a === last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); } }
   };
-  if (title || dismiss) box.append(h('div.dlg-head', null, h('h2', null, title || ''), dismiss && h('button.icon-btn', { title: '닫기', 'aria-label': '닫기', onclick: () => close() }, icon('close'))));
+  if (title || dismiss) box.append(h('div.dlg-head', null, h('h2', null, title || ''), dismiss && h('button.icon-btn', { title: '닫기', 'aria-label': '닫기', onclick: () => shut() }, icon('close'))));
   box.append(h('div.dlg-body', null, body));
   if (buttons.length) box.append(h('div.dlg-foot', null, buttons.map(b => h('button.btn' + (b.primary ? '.primary' : '') + (b.danger ? '.danger' : ''), { onclick: () => { if (!b.run || b.run() !== false) close(b.value); } }, b.label))));
-  if (dismiss) back.addEventListener('pointerdown', e => { if (e.target === back) close(); });
+  if (dismiss && outside) back.addEventListener('pointerdown', e => { if (e.target === back) shut(); });
   document.addEventListener('keydown', onKey, true);
   document.body.append(back);
   const f = box.querySelector('[autofocus]') || box.querySelector('.dlg-body input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), .dlg-body textarea') || box.querySelector('.btn.primary') || box.querySelector('button');
@@ -132,7 +134,7 @@ export function palette() {
     at = Math.min(at, Math.max(0, items.length - 1));
     const place = c => { const m = menuOf(c, room); return m || (isAi(c) ? 'AI 칸' : String(c.id).startsWith('tool.') ? '도구' : ''); };
     const where = c => { const r = awayRoom(c) || roomOf(c); return r && r !== room ? `${ROOM_NAMES[r] || r} 작업실` : place(c); };   // 다른 작업실 것은 어디서 하는지 같이 보여요
-    listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canUse(c), onclick: () => { d.close(); run(c.id); } },
+    listEl.replaceChildren(...items.map((c, i) => h('button.pal-item' + (i === at ? '.on' : ''), { role: 'option', disabled: !canUse(c), title: whyNot(c) || null, onclick: () => { d.close(); run(c.id); } },
       h('span.pal-menu', null, where(c)), h('span.pal-title', null, c.title), h('span.menu-keys', null, blind(c) ? '' : fmtKeys(c.showKeys ? c.showKeys() : keysOf(c.id))))));   // 다른 작업실 키는 여기서 다른 일을 해서 적지 않아요
     if (!items.length) listEl.append(h('p.empty', null, '맞는 명령이 없어요. 다른 말로 찾아보세요.'));
     const on = listEl.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
@@ -142,6 +144,7 @@ export function palette() {
     if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); draw(); }
     else if (e.key === 'Enter' && items[at] && canUse(items[at])) { d.close(); run(items[at].id); }
+    else if (e.key === 'Enter' && items[at]) { const w = whyNot(items[at]); toast(w ? `지금은 쓸 수 없어요. ${w}` : '지금은 쓸 수 없는 명령이에요.'); }   // 흐린 명령을 고르면 왜 못 쓰는지 알려요
   });
   draw(); input.focus();
 }

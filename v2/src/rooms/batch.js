@@ -299,7 +299,7 @@ async function deliver(o, out, { pid, name, fails, failed = [], left = [], touch
   let to = o.out;
   if (to === 'r2') {   // R2로 배포: 처리본은 올리고, 손대지 않은 것은 R2 안에서 복사해요. 실패한 그림은 보류돼요 (ui/r2.js)
     if (state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서 R2로 배포하지 못했어요. 그 작업에서 다시 해 주세요.', 'err'); return; }
-    (await import('../ui/r2.js')).deployBatch({ out, failed, left, name, preset: o.r2Preset || '', plain: x => !touched && !x.found });   // plain = 흰칠할 곳이 없어서 원본 그대로인 그림
+    (await import('../ui/r2.js')).deployBatch({ out, failed, left, name, preset: o.r2Preset || '', plain: x => !touched && !x.found, cap: fitMax(o.cap) });   // cap = 용량 맞추기 한도 (배포가 다시 굽지 않게)   // plain = 흰칠할 곳이 없어서 원본 그대로인 그림
     return;
   }
   if (to !== 'file' && state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서, 보관함 대신 파일로 저장해요.', 'err'); to = 'file'; }
