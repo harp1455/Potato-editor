@@ -130,7 +130,7 @@ function renderStrip() {
   if (room() !== 'image' || !host || !f) { if (strip) { strip.remove(); strip = null; sKey = ''; } return; }
   const key = JSON.stringify([c.id, !!t, t && t.pg.name, t && t.T.mediaId === f.mid]);
   if (strip && strip.parentNode === host && key === sKey) return; sKey = key;
-  const ns = h('div.cut-from', { role: 'status', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;padding:2px 8px 2px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:12px' },
+  const ns = h('div.cut-from', { role: 'status', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;padding:2px 8px 2px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:calc(12px*var(--fs,1))' },
     h('span', { style: 'color:var(--dim)' }, t ? `'${t.pg.name}'의 컷 그림이에요.${t.T.mediaId === f.mid ? '' : ' 그 사이 컷 속 그림이 바뀌었어요.'} 고친 뒤 돌려보내면 그 컷에 보이는 자리 그대로 들어가요. 말풍선·글자는 컷 요소로 따로 들어가요.` : '이 그림판을 연 컷이 없어졌어요.'),
     h('span', { style: 'flex:1 0 8px' }),
     t && h('button.btn.small', { title: '그 컷을 컷 작업실에서 보여 줘요 (보내지 않아요)', onclick: () => aiShow(t) }, '컷 보기'),

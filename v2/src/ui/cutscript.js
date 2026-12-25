@@ -145,7 +145,7 @@ export function scriptDialog(K) {
     // 제목·회차 줄과 제목처럼 보이지만 대사로 넣는 줄: 줄마다 '대사로 넣기'·'제목으로 빼기' ('#'로 시작하는 줄이 많으면 한 줄로 묶어요)
     const flip = (ts, say) => { const [from, to] = say ? [O.heads, O.says] : [O.says, O.heads]; for (const t of ts) { const i = from.indexOf(t); if (i >= 0) from.splice(i, 1); else if (!to.includes(t)) to.push(t); } paint(); };
     const counts = a => [...a.reduce((m, t) => m.set(t, (m.get(t) || 0) + 1), new Map())];
-    const lineRow = (label, ts, say) => h('div.cs-head', { role: 'listitem', style: 'display:flex;gap:6px;align-items:center;margin:1px 0' }, h('span', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px' }, label),
+    const lineRow = (label, ts, say) => h('div.cs-head', { role: 'listitem', style: 'display:flex;gap:6px;align-items:center;margin:1px 0' }, h('span', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:calc(12px*var(--fs,1))' }, label),
       h('button.btn.small', { style: 'flex:none', title: say ? '이 줄이 대사라면 눌러요. 말풍선으로 넣어요' : '이 줄이 제목이나 회차 줄이라면 눌러요. 말풍선으로 넣지 않고 다음 컷으로 넘겨요', onclick: () => flip(ts, say) }, say ? '대사로 넣기' : '제목으로 빼기'));
     const q = ([t, n]) => `'${t}'${n > 1 ? ` (${n}줄)` : ''}`;
     const rowsOf = (list, say) => { const c = counts(list), md = c.filter(([t]) => t.startsWith('#')), one = md.length > 3;
@@ -157,7 +157,7 @@ export function scriptDialog(K) {
     if (!R.items.length) { prev.replaceChildren(h('p.panel-note', null, '대사를 적으면 어느 컷에 어떻게 들어가는지 여기에 보여요.'), ...plainRows, ...lineNotes); return; }   // 모두 제목 줄로 읽혀도 고를 수 있게
     const row = key => { const s = R.P.speakers.find(x => x.key === key), c = R.who[key], set = (k, v) => { (who[key] || (who[key] = {}))[k] = v; paint(); }, label = s ? s.name : '이름 없는 대사';
       return h('div.cs-who', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0' },
-        h('span', { style: 'min-width:96px;font-weight:600;font-size:12px;display:inline-flex;align-items:center' }, s ? dot(col(key)) : '', `${label} (${s ? s.n : R.items.filter(bare).length})`),
+        h('span', { style: 'min-width:96px;font-weight:600;font-size:calc(12px*var(--fs,1));display:inline-flex;align-items:center' }, s ? dot(col(key)) : '', `${label} (${s ? s.n : R.items.filter(bare).length})`),
         h('select.text', { 'aria-label': `${label} 말풍선 종류`, style: 'flex:1 1 0;min-width:110px', onchange: ev => set('st', ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: c.st === v }, t))),
         h('select.text', { 'aria-label': `${label} 글꼴`, style: 'flex:1 1 0;min-width:90px', onchange: ev => set('font', ev.target.value) }, fonts().map(([v, t]) => h('option', { value: v, selected: (c.font ?? 'keep') === v }, t))),
         s && s.nar ? '' : h('select.text', { 'aria-label': `${label} 꼬리 방향`, title: '말풍선 꼬리가 향할 쪽이에요. 이 사람이 컷의 어느 쪽에 있는지에 맞춰 고르면 다음에도 기억해요', style: 'flex:0 0 auto;width:auto;min-width:0', onchange: ev => set('tail', ev.target.value) }, TAILS.map(([v, t]) => h('option', { value: v, selected: (c.tail || 'auto') === v }, t))),
@@ -172,7 +172,7 @@ export function scriptDialog(K) {
       h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, miniMap(pg, R),
         h('div.el-list', { role: 'list', 'aria-label': '넣을 대사', style: 'flex:1;max-height:260px;overflow:auto' }, groups.flatMap(([j, l]) => [
           h('div', { style: row0 + 'padding:4px 6px;font-weight:600' }, j < 0 ? '컷이 없어서 화면에 보이는 곳부터 아래로 놓아요' : `${j + 1}번 컷`),
-          ...l.map(([it]) => h('div.cs-line', { role: 'listitem', style: row0 + 'padding:2px 6px 2px 14px;white-space:pre-wrap' }, h('span', { style: 'font-size:12px;font-weight:600;display:inline-flex;align-items:center' }, it.who ? dot(col(it.who)) : '', (it.name || (it.kind === 'nar' ? '지문' : '이름 없음')) + tag(it)), ' ' + it.text))]))),
+          ...l.map(([it]) => h('div.cs-line', { role: 'listitem', style: row0 + 'padding:2px 6px 2px 14px;white-space:pre-wrap' }, h('span', { style: 'font-size:calc(12px*var(--fs,1));font-weight:600;display:inline-flex;align-items:center' }, it.who ? dot(col(it.who)) : '', (it.name || (it.kind === 'nar' ? '지문' : '이름 없음')) + tag(it)), ' ' + it.text))]))),
       ...lineNotes,
       ...R.warn.map(w => h('p.panel-note', { style: `color:${warnInk()}` }, w)),
       R.panels.length > 1 && R.P.cut && R.P.blocks < R.panels.length ? check('빈 컷 없이 나눠 넣기 (대사가 많은 덩어리를 여러 컷에 고르게)', 'even', '빈 줄·---로 나눈 차례는 그대로 두고, 남는 컷에도 대사를 나눠 넣어요') : '');

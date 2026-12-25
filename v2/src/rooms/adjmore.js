@@ -73,7 +73,7 @@ export function matchMenu(arg) {
   const card = r => {
     const pic = r.thumb ? h('img', { src: r.thumb, alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }) : h('canvas', { width: 120, height: 74, style: 'width:100%;height:74px;display:block' });
     if (!r.thumb) r.look().then(img => { if (!img || !pic.isConnected) return; const g = pic.getContext('2d'), k = Math.min(120 / img.width, 74 / img.height); g.drawImage(img, (120 - img.width * k) / 2, (74 - img.height * k) / 2, img.width * k, img.height * k); }).catch(() => {});
-    return h('button.bub-pre', { title: r.name, 'aria-label': r.name + ' 색에 맞추기', style: 'background:var(--well);color:var(--dim)', onclick: () => pick(r) }, pic, h('span', { style: 'display:block;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, r.name));
+    return h('button.bub-pre', { title: r.name, 'aria-label': r.name + ' 색에 맞추기', style: 'background:var(--well);color:var(--dim)', onclick: () => pick(r) }, pic, h('span', { style: 'display:block;font-size:calc(11px*var(--fs,1));line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, r.name));
   };
   const groups = ['이 그림판의 레이어', '그림판', '보관함 그림'].map(k => [k, rs.filter(r => r.kind === k)]).filter(([, v]) => v.length);
   const file = h('button.btn', { onclick: () => { const inp = h('input', { type: 'file', accept: 'image/*' }); inp.onchange = () => { const f = inp.files && inp.files[0]; if (f && isImage(f)) pick({ name: f.name, look: () => createImageBitmap(f) }); }; inp.click(); } }, '파일에서 고르기…');

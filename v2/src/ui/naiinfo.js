@@ -59,7 +59,7 @@ function findDialog() {
     const list = hits(); status.textContent = (done < all.length ? `그림 ${all.length}장 중 ${done}장의 정보를 읽었어요. ` : '') + (q.trim() || only ? `찾은 그림 ${list.length}장` : `그림 ${all.length}장`) + (done >= all.length ? `, NAI 정보가 든 그림 ${info.size}장` : '');
     grid.replaceChildren(...list.slice(0, 300).map(m => { const I = info.get(m.id);
       return h('button.media', { style: 'display:flex;flex-direction:column;gap:2px;padding:4px;height:auto', title: `${m.name}${I ? '\n' + I.prompt.slice(0, 300) : '\nNAI 정보 없음'}\n눌러서 보관함에서 고르기, 두 번 눌러 그림 정보`, 'aria-label': m.name, onclick: () => pickIn([m.id]), ondblclick: () => infoDialog(m.id) },
-        h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;aspect-ratio:1;object-fit:cover' }), h('span.media-name', { style: 'font-size:11px' }, m.name)); }));
+        h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;aspect-ratio:1;object-fit:cover' }), h('span.media-name', { style: 'font-size:calc(11px*var(--fs,1))' }, m.name)); }));
   };
   const input = h('input.text', { type: 'search', value: q, 'aria-label': '찾을 말', placeholder: '예: smile, ep3 (쉼표로 나누면 모두 들어간 그림)', oninput: e => { q = e.target.value; settings.set('naiFind', q); paint(); } });
   const d = dialog({ title: '프롬프트로 그림 찾기', wide: true, onClose: () => { stop = true; },

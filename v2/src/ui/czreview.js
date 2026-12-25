@@ -298,15 +298,15 @@ function renderBar(force) {
   const listMenu = e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `검토할 그림판 ${n}개 (확인 끝 ${ok}개)` }, ...L.map((x, k) => ({ label: `${k + 1}. ${x.czr.ok ? '✓ ' : x.czr.hit && !x.czr.missed ? '' : '! '}${x.name}`, checked: x === c, run: () => goTo(x) }))], r.left, r.bottom + 2); };
   const nb = h('div.czr-strip', { role: 'toolbar', 'aria-label': '자동 흰칠 검토', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-height:34px;padding:3px 8px 3px 12px;background:var(--sel2);border-bottom:1px solid var(--line);flex:none;min-width:0' },   // 좁은 창에서는 두 줄로
     h('button.icon-btn.small', { title: '검토 줄 닫기 (확인 표시는 남아요. AI 칸의 자동 흰칠 검토로 다시 열어요)', 'aria-label': '검토 줄 닫기', onclick: () => reviewToggle(false) }, icon('close', 12)),
-    h('b', { style: 'font-size:12px;' + BTN }, '자동 흰칠 검토'),
+    h('b', { style: 'font-size:calc(12px*var(--fs,1));' + BTN }, '자동 흰칠 검토'),
     b(h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12)), '앞 그림판 (←)', () => step(-1), { off: i === 0, ev: { 'aria-label': '앞 그림판' } }),
     b(`${ok} / ${n} 확인`, '검토할 그림판 목록 (눌러서 바로 가기)', listMenu, { ev: { 'aria-label': `그림판 ${n}개 가운데 ${ok}개 확인 끝. 눌러서 목록 보기` } }),
     b(icon('chevron', 12), '다음 그림판 (→)', () => step(1), { off: i >= n - 1, ev: { 'aria-label': '다음 그림판' } }),
-    h('span', { role: 'status', style: `font-size:12px;color:${status[1]};${BTN}` }, status[0]),
+    h('span', { role: 'status', style: `font-size:calc(12px*var(--fs,1));color:${status[1]};${BTN}` }, status[0]),
     cur && !cur.ok && cur.spots && cur.spots.length ? b(`못 딴 곳 보기${cur.spots.length > 1 ? ` (${cur.spots.length})` : ''}`, '윤곽을 못 딴 자리를 크게 보여 줘요. 다시 누르면 다음 자리로 가요', () => { const S = cur.spots, k = (RV.spot = ((RV.spot ?? -1) + 1) % S.length); showRect(...S[k]); }) : null,
     failed.length ? b(`미처리 ${failed.length}개`, '윤곽을 못 딴 곳이 있는 다음 그림판으로 가요', () => goTo(failed.find(x => L.indexOf(x) > i) || failed[0])) : null,
     miss.length ? b(nn ? `못 찾음·안 찾음 ${miss.length}개` : `못 찾음 ${miss.length}개`, '가릴 곳을 못 찾았거나 찾기 전에 멈춘 그림판으로 가요. 손에 가렸거나 작게 그려진 것은 AI가 놓칠 수 있어요', () => goTo(miss.find(x => L.indexOf(x) > i) || miss[0])) : null,
-    job0 ? h('span', { style: `font-size:12px;color:var(--dim);${BTN}` }, `찾는 중 ${Math.round(job0.p * 100)}%`) : null,
+    job0 ? h('span', { style: `font-size:calc(12px*var(--fs,1));color:var(--dim);${BTN}` }, `찾는 중 ${Math.round(job0.p * 100)}%`) : null,
     h('span.tool-vsep'),
     b('칠하기', '흰칠을 더 칠해요: 가리기 붓의 흰칠 (B)', paintMore, { off: !cur, on: view.tool === 'cover' }),
     b('채우기', '테두리 안을 누르면 한 번에 흰칠로 메워요: 흰칠 채우기 (G)', fillMore, { off: !cur, on: view.tool === 'cfill' }),

@@ -150,7 +150,7 @@ export function fxRows(x) { return [...adjRows(x), ...wmRows(x), previewRow(x)].
 function adjRows(x) {
   const A = adjOf(x.B), out = [toggle(x, 'adj', ADJ0, '보정', '밝기·대비·채도·색온도·선명하게를 모든 그림에 똑같이 바꿔요. 보정 프리셋이나 필터 파일(.cube)도 골라요. 크기를 맞춘 뒤 입히고, 흰칠은 그 위에 얹어서 하얀 그대로예요.')];
   if (!A.on) return out;
-  const grid = h('span', { style: 'display:grid;grid-template-columns:auto auto auto;gap:4px 8px;align-items:center' }, BASIC.flatMap(([k, t, lo = -100]) => [h('span', { style: 'font-size:12px;color:var(--dim)' }, t), ...slide(x, 'adj', ADJ0, k, t, lo, 100)]));
+  const grid = h('span', { style: 'display:grid;grid-template-columns:auto auto auto;gap:4px 8px;align-items:center' }, BASIC.flatMap(([k, t, lo = -100]) => [h('span', { style: 'font-size:calc(12px*var(--fs,1));color:var(--dim)' }, t), ...slide(x, 'adj', ADJ0, k, t, lo, 100)]));
   out.push(x.row('밝기·대비·채도·색온도·선명하게', '0이 그대로예요 (선명하게는 0에서 올려요). 프리셋을 골랐으면 그 위에 더해요.', grid, h('button.btn.small', { title: '다섯 가지를 모두 0으로', onclick: () => put(x, 'adj', ADJ0, { bright: 0, contrast: 0, sat: 0, temp: 0, sharp: 0 }, true) }, '0으로')));
   const looks = ADJ_LOOKS.map(([n, v]) => ({ n, v })), mine = myAdjLooks().map(l => ({ n: l.name, v: l.v })), known = !A.look || [...looks, ...mine].some(l => l.n === A.look);
   const lookSel = h('select.text', { 'aria-label': '보정 프리셋', 'data-k': 'adj.look', onchange: e => { const [g, i] = e.target.value.split(':'), L = g === 'b' ? looks[+i] : g === 'm' ? mine[+i] : null; if (g === 'k') return; put(x, 'adj', ADJ0, { look: L ? L.n : '', lookV: L ? JSON.parse(JSON.stringify(L.v)) : null }, true); } },
@@ -206,7 +206,7 @@ function pickFromBin(x) {
   if (!ms.length) { toast('보관함에 그림이 없어요. \'파일에서…\'로 골라 주세요.'); return; }
   let d = null;
   const card = m => h('button.bub-pre', { title: m.name, 'aria-label': m.name, style: 'background:var(--well);color:var(--dim)', onclick: () => { d.close(); put(x, 'wm', WM0, { img: m.id, imgN: m.name }, true); } },
-    h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }), h('span', { style: 'display:block;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, m.name));
+    h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }), h('span', { style: 'display:block;font-size:calc(11px*var(--fs,1));line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, m.name));
   d = dialog({ title: '워터마크로 얹을 그림 고르기', wide: true, body: h('div', { style: 'display:grid;gap:10px;max-height:64vh;overflow:auto' }, h('p.dlg-text', null, '투명한 바탕의 로고 그림이 가장 깔끔해요.'), h('div.bub-grid', { style: 'grid-template-columns:repeat(5,1fr)' }, ms.map(card))), buttons: [{ label: '닫기' }] });
 }
 // 파일에서 고르기: 보관함에 숨겨 넣어 두고 이 컴퓨터에서 계속 써요 (필터 파일처럼)
@@ -230,7 +230,7 @@ function previewRow(x) {
   const L = x.list ? x.list() : [x.first()].filter(Boolean), n = L.length; PV.at = Math.max(0, Math.min(PV.at, n - 1));
   const go = d => { PV.at = (PV.at + d + n) % n; PV.nav.querySelector('[data-k="fxPvAt"]').textContent = `${PV.at + 1} / ${n}`; pv(x, 0); };
   PV.nav = n > 1 ? h('span.batch-chips', { role: 'group', 'aria-label': '미리 볼 그림' }, h('button.btn.small', { title: '앞 그림으로 미리 보기', 'aria-label': '앞 그림으로 미리 보기', 'data-k': 'fxPvPrev', onclick: () => go(-1) }, '◀'),
-    h('span', { 'data-k': 'fxPvAt', style: 'font-size:12px;color:var(--dim);min-width:44px;text-align:center' }, `${PV.at + 1} / ${n}`), h('button.btn.small', { title: '다음 그림으로 미리 보기', 'aria-label': '다음 그림으로 미리 보기', 'data-k': 'fxPvNext', onclick: () => go(1) }, '▶')) : null;
+    h('span', { 'data-k': 'fxPvAt', style: 'font-size:calc(12px*var(--fs,1));color:var(--dim);min-width:44px;text-align:center' }, `${PV.at + 1} / ${n}`), h('button.btn.small', { title: '다음 그림으로 미리 보기', 'aria-label': '다음 그림으로 미리 보기', 'data-k': 'fxPvNext', onclick: () => go(1) }, '▶')) : null;
   pv(x, 0);
   return h('div.batch-row', null, h('span'), h('span', null, h('b', null, '미리 보기'), PV.cap, PV.cv), PV.nav || h('span'));
 }

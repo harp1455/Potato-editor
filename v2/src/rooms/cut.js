@@ -2,6 +2,7 @@
 // 요소 = 컷(panel) · 말풍선(bubble) · 글자(text). 모두 페이지 좌표의 x, y, w, h를 가져요.
 import { NS } from '../core/brand.js';
 import { logErr } from '../core/errlog.js';
+import { jo } from '../core/josa.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
 import { picked, pics, picOnly, sourcePick } from '../ui/bin.js';
@@ -73,7 +74,7 @@ function overview() {
   const d = dialog({ title: '페이지 한눈에 보기', wide: true, body: grid, buttons: [{ label: '닫기', primary: true }] });
   const paint = () => grid.replaceChildren(...pages().map((p, i) => { const t = h('canvas'); t.width = 220; t.height = Math.max(40, Math.min(352, Math.round(220 * p.h / p.w))); const g = t.getContext('2d'); g.scale(220 / p.w, 220 / p.w); renderPage(g, p);
     const mv = k => { pages().splice(i, 1); pages().splice(i + k, 0, p); commit('페이지 옮기기'); paint(); };
-    return h('div.cut-over-item' + (p.id === (pageOf() || {}).id ? '.on' : ''), null, h('button.cut-over-pic', { title: `${p.name}로 가기`, onclick: () => { state.project.activePage = p.id; V.sel = null; emit(); d.close(); } }, t),
+    return h('div.cut-over-item' + (p.id === (pageOf() || {}).id ? '.on' : ''), null, h('button.cut-over-pic', { title: `${p.name}${jo(p.name, '으로/로')} 가기`, onclick: () => { state.project.activePage = p.id; V.sel = null; emit(); d.close(); } }, t),
       h('div.btn-row', null, h('span.grow', null, `${i + 1}. ${p.name}`), h('button.icon-btn', { title: '앞으로 옮기기', 'aria-label': `${p.name} 앞으로 옮기기`, disabled: i === 0, onclick: () => mv(-1) }, icon('up')), h('button.icon-btn', { title: '뒤로 옮기기', 'aria-label': `${p.name} 뒤로 옮기기`, disabled: i === pages().length - 1, onclick: () => mv(1) }, icon('down')))); }));
   paint();
 }
@@ -781,7 +782,7 @@ function stackDialog() {
       const start = pg.els.length ? contentBottom(pg) : 0, w = pg.w - 2 * O.m, made = []; let y = start > 0 ? start + O.gap : O.m;
       for (const m of ms) { const hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'panel', x: O.m, y, w, h: hh, mediaId: m.id, ix: 0, iy: 0, is: 1, ...panelLook(pg), bw: O.bw }; pg.els.push(n); made.push(n); ensureBitmap(m.id); y += hh + O.gap; }
       const end = Math.ceil(y - O.gap + O.m); pg.h = start > 0 ? Math.max(pg.h, end) : end;   // 맨 위부터 쌓으면 페이지 높이를 내용에 꼭 맞춰요
-      setSel([]); if (start > 0) reveal([made[0]]); else V.fitted = null; commit('세로로 자동 배치'); toast(`그림 ${ms.length}장을 쌓았어요. ${O.where === 'new' ? '새 페이지' : '페이지'}는 ${pg.w} × ${pg.h}이 됐어요.`);
+      setSel([]); if (start > 0) reveal([made[0]]); else V.fitted = null; commit('세로로 자동 배치'); toast(`그림 ${ms.length}장을 쌓았어요. ${O.where === 'new' ? '새 페이지' : '페이지'}는 ${pg.w} × ${pg.h}${jo(pg.h, '이/가')} 됐어요.`);
     }); } }] });
 }
 // ---- 내보내기: 조각마다 따로 그려요 (8.x처럼). 아주 긴 웹툰도, 2배로도 페이지 전체를 한 장에 그리지 않아요 ----
