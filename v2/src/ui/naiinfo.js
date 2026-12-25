@@ -1,5 +1,6 @@
 // 그림에 든 NAI 정보: 프롬프트·씨앗·설정 보기와 복사, 프롬프트로 보관함 그림 찾기. 모두 이 컴퓨터 안에서 그림 파일을 읽어서 해요
 import { h } from './dom.js';
+import { jo } from '../core/josa.js';
 import { state, emit, patchMedia, canvasOf, layerOf, mediaBlob } from '../core/store.js';
 import { addCmd } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
@@ -27,7 +28,7 @@ export const NO_INFO = '이 그림에는 NAI 정보가 없어요. NAI로 만든 
 // ---- 그림 정보 ----
 const KIND = { PromptGenerateRequest: '글로 그림 만들기', Img2ImgRequest: '그림 바탕으로 다시 그리기', NativeInfillingRequest: '고른 곳만 다시 그리기' };
 const spotName = c => { const k = Object.entries(NAI_SPOTS).find(([, v]) => Math.abs(v[1] - c.x) < 0.05 && Math.abs(v[2] - c.y) < 0.05); return k ? k[1][0] : `x ${c.x}, y ${c.y}`; };
-const eul = w => { const c = String(w).charCodeAt(String(w).length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? '을' : '를'; };   // 받침이 있으면 '을'
+const eul = w => jo(w, '을/를');   // 받침이 있으면 '을' (숫자·영어는 읽는 소리로)
 const long = (t, label) => h('div', { style: 'display:flex;gap:6px;align-items:flex-start' }, h('div.nai-text', { style: 'flex:1;white-space:pre-wrap;word-break:break-word;max-height:9.5em;overflow:auto;user-select:text', tabindex: '0', 'aria-label': label }, t || '(비어 있어요)'), t ? h('button.btn.small', { title: label + ' 복사', onclick: () => copyText(t, `${label}${eul(label)} 복사했어요.`) }, '복사') : null);
 // 그림 정보 창: id = 보관함 그림 (없으면 고른 레이어 → 그림판의 다른 그림)
 export async function infoDialog(id) {

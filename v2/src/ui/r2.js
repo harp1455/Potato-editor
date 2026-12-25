@@ -58,7 +58,7 @@ export function r2Settings(onDone) {
   const cacheBox = h('div.r2-cache', null, h('b', null, '임시 저장'), cacheLine,
     h('button.btn.small', { onclick: async () => { await cacheClear(); drawCache(); toast('R2에서 받아 둔 임시 파일을 비웠어요. 보관함과 작업은 그대로예요.'); } }, '비우기'));
   body.append(h('div.r2-set-main', null, h('div.r2-set-left', null, list, h('button.btn.small', { 'data-act': 'new', onclick: () => { cur = ''; fill(); } }, '+ 새 연결')), form), cacheBox);
-  const drawCache = async () => { const u = await cacheUsage(); cacheLine.textContent = ` 미리보기와 받은 원본 ${u.n}개, ${fmtSize(u.bytes)} (한도 ${limitMB()} MB. 넘으면 오래 안 쓴 것부터 지워요) `; };
+  const drawCache = async () => { const u = await cacheUsage(); cacheLine.textContent = ` 미리 보기와 받은 원본 ${u.n}개, ${fmtSize(u.bytes)} (한도 ${limitMB()} MB. 넘으면 오래 안 쓴 것부터 지워요) `; };
   async function fill() {
     const p = profileById(cur) || {}, sec = cur ? await getSecret(cur) : null;
     for (const k of ['name', 'account', 'bucket', 'endpoint', 'publicUrl']) F[k].value = p[k] || '';

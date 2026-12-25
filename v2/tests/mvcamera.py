@@ -85,7 +85,7 @@ with sync_playwright() as pw:
         scene(); assert positions(.02) == start
         # 직접 조작: 중간에 새 카메라 점 만들기, 휠로 Z 바꾸기
         seek(1)
-        toggle = page.get_by_label('미리보기에서 카메라 조작', exact=True)
+        toggle = page.get_by_label('미리 보기에서 카메라 조작', exact=True)
         toggle.check()
         b = page.locator('.vid-view').bounding_box()
         x, y = b['x'] + b['width']/2, b['y'] + b['height']/2

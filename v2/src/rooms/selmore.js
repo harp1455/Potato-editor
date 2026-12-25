@@ -1,6 +1,7 @@
 // 고른 곳 다루기 (이미지 작업실): 넓히기·좁히기·번지게 하기를 px로 정하고(마지막 값을 기억해요), 고른 곳을 그림판마다 이름 붙여 저장·불러오기,
 // 고른 곳 테두리에 선 긋기. 고른 곳 모양 셈은 core/select.js가 하고, 여기는 창과 명령이에요
 import { h } from '../ui/dom.js';
+import { jo } from '../core/josa.js';
 import { state, commit, canvasOf, layerOf, addLayer, ensureBitmap, addMediaFast, pendRec, uid } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, cmd } from '../core/cmd.js';
@@ -19,7 +20,7 @@ const inImage = () => settings.get('room') === 'image';
 const here = () => { const c = canvasOf(); if (!c) return null; selFor(c); return c; };
 const hasSel = () => { const c = canvasOf(); return !!c && sel.any && sel.id === c.id; };
 export const savedOf = c => (c && Array.isArray(c.sels) ? c.sels : []);
-const eul = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '를' : '을'; };   // 받침이 없으면 '를'
+const eul = w => jo(w, '을/를');   // 받침에 맞게 ('고른 곳 2'를, '고른 곳 1'을)
 const fits = (c, s) => (s.cw || s.w) === c.w && (s.ch || s.h) === c.h;
 
 // px 하나를 묻는 작은 창. 마지막에 쓴 값이 처음에 들어 있어요. 결과 px | null
@@ -28,7 +29,7 @@ function askPx(title, key, def, { hint = '', ok = '확인', max = 500 } = {}) {
     const i = h('input.text', { type: 'number', min: 1, max, step: 1, value: opt(key, def), 'aria-label': title + ' (px)', style: 'width:96px' });
     let out = null; const take = () => { const v = Math.round(+i.value); if (!(v >= 1)) { i.focus(); i.select(); return false; } out = Math.min(max, v); setOpt(key, out); return true; };
     const d = dialog({ title, onClose: () => res(out), buttons: [{ label: '취소' }, { label: ok, primary: true, run: take }],
-      body: h('div', null, h('label.field', null, h('span.field-name', null, '얼마나'), h('span', { style: 'display:flex;gap:6px;align-items:center' }, i, 'px')), hint && h('p.dlg-text', { style: 'margin-top:8px' }, hint)) });
+      body: h('div', null, h('label.field', null, h('span.field-name', null, '얼마나'), h('span', { style: 'display:flex;gap:6px;align-items:center' }, i, 'px (그림의 점 수)')), hint && h('p.dlg-text', { style: 'margin-top:8px' }, hint)) });
     i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (take()) d.close(); } });
     i.focus(); i.select();
   });

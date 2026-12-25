@@ -77,18 +77,52 @@ let toastBox = null;
 let onErrClick = null, whereFn = null;
 export const setErrUi = (open, where) => { onErrClick = open; whereFn = where; };
 const toastWhere = () => { try { return whereFn ? whereFn() : ''; } catch (_) { return ''; } };
+// 알림 상자: 처음 알림을 띄울 때 한 번 만들어요. 알림이 생기거나 사라지면 자리를 다시 봐요
+const toastsBox = () => {
+  if (!toastBox) { toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); new MutationObserver(placeToasts).observe(toastBox, { childList: true }); }
+  return toastBox;
+};
+// 창이 떠 있으면 알림을 창과 겹치지 않는 자리로 옮겨요 (창의 확인·취소를 가리거나 누름을 가로채지 않게, 검수 20):
+// 늘 자리(아래) → 창 아래 빈 곳 → 창 위 빈 곳 → 창 옆 빈 곳(아래쪽) → 어디도 좁으면 화면 맨 위 창 제목 쪽 (확인·취소와 ×는 가리지 않아요)
+export function placeToasts() {
+  if (!toastBox) return;
+  const s = toastBox.style; s.top = s.bottom = s.left = s.width = s.transform = s.justifyItems = '';
+  const box = [...document.querySelectorAll('.dlg-back > .dlg')].at(-1); if (!box || !toastBox.childElementCount) return;
+  const r = box.getBoundingClientRect(), need = toastBox.offsetHeight + 8, below = innerHeight - r.bottom;
+  if (below >= need + 40) return;   // 늘 자리(아래에서 40px)여도 창과 겹치지 않아요
+  if (below >= need) { s.bottom = Math.max(4, (below - need + 8) / 2) + 'px'; return; }
+  if (r.top >= need) { s.bottom = 'auto'; s.top = Math.max(4, (r.top - need + 8) / 2) + 'px'; return; }
+  const right = innerWidth - r.right >= r.left, w = Math.min(520, (right ? innerWidth - r.right : r.left) - 16);
+  if (w >= 240) { s.width = w + 'px'; s.transform = 'none'; s.justifyItems = right ? 'start' : 'end'; s.left = (right ? r.right + 8 : r.left - 8 - w) + 'px'; return; }
+  const x = Math.max(8, r.left); s.bottom = 'auto'; s.top = '4px'; s.transform = 'none'; s.justifyItems = 'start'; s.left = x + 'px'; s.width = Math.max(160, Math.min(520, r.right - 56 - x)) + 'px';   // 창 제목 위, 닫기(×)는 비켜서
+}
+addEventListener('resize', () => placeToasts());
+// 방금 뜬 단추 달린 알림의 단추로 가요 (키보드로도 '그래도 새로 넣기' 같은 단추를 누르게, 검수 71). 없으면 false
+export const actToast = () => (toastBox ? [...toastBox.querySelectorAll('.toast.act:not(.busy):not(.out) .toast-act')].at(-1) || null : null);
+export function focusActToast() { const b = actToast(); if (b) b.focus(); return !!b; }
 // act = { label, run }: 알림 끝에 붙는 단추 하나 (예: '저장', '다른 폴더 고르기'). 단추가 있으면 조금 더 오래 떠 있어요
 export function toast(text, kind = '', act = null) {
-  if (!toastBox) { toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); }
+  toastsBox();
   // 오류는 화면을 막지 않아요: 기록에 남기고, 짧은 알림만 잠깐 보여요. 알림을 누르면 오류 기록이 열려요
   if (kind === 'err') logErr(toastWhere(), text, takeDetail(text));
   const same = kind + '|' + text; for (const o of toastBox.children) if (o.same === same) { o.remove(); break; }   // 같은 알림이 떠 있으면 새것 하나만
   const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, text,
-    act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); } }, act.label));
+    act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); },
+      // 알림 단추에서 누른 Enter·Space는 이 단추 몫이에요 (영상 작업실의 Space 재생 같은 단축키로 새지 않게). Esc는 알림만 닫아요
+      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.remove(); } } }, act.label));
   t.same = same; toastBox.append(t); while (toastBox.querySelectorAll('.toast.err').length > 3) toastBox.querySelector('.toast.err').remove();
   // 사라질 때 120ms 아래로 내려가며 흐려져요 (움직임을 끈 때는 바로)
   const leave = () => { if (!t.isConnected) return; if (document.documentElement.hasAttribute('data-calm')) return t.remove(); t.classList.add('out'); setTimeout(() => t.remove(), 120); };
-  setTimeout(leave, Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55));   // 긴 글은 읽을 시간을 더 줘요
+  // 떠 있을 때 (긴 글은 읽을 시간을 더 줘요). 마우스를 올려 두거나 키보드로 단추에 가 있으면 멈추고, 단추 달린 알림은 창이 떠 있는 동안에도 멈춰요
+  // (창을 닫은 뒤에도 누를 수 있게, 검수 71). 멈췄다 다시 가면 적어도 2.5초는 더 보여요
+  let left = Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55), held = false;
+  const tick = () => {
+    if (!t.isConnected) return;
+    if (t.matches(':hover') || t.contains(document.activeElement) || (act && document.querySelector('.dlg-back'))) held = true;
+    else { if (held) { held = false; left = Math.max(left, 2500); } left -= 250; }
+    if (left <= 0) leave(); else setTimeout(tick, 250);
+  };
+  setTimeout(tick, 250);
 }
 
 // ---- 대화 창 ----
@@ -98,7 +132,8 @@ export function dialog({ title, body, buttons = [], wide = false, onClose, dismi
   if ((!prev || prev === document.body) && menuBack && menuBack.el && menuBack.el.isConnected && Date.now() - menuBack.at < 1500) prev = menuBack.el;   // 메뉴 줄('파일' 등)에서 연 창: 메뉴 항목은 사라졌으니 닫으면 그 메뉴 이름 단추로
   const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' });
   const back = h('div.dlg-back', null, box);
-  const close = v => { if (!back.isConnected) return; back.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
+  const fit = new ResizeObserver(() => placeToasts());   // 창 크기가 바뀌면 알림 자리도 다시 봐요
+  const close = v => { if (!back.isConnected) return; back.remove(); fit.disconnect(); placeToasts(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
   const shut = () => { if (!guard || guard() !== false) close(); };
   const onKey = e => {
     const top = [...document.querySelectorAll('.dlg-back')].at(-1) === back; if (!top) return;   // 겹쳐 뜬 창은 맨 위 것만
@@ -110,7 +145,7 @@ export function dialog({ title, body, buttons = [], wide = false, onClose, dismi
   if (buttons.length) box.append(h('div.dlg-foot', null, buttons.map(b => h('button.btn' + (b.primary ? '.primary' : '') + (b.danger ? '.danger' : ''), { onclick: () => { if (!b.run || b.run() !== false) close(b.value); } }, b.label))));
   if (dismiss && outside) back.addEventListener('pointerdown', e => { if (e.target === back) shut(); });
   document.addEventListener('keydown', onKey, true);
-  document.body.append(back);
+  document.body.append(back); fit.observe(box);
   const f = box.querySelector('[autofocus]') || [...box.querySelectorAll('.dlg-body input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), .dlg-body textarea')].find(x => !x.disabled && x.offsetParent !== null) || box.querySelector('.btn.primary') || box.querySelector('button');   // 꺼지거나 숨은 칸은 건너뛰어요 (초점이 창 밖에 남지 않게)
   if (f) f.focus();
   return { el: box, close };
@@ -144,8 +179,11 @@ export function palette() {
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(items.length - 1, at + 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - 1); draw(); }
-    else if (e.key === 'Enter' && items[at] && canUse(items[at])) { d.close(); run(items[at].id); }
-    else if (e.key === 'Enter' && items[at]) { const w = whyNot(items[at]); toast(w ? `지금은 쓸 수 없어요. ${w}` : '지금은 쓸 수 없는 명령이에요.'); }   // 흐린 명령을 고르면 왜 못 쓰는지 알려요
+    else if (e.key === 'Enter') {   // 이 Enter가 새로 뜬 창의 단추(닫기·저장·불러오기)나 글 칸으로 넘어가 또 눌리지 않게 막아요 (글 넣기 창과 같게)
+      e.preventDefault(); e.stopPropagation();
+      if (items[at] && canUse(items[at])) { d.close(); run(items[at].id); }
+      else if (items[at]) { const w = whyNot(items[at]); toast(w ? `지금은 쓸 수 없어요. ${w}` : '지금은 쓸 수 없는 명령이에요.'); }   // 흐린 명령을 고르면 왜 못 쓰는지 알려요
+    }
   });
   draw(); input.focus();
 }
@@ -162,7 +200,7 @@ export const askText = (title, value = '', okLabel = '확인') => new Promise(re
 // 오래 걸리는 일의 진행 알림. set(글)으로 바꾸고 done(글)으로 끝내요.
 // o.stop = true면 '멈추기' 단추가 붙어요. 그때 b.ai를 제미나이 요청의 opt로 넘기면 멈추기와 '다시 하는 중' 글까지 이어져요. b.stopped = 멈췄는지
 export function busy(text, { stop = false } = {}) {
-  if (!toastBox) { toastBox = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastBox); }
+  toastsBox();
   const ctl = new AbortController(), say = h('span.toast-text', null, text); let now = text;
   const halt = () => { if (ctl.signal.aborted) return; btn.disabled = true; say.textContent = '멈추는 중이에요.'; ctl.abort(); };
   const btn = stop ? h('button.toast-act', { onclick: halt }, '멈추기') : null;

@@ -4,6 +4,7 @@
 //   2) 내 흰칠 모델 (설정 > AI 팩): 가르쳐 만든 .onnx를 넣으면 기본 모델 대신 써요. 넣을 때 한 번 돌려 보고 모양이 맞는지 봐요. 기본/내 모델은 언제든 바꿔요.
 //   3) 기본 모델과 비교하기: 지금 그림판을 다른 쪽 모델로 한 번 더 찾아 나란히 보여 줘요.
 import { h } from './dom.js';
+import { jo } from '../core/josa.js';
 import { state, canvasOf, idb } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, dropped } from '../core/cmd.js';
@@ -343,7 +344,7 @@ async function place(list) {
 // 모델 파일을 저장 공간에: 이름과 넣은 때를 함께 적어요 (기록이 사라져도 그 이름으로 되살려요)
 async function store(slot, file) {
   try { await idb.put('blobs', BLOB(slot), new File([await file.arrayBuffer()], file.name, { lastModified: Date.now() })); return ''; }
-  catch (e) { return `'${file.name}'을 저장 공간에 넣지 못했어요. 저장할 자리가 모자랄 수 있어요. (${String((e && e.message) || e).slice(0, 60)})`; }
+  catch (e) { return `'${file.name}' 파일을 저장 공간에 넣지 못했어요. 저장할 자리가 모자랄 수 있어요. (${String((e && e.message) || e).slice(0, 60)})`; }
 }
 const rec = (file, meta) => ({ name: file.name, size: file.size, at: Date.now(), on: true, imgsz: (meta && meta.imgsz) || '' });
 // 학습 도구의 결과 폴더에서 찾기·빠른 모양·정밀 모양 모델을 한 번에 골라 넣어요 (자리는 모델을 돌려 보고 알아서 정해요)
@@ -386,7 +387,7 @@ export async function addMine(file, redraw, quiet) {
   if (why) { toast(why, 'err'); return false; }
   await saveMine({ ...(await latest()), [r.slot]: rec(file, r.meta) });
   aiReset(); if (redraw) redraw();
-  if (!quiet) toast(`'${file.name}'을 내 ${label}로 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 다시 켜도 그대로 남아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 흰칠 모델에서 바꿔요.`);
+  if (!quiet) toast(`'${file.name}' 파일을 내 ${label}${jo(label, '으로/로')} 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 다시 켜도 그대로 남아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 흰칠 모델에서 바꿔요.`);
   return true;
 }
 export async function setMine(slot, on, redraw) {

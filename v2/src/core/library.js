@@ -2,6 +2,7 @@
 import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, addAvMedia, isAvMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
 import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor, isAvFile, avKind } from './files.js';
 import { settings } from './settings.js';
+import { jo } from './josa.js';
 import { naiPrompt } from './naimeta.js';
 
 // 넣을 때 알아 두는 것: NAI 정보가 들었는지(meta), 들었으면 보관함 찾기용으로 줄인 프롬프트(prompt: 태그만, 1500글자까지). addMedia에 바로 넘겨요:
@@ -101,7 +102,7 @@ export function mediaUses(ids) {
 const USE_TEXT = [['layers', '그림판 레이어'], ['cuts', '컷'], ['pics', '스티커'], ['scenes', '영상 장면'], ['overs', '장면 위에 얹은 그림'], ['rigs', '움직임 장면의 원본'], ['recipes', "일괄 처리 '내 방법'"], ['snap', '일괄 처리에 담아 둔 그림판']];
 export const useText = u => USE_TEXT.filter(([k]) => u[k]).map(([k, t]) => (k === 'snap' ? t : `${t} ${u[k]}개`)).join(', ');
 // 보관함에서 빼기 창의 풀이: 쓰는 곳에서도 지우면 무엇이 어떻게 되는지 (쓰는 곳에 맞춰서만)
-const eun = w => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? '은' : '는'; };   // 받침이 있으면 '은'
+const eun = w => jo(w, '은/는');   // 받침이 있으면 '은' (숫자·영어는 읽는 소리로)
 export function useHow(u) {
   const gone = [u.layers && '레이어', u.pics && '스티커', u.scenes > u.frames && '장면', u.overs && '얹은 그림'].filter(Boolean);
   // [이어 쓸 때, 끝낼 때]

@@ -721,7 +721,7 @@ function cameraPanel(PU, s, x) {
       if (points.length === count) toast('이미 이 시각에 카메라 점이 있어요.'); else change();
     };
     rows.push(
-      tick('미리보기에서 카메라 조작', V.cameraEdit === x.id, yes => {
+      tick('미리 보기에서 카메라 조작', V.cameraEdit === x.id, yes => {
         V.cameraEdit = yes ? x.id : null;
         if (yes && sceneNow(s)?.x !== x) go(.5);
         draw();
@@ -867,7 +867,7 @@ function beatRows(PU,s,o) {
   const fit=n=>set('mvRate',rateForBeats(o,bpm,n));
   return fold('beat','프레임 연출 · 객체와 글자',[
     pickOne('프레임 연출',id||'',[['','끔 · 기존 움직임'],...choices.map(r=>r.slice(0,2))],select),
-    h('div.btn-row',null,btn('연출 둘러보기…',()=>openDeck({tab:'cue',layer:o}),'MV 꾸미기 모음에서 움직이는 미리보기를 보면서 골라요')),
+    h('div.btn-row',null,btn('연출 둘러보기…',()=>openDeck({tab:'cue',layer:o}),'MV 꾸미기 모음에서 움직이는 미리 보기를 보면서 골라요')),
     pickOne('프레임 드랍',o.mvDrop?String(o.mvDrop):'',DROP_CHOICES,v=>set('mvDrop',v?+v:'')),
     o.mvDrop?h('p.panel-note',null,'움직임(연출·움직임 점)을 '+o.mvDrop+'프레임마다 한 번씩만 바꿔 손으로 그린 애니메이션처럼 끊어 보여요.'):null,
     ...(row ? [
@@ -1407,7 +1407,7 @@ let wantFocus = null;   // 다음에 오른쪽 칸을 그릴 때 바로 적을 �
 export const videoRoom = {
   id: 'video', title: '영상', icon: 'video',
   mount(el) {
-    cv = h('canvas.vid-view', { 'aria-label': '미리보기' });
+    cv = h('canvas.vid-view', { 'aria-label': '미리 보기' });
     wrap = h('div.vid-stage', null, cv);
     const bar = h('div.vid-bar'), strip = h('div.vid-strip'), side = h('div.vid-side.docked'), lane = h('div.vid-lane', { 'aria-label': '위 레이어: 자막, 얹는 글자·그림·영상, 효과가 나오는 때' }), alane = h('div.vid-lane.vid-alane', { 'aria-label': '소리 레이어' });
     const hTop = h('div.vid-hdr', { 'aria-label': '위 레이어 이름표' }), hMain = h('div.vid-hdr.main'), hAud = h('div.vid-hdr', { 'aria-label': '소리 레이어 이름표' }), tbody = h('div.vid-tbody');
@@ -1791,7 +1791,7 @@ export const videoRoom = {
         h('div.field-row', null, num('때', +q.t.toFixed(2), 0.1, 0.05, v => { q.t = clamp(v, 0.05, o.dur); commit(what + ' 움직임 점'); }, '초'), h('button.icon-btn', { title: '이 점 지우기', 'aria-label': `${q.t.toFixed(2)}초 점 지우기`, onclick: () => { o.keys = o.keys.filter(z => z !== q); if (!o.keys.length) delete o.keys; commit(what + ' 움직임 점 지우기'); } }, icon('trash'))),
         h('div.field-row.k3', null, fields.map(([k, label, min, max, , unit]) => num(label, shown(k, q[k] ?? valAt(base(k), kk, q.t, k)), 1, min, v => { q[k] = stored(k, clamp(v, min, max)); commit(what + ' 움직임 점'); }, unit))),
         pickOne('이어지는 방식', q.e || '', EASES, v => { if (v) q.e = v; else delete q.e; commit(what + ' 움직임 점'); })); }),
-        h('button.btn.small', { title: '지금 재생 막대가 있는 시각에, 그때의 모습 그대로 점을 넣어요. 그다음 값을 바꾸거나 미리보기에서 끌면 그 시각에 그 모습이 돼요.', onclick: () => { if (prep) prep(); const t = +clamp(now(), 0.05, o.dur).toFixed(2), k2 = keysOf(o), q = { t }; fields.forEach(([k]) => { q[k] = +valAt(base(k), k2, t, k).toFixed(3); }); o.keys = [...(o.keys || []).filter(z => Math.abs(z.t - t) > 0.01), q]; commit(what + ' 움직임 점 넣기'); } }, '지금 시각에 움직임 점 넣기')];
+        h('button.btn.small', { title: '지금 재생 막대가 있는 시각에, 그때의 모습 그대로 점을 넣어요. 그다음 값을 바꾸거나 미리 보기에서 끌면 그 시각에 그 모습이 돼요.', onclick: () => { if (prep) prep(); const t = +clamp(now(), 0.05, o.dur).toFixed(2), k2 = keysOf(o), q = { t }; fields.forEach(([k]) => { q[k] = +valAt(base(k), k2, t, k).toFixed(3); }); o.keys = [...(o.keys || []).filter(z => Math.abs(z.t - t) > 0.01), q]; commit(what + ' 움직임 점 넣기'); } }, '지금 시각에 움직임 점 넣기')];
     };
     // 시작·길이 (지금부터·지금까지·끝까지)
     const timeRows = (s, o, what) => [h('div.field-row', null, num('시작', +(o.t0 || 0).toFixed(2), 0.1, 0, v => { o.t0 = Math.max(0, v); commit(what + ' 시작'); }, '초'), num('길이', +o.dur.toFixed(2), 0.1, 0.1, v => { o.dur = Math.max(0.1, v); commit(what + ' 길이'); }, '초')),
@@ -1843,7 +1843,7 @@ export const videoRoom = {
         ...colorRows(PU, s, one, many),
         // 넘김: 앞 장면에서 이 장면으로 넘어오는 모양 (누르면 움직이는 미리보기로 골라요)
         h('h3.sec', null, '넘김'),
-        h('button.btn.small.vid-trbtn', { onclick: () => transDialog(many.map(x => x.id)), title: '앞 장면에서 이 장면으로 넘어오는 모양을 움직이는 미리보기로 골라요. 장면 줄의 ◇를 눌러도 돼요.' }, many.length > 1 && many.some(x => trWord(x) !== trWord(x0)) ? '여러 가지 · 바꾸기…' : trWord(x0) + ' · 바꾸기…'),
+        h('button.btn.small.vid-trbtn', { onclick: () => transDialog(many.map(x => x.id)), title: '앞 장면에서 이 장면으로 넘어오는 모양을 움직이는 미리 보기로 골라요. 장면 줄의 ◇를 눌러도 돼요.' }, many.length > 1 && many.some(x => trWord(x) !== trWord(x0)) ? '여러 가지 · 바꾸기…' : trWord(x0) + ' · 바꾸기…'),
         num('넘김 길이', +(x0.fade || 0).toFixed(2), 0.1, 0, v => all(x => { if (v > 0) x.fade = +clamp(v, 0.05, 10).toFixed(3); else { delete x.fade; delete x.trans; } }, '넘김 길이'), '초'),
         one && s.scenes[0] === one ? h('p.panel-note', null, '첫 장면은 앞 장면이 없어서 넘김이 보이지 않아요.') : null,
         h('div.btn-row', null, cbtn('모든 장면 사이에 같게', 'video.transAll'), cbtn('넘김 없애기', 'video.transNone')),
@@ -1853,8 +1853,8 @@ export const videoRoom = {
         h('div.field-row', null, num('크기', +(x0.zoom ?? 100).toFixed(1), 5, 5, v => all(x => { x.zoom = clamp(v, 5, 2000); }, '그림 크기'), '%'), num('회전', +(x0.rot ?? 0).toFixed(1), 1, -360, v => all(x => { x.rot = clamp(v, -360, 360); }, '그림 돌리기'), '°')),
         h('div.field-row', null, num('진하기', Math.round((x0.op ?? 1) * 100), 5, 0, v => all(x => { if (v >= 100) delete x.op; else x.op = clamp(v, 0, 100) / 100; }, '그림 진하기'), '%'), tick('좌우 뒤집기', x0.flip, v => all(x => { if (v) x.flip = true; else delete x.flip; }, '좌우 뒤집기'))),
         h('div.btn-row', null, cbtn('가운데로', 'video.picCenter'), cbtn('원래대로', 'video.picReset'), cbtn('모든 장면에 같게', 'video.picAll')),
-        h('p.panel-note', null, '미리보기에서 그림을 끌면 옮겨지고, 모서리를 끌거나 휠을 돌리면 크기, 위쪽 동그라미로 돌려요(Shift를 누르면 15°씩).'),
-        ...(one ? [h('h3.sec', null, '움직임 점'), h('p.panel-note', null, '점이 있으면 위의 화면 움직임 대신 점대로 움직여요. 점을 넣은 뒤 미리보기에서 그림을 끌어도 그 시각의 점이 바뀌어요.'), ...keyRows(one, SCENE_KF, '장면', () => V.t - startOf(s, one.id), k => sceneBase(one)[k], () => movesToKeys(one))] : []),
+        h('p.panel-note', null, '미리 보기에서 그림을 끌면 옮겨지고, 모서리를 끌거나 휠을 돌리면 크기, 위쪽 동그라미로 돌려요(Shift를 누르면 15°씩).'),
+        ...(one ? [h('h3.sec', null, '움직임 점'), h('p.panel-note', null, '점이 있으면 위의 화면 움직임 대신 점대로 움직여요. 점을 넣은 뒤 미리 보기에서 그림을 끌어도 그 시각의 점이 바뀌어요.'), ...keyRows(one, SCENE_KF, '장면', () => V.t - startOf(s, one.id), k => sceneBase(one)[k], () => movesToKeys(one))] : []),
         h('div.btn-row', null, btn('AI 중간 장면 넣기…', () => run('video.interp'), '고른 장면과 다음 장면 사이에 AI가 중간 장면을 그려 넣어 부드럽게 이어요 (2·4·8배, 느리게)'), one && one.clip ? cbtn('한 장씩 풀기…', 'video.explode') : null,
           one && (one.rig || one.mediaId) ? btn(one.rig ? '캐릭터 움직이기로 고치기…' : '캐릭터 움직이기…', () => run('video.rig'), one.rig ? '만들었던 움직임을 이어서 고쳐요. 다 고치면 이 장면이 바뀌어요.' : '이 장면 그림에 뼈대를 넣어 움직이고, 만든 움직임으로 이 장면을 바꿔요') : null,
           one && one.mediaId ? btn('AI 영상으로…', () => run('video.aiVideo'), '이 장면 그림을 첫 장면으로 제미나이가 짧은 영상을 만들고, 다 되면 이 장면을 그 영상으로 바꿔요') : null),
@@ -1869,7 +1869,7 @@ export const videoRoom = {
       fontSel(c, '자막'),
       h('div.field-row', null, paint('글자', c.color || '#ffffff', v => { c.color = v; commit('자막 색'); }), paint('테두리', c.sc || '#000000', v => { c.sc = v; commit('자막 테두리 색'); })),
       h('div.field-row', null, num('굵기', c.sw ?? (c.box ? 0 : 16), 1, 0, v => { c.sw = clamp(v, 0, 40); commit('자막 테두리 굵기'); }, '%'), tick('뒤에 상자', c.box, v => { if (v) c.box = true; else delete c.box; commit('자막 상자'); }, '글자 뒤에 반투명 검은 상자를 깔아요')),
-      h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리보기에서 자막을 끌면 원하는 곳으로 옮겨져요(가운데와 아래·위 자리에 붙고, Alt를 누르면 안 붙어요). 자리 단추를 누르면 그 자리로 돌아가요.')];
+      h('p.panel-note', null, '크기는 영상 높이에 견준 %예요. 미리 보기에서 자막을 끌면 원하는 곳으로 옮겨져요(가운데와 아래·위 자리에 붙고, Alt를 누르면 안 붙어요). 자리 단추를 누르면 그 자리로 돌아가요.')];
     const overPanel = (s, o) => { const T = o.text != null, m = !T && (o.clip ? { name: o.name || '영상' } : state.project.media.find(x => x.id === o.mediaId)), what = T ? '글자' : o.clip ? '얹는 영상' : '얹는 그림';
       return [
         T ? h('textarea.text.area', { rows: 2, 'aria-label': '얹는 글자', 'data-k': o.id, value: o.text, oninput: e => { o.text = e.target.value; draw(); }, onchange: e => { o.text = e.target.value; commit('얹는 글자'); } }) : h('p.clip-text', { title: m ? m.name : '' }, m ? m.name : '지워진 그림'),
@@ -1894,7 +1894,7 @@ export const videoRoom = {
         h('div.field-row', null, num('가로', +(o.x ?? 50).toFixed(1), 1, -50, v => { o.x = clamp(v, -50, 150); commit(what + ' 자리'); }, '%'), num('세로', +(o.y ?? 50).toFixed(1), 1, -50, v => { o.y = clamp(v, -50, 150); commit(what + ' 자리'); }, '%')),
         h('div.field-row', null, num('회전', +(o.rot || 0).toFixed(1), 1, -360, v => { if (v) o.rot = clamp(v, -360, 360); else delete o.rot; commit(what + ' 돌리기'); }, '°'), !T ? tick('좌우 뒤집기', o.flip, v => { if (v) o.flip = true; else delete o.flip; commit('좌우 뒤집기'); }) : h('span')),
         h('div.btn-row', null, [['위', 15], ['가운데', 50], ['아래', 85]].map(([n, y]) => btn(n, () => { o.x = 50; o.y = y; commit(what + ' 자리'); }, `가로 가운데, 화면 ${n}에 놓아요`))),
-        h('p.panel-note', null, '미리보기에서 끌어 옮기고, 모서리를 끌거나 휠로 크기, 위쪽 동그라미로 돌려요. 보이는 동안은 화살표 키로 조금씩(Shift와 함께면 크게) 옮겨요.'),
+        h('p.panel-note', null, '미리 보기에서 끌어 옮기고, 모서리를 끌거나 휠로 크기, 위쪽 동그라미로 돌려요. 보이는 동안은 화살표 키로 조금씩(Shift와 함께면 크게) 옮겨요.'),
         h('h3.sec', null, '움직임'),
         ...(T ? [pickOne('글자마다', o.per || '', PER, v => { if (v) o.per = v; else delete o.per; commit('글자 움직임'); }), o.per ? num('글자 사이', o.gap ?? 0.07, 0.01, 0, v => { o.gap = clamp(v, 0, 2); commit('글자 사이 시간'); }, '초') : null, pickOne('글자 효과', o.tfx || '', TFX, v => { if (v) o.tfx = v; else delete o.tfx; commit('글자 효과'); })] : []),
         anim(o, '나타날 때', 'ain', fxLib().AN_IN), anim(o, '있는 동안', 'aloop', fxLib().AN_LOOP), anim(o, '사라질 때', 'aout', fxLib().AN_OUT),
@@ -1959,7 +1959,7 @@ export const videoRoom = {
       if (!s) return [h('p.empty', null, '장면을 넣으면 영상 설정이 여기 보여요.')];
       const f = focusOf(s), many = s.scenes.filter(x => V.sel.has(x.id)), one = many.length === 1 ? many[0] : null;
       if (f && V.focus.k === 'over') upText(f, s);   // 예전 작업의 글자 크기를 새 기준으로 (보이는 크기는 그대로)
-      const head = f ? itemPanel(s, V.focus.k, f) : many.length ? scenePanel(s, one, many) : [h('h3.sec', null, '영상'), ...seqRows(s), !s.scenes.length ? null : h('p.panel-note', null, '아래 줄에서 장면을 누르면 길이와 그림 자리를, 둘째 줄의 막대나 미리보기의 글자를 누르면 그것만 고칠 수 있어요. Shift나 Ctrl로 장면을 여러 개 골라요.')];
+      const head = f ? itemPanel(s, V.focus.k, f) : many.length ? scenePanel(s, one, many) : [h('h3.sec', null, '영상'), ...seqRows(s), !s.scenes.length ? null : h('p.panel-note', null, '아래 줄에서 장면을 누르면 길이와 그림 자리를, 둘째 줄의 막대나 미리 보기의 글자를 누르면 그것만 고칠 수 있어요. Shift나 Ctrl로 장면을 여러 개 골라요.')];
       return [...head, ...addPanel(s), ...allList(s, !f && !many.length), ...(f || many.length ? [fold('seq', `영상 설정 · ${s.w} × ${s.h} · 초당 ${s.fps}장`, seqRows(s), false)] : [])].filter(Boolean);
     };
     const update = () => {
@@ -1976,7 +1976,7 @@ export const videoRoom = {
     return { update, destroy: () => { play(false); ro.disconnect(); cv = null; wrap = null; UI = null; } };
   },
   status() { const s = seqOf(); return s ? [`${s.w} × ${s.h}`, `초당 ${s.fps}장`, `장면 ${s.scenes.length}개`] : []; },
-  hint: () => '장면과 둘째 줄 막대는 끌어 옮기고 끝을 끌어 길이를 바꿔요. 미리보기의 글자·그림도 끌어 옮기고 모서리로 크기, 동그라미로 돌려요. ←·→ 한 장씩, 내보내기는 Ctrl+E예요.',
+  hint: () => '장면과 둘째 줄 막대는 끌어 옮기고 끝을 끌어 길이를 바꿔요. 미리 보기의 글자·그림도 끌어 옮기고 모서리로 크기, 동그라미로 돌려요. ←·→ 한 장씩, 내보내기는 Ctrl+E예요.',
 };
 
 // 영상 파일 → 클립 하나. 움짤(GIF·WebP)만 장면들로 풀어요. frames = true면 영상도 구간을 골라 한 장씩 풀어요 (움짤처럼 장면마다 손볼 때)

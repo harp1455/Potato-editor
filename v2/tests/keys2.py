@@ -184,7 +184,7 @@ with sync_playwright() as pw:
     # ---- K4: 사용법. 알아 두면 좋은 키가 맨 위, 찾기, 내가 바꾼 키로 보여요. 예전 판(알파·8.x) 이야기는 없어요 ----
     page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); shot(page, 'k03-help')
     secs = P(page, "[...document.querySelectorAll('.help-sec')].map(s => s.dataset.sec)")
-    assert secs[:2] == ['알아 두면 좋은 키', '시작하기'], secs
+    assert secs[:3] == ['이번 판에 새로 생긴 것', '알아 두면 좋은 키', '시작하기'], secs   # 새 판에 생긴 것이 맨 앞 (검수 65)
     for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
     assert '캐릭터 작업실' not in secs   # 실험실에서 켜야 나와요
     rows = P(page, "[...document.querySelectorAll('.help tr')].map(r => [r.closest('.help-sec').dataset.sec, r.querySelector('th').textContent, r.querySelector('td').textContent])")
