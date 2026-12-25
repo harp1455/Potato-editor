@@ -18,6 +18,7 @@ async function tx(mode, f) {
 }
 export const cacheKey = (kind, pf, bucket, key, etag) => [kind, pf, bucket, key, etag || ''].join('|');
 export const limitMB = () => Math.max(64, +settings.get('r2CacheMB') || 1024);
+export const limitBytes = () => limitMB() * 1e6;   // 앱의 크기 글(mbText)과 같은 셈 (1MB = 1,000,000바이트): 꽉 차도 한도를 넘은 듯 보이지 않게 (검수 98번)
 let sinceTrim = 0;
 export async function cacheGet(k) {
   try { const v = await tx('readonly', s => s.get(k)); if (!v) return null; tx('readwrite', s => s.put({ ...v, at: Date.now() })).catch(() => {}); return v.blob; } catch (_) { return null; }
@@ -29,7 +30,7 @@ export async function cacheUsage() {
   try { const all = await tx('readonly', s => s.getAll()); return { n: all.length, bytes: all.reduce((a, x) => a + (x.size || 0), 0) }; } catch (_) { return { n: 0, bytes: 0 }; }
 }
 // 정해 둔 크기를 넘으면 오래 안 쓴 것부터 지워요
-export async function cacheTrim(limit = limitMB() * 1048576) {
+export async function cacheTrim(limit = limitBytes()) {
   const all = await tx('readonly', s => s.getAll()); let total = all.reduce((a, x) => a + (x.size || 0), 0), n = 0;
   if (total <= limit) return 0;
   all.sort((a, b) => a.at - b.at);
