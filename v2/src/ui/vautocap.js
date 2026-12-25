@@ -8,8 +8,8 @@ import { addCmd } from '../core/cmd.js';
 import { settings } from '../core/settings.js';
 import { generate, ready, transcribe, STT_LANG } from '../api/gemini.js';
 import { costOf, estText, estStt, estTx, costRun, spentText } from '../core/cost.js';
-import { REC } from '../core/models.js';
-import { loadKey } from '../core/gkey.js';
+import { REC, modelName } from '../core/models.js';
+import { loadKey, geminiKey } from '../core/gkey.js';
 import { logErr } from '../core/errlog.js';
 import { dialog, toast, busy } from './overlay.js';
 
@@ -86,8 +86,11 @@ async function ask(model, wav, o, len, kind, ai) {
 }
 // ---- 받아쓰기 전용 모델로: 낱말 시각 → 자막 나누기 ----
 export const STT = REC.stt;
-let sttOff = '';   // 이 키로 받아쓰기 모델을 쓸 수 없었던 까닭 (이번에 켠 동안은 바로 예전 방식으로)
-export const sttUse = (on = true) => { sttOff = on ? '' : '시험에서 껐어요'; };   // 시험용: 예전 방식만 따로 볼 때 끄고, 다시 켜요
+// 이 키로 받아쓰기 모델을 쓸 수 없었던 까닭 { why, key } (이번에 켠 동안은 바로 예전 방식으로). 그 키에만 기억해요: 키를 바꾸면 다시 받아쓰기 모델로 해 봐요.
+// 키가 틀렸을 때(구글이 '키가 맞지 않아요'라고 할 때)는 기억하지 않아요 (예전에는 그날 내내 키를 고쳐도 예전 방식으로만 돌았어요). 키는 메모리에만 있어요
+let sttOff = null;
+const offNow = () => (sttOff && (sttOff.test || sttOff.key === geminiKey()) ? sttOff.why : '');
+export const sttUse = (on = true) => { sttOff = on ? null : { why: '시험에서 껐어요', test: true }; };   // 시험용: 예전 방식만 따로 볼 때 끄고, 다시 켜요
 // 자막 나누기 규칙 (방송·OTT 자막 지침을 따랐어요): 한 줄에 한국어·중국어 16자, 일본어 13자, 그 밖 42자쯤, 한 자막은 두 줄까지.
 // 한 자막은 0.8~7초. 말이 0.6초 넘게 쉬거나 말하는 사람이 바뀌면 나누고, 문장이 끝나면(. ? ! 。) 웬만하면 나눠요.
 // 말이 끝난 뒤 0.3초까지 더 남겨 읽을 틈을 주고, 글이 길면 읽는 빠르기(1초에 한국어 12자·중국어 9자·일본어 7자·그 밖 17자)만큼 더 남겨요. 다음 자막과는 겹치지 않아요
@@ -183,9 +186,9 @@ export async function autoCaps(o = {}) {
   await loadKey(); try { ready(); } catch (e) { toast(e.message, 'err'); return 0; }   // 설치판은 키를 보안 저장소에서 읽은 뒤에 봐요
   const P = planOf(s, o); if (!P) { toast('그 소리를 찾지 못했어요.', 'err'); return 0; }
   if (P.t1 - P.t0 < 0.3) { toast('자막을 만들 구간이 너무 짧아요.'); return 0; }
-  const model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', sec = P.t1 - P.t0, plan = sttOff || o.old ? 'old' : 'new', b = busy('소리를 모으는 중이에요…', { stop: true });
+  const off = offNow(), model = o.model || settings.get('textModel'), kind = o.dst ? 'translate' : 'write', sec = P.t1 - P.t0, plan = off || o.old ? 'old' : 'new', b = busy('소리를 모으는 중이에요…', { stop: true });
   const cost = plan === 'new' ? costRun('autocap', STT, estNew(sec, o.dst, model), kind) : costRun('autocap', model, estOf(model, sec), kind);
-  let how = plan, why = sttOff, mixed = false;   // how: 'new' 받아쓰기 모델 | 'old' 예전 방식
+  let how = plan, why = off, mixed = false;   // how: 'new' 받아쓰기 모델 | 'old' 예전 방식
   try {
     const buf = await R.audioBuffer(P.src, P.t1);
     if (!buf) { b.done('들을 소리가 없어요. 소리 파일이나 소리가 든 영상 장면을 먼저 넣어 주세요.'); return 0; }
@@ -198,14 +201,14 @@ export async function autoCaps(o = {}) {
         try { made.push(...await viaStt(wav, o, model, kind, b.ai, P.t0 + p / RATE, len)); continue; }
         catch (e) {
           if (e.code === 'stop' || e.code === 'net' || e.code === 'adult') throw e;   // 멈췄거나 인터넷이 끊겼으면 예전 방식도 안 돼요
-          how = 'old'; why = whyOf(e); mixed = i > 0; if (e.code === 'model' || e.code === 'key') sttOff = why;
+          how = 'old'; why = whyOf(e); mixed = i > 0; if (e.code === 'model' || (e.code === 'key' && !e.wrongKey)) sttOff = { why, key: geminiKey() };
           logErr('자동 자막', `받아쓰기 모델(${STT}) 대신 예전 방식으로 받아 적었어요: ${why}`, `${e.code || ''} / ${e.detail || e.message || ''}`);
         }
       }
       made.push(...linesOf(await ask(model, wav, o, len, kind, b.ai), P.t0 + p / RATE, len));
     }
     if (state.project !== P0 || R.seqOf() !== s) { b.done('그사이 다른 작업을 열어서 자막을 넣지 않았어요.'); return 0; }
-    const spent = spentText(cost.end(how === plan)), way = how === 'new' ? `받아쓰기 전용 모델(${STT})로 낱말마다 시각을 맞췄어요${o.dst ? `. 번역은 ${model} 모델이 했어요` : ''}.` : mixed ? `앞부분은 받아쓰기 전용 모델로, 나머지는 그 모델이 안 돼서(${why}) 예전 방식(${model} 모델)으로 받아 적었어요.` : why ? `받아쓰기 전용 모델을 쓸 수 없어서(${why}) 예전 방식(${model} 모델)으로 받아 적었어요.` : `예전 방식(${model} 모델)으로 받아 적었어요.`;   // 어느 쪽으로 했는지 한 줄로
+    const spent = spentText(cost.end(how === plan)), mn = modelName(model), way = how === 'new' ? `받아쓰기 전용 모델(${modelName(STT)})로 낱말마다 시각을 맞췄어요${o.dst ? `. 번역은 ${mn} 모델이 했어요` : ''}.` : mixed ? `앞부분은 받아쓰기 전용 모델로, 나머지는 그 모델이 안 돼서(${why}) 예전 방식(${mn} 모델)으로 받아 적었어요.` : why ? `받아쓰기 전용 모델을 쓸 수 없어서(${why}) 예전 방식(${mn} 모델)으로 받아 적었어요.` : `예전 방식(${mn} 모델)으로 받아 적었어요.`;   // 어느 쪽으로 했는지 한 줄로
     if (!made.length) { b.done('말소리를 찾지 못했어요. 음악이나 효과음만 있으면 자막이 만들어지지 않아요. ' + way + (spent ? ` ${spent}` : '')); return 0; }
     // 자막 모양은 고르고 있던 자막을 따라가요 (없으면 아래 가운데, 보통 크기)
     const c0 = R.V.focus && R.V.focus.k === 'cap' ? (s.caps || []).find(c => c.id === R.V.focus.id) : null, look = c0 ? JSON.parse(JSON.stringify(c0)) : { pos: 'bottom', size: 5 };
@@ -224,7 +227,7 @@ function autoCapDialog() {
   if (!L.length && !hasClip) { toast('들을 소리가 없어요. 소리 파일이나 소리가 든 영상 장면을 먼저 넣어 주세요.'); return; }
   const sel = R.picks(s), F = { id: c && c.k === 'aud' ? c.o.id : '', t0: 0, t1: +T.toFixed(2), ...(settings.get('autoCap') || {}) };
   if (F.id && !L.some(a => a.id === F.id)) F.id = ''; F.t0 = 0; F.t1 = +T.toFixed(2);
-  const model = settings.get('textModel'), est = h('p.panel-note', { style: 'margin-top:10px' }), paint = () => { const sec = Math.max(0, F.t1 - F.t0); est.textContent = sttOff ? estText(estOf(model, sec), `${sec.toFixed(1)}초 · 이번에는 받아쓰기 모델이 안 돼서(${sttOff}) 예전 방식, 모델 ${model}`, 'autocap', model) : estText(estNew(sec, F.dst, model), `${sec.toFixed(1)}초 · 받아쓰기 ${STT}${F.dst ? ` · 번역 ${model}` : ''}`, 'autocap', STT); };
+  const model = settings.get('textModel'), est = h('p.panel-note', { style: 'margin-top:10px' }), paint = () => { const sec = Math.max(0, F.t1 - F.t0), off = offNow(); est.textContent = off ? estText(estOf(model, sec), `${sec.toFixed(1)}초 · 이번에는 받아쓰기 모델이 안 돼서(${off}) 예전 방식, 모델 ${modelName(model)}`, 'autocap', model) : estText(estNew(sec, F.dst, model), `${sec.toFixed(1)}초 · 받아쓰기 ${modelName(STT)}${F.dst ? ` · 번역 ${modelName(model)}` : ''}`, 'autocap', STT); };
   const pick = (label, val, opts, on) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: e => { on(e.target.value); paint(); } }, opts.map(([v, t]) => h('option', { value: v, selected: String(val ?? '') === String(v) }, t))));
   const num = (label, k) => { const i = h('input.num', { type: 'number', min: 0, max: +T.toFixed(2), step: 0.1, value: F[k], 'aria-label': label, oninput: () => { const v = parseFloat(i.value); if (!isNaN(v)) { F[k] = clamp(v, 0, T); paint(); } } }); return h('label.field', null, h('span.field-name.w', null, label), i, h('span.field-unit', null, '초')); };
   const a = num('어디부터', 't0'), bEl = num('어디까지', 't1'), setSpan = (p, q) => { F.t0 = +p.toFixed(2); F.t1 = +q.toFixed(2); a.querySelector('input').value = F.t0; bEl.querySelector('input').value = F.t1; paint(); };
@@ -232,7 +235,7 @@ function autoCapDialog() {
   paint();
   dialog({ title: '자동 자막', body: h('div', null,
     h('p.dlg-text', null, '영상에 넣은 소리의 말을 제미나이가 받아 적어, 말하는 때에 맞춘 자막으로 넣어요. 소리만 보내고 화면은 보내지 않아요.'),
-    h('p.panel-note', null, `받아쓰기 전용 모델(${STT})이 낱말마다 시각과 말하는 사람을 알려 줘서, 자막을 말하는 때에 맞춰 알맞은 길이로 나눠요. 그 모델을 쓸 수 없으면 예전 방식(글 모델)으로 스스로 바꿔서 해요.`),
+    h('p.panel-note', null, `받아쓰기 전용 모델(${modelName(STT)})이 낱말마다 시각과 말하는 사람을 알려 줘서, 자막을 말하는 때에 맞춰 알맞은 길이로 나눠요. 그 모델을 쓸 수 없으면 예전 방식(글 모델)으로 스스로 바꿔서 해요.`),
     h('div', { style: 'display:grid;gap:8px;margin-top:10px' },
       pick('들을 소리', F.id, [['', '영상 전체 소리 (모두 섞어서)'], ...L.map(x => [x.id, x.name || '소리'])], v => { F.id = v; }),
       h('div.field-row', null, a, bEl),
@@ -240,7 +243,7 @@ function autoCapDialog() {
       pick('말하는 언어', F.src, SRC, v => { F.src = v; }),
       pick('자막 언어', F.dst, DST, v => { F.dst = v; })),
     est,
-    h('p.panel-note', null, '자막 모양은 고르고 있던 자막을 따라가요. 긴 소리는 5분쯤씩 나눠 보내요. SRT로 저장하려면 영상 메뉴의 \'자막을 SRT 파일로 저장\'을 눌러요.')),
+    h('p.panel-note', null, '자막 모양은 고르고 있던 자막을 따라가요. 긴 소리는 5분쯤씩 나눠 보내요. SRT로 저장하려면 자막·글자 메뉴 › 더 얹기·자막 › \'자막을 SRT 파일로 저장\'을 눌러요.')),
   buttons: [{ label: '취소' }, { label: '자막 만들기', primary: true, run: () => { settings.set('autoCap', { src: F.src || '', dst: F.dst || '' }); autoCaps({ id: F.id, t0: Math.min(F.t0, F.t1), t1: Math.max(F.t0, F.t1), src: F.src, dst: F.dst }); } }] });
 }
 export function registerAutocapCmds(api) {
