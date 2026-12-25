@@ -151,7 +151,7 @@ export async function exportPsd(list) {
     }
   } catch (e) { b.done(e && e.code === 'big' ? 'PSD로 담기에는 그림이 너무 커요. 그림판 크기나 레이어 수를 줄여 주세요.' : `PSD를 만들지 못했어요. (${String((e && e.message) || e).slice(0, 80)})`, 'err'); return false; }
   b.done('');
-  const tail = adj ? ' 보정 레이어와 전체 보정은 레이어로 담지 못해서 미리보기 그림에만 들어 있어요.' : '';
+  const tail = adj ? ' 보정 레이어와 전체 보정은 레이어로 담지 못해서 미리 보기 그림에만 들어 있어요.' : '';
   if (files.length === 1) { if (!await download(files[0].blob, files[0].name)) return false; toast(`'${files[0].name}'로 내보냈어요. 포토샵·클립 스튜디오 같은 프로그램에서 레이어째 열려요.` + tail); return true; }
   const r = await saveFiles(files, fileSafe(state.project.name) + ' PSD.zip'); if (!r) return false;
   toast((r === 'dir' ? `PSD ${files.length}개를 고른 폴더에 저장했어요.` : `PSD ${files.length}개를 ZIP으로 묶어 저장했어요.`) + tail); return true;

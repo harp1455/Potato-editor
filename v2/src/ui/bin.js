@@ -1,6 +1,7 @@
 // 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기, 찾기(이름·폴더·프롬프트)와 거르기
 // 두 번 누르기·Enter·우클릭은 지금 작업실에 맞게 해요 (이미지: 레이어로, 컷: 컷으로, 영상: 장면으로)
 import { h, icon, fmtKeys } from './dom.js';
+import { jo } from '../core/josa.js';
 import { state, emit, onChange, folders, folderById, folderPath, commit, isAvMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName, keysOf } from '../core/cmd.js';
@@ -42,7 +43,7 @@ export async function importInto(items, base = null) {
   const what = [np && `그림 ${np}장`, nv && `영상 ${nv}개`, na && `소리 ${na}개`].filter(Boolean).join(', ');
   if (made.length) commit(made.length > 1 ? `${what} 넣기` : nv ? '영상 넣기' : na ? '소리 넣기' : '그림 넣기');
   const dirs = new Set(items.map(i => i.dir).filter(Boolean)).size;
-  const msg = made.length ? `${what}을 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
+  const msg = made.length ? `${what}${jo(what, '을/를')} 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
   if (b) b.done(msg); else if (failed.length === 0 && (made.length > 1 || nv || na)) toast(msg);
   if (failed.length) toast(`열 수 없는 파일 ${failed.length}개는 건너뛰었어요.`, 'err');
   return made;

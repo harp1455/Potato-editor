@@ -50,7 +50,9 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .proj-btn:hover { background: var(--raise); color: var(--text); }
 .proj-name { width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 
-/* 작업실 바꾸기 (맨 위 가운데) */
+/* 작업실 바꾸기 (맨 위 가운데): 양쪽 칸을 같은 너비로 나눠 묶음이 작업실을 바꿔도 창 한가운데에 남아요 (검수 76) */
+.top { display: grid; grid-template-columns: 1fr auto 1fr; }
+.top-side { display: flex; align-items: center; gap: 4px; min-width: 0; height: 100%; }
 .room-switch { display: flex; position: relative; gap: 2px; margin: 0; padding: 3px; background: var(--app); border: 1px solid var(--line); border-radius: var(--r2); }
 .sw-pill { position: absolute; left: 0; top: 3px; bottom: 3px; width: 0; border-radius: 6px; background: var(--potato); transition: transform 160ms var(--ease), width 160ms var(--ease); }
 .switch-item { position: relative; z-index: 1; height: 26px; padding: 0 16px; border-radius: 6px; color: var(--dim); font-size: 13px; transition: color 80ms var(--ease); }

@@ -1,11 +1,12 @@
 import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
+import { jo } from './core/josa.js';
 import { addCmd, cmds, cmd, run, handleKey, keysOf, keyName, baseKey, setErrHandler, isApp, browserTakes, roomOf as roomOfCmd, aliasOf, nameOf, clashOf, canRun, awayRoom, LAB, labOn, dropped } from './core/cmd.js';
 import { state, canvasOf, tidyMedia, gcBlobs, boot, onChange, onTick, emit, commit, undo, redo, canUndo, canRedo, saveNow, saveSure, setSaveErrHandler, setHeavyHandler, setHeldHandler, setTellHandler, setOtherTabHandler, newProject, openProject, listProjects, deleteProject, isBlank, recentIds, setRecentOrder, renameProject, copyProject, idb, uid, ensureBitmap, held, heldWhat } from './core/store.js';
 import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
-import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText } from './ui/overlay.js';
+import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText, actToast, focusActToast } from './ui/overlay.js';
 import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js';
 import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
 import { menuOf, menusFor, aiCmds, subOf } from './ui/menus.js';
@@ -89,6 +90,8 @@ function registerCmds() {
   addCmd({ id: 'help.changes', title: '업데이트 기록', menu: '도움말', run: () => { const u = 'https://github.com/harp1455/Potato-editor/releases', T = window.__TAURI__; if (T && T.opener && T.opener.openUrl) T.opener.openUrl(u); else window.open(u, '_blank', 'noopener'); } });
   addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
   addCmd({ id: 'help.errors', title: '오류 기록…', menu: '도움말', words: '로그 log 에러 거절', run: errDialog });
+  // 단추 달린 알림('그래도 새로 넣기' 등)에 키보드로 가요. 명령 찾기가 떠 있는 동안 알림은 기다려요 (검수 71)
+  addCmd({ id: 'view.toastAct', title: '방금 뜬 알림의 단추로 가기', menu: null, words: '알림 단추 알림 버튼 토스트 그래도 새로 넣기 키보드 누르기', enabled: () => !!actToast(), run: focusActToast });
   addCmd({ id: 'help.update', title: '새 판 확인', menu: '도움말', run: () => checkUpdate(false) });
   addCmd({ id: 'tool.swatches', title: '색 견본…', menu: '도구', group: 'color', words: '팔레트 색상 스포이드 palette', run: swatchDialog });
   addCmd({ id: 'help.usage', title: 'API 사용 기록', menu: '도움말', run: usageDialog });
@@ -116,6 +119,9 @@ function registerCmds() {
   // 사용법이나 8.x에서 쓰던 다른 이름으로도 명령 찾기(Ctrl+K)에서 찾게
   const SAME = { 'tool.wand': '마법봉 요술봉', 'tool.rect': '네모 사각형 고르기', 'tool.ellipse': '동그라미 원 고르기', 'tool.lasso': '올가미', 'tool.swatches': '스포이트 색 뽑기', 'canvas.extend': '캔버스 크기 그림판 크기', 'tool.cover': '흰칠 모자이크 가리기 붓', 'tool.cfill': '흰칠 채우기 메우기 테두리 안 수동 흰칠 모자이크 bucket', 'layer.dup': '복제 Ctrl+D' };
   for (const [id, w] of Object.entries(SAME)) { const c = cmd(id); if (c) c.words = ((c.words || '') + ' ' + w).trim(); }
+  // 검수 56: 용량 맞추기·R2에 올릴 그림 준비를 '용량'·'MB'·'작게'·'카톡'·'webp'로도 찾게 (그 칸이 있는 창을 여는 명령에 붙여요)
+  const FIT = '용량 맞추기 용량 줄이기 mb 메가 가볍게 작게 압축 카톡 카카오톡 트위터 webp 웹피';
+  for (const [id, w] of Object.entries({ 'file.saveCfg': FIT, 'file.exportDlg': FIT, 'video.export': FIT, 'room.batch': FIT + ' 일괄 여러 장', 'batch.run': FIT, 'r2.deploy': FIT + ' 긴 쪽 줄이기 올릴 그림 준비', 'codes.open': FIT + ' 긴 쪽 줄이기 올릴 그림 준비' })) { const c = cmd(id); if (c) c.words = ((c.words || '') + ' ' + w).trim(); }
   setMenuItem(id => cmdItem(cmd(id)));
 }
 
@@ -131,11 +137,12 @@ function build() {
   els.send = h('button.top-chip', { 'aria-haspopup': 'menu', onclick: () => sendMenu() }, h('span', null, '보내기'), icon('chev', 12));
   els.out = h('button.top-chip.primary', { onclick: () => exportNow() }, '내보내기');
   els.gear = h('button.icon-btn.top-gear', { 'aria-label': '설정', onclick: () => run('app.settings') }, icon('gear'));
+  // 작업실 단추 묶음은 늘 창 한가운데에: 왼쪽(메뉴)·오른쪽(단추)을 같은 너비의 두 칸으로 묶어요 (한쪽이 너무 길 때만 밀려요)
   const top = h('header.top', null,
-    h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' })),
-    els.menubar, els.proj, h('span.grow'), els.switch, h('span.grow'), els.pal, els.send, els.out, els.gear, ...winButtons());
+    h('div.top-side', null, h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' })), els.menubar, els.proj, h('span.grow')),
+    els.switch, h('div.top-side.end', null, h('span.grow'), els.pal, els.send, els.out, els.gear, ...winButtons()));
   // 설치판: 윈도우 제목 줄이 없어서 이 위 막대가 대신해요. 빈 곳을 끌면 창이 옮겨지고, 두 번 누르면 최대화·되돌리기
-  if (winApi()) { top.dataset.tauriDragRegion = ''; top.querySelectorAll('.grow, .brand').forEach(x => { x.dataset.tauriDragRegion = ''; }); }
+  if (winApi()) { top.dataset.tauriDragRegion = ''; top.querySelectorAll('.grow, .brand, .top-side').forEach(x => { x.dataset.tauriDragRegion = ''; }); }
   els.work = h('div.work');
   els.center = h('main.center');
   els.status = h('footer.status');
@@ -263,13 +270,34 @@ function applyTheme() { const t = settings.get('theme'); document.documentElemen
 // 움직임: 설정에서 끄거나 컴퓨터의 '움직임 줄이기'가 켜져 있으면 화면 꾸밈 움직임을 쓰지 않아요
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
+// 글씨 크기: 메뉴·창·패널의 글씨를 1배·1.15배·1.3배로 (검수 75). 그림판·영상 화면의 크기는 그대로예요
+const FONT_SCALES = [['1', '보통', '처음 크기예요.'], ['1.15', '크게', '메뉴·창·패널의 글씨를 조금 키워요.'], ['1.3', '아주 크게', '글씨를 더 키워요. 좁은 화면에서는 긴 이름이 잘려 보일 수 있어요.']];
+function applyFont() { const v = String(settings.get('fontScale') || 1); document.documentElement.style.setProperty('--fs', FONT_SCALES.some(([k]) => k === v) ? v : '1'); }
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 헷갈리기 쉬운 키는 '알아 두면 좋은 키'에 모아요
 // 뺀 기능과 꺼 둔 실험실의 장은 사용법에도 안 보여요
 const HELP_IF = { '캐릭터 작업실': () => labOn('character'), '흰칠 모델 직접 가르치기': () => !dropped('ai.czLearn'), 'Training Studio (학습 데이터 만들기)': () => !dropped('char.train') };
+// 사용법 맨 앞 '이번 판에 새로 생긴 것' (검수 65): [이름, 짧은 설명, 여는 명령(없으면 null), 자세한 줄 '장|줄 이름']. 줄의 '열기'로 그 기능을, '자세히'로 아래 자세한 설명을 봐요
+const NEW_SEC = '이번 판에 새로 생긴 것';
+const NEWS = [
+  ['용량 맞추기', "그림을 저장하거나 내보낼 때 'N MB 이하'로 맞춰요. 카톡·X처럼 올리는 곳에 용량 한도가 있을 때 써요.", 'file.saveCfg', '그림판 저장|용량 맞추기'],
+  ['R2에 올릴 그림 준비', 'R2에 올릴 때 한 번에 WebP로 바꾸고 긴 쪽을 줄여서 가볍게 올려요.', 'r2.deploy', '보관함|R2에 올릴 그림 준비'],
+  ['일괄 처리 보정·워터마크', '여러 장에 같은 색 보정과 워터마크(글자·로고)를 한꺼번에 얹고, 용량도 맞춰 저장해요.', 'room.batch', '일괄 처리 작업실|워터마크'],
+  ['대사 한꺼번에 넣기', '대본을 붙여 넣으면 말하는 사람·컷마다 말풍선이 한 번에 생겨요.', 'cut.script', '컷 작업실|대사 한꺼번에 넣기'],
+  ['말마다 대사', '번역해도 원문은 그대로 남고, 언어마다 폴더를 나눠 한꺼번에 내보내요.', 'cut.exportLangs', '컷 작업실|말마다 대사 (번역해도 원문은 그대로)'],
+  ['고른 곳 다듬기', '고른 곳을 px로 넓히고·좁히고·번지게 하고, 이름 붙여 저장하고, 둘레에 테두리 선을 그어요.', null, '이미지 작업실|고른 곳 다듬기'],
+  ['같은 그림 알림', '보관함에 똑같은 그림이 있으면 한 번만 물어서 같은 그림이 두 번 들어가지 않아요.', null, '보관함|같은 그림 알림'],
+  ['MV 꾸미기 모음', '영상에 얹을 연출·꾸밈·카메라를 한 창에서 움직이는 미리 보기로 보며 고르고 즐겨찾기에 모아요.', 'video.mvDeck', '영상 작업실|MV 꾸미기 모음'],
+  ['자동 자막 (받아쓰기)', '넣은 소리의 말을 낱말마다 시각을 붙여 받아 적고, 말하는 때에 맞춰 자막으로 넣어요.', 'video.autoCap', '영상 작업실|자동 자막'],
+  ['제미나이 모델 고르기', '모델마다 대략의 값을 보고 골라요. 말로 그림 고치기의 처음 모델은 나노 바나나 3이에요.', null, 'NAI 정보·제미나이|모델 고르기'],
+  ['내 검열 모델', '내 모델 파일을 여러 개 한 번에 넣고, 다시 켜도 그대로 남아요.', 'ai.packs', 'AI 도구|내 검열 모델'],
+  ['제미나이 키 보관', '설치판은 제미나이 키를 PC의 보안 저장소에 넣어 두고 설정·백업에는 남기지 않아요.', null, 'NAI 정보·제미나이|제미나이 키 보관'],
+  ['알림과 창', "창이 떠 있으면 알림이 창의 단추를 가리지 않는 곳에 떠요. 단추 달린 알림은 마우스를 올려 두거나 창이 떠 있는 동안 기다려요. 키보드로는 명령 찾기의 '방금 뜬 알림의 단추로 가기'로 가요.", null, null],
+];
 function helpSections() {
   const K = id => fmtKeys(keysOf(id)) || '단축키 없음', app = isApp(), redoY = fmtKeys(keysOf('edit.redoY')), redo = [fmtKeys(keysOf('edit.redo')), redoY].filter(Boolean).join('·') || '단축키 없음';   // 다른 키(Ctrl+Y)를 비웠으면 빼고 보여요
   return [
+    [NEW_SEC, NEWS.map(([a, b]) => [a, b])],
     ['알아 두면 좋은 키', [
       ['자동 흰칠', `${K('ai.censor')}. 컷 작업실에서는 고른 컷을, 고른 컷이 없으면 이 페이지의 컷을 모두 가려요(${K('cut.censor')}). HTML판에서 Ctrl+Shift+W는 브라우저 창 전체를 닫아서 바꿨어요.`],
       ['작업 바꾸기', app ? `${K('file.nextProject')}. HTML판에서는 브라우저가 Ctrl+Tab을 먼저 가져가서 Ctrl + \`(숫자 1 왼쪽 글쇠)를 써요.` : `${K('file.nextProject')} (숫자 1 왼쪽 글쇠, Tab 바로 위). 브라우저가 Ctrl+Tab을 먼저 가져가서(브라우저 탭 넘기기) 바꿨어요. 설치판은 Ctrl+Tab이에요.`],
@@ -295,7 +323,7 @@ function helpSections() {
       ['작업 바꾸기', `작업 이름 옆 단추나 파일 메뉴의 최근 작업에서 골라요. ${K('file.nextProject')}로 바로 전 작업으로 가고, Ctrl을 누른 채 한 번 더 누르면 더 앞의 작업으로 가요(Shift와 함께면 거꾸로). 최근에 오간 작업 셋은 되돌리기 기록이 이어져요. 지금 작업을 저장하지 못하는 때(저장 공간이 꽉 참 등)에는 내용을 잃지 않게 바꾸지 않아요.`],
       ['일이 도는 동안 바꾸기', `AI 일이나 내보내기처럼 하던 일이 도는 동안 다른 작업으로 바꾸려 하면(작업 목록·최근 작업·${K('file.nextProject')}·새 작업·백업 들여오기) '기다리기 / 멈추고 바꾸기'를 물어요. 기다리면 끝났을 때 알려 드려요. 멈추고 바꾸기는 작업 바꾸기를 막는 일만 멈춰요. AI 영상·더빙·AI 팩 받기는 그대로 계속되고, AI 영상은 시작한 작업에 들어가요.`],
       ['작업실마다 되돌리기', `컷·영상 작업실의 ${K('edit.undo')}는 그 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 몰래 되돌아가지 않고, 어디서 되돌리는지 알려 줘요. 캐릭터·일괄 처리 작업실과 그림판이 없는 이미지 작업실도 다른 작업실 일은 되돌리지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 이 작업실의 다시 하기(${redo})는 그대로 남아요.`],
-      ['작업 목록', `${K('file.projects')}. 미리보기, 담긴 것(그림·페이지·장면), 고친 때, 크기를 보고 이름 바꾸기·복제·백업·지우기를 해요. 복제는 번역판·수정판을 만들 때 써요(그림 파일은 함께 써요).`],
+      ['작업 목록', `${K('file.projects')}. 미리 보기, 담긴 것(그림·페이지·장면), 고친 때, 크기를 보고 이름 바꾸기·복제·백업·지우기를 해요. 복제는 번역판·수정판을 만들 때 써요(그림 파일은 함께 써요).`],
       ['백업', '파일 메뉴의 이 작업 백업·모든 작업 백업으로 ZIP 하나에 그림까지 담아요. 백업 들여오기에서 같은 작업이 이미 있으면 사본으로, 덮어쓰기, 건너뛰기 중에 골라요. 아주 큰 백업(4GB 넘게)도 돼요.'],
       ['자동 백업', '파일 메뉴의 자동 백업 설정…(또는 설정 › 백업)에서 폴더를 한 번 고르면, 하루 한 번 바뀐 작업만 그 폴더에 저절로 백업해요. 작업마다 최근 몇 개만 남기고 옛것은 지워요. 되살릴 때는 백업 들여오기에서 그 ZIP을 골라요. 다른 드라이브나 클라우드 폴더를 고르면 PC가 고장 나도 되찾을 수 있어요.'],
       ['파일 끌어 놓기', 'ZIP을 창이나 보관함에 놓으면 풀어서 ZIP 이름 폴더로 넣어요. 윈도우·알집·반디집으로 묶은 ZIP의 한글 폴더 이름도 그대로예요. 백업 ZIP은 들여와요.']]],
@@ -308,7 +336,7 @@ function helpSections() {
       ['여러 장 고르기', 'Ctrl이나 Shift를 누르고 누르면 여러 장이 골라지고, 고른 차례대로 번호가 붙어요. 세로로 자동 배치와 장면 넣기가 이 번호 차례를 따라요. Esc나 아래쪽 풀기로 풀어요.'],
       ['키', '보관함을 누른 뒤에는 화살표로 옮겨 다니고, Delete는 보관함 그림만 빼요(Shift·Ctrl과 함께 눌러도 레이어·컷·장면은 그대로). F2 이름 바꾸기, Ctrl+A 모두 고르기.'],
       ['찾기와 거르기', `${K('bin.find')}(어느 작업실에서든)나 보관함 위쪽 찾기 칸에 적으면 그림 이름·폴더 이름·그림에 든 NAI 프롬프트에서 찾아요. 여러 낱말을 적으면 모두 들어간 그림만, 태그처럼 찾으려면 쉼표로 나눠요(blue eyes, smile). 밑줄은 띄어쓰기로 봐요. ↓나 Enter는 찾은 첫 그림으로 가고, Esc는 적은 말을 지워요. 옆의 거르기(깔때기) 단추로 NAI 정보 있는 그림·사용 중인 그림·안 쓰는 그림·새로 온 그림(NEW)만 봐요. 찾는 동안 Ctrl+A와 '모두 고르기'는 보이는 그림만 골라요. 예전에 넣은 그림의 프롬프트는 쉬는 틈에 읽어요.`],
-      ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 미리보기 오른쪽 위의 주황 점은 NAI 정보(프롬프트)가 든 그림이에요.'],
+      ['표시', '사용 중은 그림판·컷·장면에서 쓰는 그림, 투명은 배경이 투명한 그림이에요. 미리 보기 오른쪽 위의 주황 점은 NAI 정보(프롬프트)가 든 그림이에요.'],
       ['빼기', `쓰는 그림을 빼면 쓰는 곳을 모두 세어서, 보관함에서만 뺄지 쓰는 곳에서도 지울지 물어요(그림판 레이어, 컷, 스티커, 영상 장면과 묶은 움직임 장면의 장, 장면 위에 얹은 그림, 움직임 장면의 원본, 일괄 처리 '내 방법'). 움직임 장면에서는 그 장만 빠져요. 쓰는 곳에서도 지웠으면 어느 작업실에서든 ${K('edit.undo')} 한 번에 그림판·컷·장면까지 모두 돌아와요. 그 뒤에 그 그림판·컷·영상을 또 고쳤으면 무엇을 먼저 되돌릴지 알려 줘요(한 곳만 돌아오지 않게).`],
       ['NAI 정보', "PNG 글자 칸뿐 아니라 투명도 끝 비트에만 숨은 정보(다른 프로그램을 거친 NAI 그림)도 알아보고 점으로 표시해요. NAI 그림에서 만든 조각·고침 그림도 같아요. 예전에 넣은 그림은 작업을 열면 뒤에서 다시 살펴요. 우클릭이나 파일 메뉴의 'NAI 정보 지우기'는 보관함의 파일에서 지워서 되돌리기로 돌아오지 않고, 찾기에 쓰려고 적어 둔 프롬프트도 같이 지워요(복제한 작업 것까지)."],
       ['저장할 때 NAI 정보', "폴더째 저장의 '지우고 저장', 일괄 처리, 그림판 내보내기는 처음엔 지우기예요. 점 표시와 상관없이 그림마다 다시 살펴 글자 칸과 투명도에 숨은 프롬프트를 모두 지우고, 숨은 정보가 없는 그림은 원래 파일 그대로 나가요. JPG 사진은 위치·기기 정보도 지우고 사진 방향만 남겨요. 컷 페이지·영상·캐릭터 움직임으로 내보낼 때와 제미나이로 보내는 그림에서도 숨은 정보를 지워요. 백업 ZIP은 원래 파일 그대로 담아요. R2로 올릴 때도 처음엔 지우기예요. 예전에 올린 그림은 파일 메뉴의 'R2에서 프롬프트가 남은 그림 찾기…'로 폴더째 살펴보고 그 자리에서 지울 수 있어요."],
@@ -390,7 +418,7 @@ function helpSections() {
       ['말풍선', '오른쪽의 종류 견본을 고르고 말풍선 도구(B)로 누르거나 끌어서 놓으면 그 자리에서 바로 대사를 적어요. 두 번 누르거나 Enter를 누르면 다시 그 자리에서 고쳐요. 꼬리 끝의 노란 점을 끌어 방향을 바꾸고, 말풍선 여럿을 함께 골라 이어 붙일 수 있어요. 모양·선(펜, 붓, 스케치, 점선)·겹줄·번짐·손맛을 따로 바꿀 수 있어요.'],
       ['말풍선 크기', '새 말풍선은 \'글자에 맞춰 크기 자동 조절\'이 켜져 있어서 대사·글자 크기·글꼴·굵게·세로쓰기·모양을 바꾸면 크기가 저절로 맞춰져요. 손잡이로 크기를 바꾸면 꺼져요. 크기가 바뀌어도 꼬리가 밖으로 나온 길이는 그대로라서, 글자를 키워도 꼬리가 말풍선 안에 묻히지 않아요.'],
       ['글자 꾸밈', '글자를 고르면 오른쪽에 글자 모양 견본 16가지가 보여요. 이중 테두리, 흔들림, 휘기, 입체, 후광, 그림자, 배경 띠를 따로 맞출 수 있어요. 위쪽 줄의 효과음에서 효과음 글자를 바로 넣어요.'],
-      ['내 모양', '말풍선이나 글자의 지금 모양을 저장하면 미리보기가 생겨요. 별표를 켜면 새로 넣을 때 그 모양으로 들어가요.'],
+      ['내 모양', '말풍선이나 글자의 지금 모양을 저장하면 미리 보기가 생겨요. 별표를 켜면 새로 넣을 때 그 모양으로 들어가요.'],
       ['효과음', '왼쪽 효과음 탭에서 찾아 누르거나 끌어 놓아요. 놓은 뒤 색 입히기·테두리·뒤집기를 바꾸고, 오른쪽 \'모양\'에서 먹선·흰 테두리·흰펜을 바꾸거나 \'흰 배경 지우기\'로 흰 바탕을 지워요.'],
       ['효과음 팩', '효과음 탭의 \'효과음 팩 넣기…\'로 ZIP이나 그림을 넣으면 이 컴퓨터에 남아서 모든 작업에서 써요(탭에 파일을 끌어다 놓아도 돼요). index.json이 있는 팩은 세 모양을 다 읽고, 흰 바탕 그림은 흰 곳을 지우고 넣어요. 묶음 이름을 눌러 접고 펴요. 내가 넣은 것은 우클릭으로 하나씩, ×로 팩째 빼요.'],
       ['컷 분위기', '컷을 고르면 밤·회상·몽환·긴장·공포·흑백 톤·노을·속도감을 고를 수 있어요. 보정, 스크린톤, 컷 안 효과선도 직접 맞추고, 다른 컷에 복사해 붙여요.'],
@@ -413,22 +441,22 @@ function helpSections() {
     ['영상 작업실', [
       ['장면', '보관함 그림을 두 번 누르거나 Enter·우클릭으로 넣으면 고른 장면 바로 뒤에, 고른 장면이 없으면 재생 막대에서 가까운 장면 경계에 들어가요. 아래 장면 줄로 끌어 놓으면 놓은 자리에 끼워져요. 넣은 장면은 골라 둬서 다음 것이 그 뒤에 이어 붙어요. 가운데에 끼워도 뒤의 글자·자막·소리 시각은 그대로예요. 장면마다 길이, 겹쳐 바뀜, 화면 움직임을 정해요.'],
       ['되돌리기', `${K('edit.undo')}는 영상 작업실에서 한 일만 되돌려요. 이미지 작업실 그림판에서 한 일(자동 흰칠 등)은 이 작업실에서 되돌아가지 않아요. 다른 작업실을 오가거나 거기서 되돌려도 영상 작업실의 다시 하기는 그대로 남아요.`],
-      ['파일 넣기', `${K('video.open')}로, 또는 컴퓨터에서 끌어 놓아서 그림·영상·움짤·소리 파일을 바로 넣어요. 장면 줄에 놓으면 놓은 자리에 끼워 넣고, 소리는 놓은 시각의 소리 줄에 들어가요(미리보기에 놓으면 재생 막대 자리에). 메뉴 영상의 맨 위에도 있어요.`],
-      ['레이어', '시간 막대는 애프터 이펙트·프리미어처럼 레이어마다 한 줄이에요. 위 칸은 자막 → 얹은 글자·그림·영상(위 줄일수록 화면 앞) → 효과, 가운데는 장면 줄, 아래는 소리 줄이에요. 왼쪽 이름표의 눈은 숨기기(내보낼 때도 빠져요), 스피커는 소리 끄기, 자물쇠는 잠그기(실수로 옮기거나 미리보기에서 집히지 않게)예요. 얹은 것의 이름표를 위아래로 끌거나 Ctrl+]·Ctrl+[(Shift와 함께면 맨 앞·맨 뒤)로 앞뒤 순서를 바꿔요. 이름표를 두 번 누르면 이름을 바꿔요. 미리보기와 시간 막대 사이 손잡이를 끌면 시간 막대 높이가 바뀌어요.'],
+      ['파일 넣기', `${K('video.open')}로, 또는 컴퓨터에서 끌어 놓아서 그림·영상·움짤·소리 파일을 바로 넣어요. 장면 줄에 놓으면 놓은 자리에 끼워 넣고, 소리는 놓은 시각의 소리 줄에 들어가요(미리 보기에 놓으면 재생 막대 자리에). 메뉴 영상의 맨 위에도 있어요.`],
+      ['레이어', '시간 막대는 애프터 이펙트·프리미어처럼 레이어마다 한 줄이에요. 위 칸은 자막 → 얹은 글자·그림·영상(위 줄일수록 화면 앞) → 효과, 가운데는 장면 줄, 아래는 소리 줄이에요. 왼쪽 이름표의 눈은 숨기기(내보낼 때도 빠져요), 스피커는 소리 끄기, 자물쇠는 잠그기(실수로 옮기거나 미리 보기에서 집히지 않게)예요. 얹은 것의 이름표를 위아래로 끌거나 Ctrl+]·Ctrl+[(Shift와 함께면 맨 앞·맨 뒤)로 앞뒤 순서를 바꿔요. 이름표를 두 번 누르면 이름을 바꿔요. 미리 보기와 시간 막대 사이 손잡이를 끌면 시간 막대 높이가 바뀌어요.'],
       ['보관함의 영상·소리', '영상(MP4·WebM·MOV)과 소리(MP3·WAV·M4A) 파일도 보관함에 넣어 둬요. 영상 작업실에서 두 번 누르거나 장면 줄·소리 줄로 끌어 놓으면 영상은 클립으로, 소리는 놓은 시각의 소리 줄로 들어가요. 우클릭의 \'지금 시각에 위 레이어로 얹기\'는 영상을 장면 위 레이어로 얹어요.'],
       ['시간 막대', '장면을 누르면 고르면서 누른 자리로 가요. 장면을 끌면 순서가, 장면 경계를 끌면 길이가 바뀌어요(재생 막대에 붙어요. Alt를 누르면 안 붙어요). 위 눈금을 누르거나 끌면 그 시각으로 가요. Ctrl+휠이나 -·+로 크게·작게, \\로 전체를 봐요.'],
       ['재생', 'Space 재생·멈춤, ←·→ 한 장씩(Shift와 함께면 5장), ↑·↓ 앞뒤 장면 경계, Home·End 처음·끝. J·K·L은 거꾸로·멈춤·빨리 감기예요(또 누르면 더 빨라져요).'],
       ['장면 다루기', `${K('video.selectAll')} 모두 고르기, Esc 고르기 풀기, ${K('video.dup')} 복제, ${K('video.split')} 재생 막대 자리에서 나누기(Ctrl+K는 명령 찾기예요), Delete 지우기, ${K('video.addText')} 글자 얹기. 장면을 오른쪽 단추로 누르면 '누른 자리에서 나누기'도 있어요. 나누거나 복제해도 움직임이 끊기지 않고 따로 고쳐져요.`],
       ['여러 장면 한꺼번에', '장면을 여러 개 고르면 오른쪽 칸에서 빠르기(0.5~3배), 거꾸로, 부메랑, 반으로 솎기, 효과 없이를 한 번에 해요. 움짤·영상에서 나온 장면은 \'같은 움짤 장면 모두 고르기\'로 한꺼번에 골라요.'],
-      ['Delete', '장면 줄이나 미리보기에서 고른 것을 지워요. 보관함 그림을 누른 채 Delete를 누르면 보관함에서 빼기예요.'],
-      ['미리보기에서 고치기', '글자·그림·자막을 누르면 골라져요. 끌면 옮겨지고(가운데에 붙어요, Alt를 누르면 안 붙어요), 모서리를 끌거나 휠을 굴리면 크기, 위쪽 동그라미를 끌면 돌아가요(Shift를 누르면 15°씩). 글자를 두 번 누르면 바로 고쳐 적어요. 자막은 위아래로 끌면 자리가 바뀌어요.'],
-      ['글자 옮기기', '미리보기에서 고른 글자·얹는 그림은 보이는 동안 화살표로 조금씩, Shift와 함께면 크게 옮겨요. 움직임 점이 있으면 지금 시각의 점이 옮겨져요. 고른 것이 없거나 지금 안 보이면 ←·→는 한 장씩, ↑·↓는 장면 경계로 가요.'],
-      ['장면 그림 자리', '미리보기의 빈 곳을 누르면 지금 장면이 골라지고, 끌면 그림이 옮겨져요. 모서리·휠로 크기, 동그라미로 돌리기. 오른쪽 칸 \'그림 자리\'에서 좌우 뒤집기·진하기, 가운데로·원래대로·모든 장면에 같게. 오른쪽 단추 메뉴의 \'여기에 글자 얹기\'는 누른 자리에 글자를 놓아요.'],
+      ['Delete', '장면 줄이나 미리 보기에서 고른 것을 지워요. 보관함 그림을 누른 채 Delete를 누르면 보관함에서 빼기예요.'],
+      ['미리 보기에서 고치기', '글자·그림·자막을 누르면 골라져요. 끌면 옮겨지고(가운데에 붙어요, Alt를 누르면 안 붙어요), 모서리를 끌거나 휠을 굴리면 크기, 위쪽 동그라미를 끌면 돌아가요(Shift를 누르면 15°씩). 글자를 두 번 누르면 바로 고쳐 적어요. 자막은 위아래로 끌면 자리가 바뀌어요.'],
+      ['글자 옮기기', '미리 보기에서 고른 글자·얹는 그림은 보이는 동안 화살표로 조금씩, Shift와 함께면 크게 옮겨요. 움직임 점이 있으면 지금 시각의 점이 옮겨져요. 고른 것이 없거나 지금 안 보이면 ←·→는 한 장씩, ↑·↓는 장면 경계로 가요.'],
+      ['장면 그림 자리', '미리 보기의 빈 곳을 누르면 지금 장면이 골라지고, 끌면 그림이 옮겨져요. 모서리·휠로 크기, 동그라미로 돌리기. 오른쪽 칸 \'그림 자리\'에서 좌우 뒤집기·진하기, 가운데로·원래대로·모든 장면에 같게. 오른쪽 단추 메뉴의 \'여기에 글자 얹기\'는 누른 자리에 글자를 놓아요.'],
       ['둘째 줄 막대', '자막·글자·효과·소리 막대를 누르면 그것만 오른쪽 칸에 보여요. 가운데를 끌면 시각이, 양 끝을 끌면 길이가 바뀌어요(재생 막대·장면 경계·다른 막대 끝에 붙어요). 소리 막대의 왼쪽 끝을 끌면 소리 시작 자리도 같이 밀려요. 두 번 누르면 글자를 고쳐 적어요. 고른 것은 Ctrl+D 복제, Delete 지우기, Esc 풀기.'],
       ['자막·소리·얹는 그림', '오른쪽 칸에서 넣어요. 넣으면 바로 적을 수 있고, 다 적으면 Esc를 눌러요. 움직임 점으로 시간에 따라 바뀌게 할 수 있어요.'],
       ['글자 꾸미기', '글자 크기는 영상 짧은 쪽에 견준 글자 높이 %라서 글자 수가 늘어도 같은 크기예요. 글꼴·굵게·테두리·후광·뒤에 상자를 고르고, \'빠른 꾸미기 ' + TPRE.length + '가지\'(예능 자막, 네온 사인, 타자기…)는 한 번 누르면 모양과 움직임이 바뀌고 그 부분을 재생해 보여 줘요. 메뉴 영상 > 꾸민 글자 얹기도 있어요.'],
       ['내 꾸밈', "글자를 꾸민 뒤 오른쪽 칸 내 꾸밈의 '지금 모양 저장…'(또는 아래 둘째 줄 막대 우클릭)으로 이름을 붙여 두면, 다른 글자·다른 작업에서 누르기 한 번으로 같은 모양이 돼요. 글·크기·자리는 그대로예요. 작업에 넣은 글꼴 파일을 썼으면 그 글꼴 파일도 따라가요. 꾸민 글자 얹기 창에도 나와요."],
-      ['움직임 점', '점마다 \'이어지는 방식\'(부드럽게·일정하게·점점 빠르게·점점 느리게·뚝 끊어서)을 골라요. 점이 있을 때 미리보기에서 끌면 그 시각의 점이 바뀌어요(없으면 새로 생겨요). 회전도 점으로 바꿀 수 있어요.'],
+      ['움직임 점', '점마다 \'이어지는 방식\'(부드럽게·일정하게·점점 빠르게·점점 느리게·뚝 끊어서)을 골라요. 점이 있을 때 미리 보기에서 끌면 그 시각의 점이 바뀌어요(없으면 새로 생겨요). 회전도 점으로 바꿀 수 있어요.'],
       ['자막', '크기·글꼴·색·테두리·뒤에 상자를 바꿔요. \'장면마다 자막\'은 장면마다 한 줄씩 만들어요(아주 짧은 장면이 이어지면 하나로 묶어요). \'SRT 불러오기\'·\'SRT로 저장\'으로 자막 파일을 주고받아요.'],
       ['소리', '\'소리가 짧으면 되풀이\'를 켜면 영상 끝까지(또는 막대 오른쪽 끝을 끈 데까지) 되풀이해요. \'전체 길이에 깔기\'는 처음부터 끝까지 깔고, 짧으면 되풀이를 켜요.'],
       ['장면 넘김', '장면 사이 ◇를 누르면(키보드 Enter도 돼요) 넘김 고르기 창이 떠요. 칸마다 앞뒤 장면으로 보여 주고(마우스를 올리면 움직여요), 한글 이름으로 찾아요(예: 밀기, 하트). 누르면 바로 들어가고 위에서 크게 봐요. 옆으로 밀기·위로 밀기·번쩍도 있어요. \'모든 장면 사이에 같게\', \'넘김 없애기\'도 있어요. 새 장면은 서서히 0.4초로 넘어오고, 영상 설정의 \'새 장면 넘김\'에서 바꿔요.'],
@@ -451,7 +479,7 @@ function helpSections() {
       ['움짤 내보내기', 'GIF·WebP는 안 움직이는 곳을 한 장으로 합쳐서 가벼워요. 내보내기 창에서 크기(움짤은 긴 쪽 800 추천), 초당 장 수, 색 수, 색 경계 부드럽게, 화질을 골라요. \'용량 맞추기\'에 MB를 적으면 넘을 때 줄여서 다시 만들고, \'예상 용량 보기\'로 미리 재요. 고른 것은 형식마다 기억해요.'],
       ['메뉴', `영상 메뉴에서 ▸가 붙은 줄은 옆으로 펼치는 작은 메뉴예요: '종류별로 불러오기'(영상·움짤·한 장씩 풀기·소리 파일), '더 얹기·자막', '재생 막대 옮기기', '장면 더'. 마우스를 올리거나 →로 열고, ←나 Esc로 닫아요. 모든 명령은 명령 찾기(${K('view.palette')})에도 있어요.`],
       ["MV 꾸미기 모음", "프레임 연출, 빠른 꾸미기, 내 꾸밈, MV 프리셋, 공간 카메라, 색감·화면 장식을 한 창에서 찾아 골라요. 메뉴 자막·글자 > MV 꾸미기 모음…이나, 오른쪽 칸의 빠른 꾸미기·내 꾸밈·MV 프리셋·MV 공간 카메라에 있는 'MV 꾸미기 모음…' 단추로 열어요. '연출 둘러보기…'나 '꾸민 글자 얹기…'를 눌러도 이 창이 맞는 묶음으로 열려요. 위 찾기 칸에 이름이나 느낌(예: 튀어나오기, 띠, 네온, 카메라)을 넣으면 모든 묶음에서 찾아요. 초성만 넣어도 돼요(예: ㅌㅌ)."],
-      ["MV 꾸미기 모음: 미리보기와 즐겨찾기", "칸에 마우스를 올리면 움직임을 보여 주고, 오른쪽 큰 화면은 실제 장면 위의 모습이에요. 칸 오른쪽 위의 ☆를 누르면 ★ 즐겨찾기에 모이고, 최근에 고른 것은 '최근'에 모여요. 둘 다 다시 켜도 남아 있어요. 오른쪽 '넣을 곳'에서 고른 글자·그림에 넣을지, 지금 시각에 새 글자로 얹을지 골라요. MV 프리셋, 카메라, 색은 지금 장면에 들어가고, MV 프리셋을 누르면 바꿀 항목만 고르는 창이 열려요. 고르면 바로 들어가고, 하나마다 Ctrl+Z 한 번으로 되돌려요."]]],
+      ["MV 꾸미기 모음: 미리 보기와 즐겨찾기", "칸에 마우스를 올리면 움직임을 보여 주고, 오른쪽 큰 화면은 실제 장면 위의 모습이에요. 칸 오른쪽 위의 ☆를 누르면 ★ 즐겨찾기에 모이고, 최근에 고른 것은 '최근'에 모여요. 둘 다 다시 켜도 남아 있어요. 오른쪽 '넣을 곳'에서 고른 글자·그림에 넣을지, 지금 시각에 새 글자로 얹을지 골라요. MV 프리셋, 카메라, 색은 지금 장면에 들어가고, MV 프리셋을 누르면 바꿀 항목만 고르는 창이 열려요. 고르면 바로 들어가고, 하나마다 Ctrl+Z 한 번으로 되돌려요."]]],
     ['캐릭터 작업실', [
       ['차례', '① 뼈대 맞추기 → ② 부위 나누기 → ③ 움직임 만들기. 다 되면 영상 작업실로 보내거나 파일로 내보내요.'],
       ['캐릭터 자세', '이 자세를 그림으로를 누르면 움직인 레이어 바로 위에 같은 자리와 크기로 올라가요. 움직일 그림은 가림막, 뒤집기, 보정이 들어간 보이는 그대로예요.']]],
@@ -483,7 +511,7 @@ function helpSections() {
       ['화질 키우기', '그림판을 다 덮는 바탕 그림의 화질을 키우면 그림판도 같은 배율로 커져서, 내보내는 그림이 실제로 커져요. 작은 레이어는 그 레이어 그림만 또렷해지고 보이는 크기는 그대로예요.'],
       ['선화 추출', 'AI > 선화 추출… 창에서 가는 선이나 굵은 선, 진하기, 넣는 방식(선화 레이어로, 그림을 선화로)을 미리 보며 골라요. 고른 것은 다음에도 그대로예요.'],
       ['거리에 따라 흐리게', 'AI > 거리에 따라 흐리게… 창에서 그림을 누르면 그곳에 초점을 맞춰요. 흐림 세기, 초점 폭, 인물 초점, 가까운 것도 흐리게를 고르고 거리 지도로 확인해요. 결과는 원래 크기 그대로 새 레이어로 들어가요.'],
-      ['입체 움짤', '기본은 보이는 그대로(흰칠, 글자, 보정 포함) 움직여요. 창의 그림 칸에서 고른 레이어만으로 바꿀 수 있어요. 크기(긴 쪽 360~1080, 그림보다 크게는 안 돼요)를 골라요. 처음에는 미리보기 크기예요. 영상 작업실에는 고른 장면 바로 뒤에 움직임 장면 한 칸으로 들어가요.'],
+      ['입체 움짤', '기본은 보이는 그대로(흰칠, 글자, 보정 포함) 움직여요. 창의 그림 칸에서 고른 레이어만으로 바꿀 수 있어요. 크기(긴 쪽 360~1080, 그림보다 크게는 안 돼요)를 골라요. 처음에는 미리 보기 크기예요. 영상 작업실에는 고른 장면 바로 뒤에 움직임 장면 한 칸으로 들어가요.'],
       ['컷 그림 고치기', `컷 작업실에서 컷을 고르고 ${K('ai.cutEdit')}를 누르면 그 컷 그림이 이미지 작업실 그림판으로 열려요. 다 고치면 ${K('ai.toCut')}로 컷으로 돌려보내요. 자세한 것은 컷 작업실의 '이미지 작업실에서 고치기'를 봐요.`],
       ['윤곽 따서 가리기', '가리기 붓의 끌어서 윤곽 따기는 같은 그림이면 그림을 다시 읽지 않아서, 여러 곳을 연달아 끌면 두 번째부터 바로 가려져요.'],
       ['내 검열 모델', "설정 > AI 팩 > 내 검열 모델의 '내 모델 넣기… (여러 개 한 번에)'에서 찾기 모델·모양 모델(빠르게)·모양 모델(정밀하게) 파일을 한 번에 골라 넣어요. 넣은 모델은 다시 켜도 그대로 남아요. 켤 때 기록이 사라진 것을 보면 스스로 되살리고 알려 드려요. 모델을 한 번 올리지 못하면 한 번 더 해 보고, 그래도 안 되면 기본 모델로 바꾸는 곳을 알려 드려요. 모델 파일이 깨졌거나 저장 공간에서 없어졌을 때만 다시 넣으면 돼요."]]],
@@ -539,9 +567,40 @@ function helpSections() {
       ["영상 자막 번역", "실험실에서 켜는 '영상 자막 번역'은 영상 화면에 박힌 자막 글자를 읽어 번역해요. 말소리는 듣지 않아요(말을 받아 적으려면 영상 작업실의 자동 자막을 써요). 번역 모델은 Gemini 3.8 Flash가 기본이고, 더 잘 번역하려면 Gemini 4 Carbon을 골라요. 번역한 자막은 영상 위에 보여 주고 SRT·ASS 자막 파일이나 자막을 입힌 MP4로 저장해요."]]],
   ].filter(([t]) => !HELP_IF[t] || HELP_IF[t]());
 }
+// 긴 설명(200자 넘게)은 앞 문장들과 '알아 둘 것'으로 나눠 보여요 (검수 104). 괄호 안 문장에서는 나누지 않고, 번호 차례(①②)가 있는 글은 차례마다 줄을 바꿔요
+function helpCell(t) {
+  t = String(t);
+  if (t.length > 200 && t.includes('①') && t.includes('②')) { const [head, ...steps] = t.split(/(?=[①-⑳])/); return [head.trim() || null, ...steps.map(x => h('span.help-step', null, x.trim()))]; }
+  if (t.length <= 200) return t;
+  const cut = []; let depth = 0;
+  for (let i = 0; i < t.length - 1; i++) {
+    const c = t[i];
+    if ('([‘“'.includes(c)) depth++;
+    else if (')]’”'.includes(c) && depth > 0) depth--;
+    else if (!depth && '.!?'.includes(c) && t[i + 1] === ' ' && /[요다죠까]$/.test(t.slice(0, i).replace(/[)'"’”]+$/, ''))) cut.push(i + 1);
+  }
+  let at = 0; for (const c of cut) if (c >= 60 && (!at || Math.abs(c - t.length * 0.42) < Math.abs(at - t.length * 0.42))) at = c;
+  if (!at || t.length - at < 50) return t;
+  return [t.slice(0, at).trim(), h('span.help-more', null, h('b', null, '알아 둘 것 '), t.slice(at).trim())];
+}
 function helpDialog() {
   const S = helpSections(), none = h('p.empty', { hidden: true, style: 'padding:12px 0' }, '찾는 말이 든 줄이 없어요. 다른 말로 찾아보세요.');
-  const secs = S.map(([t, rows]) => h('section.help-sec', { 'data-sec': t }, h('h3', null, t), h('table.plan', null, h('tbody', null, rows.map(([a, b]) => h('tr', null, h('th', { scope: 'row' }, a), h('td', null, b)))))));
+  let d = null;
+  // '이번 판에 새로 생긴 것'의 줄: 열기 = 그 기능을 바로 (다른 작업실 것이면 그 작업실로 가서), 자세히 = 아래 자세한 설명 줄로
+  const open = id => {
+    const c = cmd(id); if (!c) return; if (d) d.close();
+    const r = roomOfCmd(c); if (r && r !== settings.get('room')) settings.set('room', r);
+    setTimeout(() => { if (canRun(c)) run(id); else toast(`'${c.title.replace(/….*$/, '')}'${jo(c.title.replace(/….*$/, ''), '은/는')} 지금 열 수 없어요. 그림판·페이지·장면이 있을 때 써요. 사용법(F1)의 자세한 설명을 봐 주세요.`); }, 60);
+  };
+  const more = key => {
+    const [sec, row] = key.split('|'); if (find.value) { find.value = ''; filter(); }
+    const tr = body.querySelector(`.help-sec[data-sec="${CSS.escape(sec)}"] tr[data-row="${CSS.escape(row)}"]`); if (!tr) return;
+    body.scrollTop += tr.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    tr.classList.add('help-hit'); setTimeout(() => tr.classList.remove('help-hit'), 1600);
+  };
+  const go = (t, a) => { const n = t === NEW_SEC && NEWS.find(x => x[0] === a); if (!n) return null; const [, , id, key] = n;
+    return h('span.help-go', null, id && cmd(id) && h('button.link', { onclick: () => open(id) }, '열기'), key && h('button.link', { onclick: () => more(key) }, '자세히')); };
+  const secs = S.map(([t, rows]) => h('section.help-sec', { 'data-sec': t }, h('h3', null, t), h('table.plan', null, h('tbody', null, rows.map(([a, b]) => h('tr', { 'data-row': a }, h('th', { scope: 'row' }, a), h('td', null, helpCell(b), go(t, a))))))));
   const body = h('div.help', null, ...secs, none);
   // 찾기: 제목이나 설명에 그 말이 든 줄만 남겨요 (칸 이름이 맞으면 그 칸을 통째로)
   const filter = () => {
@@ -551,7 +610,7 @@ function helpDialog() {
   };
   const find = h('input.text', { type: 'search', placeholder: '사용법에서 찾기 (예: 되돌리기, 흰칠, PageUp)', 'aria-label': '사용법에서 찾기', style: 'width:100%', oninput: filter });
   const toc = h('div.help-toc', { style: 'display:flex;flex-wrap:wrap;gap:4px' }, S.map(([t]) => h('button.btn.small', { onclick: () => { if (find.value) { find.value = ''; filter(); } const s = secs.find(x => x.dataset.sec === t); body.scrollTop = s.offsetTop - body.offsetTop; } }, t)));
-  dialog({ title: '사용법', wide: true, buttons: [{ label: '단축키 보기', run: () => { settingsDialog('keys'); } }, { label: '닫기', primary: true }], body: h('div.vid-form', null, find, toc, body) });
+  d = dialog({ title: '사용법', wide: true, buttons: [{ label: '단축키 보기', run: () => { settingsDialog('keys'); } }, { label: '닫기', primary: true }], body: h('div.vid-form', null, find, toc, body) });
   setTimeout(() => find.focus(), 30);
 }
 // 오류 기록: 생긴 오류와 거절을 모아 보고, 파일로 저장하거나 복사해요
@@ -584,7 +643,7 @@ const mbText = n => n < 1048576 ? '1MB 미만' : n < 1073741824 ? Math.round(n /
 const whatIn = p => [p.media && `그림 ${p.media}장`, p.pages && `페이지 ${p.pages}쪽`, p.scenes && `장면 ${p.scenes}개`, p.canvases && `그림판 ${p.canvases}개`].filter(Boolean).join(' · ') || '빈 작업';
 const uniqName = (base, names) => { const S = new Set(names); if (!S.has(base)) return base; let n = 2; while (S.has(`${base} ${n}`)) n++; return `${base} ${n}`; };
 const plain = n => /^새 작업( \d+)?$/.test(n || '');
-const eul = n => { const c = String(n).trim().slice(-1).charCodeAt(0); return c >= 0xac00 && c <= 0xd7a3 ? ((c - 0xac00) % 28 ? '을' : '를') : '을(를)'; };   // 이름 뒤 을/를
+const eul = n => jo(n, '을/를');   // 이름 뒤 을/를 (숫자·영어로 끝나도 읽는 소리로)
 // 작업마다 마지막에 쓰던 작업실: 작업을 바꾸면 그 작업실로 열어요 (컷 작업은 컷 작업실로)
 const ROOMS_KEY = NS + '.rooms', roomMap = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '{}'); } catch (_) { return {}; } };
 const keepRoom = () => { try { const m = roomMap(); m[state.project.id] = settings.get('room'); const ks = Object.keys(m); if (ks.length > 60) delete m[ks[0]]; localStorage.setItem(ROOMS_KEY, JSON.stringify(m)); } catch (_) { /* 기억만 못 해요 */ } };
@@ -947,6 +1006,8 @@ function settingsDialog(tab = 'screen') {
       radio('binClick', settings.get('binClick') === 'place' ? 'place' : 'pick', [['pick', '고르기', '한 번 누르면 골라지고, 두 번 누르거나 Enter를 누르면 컷으로 놓여요. Ctrl·Shift로 여러 장을 고르면 고른 차례대로 번호가 붙어요.'], ['place', '바로 놓기', '한 번 누르면 바로 컷으로 놓여요(고른 컷이 있으면 그 컷에). 여러 장은 Ctrl·Shift로 골라요.']], v => settings.set('binClick', v)),
       h('h3', null, '밝기'),
       radio('theme', settings.get('theme'), [['dark', '어두운 화면', '그림의 색이 가장 정확하게 보여요.'], ['light', '밝은 화면', '밝은 곳에서 일하거나 흰 종이 위 그림을 볼 때 편해요.'], ['system', '컴퓨터 설정 따르기', '윈도우의 밝게·어둡게 설정을 따라가요.']], v => { settings.set('theme', v); applyTheme(); }),
+      h('h3', null, '글씨 크기'),
+      radio('fontScale', String(settings.get('fontScale') || 1), FONT_SCALES, v => { settings.set('fontScale', +v); applyFont(); }),
       h('h3', null, '도움말'),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('hints'), onchange: e => settings.set('hints', e.target.checked) }), '아래 상태 줄에 지금 도구의 쓰는 법 보여 주기'),
       h('h3', null, '움직임'),
@@ -967,7 +1028,7 @@ function settingsDialog(tab = 'screen') {
         h('div.btn-row', null, h('button.btn', { onclick: async e => { e.target.disabled = true; out.textContent = '확인하는 중이에요.'; try { await check(); out.textContent = '연결됐어요. 안전 설정을 끈 요청을 서버가 받았어요.'; } catch (err) { out.textContent = err.message; } e.target.disabled = false; } }, '연결 확인')), out,
         h('h3', null, '사용 기록'),
         (() => { const L = gemLog(), m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0); const M = L.filter(r => r.t >= +m0), tin = M.reduce((a, r) => a + (r.in || 0), 0), tout = M.reduce((a, r) => a + (r.out || 0), 0);
-          return h('p.set-note', null, `이번 달 요청 ${M.length}번, 보낸 토큰 ${tin.toLocaleString('ko-KR')}, 받은 토큰 ${tout.toLocaleString('ko-KR')}. `, h('button.link', { onclick: usageDialog }, '기록 보기')); })(),
+          return h('p.set-note', null, `이번 달 요청 ${M.length}번, 보낸 글 ${tin.toLocaleString('ko-KR')}토큰, 받은 글 ${tout.toLocaleString('ko-KR')}토큰 (토큰은 AI가 글의 양을 세는 단위예요). `, h('button.link', { onclick: usageDialog }, '기록 보기')); })(),
         h('h3', null, '안전 설정'),
         h('p.set-note', null, `모든 요청에서 구글의 안전 설정 ${SAFETY_CATEGORIES.length}가지를 "끔"으로 보내요. 다른 안내문은 덧붙이지 않아요.`),
         h('p.set-note', null, '안전 설정을 꺼도 구글에는 끌 수 없는 거름막이 따로 있어요. 그래서 일부 요청은 여전히 거절될 수 있고, 그때는 어디서 왜 막혔는지 알려 드려요.'),
@@ -1002,7 +1063,7 @@ async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
   loadKey(); for (const [k, a, b] of moveModels()) setTimeout(() => toast(`${k}로 고른 ${a} 모델은 구글이 끝내서, 추천하는 ${b} 모델로 바꿨어요. 설정 > AI와 API에서 바꿀 수 있어요.`), 600);   // 키를 미리 읽고, 끝난 모델은 한 번만 옮겨요
   setUseTag(() => state.project && state.project.name);   // API 기록에 작업 이름을 붙여요
-  applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
+  applyFont(); applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
   swatchList();
   setErrHandler(e => { console.error(e); noteDetail(e.code || 'error', e.message || '', (e.detail ? e.detail + ' / ' : '') + String(e.stack || '').split('\n').slice(0, 4).join(' | ')); toast(e.message || '문제가 생겼어요.', 'err'); });
   setErrUi(errDialog, () => (ROOMS.find(r => r.id === settings.get('room')) || {}).title || '');
@@ -1065,6 +1126,8 @@ async function start() {
   document.addEventListener('contextmenu', e => { if (!e.target.closest('input, textarea, .viewport, .layer')) e.preventDefault(); });
   if (!settings.get('askedAdult')) adultDialog();
   else if (settings.get('autoUpd') !== false && Date.now() - (settings.get('updSeen') || 0) > 864e5 && VERSION !== 'dev') setTimeout(() => checkUpdate(true), 4000);
+  // 새 판을 처음 켜면 한 번 알려요: 새로 생긴 것은 사용법 맨 앞에 모아 뒀어요 (검수 65). 처음 쓰는 사람(성인 확인 전)에게는 띄우지 않아요
+  if (settings.get('seenVer') !== VERSION) { if (settings.get('askedAdult') && VERSION !== 'dev') setTimeout(() => toast(`새 판(${VERSION})이에요. 새로 생긴 것은 사용법(F1) 맨 앞 '${NEW_SEC}'에 모아 두었어요.`, '', { label: '보기', run: helpDialog }), 1500); settings.set('seenVer', VERSION); }
   window.__potato = { state, settings, run, emit, cmds, toast, api: { generate, buildBody, buildInteraction, speak, animate, check, retry: RETRY } };
   import('./core/files.js').then(f => { window.__potato.files = f; });
   import('./legacy/shim.js').then(f => { window.__potato.legacyAi = f.legacyAi; });

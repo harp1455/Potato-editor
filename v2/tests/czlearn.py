@@ -155,7 +155,7 @@ with sync_playwright() as pw:
         b64 = base64.b64encode(onnx(kind, meta)).decode()
         return P(page, "(async () => { const u = Uint8Array.from(atob('%s'), c => c.charCodeAt(0)); return %s.addMine(new File([u], '%s', { type: 'application/octet-stream' })); })()" % (b64, HK, fname or kind + '.onnx'))
     assert add('det', [DETN, ('imgsz', '[640, 640]')], '내-찾기-모델.onnx') is True
-    wait_toast(page, "'내-찾기-모델.onnx'을 내 찾기 모델로 넣고 켰어요")
+    wait_toast(page, "'내-찾기-모델.onnx' 파일을 내 찾기 모델로 넣고 켰어요")
     m = P(page, "__potato.settings.get('czMine')"); assert list(m) == ['det'] and m['det']['on'] is True and m['det']['name'] == '내-찾기-모델.onnx'
     size = len(onnx('det', [DETN, ('imgsz', '[640, 640]')]))
     assert P(page, "__potato.store.idb.get('blobs', 'czmine:det').then(b => b.size)") == size

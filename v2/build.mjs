@@ -28,6 +28,8 @@ const sfx = readFileSync(join(here, '..', 'src', 'sfx-packs.html'), 'utf8').trim
 if ((sfx.match(/<script/g) || []).length !== 1 || !sfx.startsWith('<script type="application/json" id="cutSfxPacks">')) throw new Error('sfx-packs.html 모양이 달라졌어요');
 const notice = readFileSync(join(here, '..', 'tools', 'notice.txt'), 'utf8').trim();
 const css = readFileSync(join(here, 'src/style.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/pote.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/rig.gen.css'), 'utf8') + '\n' + readFileSync(join(here, 'src/legacy/legacy.css'), 'utf8');
+// 글씨 크기 설정(설정 › 화면, 검수 75): 꾸밈 규칙의 글씨 크기를 모두 --fs 배로 (처음 1)
+const scaleFonts = c => c.replace(/font-size:\s*([\d.]+)px/g, 'font-size: calc($1px * var(--fs, 1))');
 const html = `<!doctype html>
 <html lang="ko">
 <head>
@@ -35,7 +37,7 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>포테 스튜디오</title>
 <style>
-${css}</style>
+${scaleFonts(css)}</style>
 </head>
 <body>
 <script type="text/plain" id="ortJs">${ort}</script>

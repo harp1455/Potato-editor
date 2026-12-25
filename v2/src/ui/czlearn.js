@@ -4,6 +4,7 @@
 //   2) 내 검열 모델 (설정 > AI 팩): 가르쳐 만든 .onnx를 넣으면 기본 모델 대신 써요. 넣을 때 한 번 돌려 보고 모양이 맞는지 봐요. 기본/내 모델은 언제든 바꿔요.
 //   3) 기본 모델과 비교하기: 지금 그림판을 다른 쪽 모델로 한 번 더 찾아 나란히 보여 줘요.
 import { h } from './dom.js';
+import { jo } from '../core/josa.js';
 import { state, canvasOf, idb } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, dropped } from '../core/cmd.js';
@@ -304,10 +305,10 @@ export async function addMine(file, redraw, quiet) {
   if (!r) return false;
   const label = SLOTS.find(s => s[0] === r.slot)[1];
   try { await idb.put('blobs', BLOB(r.slot), new Blob([await file.arrayBuffer()])); }
-  catch (e) { toast(`'${file.name}'을 저장 공간에 넣지 못했어요. 저장할 자리가 모자랄 수 있어요. (${String((e && e.message) || e).slice(0, 60)})`, 'err'); return false; }
+  catch (e) { toast(`'${file.name}' 파일을 저장 공간에 넣지 못했어요. 저장할 자리가 모자랄 수 있어요. (${String((e && e.message) || e).slice(0, 60)})`, 'err'); return false; }
   await saveMine({ ...mine(), [r.slot]: { name: file.name, size: file.size, at: Date.now(), on: true, imgsz: r.meta.imgsz || '' } });
   aiReset(); if (redraw) redraw();
-  if (!quiet) toast(`'${file.name}'을 내 ${label}로 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 다시 켜도 그대로 남아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 검열 모델에서 바꿔요.`);
+  if (!quiet) toast(`'${file.name}' 파일을 내 ${label}${jo(label, '으로/로')} 넣고 켰어요. 이제 자동 흰칠이 이 모델로 찾아요. 다시 켜도 그대로 남아요. 기본 모델로 돌리려면 설정 > AI 팩 > 내 검열 모델에서 바꿔요.`);
   return true;
 }
 export async function setMine(slot, on, redraw) {

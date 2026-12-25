@@ -1,6 +1,7 @@
 // 같은 그림 알림 (화면): 보관함에 넣으려는 그림이 이미 보관함에 있으면 한 번만 물어요 ('건너뛰기'가 기본). 건너뛴 그림은 보관함에서 골라 보여 줘요.
 // 그림을 열거나 컷에 놓을 때는 묻지 않고(일이 멈추지 않게) 이름까지 같은 보관함의 그림을 그대로 써요. 알림의 '그래도 새로 넣기'로 따로 넣을 수 있어요
 import { h } from './dom.js';
+import { jo as josa } from '../core/josa.js';
 import { dialog, toast, busy } from './overlay.js';
 import { state, commit, folderPath, pendRec } from '../core/store.js';
 import { findDupes, findDupesR2 } from '../core/dupes.js';
@@ -8,7 +9,7 @@ import { isImage } from '../core/files.js';
 export { findDupes } from '../core/dupes.js';   // 시험용: __potato.dupes.findDupes
 
 // 받침에 맞는 토씨: jo('3장', '이', '가') → '이'
-const jo = (w, a, b) => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? b : a; };
+const jo = (w, a, b) => josa(w, a + '/' + b);   // 숫자·영어로 끝나도 읽는 소리로 (core/josa.js)
 const unitOf = files => (files.every(isImage) ? ['그림', '장'] : ['파일', '개']);
 // 오래 걸리면(예전 그림이 많아 지문을 세야 할 때) 진행 알림을 띄워요
 async function look(f) {

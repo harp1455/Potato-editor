@@ -397,7 +397,7 @@ function parallax() {
       sel('움직임', 'move', [['orbit', '빙글'], ['sway', '좌우'], ['nod', '위아래'], ['zoom', '다가가기']]), sel('기준', 'base', [['subj', '인물 고정 (배경이 움직임)'], ['bg', '배경 고정 (인물이 움직임)']]),
       h('label.field', null, h('span.field-name.w', null, '세기'), h('input.range', { type: 'range', min: 10, max: 100, value: O.amt, 'aria-label': '세기', oninput: e => { O.amt = +e.target.value; } })),
       sel('길이', 'secs', [[1.5, '1.5초'], [2, '2초'], [3, '3초'], [4, '4초']], true), sel('빠르기', 'fps', [[10, '초당 10장'], [12, '초당 12장'], [15, '초당 15장'], [24, '초당 24장']], true),
-      sel('크기 (긴 쪽)', 'size', SZ.map(v => { const t = [v === big ? '원래 크기' : '', v === Math.min(720, big) ? '미리보기 크기' : ''].filter(Boolean).join('·'); return [v, `${v}px${t ? ` (${t})` : ''}`]; }), true),
+      sel('크기 (긴 쪽)', 'size', SZ.map(v => { const t = [v === big ? '원래 크기' : '', v === Math.min(720, big) ? '미리 보기 크기' : ''].filter(Boolean).join('·'); return [v, `${v}px${t ? ` (${t})` : ''}`]; }), true),
       h('p.dlg-text', null, /lama/.test(P.by) ? '인물 뒤 배경은 AI가 메웠어요. 세기가 크면 메운 자리가 흐릿하게 보일 수 있어요.' : '세기가 크면 가장자리가 어색해질 수 있어요.'))),
       buttons: [{ label: '닫기' }, { label: '영상 작업실로 보내기', primary: true, run: () => { send(); } }] });
     raf = requestAnimationFrame(loop);
@@ -497,6 +497,10 @@ function runChip() {
     !j.stop && j.canStop && h('button.st-cell.st-btn', { title: `${j.title} 멈추기`, onclick: () => stopJob(j) }, '멈추기'));
 }
 
+// 팩 설명은 쉬운 말로 보여 주고, 모델 이름(skytnt/anime-seg, LaMa 같은 것)은 마우스를 올리면 보여요 (검수 105)
+const PLAIN = { bg: '애니 캐릭터만 따내서 배경을 지워요', sr: '그림을 크게 키우면서 또렷하게 해요 (빠르게·고화질)', erase: '칠한 곳을 둘레에 맞게 메워서 지워요 (애니·만화용)',
+  interp: '움짤 장면 사이를 새로 그려 부드럽게 해요', depth: '그림의 앞뒤 거리를 재요 (배경 흐림·입체 움짤)', text: '그림 속 글자 자리를 찾아요 (페이지 번역에서 글자 부분만 보낼 때)',
+  outline: "옷, 팔, 다리 같은 부위와 물건의 윤곽을 더 정확하게 따는 큰 모델이에요. 윤곽 모델을 '정밀하게'로 바꾸면 써요", detect: '애니 그림에서 사람, 머리, 손의 자리를 찾아요. 사람별로 나누기에서 조각을 만들 때 써요' };
 // 설정 창의 'AI 팩' 칸
 export async function packsPane(redraw) {
   const st = await packState(), dl = canDownload();
@@ -511,7 +515,7 @@ export async function packsPane(redraw) {
         h('button.btn', { onclick: async () => { const T = window.__TAURI__, d = await T.dialog.open({ directory: true, title: 'AI 팩을 둘 폴더' }); if (!d) return; const to = await T.path.join(String(d), '포테 스튜디오 AI 팩'); if (to === packDirOf()) return; await moveTo(to); redraw(); } }, '다른 폴더 고르기'),
         packDirOf() && h('button.btn', { onclick: async () => { await moveTo(''); redraw(); } }, '기본 자리로'))),
     h('b', null, '처리 장치'),
-    h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드(WebGPU)가 되면 그쪽으로 빠르게 해요. 안 되면 CPU로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+    h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드를 쓸 수 있으면 그쪽으로 빠르게 해요. 안 되면 CPU(컴퓨터의 기본 계산 장치)로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, aiDevice() ? `지금은 ${aiDevice()}로 처리하고 있어요.` : 'AI 도구를 처음 쓸 때 처리 장치를 골라요.' + (self.crossOriginIsolated ? ' CPU로 할 때는 여러 스레드로 나눠서 빨리 해요.' : '')),
     h('b', null, '윤곽 모델'),
     h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
@@ -519,7 +523,7 @@ export async function packsPane(redraw) {
     ...minePane(redraw),
     ...(labOn('character') ? rigPane(redraw) : []),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
-      h('div', null, h('b', null, p.label), h('small', null, p.desc)),
+      h('div', { title: PLAIN[k] ? '모델: ' + p.desc : null }, h('b', null, p.label), h('small', null, PLAIN[k] || p.desc)),
       h('span.pack-size', null, mb(p.size)),
       st[k] ? h('button.btn.small', { onclick: async () => { await packDel(k); aiReset(); redraw(); } }, '지우기')
         : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}을 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
