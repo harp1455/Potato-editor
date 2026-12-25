@@ -126,6 +126,7 @@ export function toast(text, kind = '', act = null) {
 }
 
 // ---- 대화 창 ----
+const OPEN = new Set();   // 떠 있는 창들 (닫힐 때 초점을 돌려줄 곳을 서로 넘겨요)
 // guard() = ×·Esc·바깥 누르기로 닫기 전에 물어요 (false면 닫지 않아요: 올리는 중 등). outside = 창 바깥을 눌러도 닫을지 (큰 작업 창은 잘못 눌러 닫히지 않게 끄기도 해요)
 export function dialog({ title, body, buttons = [], wide = false, onClose, dismiss = true, guard = null, outside = dismiss }) {
   let prev = document.activeElement;
@@ -133,7 +134,15 @@ export function dialog({ title, body, buttons = [], wide = false, onClose, dismi
   const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' });
   const back = h('div.dlg-back', null, box);
   const fit = new ResizeObserver(() => placeToasts());   // 창 크기가 바뀌면 알림 자리도 다시 봐요
-  const close = v => { if (!back.isConnected) return; back.remove(); fit.disconnect(); placeToasts(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
+  // 닫을 때 초점은 창을 연 곳으로. 다만 이 창이 새 창(확인 창 등)을 열고 닫히면 초점은 새 창에 그대로 두고, 새 창이 닫힐 때 이 창을 연 곳으로 가게 넘겨요 (메뉴 → 창 → 확인 창)
+  const me = { box, get prev() { return prev; }, set prev(v) { prev = v; } };
+  const close = v => {
+    if (!back.isConnected) return; const a = document.activeElement, mine = !a || a === document.body || box.contains(a);
+    back.remove(); fit.disconnect(); placeToasts(); document.removeEventListener('keydown', onKey, true); OPEN.delete(me);
+    for (const o of OPEN) if (o.prev && box.contains(o.prev)) o.prev = prev;
+    if (mine && prev && prev.focus) prev.focus(); if (onClose) onClose(v);
+  };
+  OPEN.add(me);
   const shut = () => { if (!guard || guard() !== false) close(); };
   const onKey = e => {
     const top = [...document.querySelectorAll('.dlg-back')].at(-1) === back; if (!top) return;   // 겹쳐 뜬 창은 맨 위 것만

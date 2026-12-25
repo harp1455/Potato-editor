@@ -357,14 +357,22 @@ export async function writeInto(to, rel, blob, over) {
   return [...segs, name].join('/');
 }
 // 저장할 곳에 그 이름의 파일이 벌써 있는지 (덮어쓰기 전에 물어보려고). 하위 폴더가 아직 없으면 없는 거예요
-export async function fileThere(to, rel) {
+export async function fileThere(to, rel) { return !!await fileInfo(to, rel); }
+// 그 파일이 있으면 { size(바이트, 못 읽으면 null), blob()(내용, 못 읽으면 null) }, 없으면 null
+export async function fileInfo(to, rel) {
   const segs = segsOf(rel), leaf = segs.pop(), T = to.path ? appApi() : null;
   try {
-    if (T) { let sub = to.path; for (const s of [...segs, leaf]) sub = await T.path.join(sub, s); return !!await T.fs.exists(sub); }
+    if (T) {
+      let p = to.path; for (const s of [...segs, leaf]) p = await T.path.join(p, s); if (!await T.fs.exists(p)) return null;
+      let size = null; try { const st = T.fs.stat ? await T.fs.stat(p) : null; if (st && st.isDirectory) return null; if (st && isFinite(st.size)) size = st.size; } catch (_) { /* 크기를 몰라요 */ }
+      return { size, blob: async () => { try { return new Blob([await T.fs.readFile(p)]); } catch (_) { return null; } } };
+    }
     let dir = to.handle; for (const s of segs) dir = await dir.getDirectoryHandle(s);
-    await dir.getFileHandle(leaf); return true;
-  } catch (_) { return false; }   // 없거나(NotFound) 같은 이름의 폴더예요: 덮어쓰지 않아요
+    const fh = await dir.getFileHandle(leaf); let f = null; try { f = fh.getFile ? await fh.getFile() : null; } catch (_) { /* 크기를 몰라요 */ }
+    return { size: f && isFinite(f.size) ? f.size : null, blob: async () => f };
+  } catch (_) { return null; }   // 없거나(NotFound) 같은 이름의 폴더예요: 덮어쓰지 않아요
 }
+export const cleanRel = rel => segsOf(rel).join('/');   // 실제로 쓰는 이름 ('..'·빈 칸을 뺀 것): writeInto가 돌려주는 이름과 견줄 때
 // 학습 자료 폴더 고르기: 설치판은 폴더 고르는 창, 브라우저는 폴더 허락. 결과 { to, leaf(고른 폴더 이름) } 또는 null(취소)
 export async function pickFolder(id, title) {
   const T = appApi();

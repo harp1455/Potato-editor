@@ -79,7 +79,7 @@ FAKE = """(() => { window.FS = {}; window.DIRS = {}; window.PICKS = 0; window.PE
     async getDirectoryHandle(n, o) { const p = path + '/' + n; if (!DIRS[p]) { if (!(o && o.create)) throw new DOMException('없어요', 'NotFoundError'); DIRS[p] = 1; } return dir(p); },
     async getFileHandle(n, o) { const p = path + '/' + n; if (DIRS[p]) throw new DOMException('폴더예요', 'TypeMismatchError');
       if (!(p in FS)) { if (!(o && o.create)) throw new DOMException('없어요', 'NotFoundError'); FS[p] = null; }
-      return { kind: 'file', name: n, async createWritable() { const parts = []; return { async write(b) { parts.push(b); }, async close() { FS[p] = new Uint8Array(await new Blob(parts).arrayBuffer()); } }; } }; },
+      return { kind: 'file', name: n, async getFile() { return new File([FS[p] || new Uint8Array()], n); }, async createWritable() { const parts = []; return { async write(b) { parts.push(b); }, async close() { FS[p] = new Uint8Array(await new Blob(parts).arrayBuffer()); } }; } }; },
     async queryPermission() { return PERM; }, async requestPermission() { return 'granted'; } });
   window.showDirectoryPicker = async () => { PICKS++; return dir('내 그림'); }; })()"""
 files = lambda page: sorted(P(page, "Object.keys(FS).filter(k => FS[k])"))
@@ -144,8 +144,9 @@ def s1(pw):
     g = read(page, '내 그림/가.png'); ok(g != NAI and 'Comment' in texts(g) and P(page, STEALTH + "('내 그림/가.png')") is True, '덮어써도 NAI 정보(글자 칸·숨은 정보)는 남아요', texts(g))
     ok(P(page, "__potato.settings.get('imgSave').overOk") == ['over'], '같은 이름 덮어쓰기는 한 번 답하면 기억해요', P(page, "__potato.settings.get('imgSave')"))
     edit(page, '가'); clear_toasts(page); key(page, 'Control+s'); wait_toast(page, "그림 1장('가.png')"); ok(page.locator('.dlg').count() == 0, '그다음부터는 묻지 않고 바로 덮어써요')
-    # NAI 정보 지우기로 바꾸면: 덮어쓰면 프롬프트가 사라지니 또 물어요. 취소하면 그대로
+    # NAI 정보 지우기로 바꾸면: 앱이 써 둔 파일은 묻지 않고 덮지만, 원래 그림(처음 연 NAI 그림)을 덮으면 프롬프트가 사라지니 또 물어요. 취소하면 그대로
     cfg(page, **{'NAI 정보': 'strip'}); ok(P(page, "__potato.settings.get('imgSave').overOk") == ['over'], '설정 창을 닫아도 답한 것은 그대로')
+    write_fs(page, '내 그림/가.png', NAI)   # 원래 그림을 다시 그 자리에 놓아요 (다른 프로그램으로 되돌려 놓은 것처럼)
     before = read(page, '내 그림/가.png'); edit(page, '가'); clear_toasts(page); key(page, 'Control+s'); page.wait_for_selector('.dlg >> text=원래 파일을 덮어쓸까요?')
     ok('NAI 정보(프롬프트·설정)가 지워져요' in page.inner_text('.dlg') and page.locator('.dlg [aria-label="다음부터 이런 덮어쓰기는 묻지 않기"]').count() == 1, 'NAI 정보가 지워지는 덮어쓰기는 다시 물어요 (다음부터 묻지 않기 칸)')
     page.click('.dlg-foot >> text=취소'); page.wait_for_timeout(300)

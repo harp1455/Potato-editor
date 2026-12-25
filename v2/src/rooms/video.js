@@ -30,6 +30,7 @@ import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundR
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
 import { registerCloneCmds } from '../ui/vclone.js';   // 영상에서 움직임 따오기
 import { registerDeck, openDeck, noteUse } from '../ui/mvdeck.js';   // MV 꾸미기 모음 (연출·꾸밈·프리셋·카메라를 한 창에서)
+import { mbText, MB } from '../core/fitsize.js';   // 크기 글·MB 셈 (앱 어디서나 하나로, 검수 98)
 export * as mvdeck from '../ui/mvdeck.js';   // 시험용
 export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
@@ -1300,7 +1301,7 @@ export const outName = s => cleanName(s && s.out) || cleanName(state.project.nam
 // 내보내기에서 고른 것은 형식마다 기억해요 (다음에 열면 그대로). size = 긴 쪽(0이면 그대로), fps = 움짤 초당 장 수(0이면 영상과 같게), mb = 용량 맞추기(0이면 안 맞춰요)
 const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90, loop: true, mb: 0 }, gif: { size: 800, fps: 0, colors: 256, dither: true, loop: true, mb: 0 } };
 const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
-const mbOf = b => (b / 1048576 < 0.1 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1048576).toFixed(1)}MB`);
+const mbOf = b => mbText(b);   // 크기 글은 앱 어디서나 하나로 (1MB = 1,000,000바이트, 검수 98)
 // 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
 const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t); renderSeq(g, s, t, w, hh); PREP++; trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
 // 내보내기 전에 다 올려 둬요: 장면 그림·영상 클립·얹는 그림, 그리고 글자·자막에 쓴 글꼴 파일 (처음 몇 장이 기본 글꼴로 나오지 않게)
@@ -1343,7 +1344,7 @@ function exportDialog() {
     const my = ++ask, o = opts(); est.textContent = '재는 중이에요…';
     try {
       await loadAll(s); GRAB++; let r = null; try { r = await estimate(exportSrc(s), F.fmt, o, () => my !== ask || !box.isConnected, p => { if (my === ask) est.textContent = `재는 중이에요… ${Math.round(p * 100)}%`; }); } finally { GRAB--; if (!grabbing()) closeReaders(); draw(); } if (!r || my !== ask) return;
-      const mb = (+O().mb || 0) * 1048576;
+      const mb = (+O().mb || 0) * MB;   // 그림 용량 맞추기와 같은 셈 (1MB = 1,000,000바이트: 올리는 곳이 어느 셈을 써도 넘지 않아요)
       est.textContent = `예상 약 ${mbOf(r.bytes)} (${r.frames}장)` + (mb && r.bytes > mb ? ` · ${O().mb}MB보다 커서 저장할 때 줄여요` : '');
     } catch (e) { if (my === ask) est.textContent = '재지 못했어요.'; }
   };
@@ -1380,7 +1381,7 @@ function exportDialog() {
       // AI 중간 장면을 만드는 중이면 물어요: 다 그린 장면은 끝에 한꺼번에 들어가서, 지금 내보내면 중간 장면 없이 저장돼요
       if (interpBusy && !await confirmBox('AI 중간 장면을 만드는 중이에요', 'AI 중간 장면이 아직 영상에 들어가지 않았어요. 지금 내보내면 중간 장면 없이 저장돼요. 다 된 뒤에 내보내려면 취소하고, 다 만든 뒤 다시 내보내기를 눌러 주세요.', '지금 모습대로 내보내기')) return;
       // 이름을 바꿨으면 이 영상에 기억해 둬요 (작업 이름과 같으면 따로 두지 않아요)
-      const fmt = F.fmt, name = cleanName(F.name) || outName(s), file = `${name}.${fmt}`, o = opts(), max = (+O().mb || 0) * 1048576, want = outSize(s.w, s.h, o.size);
+      const fmt = F.fmt, name = cleanName(F.name) || outName(s), file = `${name}.${fmt}`, o = opts(), max = (+O().mb || 0) * MB, want = outSize(s.w, s.h, o.size);
       if (name !== outName(s)) { if (name === cleanName(state.project.name)) delete s.out; else s.out = name; commit('내보낼 파일 이름'); }
       // 진행 창이 떠 있는 동안에는 장면을 고칠 수 없어요 (만드는 도중에 장면이 바뀌지 않게). 멈추기를 누르면 그만둬요
       play(false); EXPORTING = true; let stop = false; const free = hold(), msg = h('p.dlg-text', null, '파일을 만드는 중이에요.'), bar = h('progress', { max: 100, value: 0, style: 'width:100%', 'aria-label': '내보내기 진행' });
