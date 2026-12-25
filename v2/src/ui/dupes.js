@@ -6,6 +6,7 @@ import { dialog, toast, busy } from './overlay.js';
 import { state, commit, folderPath, pendRec } from '../core/store.js';
 import { findDupes, findDupesR2, findSelfDupes } from '../core/dupes.js';
 import { isImage } from '../core/files.js';
+import { sameLook } from '../rooms/imgsave.js';
 export { findDupes } from '../core/dupes.js';   // 시험용: __potato.dupes.findDupes
 
 // 받침에 맞는 토씨: jo('3장', '이', '가') → '이'
@@ -40,11 +41,15 @@ export function useOld(pairs, pid, label = '보관함에 있던 그림으로 바
   const P = state.project; if (P.id !== pid) { toast('그사이 다른 작업을 열어서 바꾸지 않았어요.', 'err'); return 0; }
   const map = new Map(pairs.filter(([n, o]) => n && o && n !== o && P.media.includes(o)).map(([n, o]) => [n.id, o])); if (!map.size) return 0;
   const to = id => (map.has(id) ? map.get(id).id : id), names = new Map([...map].map(([id, o]) => [baseName((P.media.find(m => m.id === id) || {}).name), baseName(o.name)]));
-  for (const c of P.canvases || []) {
-    const was = c.src; if (map.has(c.src)) c.src = to(c.src);
-    for (const l of c.layers || []) if (map.has(l.mediaId)) { if (names.has(l.name)) l.name = names.get(l.name); l.mediaId = to(l.mediaId); }
-    if (was !== c.src && names.has(c.name)) c.name = names.get(c.name);
-  }
+  // 그림판 이름은 보관함 그림 이름을 따라가되, 같은 이름의 그림판이 이미 있으면 그대로 둬요 (탭 이름이 겹치면 저장할 때 서로 덮거나 번호 붙은 사본이 생겨서).
+  // 고치지 않은 그림판은 바꿔 끼운 뒤에도 '고침(●)'이 붙지 않아요 (똑같은 그림이라 저장할 것이 없어요, rooms/imgsave.js sameLook)
+  sameLook((P.canvases || []).filter(c => map.has(c.src) || (c.layers || []).some(l => map.has(l.mediaId))), () => {
+    for (const c of P.canvases || []) {
+      const was = c.src; if (map.has(c.src)) c.src = to(c.src);
+      for (const l of c.layers || []) if (map.has(l.mediaId)) { if (names.has(l.name)) l.name = names.get(l.name); l.mediaId = to(l.mediaId); }
+      if (was !== c.src && names.has(c.name) && !P.canvases.some(x => x !== c && x.name === names.get(c.name))) c.name = names.get(c.name);
+    }
+  });
   for (const pg of P.pages || []) for (const e of pg.els || []) { if (map.has(e.mediaId)) e.mediaId = to(e.mediaId); for (const l of e.layers || []) if (map.has(l.mediaId)) l.mediaId = to(l.mediaId); }
   for (const sq of P.sequences || []) { for (const x of sq.scenes || []) { if (map.has(x.mediaId)) x.mediaId = to(x.mediaId); if (Array.isArray(x.seq)) x.seq = x.seq.map(to); } for (const o of sq.overs || []) if (map.has(o.mediaId)) o.mediaId = to(o.mediaId); }
   P.media = P.media.filter(m => !map.has(m.id)); commit(label);
@@ -67,16 +72,16 @@ export async function askDupes(items, how = 'skip', base = null) {
   const out = { have: new Map(), self: new Map(), near: new Map(), twin: new Map(), after: () => {} };
   const have = await look(step => findDupes(items.map(i => i.file), step), unitOf(items.map(i => i.file))[0]), pid = state.project.id;
   // 열기·놓기는 이름까지 같을 때만 있는 그림을 써요 (이름이 다르면 탭 이름·저장할 파일 이름이 달라져서 예전처럼 새로 넣어요).
-  // 이름만 다른 같은 그림은 멈추지 않는 알림으로 알리고 '보관함 것 쓰기'로 바꿀 수 있어요 (검수 52번)
+  // 이름만 다른 같은 그림은 멈추지 않는 알림으로 알리고 '보관함 것 쓰기'로 바꿀 수 있어요 (검수 52번). 알림은 그림판을 가리지 않아요(drop: 누름이 밑으로, 그림판을 누르면 사라져요)
   if (how === 'reuse') {
     for (const [f, m] of have) if (f.name !== m.name) { have.delete(f); out.near.set(f, m); }
     const dups = items.filter(i => have.has(i.file)), olds = [...new Set(have.values())], [what, cnt] = unitOf(dups.length ? dups.map(i => i.file) : [...out.near.keys()]), nn = `${dups.length}${cnt}`;
     out.have = have;
     out.after = (pairs = []) => {
-      if (dups.length) { show(olds, false); toast(`이미 보관함에 있는 ${what} ${nn}${jo(nn, '은', '는')} 새로 넣지 않고 보관함의 것을 그대로 썼어요.`, '', { label: '그래도 새로 넣기', run: () => addAnyway(dups, base, pid, what, cnt) }); }
+      if (dups.length) { show(olds, false); toast(`이미 보관함에 있는 ${what} ${nn}${jo(nn, '은', '는')} 새로 넣지 않고 보관함의 것을 그대로 썼어요.`, '', { label: '그래도 새로 넣기', run: () => addAnyway(dups, base, pid, what, cnt), drop: true }); }
       const ps = pairs.filter(([n, o]) => n && o); if (!ps.length) return;
       const [n0, o0] = ps[0], more = ps.length > 1 ? ` 외 ${ps.length - 1}장` : '';
-      toast(`보관함에 같은 그림이 있어요 ('${n0.name}' = 보관함의 '${o0.name}'${more}). 이름이 달라서 새로 넣었어요.`, '', { label: '보관함 것 쓰기', run: () => { const k = useOld(ps, pid); if (k) toast(`보관함에 있던 그림 ${k}장으로 바꿨어요. 새로 넣은 것은 보관함에서 뺐어요.`); } });
+      toast(`보관함에 같은 그림이 있어요 ('${n0.name}' = 보관함의 '${o0.name}'${more}). 이름이 달라서 새로 넣었어요.`, '', { label: '보관함 것 쓰기', run: () => { const k = useOld(ps, pid); if (k) toast(`보관함에 있던 그림 ${k}장으로 바꿨어요. 새로 넣은 것은 보관함에서 뺐어요.`); }, drop: true });
     };
     return out;
   }
@@ -87,7 +92,7 @@ export async function askDupes(items, how = 'skip', base = null) {
     out.after = (pairs = []) => {
       const ps = pairs.filter(([n, o]) => n && o); if (!ps.length) return;
       const [n0, o0] = ps[0], more = ps.length > 1 ? ` 외 ${ps.length - 1}${cnt}` : '';
-      toast(`함께 넣은 ${what} 가운데 똑같은 것이 있어요 ('${n0.name}' = '${o0.name}'${more}). 둘 다 넣어 두었어요.`, '', { label: '하나만 남기기', run: () => { const k = useOld(ps, pid, '똑같은 그림 하나만 남기기'); if (k) toast(`똑같은 ${what} ${k}${cnt}${jo(`${k}${cnt}`, '을', '를')} 보관함에서 뺐어요.`); } });
+      toast(`함께 넣은 ${what} 가운데 똑같은 것이 있어요 ('${n0.name}' = '${o0.name}'${more}). 둘 다 넣어 두었어요.`, '', { label: '하나만 남기기', run: () => { const k = useOld(ps, pid, '똑같은 그림 하나만 남기기'); if (k) toast(`똑같은 ${what} ${k}${cnt}${jo(`${k}${cnt}`, '을', '를')} 보관함에서 뺐어요.`); }, drop: true });
     };
     return out;
   }

@@ -115,7 +115,7 @@ export function toast(text, kind = '', act = null) {
   // 오류는 화면을 막지 않아요: 기록에 남기고, 짧은 알림만 잠깐 보여요. 알림을 누르면 오류 기록이 열려요
   if (kind === 'err') logErr(toastWhere(), text, takeDetail(text));
   const same = kind + '|' + text; for (const o of toastBox.children) if (o.same === same) { o.remove(); break; }   // 같은 알림이 떠 있으면 새것 하나만
-  const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, h('span.toast-text', null, text),
+  const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : '') + (act && act.drop ? '.pass' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, h('span.toast-text', null, text),
     act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); },
       // 알림 단추에서 누른 Enter·Space는 이 단추 몫이에요 (영상 작업실의 Space 재생 같은 단축키로 새지 않게). Esc는 알림만 닫아요
       onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.remove(); } } }, act.label));
@@ -132,6 +132,8 @@ export function toast(text, kind = '', act = null) {
     if (left <= 0) leave(); else setTimeout(tick, 250);
   };
   setTimeout(tick, 250);
+  // act.drop = 그림판을 가리지 않는 알림 (같은 그림 알림 등): 단추 말고는 누름이 밑으로 지나가고, 그림판(이미지·컷)을 누르면 사라져요
+  if (act && act.drop) { const off = e => { if (!t.isConnected) { removeEventListener('pointerdown', off, true); return; } if (!t.contains(e.target) && e.target.closest && e.target.closest('.viewport-wrap')) { removeEventListener('pointerdown', off, true); leave(); } }; addEventListener('pointerdown', off, true); }
 }
 
 // ---- 대화 창 ----

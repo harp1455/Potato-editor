@@ -26,13 +26,20 @@ function changedIds() {
   const p = state.project, it = history.items[history.at] || null;
   if (memo.it === it && memo.pid === p.id && memo.fs === p.fileSig && memo.n === p.canvases.length) return memo.ids;
   const fs = sigs(), ids = new Set(), fresh = {};
-  for (const c of p.canvases) { const s = sigOf(c); if (!(c.id in fs)) fresh[c.id] = s; else if (fs[c.id] !== s) ids.add(c.id); }
+  for (const c of p.canvases) { const s = sigOf(c), v = fs[c.id]; if (!(c.id in fs)) fresh[c.id] = s; else if (v !== s && !(Array.isArray(v) && v.includes(s))) ids.add(c.id); }   // 배열 = 같은 그림으로 바꿔 끼운 앞뒤 모양 (sameLook)
   memo = { it, pid: p.id, fs: p.fileSig, n: p.canvases.length, ids };
   if (Object.keys(fresh).length) { baseQ = { ...(baseQ || {}), ...fresh }; queueMicrotask(() => { const q = baseQ; baseQ = null; if (q) putSigs(Object.fromEntries(Object.entries(q).filter(([id]) => !(id in sigs())))); }); }
   return ids;
 }
 export const isChanged = c => !!c && changedIds().has(c.id);
 export const changedList = () => { const ids = changedIds(); return state.project.canvases.filter(c => ids.has(c.id)); };
+// 보이는 것은 그대로이고 값만 바뀌는 일(같은 그림으로 바꿔 끼우기, ui/dupes.js의 '보관함 것 쓰기'): 고치지 않은 그림판은 바뀐 뒤에도 ●가 붙지 않게
+// 앞뒤 모양을 둘 다 '저장한 것'으로 적어요 (되돌려도 ●가 붙지 않아요). 고친 그림판은 그대로 ●예요
+export function sameLook(cs, change) {
+  const calm = cs.filter(c => !isChanged(c)), was = new Map(calm.map(c => [c.id, sigOf(c)])); change();
+  const add = {}; for (const c of calm) { const s = sigOf(c), w = was.get(c.id); if (s !== w) add[c.id] = [w, s]; }
+  if (Object.keys(add).length) putSigs(add);
+}
 
 // ---- 저장할 곳과 설정 ----
 // 설정(이 컴퓨터에 남아요): 형식·화질·크기·NAI 정보·뒤에 붙일 말·같은 이름이면·하위 폴더·바로 저장. 저장할 곳은 작업마다 (작업에 이름·경로, 브라우저 폴더 허락은 저장 공간에)
@@ -48,7 +55,7 @@ export async function pickTarget() {
   if (T) {
     let dir = null; try { dir = await T.dialog.open({ directory: true, title: '그림을 저장할 폴더 고르기', defaultPath: (target() || {}).path || undefined }); } catch (e) { toast('폴더 고르는 창을 열지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
     if (!dir || Array.isArray(dir)) return false;
-    const was = target(); patchMedia(null, { saveTo: { name: leafOf(dir), path: dir, ...(was && was.path === dir && was.mine ? { mine: was.mine } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면 앱이 써 둔 파일 목록은 그대로
+    const was = target(); patchMedia(null, { saveTo: { name: leafOf(dir), path: dir, ...(was && was.path === dir && was.mine ? { mine: was.mine, as: was.as } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면 앱이 써 둔 파일 목록은 그대로
   }
   if (!window.showDirectoryPicker) return false;
   let d = null;
@@ -57,7 +64,7 @@ export async function pickTarget() {
   let old = handles.get(pid); if (!old) try { old = await idb.get('blobs', 'save:' + pid); } catch (_) { /* 없어요 */ }
   let same = false; try { same = !!(old && old.isSameEntry && await old.isSameEntry(d)); } catch (_) { /* 다른 폴더로 봐요 */ }
   handles.set(pid, d); try { await idb.put('blobs', 'save:' + pid, d); } catch (_) { /* 이번 실행 동안만 기억해요 */ }
-  const was = target(); patchMedia(null, { saveTo: { name: d.name, ...(same && was && was.mine ? { mine: was.mine } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면(허락을 다시 받을 때 등) 앱이 써 둔 파일 목록은 그대로
+  const was = target(); patchMedia(null, { saveTo: { name: d.name, ...(same && was && was.mine ? { mine: was.mine, as: was.as } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면(허락을 다시 받을 때 등) 앱이 써 둔 파일 목록은 그대로
 }
 // 저장할 곳에 쓸 수 있는지. gesture = 사람이 누른 때라 허락을 다시 물어도 돼요. 결과 { to } 또는 { why: none | perm | gone }
 async function access(gesture) {
@@ -131,11 +138,13 @@ async function run1(list, auto) {
 // 앱이 저장할 곳에 써 둔 파일: 저장할 곳(작업의 saveTo)에 이름 → 크기로 적어 둬요 (다시 켜도 이어져요). 크기가 그대로면 앱이 쓴 그대로라 묻지 않고 덮어요
 const MINE_MAX = 2000;
 const mineOf = (t, rel, there) => { const m = (t && t.mine) || {}, k = cleanRel(rel).toLowerCase(); return k in m && (there.size == null || m[k] === there.size); };
-function keepMine(t, wrote) {
+// as = 그림판 id → [쓰려던 이름(작은 글자), 실제로 쓴 이름]: 덮어쓰기 물음에서 '번호 붙여 새로'로 (2)에 쓴 그림판은 다음 저장도 그 (2)에 (저장할 때마다 사본이 늘지 않게). null = 잊기
+function keepMine(t, wrote, as = {}) {
   const cur = target(); if (!cur || !t || !Object.keys(wrote).length || cur.name !== t.name || cur.path !== t.path) return;   // 그사이 저장할 곳을 바꿨으면 적지 않아요
   const m = { ...(cur.mine || {}) }; for (const k in wrote) { delete m[k]; m[k] = wrote[k]; }   // 새로 쓴 것을 뒤로 (너무 많으면 오래된 것부터 잊어요)
   const ks = Object.keys(m); for (const k of ks.slice(0, Math.max(0, ks.length - MINE_MAX))) delete m[k];
-  patchMedia(null, { saveTo: { ...cur, mine: m } });
+  const a = { ...(cur.as || {}) }; for (const k in as) { delete a[k]; if (as[k]) a[k] = as[k]; } const ka = Object.keys(a); for (const k of ka.slice(0, Math.max(0, ka.length - MINE_MAX))) delete a[k];
+  patchMedia(null, { saveTo: { ...cur, mine: m, as: a } });
 }
 // 덮을 파일이 그림판을 연 원래 그림인지: 끝말(형식)이 같고 크기·내용이 같으면. 크기나 내용을 못 읽으면 원래 그림일 수 있다고 보고 물어요
 const extNorm = e => String(e || '').toLowerCase().replace('jpeg', 'jpg');
@@ -151,7 +160,7 @@ async function write(list, O, quiet) {
   if (can) {
     const a = await access(!quiet);
     if (!a.to) {
-      if (quiet) { autoStop = a.why; emit(); return false; }   // 자동 저장은 묻지 않아요: 표시만 하고 Ctrl+S를 기다려요
+      if (quiet) { const was = autoStop; autoStop = a.why; emit(); if (was !== a.why) autoTell(a.why); return false; }   // 자동 저장은 묻지 않아요: 표시하고 한 번 알린 뒤 Ctrl+S를 기다려요
       const nm = t ? `'${t.name}'` : '저장할';
       if (a.why === 'none') { if (await pickTarget()) return write(list, O, quiet); return false; }
       toast(a.why === 'gone' ? `${nm} 폴더를 찾지 못했어요. 옮기거나 지웠을 수 있어요. 저장할 폴더를 다시 골라 주세요.` : `${nm} 폴더에 쓸 허락을 받지 못했어요. 다시 저장하면 허락을 또 물어요. 다른 폴더에 저장하려면 '다른 폴더 고르기'를 눌러요.`, 'err', again(() => saveCanvases(list)));
@@ -161,43 +170,48 @@ async function write(list, O, quiet) {
   }
   busyN++; emit();
   const many = list.length > 1, b = !quiet && (many || fitMax(O.cap)) ? busy(many ? `그림을 저장하는 중이에요. 0 / ${list.length}` : '그림을 용량에 맞춰 저장하는 중이에요. 큰 그림은 조금 걸려요.') : null, done = {}, files = [], outs = [], used = new Set(), skipped = []; let n = 0, bumped = 0, err = null, stop = null;
-  const okd = new Set(O.overOk || []), wrote = {}; let num = O.clash === 'num';   // 덮어써도 된다고 답한 것, 이번 저장은 번호 붙여 새로, 이번에 쓴 파일(이름 → 크기)
+  const okd = new Set(O.overOk || []), wrote = {}, as = {}; const byCfg = O.clash === 'num'; let num = byCfg, askLeaf = '';   // 덮어써도 된다고 답한 것, 이번 저장은 번호 붙여 새로, 이번에 쓴 파일(이름 → 크기), 그림판마다 쓴 이름
   try {
     for (const [i, c] of list.entries()) {
       const s = sigOf(c), src = originOf(c), ext = (O.fmt === 'same' ? extOf(src) || 'png' : O.fmt).toLowerCase();
       const dir = O.dirs && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
       let r; try { r = await fitBake(c, await flatten(c), ext, O.k, O.q, keep, O.cap); } catch (e) { skipped.push(skipWhy(c, e, '저장하')); if (b && many) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`); continue; }   // 막힌 그림판(너무 길어서 WebP가 안 되는 등)만 빼고 나머지는 저장해요
       n += r.n;   // 용량 맞추기로 PNG를 바꿨으면 이름 끝도 바뀌어요
-      let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + r.ext, k = 2; const base = rel;
-      while (used.has(rel.toLowerCase())) rel = base.replace(/(\.[^./]+)$/, m => `(${k++})${m}`);   // 한 번에 저장하는 그림판끼리 이름이 같으면 서로 덮지 않게
+      let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + r.ext, k = 2; const base = rel, key = cleanRel(base).toLowerCase();
+      // 덮어쓰기 물음에서 '번호 붙여 새로'를 골라 (2) 등에 쓴 그림판은, 그 파일이 앱이 쓴 그대로 있으면 묻지 않고 그 파일에 다시 써요 (저장할 때마다 (3)·(4)… 사본이 늘지 않게).
+      // 그 파일을 지웠거나 바꿨으면 처음처럼 같은 이름을 보고 물어요. 그림 저장 설정의 '같은 이름: 번호 붙여 새로'는 예전처럼 저장할 때마다 번호를 붙여요
+      const mem = !byCfg && to && t && t.as && t.as[c.id], back = mem && mem[0] === key && !used.has(String(mem[1]).toLowerCase()) ? mem[1] : null, th = back ? await fileInfo(to, back) : null, own = !!(th && mineOf(t, back, th));
+      if (own) rel = back;
+      else while (used.has(rel.toLowerCase())) rel = base.replace(/(\.[^./]+)$/, m => `(${k++})${m}`);   // 한 번에 저장하는 그림판끼리 이름이 같으면 서로 덮지 않게
       used.add(rel.toLowerCase());
       // 같은 이름의 파일을 덮어쓰기 전에: 처음 한 번, 그리고 그림판을 연 원래 그림을 덮으면서 NAI 정보가 지워지거나 크기가 줄어드는 덮어쓰기는 답하기 전까지 물어요.
       // 앱이 이 저장할 곳에 써 둔 파일(지난 저장)은 묻지 않고 덮어요 (바로 저장이 두 번째부터 멈추지 않게)
-      const there = to && !num && ['over', 'nai', 'small'].some(x => !okd.has(x)) ? await fileInfo(to, rel) : null;
+      const there = to && !own && !num && ['over', 'nai', 'small'].some(x => !okd.has(x)) ? await fileInfo(to, rel) : null;
       if (there && !mineOf(t, rel, there)) {
         const orig = await isOrig(src, rel, there);
         const kinds = ['over', ...(orig && src.meta && (!keep || r.lost) ? ['nai'] : []), ...(orig && (O.k < 1 || (r.fit && r.fit.k < 1)) ? ['small'] : [])];
         if (kinds.some(x => !okd.has(x))) {
-          if (quiet) { stop = 'ask'; break; }   // 바로 저장은 묻지 않아요: 손으로 저장할 때 물어요
+          if (quiet) { stop = 'ask'; askLeaf = rel.split('/').pop(); break; }   // 바로 저장은 묻지 않아요: 손으로 저장할 때 물어요 (한 번 알려요)
           const a = await askOver(t ? t.name : '', rel.split('/').pop(), kinds, r, list.length - i - 1);
           if (!a) { stop = 'cancel'; break; }
           if (a === 'num') num = true;
           else { kinds.forEach(x => okd.add(x)); const keepOk = a === 'always' ? kinds : kinds.filter(x => x === 'over'); if (keepOk.some(x => !(saveOpt().overOk || []).includes(x))) settings.set('imgSave', { ...saveOpt(), overOk: [...new Set([...(saveOpt().overOk || []), ...keepOk])] }); }   // 같은 이름 덮어쓰기는 한 번 답하면 다음부터 묻지 않아요
         }
       }
-      if (to) { const got = await writeInto(to, rel, r.blob, !num); if (got !== cleanRel(rel)) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit, lost: r.lost }); used.add(got.toLowerCase()); wrote[got.toLowerCase()] = r.blob.size; }   // '..' 같은 이상한 폴더 이름을 뺀 것은 번호를 붙인 게 아니에요
+      if (to) { const got = await writeInto(to, rel, r.blob, own || !num); if (got !== cleanRel(rel)) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit, lost: r.lost }); used.add(got.toLowerCase()); wrote[got.toLowerCase()] = r.blob.size; if (!own && !byCfg) as[c.id] = num && got !== cleanRel(base) ? [key, got] : null; }   // '..' 같은 이상한 폴더 이름을 뺀 것은 번호를 붙인 게 아니에요
       else files.push({ name: rel, blob: r.blob, fit: r.fit, lost: r.lost });
       done[c.id] = s; outs.push(c); if (b && many) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
     }
   } catch (e) { err = e; }
-  if (to) keepMine(t, wrote);
+  if (to) keepMine(t, wrote, as);
   if (b) b.done('');
   if (!quiet) tellSkipped(skipped, '저장하');
   else if (skipped.length) { skipped.forEach(x => logErr('이미지 작업실', '바로 저장: ' + x)); autoStop = 'err'; }   // 바로 저장은 알림 없이 기록에만, 표시는 '쉬고 있어요'
   let ok = !err;
   if (!to && files.length && !err) ok = files.length === 1 ? await download(files[0].blob, files[0].name.split('/').pop()) : !!await saveFiles(files, fileSafe(state.project.name) + ' 그림판.zip');   // 폴더에 못 쓰는 브라우저: 내려받기
   if (to || ok) putSigs(Object.fromEntries(Object.entries(done)));   // 쓴 것만 '저장함'으로 (그사이 또 고쳤으면 그대로 ● 이에요)
-  busyN--; if (ok && !stop && !skipped.length) autoStop = null; if (stop === 'ask') autoStop = 'ask'; emit();
+  const was = autoStop; busyN--; if (ok && !stop && !skipped.length) autoStop = null; if (stop === 'ask') autoStop = 'ask'; emit();
+  if (stop === 'ask' && was !== 'ask') autoTell('ask', askLeaf);
   if (!quiet && !autoStop && files.length) armAuto(300);   // 손으로 저장해서 기다리던 것이 풀렸으면 바로 저장도 다시 돌아요 (남은 고친 그림판이 있으면)
   const nm = to ? (t ? t.name : '') : '', saved = Object.keys(done).length;
   if (err) {
@@ -239,6 +253,13 @@ export const saveChanged = () => { const L = changedList(); if (!L.length) { toa
 // 손을 멈추고 AUTO.ms 뒤에 고친 그림판을 한 장씩 저장해요. 큰 그림판도 멈추지 않게 한 장마다 쉬고, AI 일이 도는 동안(되돌리기를 쉬는 동안)과 누르고 있는 동안은 기다려요
 export const AUTO = { ms: 2000 };
 let autoT = 0, autoStop = null, down = false, lastIt = null;
+// 바로 저장이 멈추면 한 번 알려요 (탭 줄 칩의 '!'와 마우스를 올려야 보이는 풀이만으로는 잘 안 보여서). 같은 까닭으로 멈춰 있는 동안은 다시 알리지 않아요
+function autoTell(why, leaf = '') {
+  const k = fmtKeys(keysOf('file.saveChanged')), how = k ? `${k}로 저장하면` : '저장하면';
+  const msg = why === 'ask' ? `바로 저장을 멈췄어요. 폴더에 같은 이름의 파일${leaf ? `('${leaf}')` : ''}이 있어서 덮어쓸지 먼저 물어봐야 해요. ${how} 물어요.`
+    : why === 'perm' ? `바로 저장을 멈췄어요. 폴더에 쓸 허락이 필요해요. ${how} 허락을 물어요.` : `바로 저장을 멈췄어요. 저장할 폴더를 찾지 못했어요. ${how} 폴더를 다시 골라요.`;
+  toast(msg, '', { label: '지금 저장', run: () => saveChanged(), drop: true });
+}
 addEventListener('pointerdown', () => { down = true; }, true); addEventListener('pointerup', () => { down = false; }, true); addEventListener('pointercancel', () => { down = false; }, true);
 const autoOn = () => saveOpt().auto && canDir() && !!target();
 function armAuto(ms = AUTO.ms) { clearTimeout(autoT); if (autoOn()) autoT = setTimeout(autoRun, ms); }
