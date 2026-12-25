@@ -285,13 +285,13 @@ const NEWS = [
   ['R2에 올릴 그림 준비', 'R2에 올릴 때 한 번에 WebP로 바꾸고 긴 쪽을 줄여서 가볍게 올려요.', 'r2.deploy', '보관함|R2에 올릴 그림 준비'],
   ['일괄 처리 보정·워터마크', '여러 장에 같은 색 보정과 워터마크(글자·로고)를 한꺼번에 얹고, 용량도 맞춰 저장해요.', 'room.batch', '일괄 처리 작업실|워터마크'],
   ['대사 한꺼번에 넣기', '대본을 붙여 넣으면 말하는 사람·컷마다 말풍선이 한 번에 생겨요.', 'cut.script', '컷 작업실|대사 한꺼번에 넣기'],
-  ['말마다 대사', '번역해도 원문은 그대로 남고, 언어마다 폴더를 나눠 한꺼번에 내보내요.', 'cut.exportLangs', '컷 작업실|말마다 대사 (번역해도 원문은 그대로)'],
+  ['언어마다 대사', '번역해도 원문은 그대로 남고, 언어마다 폴더를 나눠 한꺼번에 내보내요.', 'cut.exportLangs', '컷 작업실|언어마다 대사 (번역해도 원문은 그대로)'],
   ['고른 곳 다듬기', '고른 곳을 px로 넓히고·좁히고·번지게 하고, 이름 붙여 저장하고, 둘레에 테두리 선을 그어요.', null, '이미지 작업실|고른 곳 다듬기'],
   ['같은 그림 알림', '보관함에 똑같은 그림이 있으면 한 번만 물어서 같은 그림이 두 번 들어가지 않아요.', null, '보관함|같은 그림 알림'],
   ['MV 꾸미기 모음', '영상에 얹을 연출·꾸밈·카메라를 한 창에서 움직이는 미리 보기로 보며 고르고 즐겨찾기에 모아요.', 'video.mvDeck', '영상 작업실|MV 꾸미기 모음'],
   ['자동 자막 (받아쓰기)', '넣은 소리의 말을 낱말마다 시각을 붙여 받아 적고, 말하는 때에 맞춰 자막으로 넣어요.', 'video.autoCap', '영상 작업실|자동 자막'],
   ['제미나이 모델 고르기', '모델마다 대략의 값을 보고 골라요. 말로 그림 고치기의 처음 모델은 나노 바나나 3이에요.', null, 'NAI 정보·제미나이|모델 고르기'],
-  ['내 검열 모델', '내 모델 파일을 여러 개 한 번에 넣고, 다시 켜도 그대로 남아요.', 'ai.packs', 'AI 도구|내 검열 모델'],
+  ['내 흰칠 모델', '내 모델 파일을 여러 개 한 번에 넣고, 다시 켜도 그대로 남아요.', 'ai.packs', 'AI 도구|내 흰칠 모델'],
   ['제미나이 키 보관', '설치판은 제미나이 키를 PC의 보안 저장소에 넣어 두고 설정·백업에는 남기지 않아요.', null, 'NAI 정보·제미나이|제미나이 키 보관'],
   ['알림과 창', "창이 떠 있으면 알림이 창의 단추를 가리지 않는 곳에 떠요. 단추 달린 알림은 마우스를 올려 두거나 창이 떠 있는 동안 기다려요. 키보드로는 명령 찾기의 '방금 뜬 알림의 단추로 가기'로 가요.", null, null],
 ];
@@ -756,7 +756,8 @@ async function backup(ids, name) {
     b.set('저장하는 중이에요.');
     const ok = await download(r.blob, `${APP_NAME} 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
     const lost = r.missing && r.missing.length ? ` 없는 파일 ${r.missing.length}개는 빠졌어요.` : '';
-    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `작업 ${r.count}개${r.set ? '와 설정·이미지 코드 표·내 흰칠 모델' : ''}을 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.${r.set ? ' 제미나이 키와 R2 열쇠는 넣지 않았어요.' : ''}` + lost : '', ok && lost ? 'err' : '');
+    const with_ = r.set ? ['설정', r.set.tables && '이미지 코드 표', r.set.mine && '내 흰칠 모델'].filter(Boolean).join('·') : '', what = `작업 ${r.count}개${with_ ? '와 ' + with_ : ''}`;   // 실제로 넣은 것만, 조사는 끝 말에 맞춰요
+    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `${what}${eul(what)} 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.${r.set ? ' 제미나이 키와 R2 열쇠는 넣지 않았어요.' : ''}` + lost : '', ok && lost ? 'err' : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
 // 파일 고르기 → 작업 파일 열기 (백업 ZIP)
@@ -785,7 +786,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
     if (items.length) { toast(`'${file.name}'은 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
     toast(e.message || '들여오지 못했어요.', 'err'); return;
   }
-  if (!info.projects.length) { if (info.settings) await restoreSet(info); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
+  if (!info.projects.length) { if (info.settings) await restoreSet(info, true); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
   if (held() && !await askLeave('백업을 들여올 수 있어요')) return;
   const dup = info.projects.filter(x => x.exists); let how = 'skip';
   if (dup.length) { how = await askHow(dup, info.projects.length - dup.length); if (!how) return; }
@@ -802,9 +803,12 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   finally { if (info.close) info.close(); }
 }
 // 백업에 든 설정·이미지 코드 표·내 흰칠 모델 되살리기: 지금 설정이 바뀌니 먼저 물어요 (검수 15)
-async function restoreSet(info) {
+async function restoreSet(info, alone) {
   const w = info.settings.what || {}, has = [w.settings && '설정', w.tables && `이미지 코드 표 ${w.tables}개`, w.mine && `내 흰칠 모델 ${w.mine}개`].filter(Boolean).join(', ');
-  if (!(await import('./core/setpack.js')).packChanges(info.settings)) return;   // 이 PC와 다 같으면 묻지 않아요
+  if (!(await import('./core/setpack.js')).packChanges(info.settings)) {   // 이 PC와 다 같으면 묻지 않아요. 설정만 든 ZIP이면 아무 일 없이 끝난 것처럼 보이지 않게 알려요
+    if (alone) toast(`이 백업에 든 ${has || '설정'}${jo(has || '설정', '은/는')} 이 컴퓨터와 같아서 바꿀 것이 없어요.`);
+    return;
+  }
   if (!await confirmBox('설정도 되살릴까요?', `이 백업에는 ${has || '설정'}도 들어 있어요. 이 컴퓨터에 되살리면 지금 설정이 백업 때 설정으로 바뀌어요. 이 컴퓨터에 있는 코드 표는 백업 것이 더 새것일 때만 바꿔요. 제미나이 키와 R2 열쇠는 백업에 없어서 다시 적어 주세요.`, '되살리기')) return;
   try {
     const [{ applyPack }, cz] = await Promise.all([import('./core/setpack.js'), import('./ui/czlearn.js')]), r = await applyPack(info.settings, cz.putMineFiles);

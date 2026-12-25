@@ -7,6 +7,9 @@ import { settings } from './settings.js';
 import { idb, saveNow, state } from './store.js';
 
 const MIRROR = 'settings:mirror';
+// 비밀(HTML판 제미나이 키 등)은 한 벌 더 적지 않아요: 키를 지운 바로 뒤 창이 갑자기 끝나도 지운 키가 저장 공간에 남지 않게. 예전 판이 적어 둔 한 벌에서도 읽지 않아요
+const secret = k => /secret|token|password|apikey/i.test(k);
+const noSecret = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !secret(k)));
 const wait = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
 
 // 닫기 전에 끝나야 하는 저장 (내 흰칠 모델 기록 등). 받은 Promise를 그대로 돌려줘요
@@ -21,8 +24,8 @@ export const restored = (async () => {
   if (!m || !m.data || typeof m.data !== 'object') return [];
   const local = settings.diskAt();
   if (!(local === -1 || (local > 0 && (+m.at || 0) > local))) return [];
-  return settings.adopt(m.data);
-})().catch(() => []).finally(() => settings.mirrorTo(o => idb.put('blobs', MIRROR, { at: +o.__at || 0, data: o })));
+  return settings.adopt(noSecret(m.data));
+})().catch(() => []).finally(() => settings.mirrorTo(o => idb.put('blobs', MIRROR, { at: +o.__at || 0, data: noSecret(o) })));
 export const restoreSettings = () => restored;
 
 // 닫기 전에: 설정을 두 곳에 다 적고, 기록 저장과 작업 저장이 끝날 때까지 기다려요 (오래 걸려도 ms까지만)
