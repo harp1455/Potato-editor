@@ -125,27 +125,38 @@ export async function hasStealth(blob) {
 // 투명도 없는 손실 WebP('VP8 '): 끝 비트가 남지 않고 정보 칸도 없어요
 const webpPlain = u => String.fromCharCode(...u.subarray(12, 16)) === 'VP8 ';
 const isGif = u => u[0] === 0x47 && u[1] === 0x49 && u[2] === 0x46;
-// 파일 머리만 보고: true(글자 칸·EXIF에 정보) | false(정보를 숨길 수 없는 파일) | null(투명도 끝 비트를 봐야 알아요)
+// 파일의 칸들을 보고: true(글자 칸·EXIF에 정보) | false(정보를 숨길 수 없는 파일) | null(투명도 끝 비트를 봐야 알아요)
+// 파일 끝까지 봐요 (검수 16): PNG는 그림 칸(IDAT) 뒤에도 글자 칸을 둘 수 있고, WebP는 EXIF·XMP 칸이 그림 칸 뒤 맨 끝에 붙어요
 function metaHead(u) {
   if (isPng(u)) {
     const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
     for (let p = 8; p + 12 <= u.length;) {
       const len = dv.getUint32(p), type = String.fromCharCode(u[p + 4], u[p + 5], u[p + 6], u[p + 7]);
       if (type === 'tEXt' || type === 'iTXt' || type === 'zTXt' || type === 'eXIf') return true;
-      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === 'IEND') break;
       p += 12 + len;
     }
     return null;
   }
   if (isJpg(u)) { for (let p = 2; p + 4 <= u.length && u[p] === 0xff;) { const m = u[p + 1]; if ((m === 0xe1 && !orientOnly(u, p)) || m === 0xed || m === 0xfe) return true; if (m === 0xda) break; p += 2 + (u[p + 2] << 8 | u[p + 3]); } return false; }   // JPG는 끝 비트가 남지 않아요. 지울 때 남긴 사진 방향 칸은 정보가 아니에요
-  if (isWebp(u)) { const s = String.fromCharCode(...u.slice(12, Math.min(u.length, 4096))); return /EXIF|XMP /.test(s) ? true : webpPlain(u) ? false : null; }
+  if (isWebp(u)) {   // 칸마다 넘어가며 EXIF·XMP 칸을 찾아요. 머리(VP8X)에 EXIF·XMP가 있다는 표시만 있어도 있는 것으로 봐요
+    const dv = new DataView(u.buffer, u.byteOffset, u.byteLength);
+    for (let p = 12; p + 8 <= u.length;) {
+      const t = String.fromCharCode(u[p], u[p + 1], u[p + 2], u[p + 3]), n = dv.getUint32(p + 4, true);
+      if (t === 'EXIF' || t === 'XMP ' || (t === 'VP8X' && p + 8 < u.length && (u[p + 8] & 0x0c))) return true;
+      p += 8 + n + (n & 1);
+    }
+    return webpPlain(u) ? false : null;
+  }
   if (isGif(u)) return false;
   return null;   // BMP·AVIF 같은 것도 투명도가 있을 수 있어요
 }
 // NAI 정보가 들었는지: 글자 칸(EXIF)과 투명도 끝 비트(stealth)를 모두 봐요. 글자 칸이 지워져도 끝 비트에 남은 그림이 많아요
-export async function hasMeta(blob) { const r = metaHead(await head(blob)); return r === null ? hasStealth(blob) : r; }
-// 파일 머리만 보고 빨리: true | false | null(그림을 풀어 투명도 끝 비트를 봐야 알아요. 보관함에 넣을 때는 addMedia가 미리보기를 만들며 함께 봐요)
-export const metaQuick = async blob => metaHead(await head(blob));
+// 파일 끝까지 읽어요 (아주 큰 파일만 앞 1MB)
+const whole = blob => head(blob, blob.size <= 256 << 20 ? Math.max(1, blob.size) : 1 << 20);
+export async function hasMeta(blob) { const r = metaHead(await whole(blob)); return r === null ? hasStealth(blob) : r; }
+// 그림을 풀지 않고 빨리: true | false | null(그림을 풀어 투명도 끝 비트를 봐야 알아요. 보관함에 넣을 때는 addMedia가 미리보기를 만들며 함께 봐요)
+export const metaQuick = async blob => metaHead(await whole(blob));
 
 // NAI가 투명도 끝 비트에 숨긴 정보(stealth pnginfo) 지우기: 거의 불투명한 곳(250~254)을 완전히 불투명하게.
 // 그래도 서명이 읽히면(반투명한 곳이나 빨강·초록·파랑 끝 비트에 숨긴 것) 그 끝 비트를 모두 고르게 해요 (색이 1만큼 바뀌어 눈에는 안 띄어요).
@@ -250,8 +261,8 @@ export async function stripMeta(blob) {
   const u = new Uint8Array(await blob.arrayBuffer());
   if (isJpg(u)) return stripJpeg(u);
   if (isGif(u)) return blob;
-  // 움직이는 WebP·PNG는 다시 구우면 첫 장만 남아서 정보 칸만 떼요 (NAI는 움직이는 그림을 만들지 않아요)
-  if (isWebp(u)) { if (webpPlain(u)) return blob; const b = stripWebp(u); if (String.fromCharCode(...u.subarray(12, 16)) === 'VP8X' && u[20] & 0x02) return b; const c = await scrubbed(b).catch(() => null); return c ? bake(c, 'image/webp', webpLossy(u) ? 0.95 : 1) : b; }
+  // 움직이는 WebP·PNG는 다시 구우면 첫 장만 남아서 정보 칸만 떼요 (NAI는 움직이는 그림을 만들지 않아요). 단순 손실 WebP여도 뒤에 EXIF·XMP 칸이 붙었으면 떼요
+  if (isWebp(u)) { if (webpPlain(u) && metaHead(u) === false) return blob; const b = stripWebp(u); if (String.fromCharCode(...u.subarray(12, 16)) === 'VP8X' && u[20] & 0x02) return b; const c = await scrubbed(b).catch(() => null); return c ? bake(c, 'image/webp', webpLossy(u) ? 0.95 : 1) : b; }
   if (isPng(u)) { const b = stripPng(u); if (pngText0(u, 'acTL')) return b; const c = await scrubbed(b); return c ? bake(c, 'image/png') : b; }
   const c = await scrubbed(blob).catch(() => null); return c ? bake(c, 'image/png') : blob;
 }
