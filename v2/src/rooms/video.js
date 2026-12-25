@@ -2628,6 +2628,16 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.selectGroup', title: '같은 움짤·영상 장면 모두 고르기', menu: '영상', group: 'pick', sub: '장면 더', words: 'gif 묶음 프레임 고르기 선택', enabled: () => { const s = seqOf(); return any() && grpScenes(s, picks(s)[0] || (sceneNow(s) || {}).x).length > 1; }, run: selectGroup });
   addCmd({ id: 'video.left', title: '장면을 앞으로', menu: '영상', group: 'order', sub: '장면 더', enabled: has, run: () => shift(-1) });
   addCmd({ id: 'video.right', title: '장면을 뒤로', menu: '영상', group: 'order', sub: '장면 더', enabled: has, run: () => shift(1) });
+  // 장면이 있는데 흐린 장면·소리 명령의 까닭 (검수 57: 장면을 안 골랐거나 자막·글자를 고른 동안). 장면이 없으면 ''라서 ui/whynot.js가 먼저 장면을 넣으라고 알려요
+  const PICK = '먼저 장면 줄에서 장면을 눌러 골라 주세요', SND = '먼저 아래 소리 줄에서 소리를 눌러 골라 주세요';
+  const vWhy = { 'video.dup': () => (V.focus ? '자막·글자·효과·소리를 고른 동안에는 장면을 복제하지 않아요. 장면 줄에서 장면을 눌러 골라 주세요' : PICK),
+    'video.left': () => PICK, 'video.right': () => PICK, 'video.deselect': () => '고른 장면·자막·글자가 없어요',
+    'video.selectGroup': () => '지금 장면은 움짤·영상을 여러 장면으로 풀어 넣은 것이 아니에요 (그런 장면을 골랐을 때 같은 것끼리 모두 골라요)',
+    'video.muteScene': () => (!seqOf().scenes.some(x => x.clip) ? (tracksOf(seqOf()).length ? '장면 줄에 영상 장면이 없어요 (그림 장면에는 소리가 없어요)' : "영상 장면도 소리 파일도 없어요. 영상을 장면으로 넣거나 소리 파일을 넣으면 써요 (장면 메뉴의 '종류별로 불러오기 ▸')")
+      : V.focus ? '자막·글자·효과·소리를 고른 동안에는 장면 소리를 바꾸지 않아요. 장면 줄에서 영상 장면을 눌러 골라 주세요' : '먼저 장면 줄에서 영상 장면을 골라 주세요'),
+    'video.beatSync': () => "먼저 소리 파일을 넣어 주세요 (장면 메뉴의 '종류별로 불러오기 ▸ 소리 파일 넣기…')" };
+  for (const id of ['video.muteSound', 'video.fadeIn', 'video.fadeOut', 'video.beatFind']) vWhy[id] = () => (tracksOf(seqOf()).length ? SND : vWhy['video.beatSync']());
+  for (const [id, f] of Object.entries(vWhy)) { const c = cmd(id); if (c && !c.why) c.why = () => (any() ? f() : ''); }
   addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', group: 'out', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
   addCmd({ id: 'video.exportM', title: '', room: 'video', keys: 'Ctrl+M', of: 'video.export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => run('video.export') });   // 8.x의 Ctrl+M도 같이
   addCmd({ id: 'video.snap', title: '시간 막대 자석', menu: '영상', group: 'play', keys: 'S', words: '자석 달라붙기 스냅 snap', checked: snapOn, run: () => { settings.set('vidSnap', !snapOn()); toast(snapOn() ? '자석을 켰어요. 끌면 재생 막대와 다른 끝에 달라붙어요.' : '자석을 껐어요. 끌어도 달라붙지 않아요 (S로 다시 켜요).'); } });
