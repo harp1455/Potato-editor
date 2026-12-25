@@ -15,12 +15,12 @@ const mkCv = (w, hh) => { const t = document.createElement('canvas'); t.width = 
 const pngOf = (data, w, hh) => { const t = mkCv(w, hh); t.getContext('2d').putImageData(new ImageData(data, w, hh), 0, 0); return new Promise(r => t.toBlob(r, 'image/png')); };
 const tick = () => new Promise(r => setTimeout(r, 0));   // 알림이 먼저 보이게 한 박자 쉬어요
 const WHY = {
-  psb: n => `'${n}'은 아주 큰 그림용 포토샵 파일(PSB)이라 열 수 없어요. 포토샵에서 PSD로 다시 저장해 주세요.`,
-  depth: n => `'${n}'은 색을 16비트나 32비트로 담은 PSD라 열 수 없어요. 포토샵의 이미지 › 모드에서 8비트로 바꿔 저장해 주세요.`,
-  mode: n => `'${n}'은 인쇄용 색(CMYK 등)으로 된 PSD라 열 수 없어요. 포토샵의 이미지 › 모드에서 RGB 색상으로 바꿔 저장해 주세요.`,
-  bad: n => `'${n}'은 PSD 파일이 아니거나 망가져서 열 수 없어요.`,
+  psb: n => `'${n}' 파일은 아주 큰 그림용 포토샵 파일(PSB)이라 열 수 없어요. 포토샵에서 PSD로 다시 저장해 주세요.`,
+  depth: n => `'${n}' 파일은 색을 16비트나 32비트로 담은 PSD라 열 수 없어요. 포토샵의 이미지 › 모드에서 8비트로 바꿔 저장해 주세요.`,
+  mode: n => `'${n}' 파일은 인쇄용 색(CMYK 등)으로 된 PSD라 열 수 없어요. 포토샵의 이미지 › 모드에서 RGB 색상으로 바꿔 저장해 주세요.`,
+  bad: n => `'${n}' 파일은 PSD 파일이 아니거나 망가져서 열 수 없어요.`,
 };
-const whyNot = (name, e) => (WHY[e && e.code] || (n => `'${n}'을 열지 못했어요. 파일이 너무 크면 포토샵에서 레이어를 줄여 다시 저장해 주세요.`))(name);
+const whyNot = (name, e) => (WHY[e && e.code] || (n => `'${n}' 파일을 열지 못했어요. 파일이 너무 크면 포토샵에서 레이어를 줄여 다시 저장해 주세요.`))(name);
 async function parse(file) { const buf = await file.arrayBuffer(); await tick(); return readPsd(buf); }
 
 // ---- 열기 ----
@@ -59,9 +59,9 @@ async function openOne(file) {
   };
   walk(treeOf(doc.layers), null, 1, true, 0);
   // 그림부터 다 넣은 뒤에 그림판을 한 번에 만들어요 (넣다가 멈춰도 반쯤 만든 그림판이 남지 않게)
-  const b = busy(`'${file.name}'을 여는 중이에요.`), ms = []; let flat = null;
+  const b = busy(`'${file.name}' 파일을 여는 중이에요.`), ms = []; let flat = null;
   try {
-    for (const [i, x] of plan.entries()) { const L = x.L; ms.push(await addMedia(new File([await pngOf(L.data, L.w, L.h)], `${String(L.name || '레이어').slice(0, 60)}.png`, { type: 'image/png' }), null, { hidden: true })); L.data = null; if (plan.length > 3) b.set(`'${file.name}'을 여는 중이에요. ${i + 1} / ${plan.length}`); }
+    for (const [i, x] of plan.entries()) { const L = x.L; ms.push(await addMedia(new File([await pngOf(L.data, L.w, L.h)], `${String(L.name || '레이어').slice(0, 60)}.png`, { type: 'image/png' }), null, { hidden: true })); L.data = null; if (plan.length > 3) b.set(`'${file.name}' 파일을 여는 중이에요. ${i + 1} / ${plan.length}`); }
     if (!plan.length) { if (!doc.composite) throw new Error('empty'); flat = await addMedia(new File([await pngOf(doc.composite, doc.w, doc.h)], base + '.png', { type: 'image/png' })); }   // 레이어가 없는 PSD는 그림 한 장으로
   } catch (e) { b.done(e && e.message === 'empty' ? `'${file.name}'에는 열 수 있는 그림이 없어요.` : whyNot(file.name, e), 'err'); return false; }
   b.done('');
@@ -81,7 +81,7 @@ async function openOne(file) {
   if (note.blend) more.push(`여기에 없는 섞는 법을 쓴 레이어 ${note.blend}개는 '보통'으로 바꿨어요.`);
   if (note.nest) more.push('묶음 속 묶음은 바깥 묶음 하나로 합쳤어요.');
   if (note.mask) more.push(`가림막(레이어 마스크) ${note.mask}개는 그림에 합쳤어요.`);
-  toast((flat ? `'${file.name}'을 그림 한 장으로 열었어요.` : `'${file.name}'을 레이어 ${plan.length}개${groups.length ? `, 묶음 ${groups.length}개` : ''}로 열었어요.`) + (more.length ? ' ' + more.join(' ') : ''));
+  toast((flat ? `'${file.name}' 파일을 그림 한 장으로 열었어요.` : `'${file.name}' 파일을 레이어 ${plan.length}개${groups.length ? `, 묶음 ${groups.length}개` : ''}로 열었어요.`) + (more.length ? ' ' + more.join(' ') : ''));
   return true;
 }
 // 그림을 넣는 곳의 고리: 목록에서 PSD를 꺼내요. flat = 보관함에만 넣는 곳(다른 작업실): 합친 그림 한 장(PNG)으로 바꿔 목록에 남겨요. 아니면 PSD마다 새 그림판으로 열어요.
@@ -164,7 +164,7 @@ export async function exportPsd(list, meta) {
 }
 // 내보내기 창에 넣는 줄: 고른 범위 그대로 PSD로 (창은 닫아요). getMeta() = 창의 NAI 정보 칸 ('strip'이면 숨은 프롬프트도 지워요)
 export const psdRow = (getList, getMeta) => h('div.field', null, h('span.field-name.w', { style: 'min-width:58px' }, 'PSD'),
-  h('button.btn.small', { title: '레이어를 합치지 않고 그대로 담아요. 포토샵·클립 스튜디오 같은 프로그램에서 이어서 고칠 수 있어요. 위의 형식·크기·화질과는 상관없이 원래 크기로 만들고, NAI 정보 칸은 따라요.', onclick: e => { const list = getList(), meta = getMeta && getMeta(), d = e.target.closest('.dlg'), x = d && [...d.querySelectorAll('button')].find(n => n.textContent === '취소'); if (x) x.click(); exportPsd(list, meta); } }, '레이어째 PSD로 내보내기'));
+  h('button.btn.small', { title: '레이어를 합치지 않고 그대로 담아요. 포토샵·클립 스튜디오 같은 프로그램에서 이어서 고칠 수 있어요. 위의 형식·크기·화질과는 상관없이 원래 크기로 만들고, NAI 정보 칸은 따라요.', onclick: e => { const list = getList(), meta = getMeta && getMeta(), d = e.target.closest('.dlg'), x = d && [...d.querySelectorAll('button')].find(n => n.textContent === '취소'); if (x) x.click(); exportPsd(list, meta); } }, '레이어째 PSD로 내보내기'), h('span.field-unit', null, 'PSD = 포토샵 파일 (레이어를 그대로 담아요)'));   // 어려운 말 풀이 (검수 105)
 // 명령은 image.js가 파일 메뉴의 내보내기 명령들 바로 뒤에 올려요 (메뉴 차례가 등록 차례라서)
 export function psdCmds(addCmd) {
   const inImage = () => settings.get('room') === 'image';

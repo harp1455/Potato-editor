@@ -2,6 +2,7 @@
 // 내보내기(Ctrl+E)는 다른 곳에 따로 만드는 사본이고, 저장은 '고친 그림판'을 기억해 두었다가 Ctrl+S 한 번에 그 폴더로 반영해요.
 // 고친 그림판: 그림판 내용(크기·바탕·레이어 값)의 짧은 서명이 마지막으로 저장한 때(저장한 적 없으면 연 때)와 다른 그림판. 서명은 작업에 남아서 다시 켜도 이어져요
 import { h, fmtKeys } from '../ui/dom.js';
+import { foldText } from '../ui/dom.js';
 import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath, shaOf, shaKnown, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
@@ -90,7 +91,8 @@ export function saveDialog(go = false) {
       can ? pickField(O, '같은 이름', 'clash', [['over', '덮어쓰기 (고친 것이 그 자리에 바로)'], ['num', '번호 붙여 새로 ((2), (3)…)']]) : null,
       chk('dirs', '보관함 폴더 모양대로 하위 폴더 만들기', '폴더째 연 그림은 보관함의 폴더 이름으로 하위 폴더를 만들어 그 안에 저장해요'),
       chk('auto', '고칠 때마다 바로 저장 (손을 멈추고 2초 뒤)', '저장할 폴더를 골랐을 때만 돼요. 고친 그림판을 한 장씩 조용히 저장해요. 자동 흰칠을 확인하지 않은 그림판과 AI 일이 도는 동안은 기다려요.', !can),
-      h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요 (같은 이름의 파일을 처음 덮어쓸 때와, 처음 연 원래 그림을 덮으면서 NAI 정보가 지워지거나 크기가 줄어들 때는 먼저 물어요. 앱이 저장해 둔 파일은 묻지 않고 새것으로 바꿔요). 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
+      h('p.dlg-text', null, foldText(`저장은 그림판 이름으로 고른 폴더에 바로 써요. 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요.`,   // 긴 설명은 '자세히'로 (검수 105)
+        `처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요 (같은 이름의 파일을 처음 덮어쓸 때와, 처음 연 원래 그림을 덮으면서 NAI 정보가 지워지거나 크기가 줄어들 때는 먼저 물어요. 앱이 저장해 둔 파일은 묻지 않고 새것으로 바꿔요). 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`)));
     const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can, cap: O.cap, overOk: saveOpt().overOk });
     const d = dialog({ title: '그림 저장 설정', body, onClose: () => res(ok), buttons: [{ label: '취소' }, { label: go ? '저장하기' : '확인', primary: true, run: () => {
       keep(); armAuto();

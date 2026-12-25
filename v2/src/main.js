@@ -276,7 +276,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
 // 글씨 크기: 메뉴·창·패널의 글씨를 1배·1.15배·1.3배로 (검수 75). 그림판·영상 화면의 크기는 그대로예요
 const FONT_SCALES = [['1', '보통', '처음 크기예요.'], ['1.15', '크게', '메뉴·창·패널의 글씨를 조금 키워요.'], ['1.3', '아주 크게', '글씨를 더 키워요. 좁은 화면에서는 긴 이름이 잘려 보일 수 있어요.']];
-function applyFont() { const v = String(settings.get('fontScale') || 1); document.documentElement.style.setProperty('--fs', FONT_SCALES.some(([k]) => k === v) ? v : '1'); }
+function applyFont() { const v = String(settings.get('fontScale') || 1), fs = FONT_SCALES.some(([k]) => k === v) ? v : '1', r = document.documentElement; r.style.setProperty('--fs', fs); r.dataset.fs = fs; r.toggleAttribute('data-names', !!settings.get('toolNames')); }   // data-fs = 좁은 창의 위쪽 줄용, data-names = 도구 단추에 이름도 보이기
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 헷갈리기 쉬운 키는 '알아 두면 좋은 키'에 모아요
 // 뺀 기능과 꺼 둔 실험실의 장은 사용법에도 안 보여요
@@ -571,21 +571,32 @@ function helpSections() {
       ["영상 자막 번역", "실험실에서 켜는 '영상 자막 번역'은 영상 화면에 박힌 자막 글자를 읽어 번역해요. 말소리는 듣지 않아요(말을 받아 적으려면 영상 작업실의 자동 자막을 써요). 번역 모델은 Gemini 3.8 Flash가 기본이고, 더 잘 번역하려면 Gemini 4 Carbon을 골라요. 번역한 자막은 영상 위에 보여 주고 SRT·ASS 자막 파일이나 자막을 입힌 MP4로 저장해요."]]],
   ].filter(([t]) => !HELP_IF[t] || HELP_IF[t]());
 }
-// 긴 설명(200자 넘게)은 앞 문장들과 '알아 둘 것'으로 나눠 보여요 (검수 104). 괄호 안 문장에서는 나누지 않고, 번호 차례(①②)가 있는 글은 차례마다 줄을 바꿔요
-function helpCell(t) {
-  t = String(t);
-  if (t.length > 200 && t.includes('①') && t.includes('②')) { const [head, ...steps] = t.split(/(?=[①-⑳])/); return [head.trim() || null, ...steps.map(x => h('span.help-step', null, x.trim()))]; }
-  if (t.length <= 200) return t;
-  const cut = []; let depth = 0;
+// 긴 설명(200자 넘게)은 문장 사이에서 200자쯤씩 나눠 보여요 (검수 104): 첫 덩이는 요점, 나머지는 '알아 둘 것' 아래에 덩이마다 줄을 바꿔서.
+// 괄호 안 문장에서는 나누지 않고, 번호 차례(①②)가 있는 글은 차례마다 줄을 바꿔요 (차례 하나가 길면 그 안도 나눠요)
+const HELP_CHUNK = 200;
+function helpChunks(t) {
+  t = t.trim(); if (t.length <= HELP_CHUNK) return t ? [t] : [];
+  const cut = []; let depth = 0;   // 괄호·따옴표 안인지 (단축키 이름의 '['·']'는 세지 않아요: 'Ctrl+Shift+['처럼 짝이 없어서)
   for (let i = 0; i < t.length - 1; i++) {
     const c = t[i];
-    if ('([‘“'.includes(c)) depth++;
-    else if (')]’”'.includes(c) && depth > 0) depth--;
+    if ('(‘“'.includes(c)) depth++;
+    else if (')’”'.includes(c) && depth > 0) depth--;
     else if (!depth && '.!?'.includes(c) && t[i + 1] === ' ' && /[요다죠까]$/.test(t.slice(0, i).replace(/[)'"’”]+$/, ''))) cut.push(i + 1);
   }
-  let at = 0; for (const c of cut) if (c >= 60 && (!at || Math.abs(c - t.length * 0.42) < Math.abs(at - t.length * 0.42))) at = c;
-  if (!at || t.length - at < 50) return t;
-  return [t.slice(0, at).trim(), h('span.help-more', null, h('b', null, '알아 둘 것 '), t.slice(at).trim())];
+  const out = []; let from = 0, prev = 0;
+  for (const c of [...cut, t.length]) { if (c - from > HELP_CHUNK && prev > from) { out.push(t.slice(from, prev).trim()); from = prev; } prev = c; }
+  const rest = t.slice(from).trim(); if (rest) { if (out.length && rest.length < 50) out[out.length - 1] += ' ' + rest; else out.push(rest); }
+  return out;
+}
+function helpCell(t) {
+  t = String(t);
+  if (t.length > HELP_CHUNK && t.includes('①') && t.includes('②')) {
+    const [head, ...steps] = t.split(/(?=[①-⑳])/), hs = helpChunks(head);
+    return [hs[0] || null, ...hs.slice(1).map(x => h('span.help-step', null, x)), ...steps.flatMap(x => helpChunks(x).map(c => h('span.help-step', null, c)))];
+  }
+  if (t.length <= HELP_CHUNK) return t;
+  const [head, ...rest] = helpChunks(t); if (!rest.length) return t;
+  return [head, ...rest.map((x, i) => h('span.help-more', null, i ? null : h('b', null, '알아 둘 것 '), x))];
 }
 function helpDialog() {
   const S = helpSections(), none = h('p.empty', { hidden: true, style: 'padding:12px 0' }, '찾는 말이 든 줄이 없어요. 다른 말로 찾아보세요.');
@@ -594,7 +605,9 @@ function helpDialog() {
   const open = id => {
     const c = cmd(id); if (!c) return; if (d) d.close();
     const r = roomOfCmd(c); if (r && r !== settings.get('room')) settings.set('room', r);
-    setTimeout(() => { if (canRun(c)) run(id); else toast(`'${c.title.replace(/….*$/, '')}'${jo(c.title.replace(/….*$/, ''), '은/는')} 지금 열 수 없어요. 그림판·페이지·장면이 있을 때 써요. 사용법(F1)의 자세한 설명을 봐 주세요.`); }, 60);
+    // 못 여는 까닭은 그 명령이 아는 까닭(c.why, 예: R2 그림이 없어요)을 먼저 보여요. 없을 때만 늘 쓰는 글로
+    setTimeout(() => { if (canRun(c)) return run(id); const t = c.title.replace(/….*$/, ''), w = String((typeof c.why === 'function' ? c.why() : c.why) || '').trim();
+      toast(`'${t}'${jo(t, '은/는')} 지금 열 수 없어요. ` + (w ? w.replace(/([^.!?])$/, '$1.') : '그림판·페이지·장면이 있을 때 써요. 사용법(F1)의 자세한 설명을 봐 주세요.')); }, 60);
   };
   const more = key => {
     const [sec, row] = key.split('|'); if (find.value) { find.value = ''; filter(); }
@@ -774,7 +787,7 @@ async function openJobs(files, o = {}) {
   const pk = async f => isZip(f) || (await f.slice(0, 4).text().catch(() => '')) === 'PK\x03\x04', zips = [], olds = [];   // 이름이 .zip이 아니어도 속을 보고
   for (const f of files) (await pk(f) ? zips : olds).push(f);
   for (const f of zips) await restoreFlow(f, o);
-  for (const f of olds) toast(`'${f.name}'은 열 수 없는 파일이에요. ${APP_NAME}의 백업 ZIP이나 그림 파일을 놓아 주세요.`, 'err');
+  for (const f of olds) toast(`'${f.name}'${jo(f.name, '은/는')} 열 수 없는 파일이에요. ${APP_NAME}의 백업 ZIP이나 그림 파일을 놓아 주세요.`, 'err');
 }
 const askHow = (dup, fresh) => new Promise(res => dialog({ title: '백업 들여오기', onClose: v => res(v || null),
   body: h('div', null,
@@ -786,7 +799,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   const { readBackup, restoreBackup } = await import('./core/backup.js');
   let info = given; if (!info) try { info = await readBackup(file); } catch (e) {
     const items = await expandItems([{ file, dir: '' }]).catch(() => []);   // 백업이 아니라 그림이 든 ZIP이면 보관함으로
-    if (items.length) { toast(`'${file.name}'은 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
+    if (items.length) { toast(`'${file.name}'${jo(file.name, '은/는')} 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
     toast(e.message || '들여오지 못했어요.', 'err'); return;
   }
   if (!info.projects.length) { if (info.settings) await restoreSet(info, true); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
@@ -1028,6 +1041,7 @@ function settingsDialog(tab = 'screen') {
       radio('theme', settings.get('theme'), [['dark', '어두운 화면', '그림의 색이 가장 정확하게 보여요.'], ['light', '밝은 화면', '밝은 곳에서 일하거나 흰 종이 위 그림을 볼 때 편해요.'], ['system', '컴퓨터 설정 따르기', '윈도우의 밝게·어둡게 설정을 따라가요.']], v => { settings.set('theme', v); applyTheme(); }),
       h('h3', null, '글씨 크기'),
       radio('fontScale', String(settings.get('fontScale') || 1), FONT_SCALES, v => { settings.set('fontScale', +v); applyFont(); }),
+      h('label.check', null, h('input', { type: 'checkbox', checked: !!settings.get('toolNames'), onchange: e => { settings.set('toolNames', e.target.checked); applyFont(); } }), '왼쪽 도구 단추에 이름도 보여 주기 (도구 칸이 조금 넓어져요)'),
       h('h3', null, '도움말'),
       h('label.check', null, h('input', { type: 'checkbox', checked: settings.get('hints'), onchange: e => settings.set('hints', e.target.checked) }), '아래 상태 줄에 지금 도구의 쓰는 법 보여 주기'),
       h('h3', null, '움직임'),
@@ -1084,7 +1098,7 @@ async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
   loadKey(); for (const [k, a, b] of moveModels()) setTimeout(() => toast(`${k}로 고른 ${modelName(a)} 모델은 구글이 끝내서, 추천하는 ${modelName(b)} 모델로 바꿨어요. 설정 > AI와 API에서 바꿀 수 있어요.`), 600);   // 키를 미리 읽고, 끝난 모델은 한 번만 옮겨요
   setUseTag(() => state.project && state.project.name);   // API 기록에 작업 이름을 붙여요
-  applyFont(); applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
+  applyFont(); applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); if (k === 'fontScale' || k === 'toolNames') applyFont(); });
   swatchList();
   setErrHandler(e => { console.error(e); noteDetail(e.code || 'error', e.message || '', (e.detail ? e.detail + ' / ' : '') + String(e.stack || '').split('\n').slice(0, 4).join(' | ')); toast(e.message || '문제가 생겼어요.', 'err'); });
   setErrUi(errDialog, () => (ROOMS.find(r => r.id === settings.get('room')) || {}).title || '');

@@ -4,6 +4,7 @@ import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
+import { foldText } from '../ui/dom.js';
 import { state, commit, emit, onChange, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
@@ -544,7 +545,7 @@ async function importList0(items, { toCanvas = false, asNew = false, lib = false
   if (!made.length) return;
   if (!lib && made.some(m => tooBig(m.w, m.h))) { const n0 = made.length; made = await bigOpen(made); if (!made.length) { commit(n0 > 1 ? `그림 ${n0}장 넣기` : '그림 넣기'); return; } }   // 너무 큰 그림은 줄여서 열지 물어요 (열지 않은 그림도 보관함에는 있어요)
   const label = made.length > 1 ? `그림 ${made.length}장 넣기` : '그림 넣기';
-  if (lib) { commit(label); toast(made.length > 1 ? `그림 ${made.length}장을 보관함에 넣었어요.` : `'${made[0].name}'을 보관함에 넣었어요.`); return; }
+  if (lib) { commit(label); toast(made.length > 1 ? `그림 ${made.length}장을 보관함에 넣었어요.` : `'${made[0].name}' 그림을 보관함에 넣었어요.`); return; }
   if (asNew || !canvasOf()) {   // 같은 그림이 벌써 그림판으로 열려 있으면 탭을 또 만들지 않고 그 그림판으로 가요 (검수 52번)
     const P = state.project, open = new Map(made.map(m => [m.id, P.canvases.find(c => c.src === m.id)]).filter(x => x[1])), fresh = made.filter(m => !open.has(m.id));
     if (fresh.length) openTabs(fresh, fresh.length > 1 ? `그림 ${fresh.length}장 열기` : '그림 열기'); else showCanvas([...open.values()][0].id);
@@ -733,7 +734,7 @@ function exportDialog(scope) {
     qrow, fit,
     pickField(O, 'NAI 정보', 'meta', metaOpts),
     psdRow(() => scopeList(O.scope), () => O.meta),   // 레이어째 PSD로 내보내기 (NAI 정보 칸을 따라요)
-    h('p.dlg-text', null, '내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요). 고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.'));
+    h('p.dlg-text', null, foldText('내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요).', '고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.')));
   dialog({ title: '그림판 내보내기', body, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => {
     settings.set('imgExport', { scope: O.scope, fmt: O.fmt, q: O.q, k: O.k, cap: O.cap }); settings.set('meta', O.meta); exportCanvases(scopeList(O.scope), O);
   } }] });
@@ -1771,7 +1772,7 @@ function groupLayers() {
   const top = c.layers.indexOf(ps[ps.length - 1]), rest = c.layers.filter(l => !ps.includes(l)), at = c.layers.slice(0, top).filter(l => !ps.includes(l)).length;
   ps.forEach(l => { l.group = g.id; }); c.layers = [...rest.slice(0, at), ...ps, ...rest.slice(at)]; fixGroups(c);
   pickGroup(g.id, 'one', state.project.sel); commit('레이어 묶기');
-  toast(`레이어 ${ps.length}개를 '${g.name}'으로 묶었어요. 그림판에서 누르면 묶음째 골라지고 같이 움직여요. 하나만 고르려면 Alt를 누르고 눌러요.`);
+  toast(`레이어 ${ps.length}개를 한 묶음('${g.name}')으로 묶었어요. 그림판에서 누르면 묶음째 골라지고 같이 움직여요. 하나만 고르려면 Alt를 누르고 눌러요.`);
 }
 function ungroup() {
   const c = canvasOf(), gids = new Set(picked().map(l => l.group).filter(Boolean)); if (!c || !gids.size) { toast('고른 것 가운데 묶음이 없어요.'); return; }

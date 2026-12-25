@@ -369,10 +369,10 @@ export async function addMany(files, redraw) {
   if (redraw) redraw();
   const say = [];
   if (done.length) say.push(`내 흰칠 모델 ${done.length}개를 넣고 켰어요. ` + SLOTS.filter(([s]) => done.some(r => r.slot === s)).map(([s, t]) => `${t}은 ${done.find(r => r.slot === s).f.name}`).join(', ') + '예요. 다시 켜도 그대로 남아요.');
-  if (was.length) say.push(`전에 넣은 ${was.join(', ')}은 새 모델로 바꿨어요.`);
-  for (const [n, why] of left) say.push(`${n}은 ${why}`);
-  for (const [n, why] of bad) say.push(`${n}은 넣지 못했어요. ${why}`);
-  if (notOnnx.length) say.push(`${notOnnx.join(', ')}은 .onnx 모델 파일이 아니라서 뺐어요.`);
+  if (was.length) say.push(`전에 넣은 ${was.join(', ')}${jo(was.at(-1), '은/는')} 새 모델로 바꿨어요.`);
+  for (const [n, why] of left) say.push(`${n}${jo(n, '은/는')} ${why}`);
+  for (const [n, why] of bad) say.push(`${n}${jo(n, '은/는')} 넣지 못했어요. ${why}`);
+  if (notOnnx.length) say.push(`${notOnnx.join(', ')}${jo(notOnnx.at(-1), '은/는')} .onnx 모델 파일이 아니라서 뺐어요.`);
   if (say.length) toast(say.join(' '), bad.length || !done.length ? 'err' : '');
   return done.length;
 }
@@ -422,7 +422,7 @@ export function minePane(redraw) {
       const x = m[slot];
       return h('div.pack' + (x && x.on ? '.on' : ''), { 'data-slot': slot }, h('div', null, h('b', null, label), h('small', null, x ? `${x.name} (${(x.size / 1e6).toFixed(1)}MB, ${day(x.at)}에 넣음)` : '넣은 모델이 없어요. 기본 모델을 써요.')),
         x ? h('div.choice', { role: 'radiogroup', 'aria-label': label, style: 'display:flex;gap:4px' }, [[false, '기본'], [true, '내 모델']].map(([v, t]) => h('label.check', null, h('input', { type: 'radio', name: 'czmine-' + slot, checked: !!x.on === v, onchange: () => setMine(slot, v, redraw) }), t))) : null,
-        x ? h('button.btn.small', { onclick: async () => { if (await confirmBox('내 흰칠 모델 지우기', `내 ${label}인 ${x.name}을 지울까요? 기본 모델로 돌아가요. 학습 도구의 결과 폴더에 있는 파일은 그대로예요.`, '지우기', true)) dropMine(slot, redraw); } }, '지우기') : null);
+        x ? h('button.btn.small', { onclick: async () => { if (await confirmBox('내 흰칠 모델 지우기', `내 ${label}인 '${x.name}' 파일을 지울까요? 기본 모델로 돌아가요. 학습 도구의 결과 폴더에 있는 파일은 그대로예요.`, '지우기', true)) dropMine(slot, redraw); } }, '지우기') : null);
     })),
     h('div.btn-row', null, h('button.btn', { title: '학습 도구의 결과 폴더에서 찾기 모델, 빠른 모양 모델, 정밀 모양 모델 파일(.onnx)을 한꺼번에 골라도 돼요. 어느 자리 모델인지는 알아서 정해요.', onclick: async () => addMany(await pickOnnx(), redraw) }, '내 모델 넣기… (여러 개 한 번에)')),
   ];

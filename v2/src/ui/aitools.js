@@ -14,6 +14,7 @@ import { showPanel } from './dock.js';
 import { h as H } from './dom.js';
 import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } from '../rooms/image.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
+import { jo } from '../core/josa.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCoverFit } from './coverfit.js';
 import { registerCutAi } from './aicut.js';
@@ -54,7 +55,7 @@ async function unpackZips(fs) {
 async function fetchPacks(ids, label) {
   try {
     const r = await runJob('AI 팩 받기', async (j, say) => {
-      say(`${label}을 받는 중`, 0);
+      say(`${label}${jo(label, '을/를')} 받는 중`, 0);
       await packGet(ids, (n, t) => say(`${label}: ${mb(n)} / ${mb(t)}`, t ? n / t : 1), j.signal);
       return true;
     }, { hold: false, ai: false, errText: packErrText, retry: () => fetchPacks(ids, label) });
@@ -74,8 +75,8 @@ export async function ensureModels(packs, why = '', own = false) {
   if (canDownload()) {
     // 다른 기능이 벌써 받고 있으면 다시 묻지 않고 같이 기다려요
     const busyNow = packsInFlight(miss.map(f => f.id)).length === miss.length;
-    if (!busyNow && !await confirmBox('AI 팩 받기', `${lead(why)}${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
-    if (busyNow) toast(`${names}을 벌써 받고 있어요. 다 받으면 이어서 해요.`);
+    if (!busyNow && !await confirmBox('AI 팩 받기', `${lead(why)}${names}(${size})${jo(names, '이/가')} 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
+    if (busyNow) toast(`${names}${jo(names, '을/를')} 벌써 받고 있어요. 다 받으면 이어서 해요.`);
     if (await fetchPacks(packs, names)) return true;
     if (window.__TAURI__) return false;
     miss = await missingFiles(packs); if (!miss.length) return true;
@@ -93,14 +94,14 @@ export async function ensureModels(packs, why = '', own = false) {
       fs = (await unpackZips(fs)).filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일이나, 그 파일들을 묶은 ZIP을 넣어 주세요.'; return; }
       note.textContent = '파일을 확인하는 중이에요.';
       const r = await packAdd(fs); miss = await missingFiles(packs); draw();
-      note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}은 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
+      note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}${jo(r.bad.at(-1), '은/는')} 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
       if (!miss.length) setTimeout(() => d.close(), 700);
     };
     const box = h('div.pack-drop', {
       ondragover: e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.stopPropagation(); box.style.outline = '2px dashed var(--potato)'; } },
       ondragleave: e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; },
       ondrop: e => { e.preventDefault(); e.stopPropagation(); box.style.outline = ''; add([...e.dataTransfer.files]); } },
-      h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${lead(why)}${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서 파일을 직접 받아 넣어야 해요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      h('p.dlg-text', null, `${own ? `${names}${jo(names, '을/를')} 넣어요.` : `${lead(why)}${names}${jo(names, '이/가')} 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서 파일을 직접 받아 넣어야 해요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
       one ? h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, `'한 번에 받기'를 눌러 ZIP 하나를 받아요. 풀지 않아도 돼요.`), h('li', null, "받은 ZIP을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 파일을 하나씩 받으려면 아래 이름을 눌러요.")) : null, one,
       one ? null : h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, miss.length > 1 ? `아래 파일 이름 ${miss.length}개를 하나씩 눌러 모두 받아요. 이름은 어려워도 바꾸지 마세요.` : '아래 파일 이름을 눌러 받아요. 이름은 바꾸지 마세요.'),
         h('li', null, miss.length > 1 ? `받은 파일 ${miss.length}개를 한꺼번에 골라 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 하나씩 넣지 않아도 돼요. ZIP 하나로 묶어 넣어도 돼요.` : "받은 파일을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요.")),
@@ -330,8 +331,8 @@ export function registerAiCmds(openPacks) {
 // 레이어 그림을 키운 그림으로 바꾼 뒤 (AI 화질 키우기). 글자 레이어였으면 이제 그림 레이어예요 (글자를 고쳐도 키운 그림을 덮어쓰지 않게)
 export function grown(c, l, k, label, up) {
   delete l.text; const big = growWith(c, l, k), dof = c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === 'dof' && x.visible); commit(label); if (big && canvasOf() === c) fit();
-  toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}로 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}가 됐어요. 보이는 크기는 그대로예요.`)
-    + (dof ? ` 위에 덮인 '${dof.name}'은 예전 그림으로 만든 것이라, 거리 흐림을 다시 하면 키운 그림으로 바꿔요.` : ''));
+  toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}${jo(c.h, '으로/로')} 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}${jo(up.height, '이/가')} 됐어요. 보이는 크기는 그대로예요.`)
+    + (dof ? ` 위에 덮인 '${dof.name}' 레이어는 예전 그림으로 만든 것이라, 거리 흐림을 다시 하면 키운 그림으로 바꿔요.` : ''));
 }
 const seg = (items, cur, pick, label) => h('div.seg', { role: 'group', 'aria-label': label, style: `grid-template-columns:repeat(${items.length},1fr)` }, items.map(([v, t, tip]) => h('button' + (cur() === v ? '.on' : ''), { type: 'button', title: tip || '', 'aria-pressed': String(cur() === v), onclick: e => { pick(v); for (const b of e.target.parentNode.children) { const on = b === e.target; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } } }, t)));
 const slider = (label, min, max, step, val, set, show = v => v) => { const out = h('span.field-unit', null, show(val)); return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, step, value: val, 'aria-label': label, oninput: e => { set(+e.target.value); out.textContent = show(+e.target.value); } }), out); };
@@ -543,7 +544,7 @@ export async function packsPane(redraw) {
       h('div', { title: PLAIN[k] ? '모델: ' + p.desc : null }, h('b', null, p.label), h('small', null, PLAIN[k] || p.desc)),
       h('span.pack-size', null, mb(p.size)),
       st[k] ? h('button.btn.small', { onclick: async () => { await packDel(k); aiReset(); redraw(); } }, '지우기')
-        : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}을 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
+        : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}${jo(p.label, '을/를')} 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
           : h('button.btn.small', { title: '파일 이름을 눌러 받고, 받은 파일을 끌어다 놓는 창을 열어요', onclick: async () => { await ensureModels(idsOfPack(k), '', true); redraw(); } }, '넣기')))),
   ].filter(Boolean);   // 설치판에만 있는 칸은 HTML판에서 빼요
 }
@@ -646,7 +647,7 @@ async function iopFetch(path, opt = {}, ms = 8000, base = iopCfg().url, who = 'I
   // 설치판은 앱의 연결 기능으로 보내요 (웹 화면에서 이 PC 안 주소로 바로 보내는 것을 막는 경우가 있어서). 안 되면 보통 방식으로
   const T = window.__TAURI__, go = async () => { if (T && T.http && T.http.fetch) { try { return await T.http.fetch(u, { ...opt, signal: ac.signal }); } catch (e) { if (e.name === 'AbortError') throw e; } } return fetch(u, { ...opt, signal: ac.signal }); };
   try { const r = await go(); if (!r.ok) { let msg = 'HTTP ' + r.status; try { const j = await r.json(); msg += ' ' + (j.detail || j.errors || JSON.stringify(j)).toString().slice(0, 200); } catch { } throw new Error(msg); } return r; }
-  catch (e) { if (us && us.aborted) throw new Error('stop'); if (e.name === 'AbortError') throw new Error(`${who}가 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
+  catch (e) { if (us && us.aborted) throw new Error('stop'); if (e.name === 'AbortError') throw new Error(`${who}${jo(who, '이/가')} 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
   finally { clearTimeout(t); }
 }
 export const iopModel = async () => (await (await iopFetch('/api/v1/model')).json());

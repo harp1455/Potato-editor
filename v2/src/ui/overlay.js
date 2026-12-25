@@ -84,10 +84,10 @@ const toastsBox = () => {
   return toastBox;
 };
 // 창이 떠 있으면 알림을 창과 겹치지 않는 자리로 옮겨요 (창의 확인·취소를 가리거나 누름을 가로채지 않게, 검수 20):
-// 늘 자리(아래) → 창 아래 빈 곳 → 창 위 빈 곳 → 창 옆 빈 곳(아래쪽) → 어디도 좁으면 화면 맨 위 창 제목 쪽 (확인·취소와 ×는 가리지 않아요)
+// 늘 자리(아래) → 창 아래 빈 곳 → 창 위 빈 곳 → 창 옆 빈 곳(아래쪽) → 어디도 좁으면 창 제목 줄 안 (확인·취소와 ×는 가리지 않아요)
 export function placeToasts() {
   if (!toastBox) return;
-  const s = toastBox.style; s.top = s.bottom = s.left = s.width = s.transform = s.justifyItems = '';
+  const s = toastBox.style; s.top = s.bottom = s.left = s.width = s.transform = s.justifyItems = ''; toastBox.classList.remove('tuck');
   const box = [...document.querySelectorAll('.dlg-back > .dlg')].at(-1); if (!box || !toastBox.childElementCount) return;
   const r = box.getBoundingClientRect(), need = toastBox.offsetHeight + 8, below = innerHeight - r.bottom;
   if (below >= need + 40) return;   // 늘 자리(아래에서 40px)여도 창과 겹치지 않아요
@@ -95,7 +95,15 @@ export function placeToasts() {
   if (r.top >= need) { s.bottom = 'auto'; s.top = Math.max(4, (r.top - need + 8) / 2) + 'px'; return; }
   const right = innerWidth - r.right >= r.left, w = Math.min(520, (right ? innerWidth - r.right : r.left) - 16);
   if (w >= 240) { s.width = w + 'px'; s.transform = 'none'; s.justifyItems = right ? 'start' : 'end'; s.left = (right ? r.right + 8 : r.left - 8 - w) + 'px'; return; }
-  const x = Math.max(8, r.left); s.bottom = 'auto'; s.top = '4px'; s.transform = 'none'; s.justifyItems = 'start'; s.left = x + 'px'; s.width = Math.max(160, Math.min(520, r.right - 56 - x)) + 'px';   // 창 제목 위, 닫기(×)는 비켜서
+  // 창 제목 줄 안에 가장 새 알림 하나만 한 줄로 (나머지는 창을 닫으면 다시 보여요). 제목 글자 오른쪽 빈 곳에 두고, 좁으면 제목 위에.
+  // 알림 몸은 누름을 받지 않고 단추만 받아서, 창의 탭·칸·제목을 가로채지 않아요 (작은 창에서 알림이 여럿일 때 창 안을 덮던 것, 검수 20)
+  toastBox.classList.add('tuck');
+  const head = box.querySelector(':scope > .dlg-head'), hr = head && head.offsetHeight ? head.getBoundingClientRect() : null, shut = hr && head.querySelector(':scope > .icon-btn'), h2 = hr && head.querySelector('h2');
+  const end = (shut ? shut.getBoundingClientRect().left : r.right) - 8;
+  let from = r.left + 8; if (h2 && h2.textContent) { const g = document.createRange(); g.selectNodeContents(h2); from = Math.max(from, g.getBoundingClientRect().right + 16); }
+  if (end - from < 220) from = r.left + 8;   // 제목 옆이 좁으면 제목 위에 (제목은 누르는 곳이 아니에요)
+  const x = Math.max(4, from), tw = Math.max(120, Math.min(520, end - x)); s.bottom = 'auto'; s.transform = 'none'; s.justifyItems = 'end'; s.left = x + 'px'; s.width = tw + 'px';
+  s.top = (hr ? Math.max(2, hr.top + (hr.height - toastBox.offsetHeight) / 2) : 4) + 'px';   // 제목 줄이 없는 창(명령 찾기 등)은 화면 맨 위
 }
 addEventListener('resize', () => placeToasts());
 // 방금 뜬 단추 달린 알림의 단추로 가요 (키보드로도 '그래도 새로 넣기' 같은 단추를 누르게, 검수 71). 없으면 false
@@ -107,7 +115,7 @@ export function toast(text, kind = '', act = null) {
   // 오류는 화면을 막지 않아요: 기록에 남기고, 짧은 알림만 잠깐 보여요. 알림을 누르면 오류 기록이 열려요
   if (kind === 'err') logErr(toastWhere(), text, takeDetail(text));
   const same = kind + '|' + text; for (const o of toastBox.children) if (o.same === same) { o.remove(); break; }   // 같은 알림이 떠 있으면 새것 하나만
-  const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, text,
+  const t = h('div.toast' + (kind ? '.' + kind : '') + (act ? '.act' : ''), kind === 'err' ? { role: 'button', tabindex: '0', title: '눌러서 오류 기록 보기', onclick: () => { t.remove(); if (onErrClick) onErrClick(); }, onkeydown: e => { if (e.target === t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.click(); } } } : null, h('span.toast-text', null, text),
     act && h('button.toast-act', { onclick: e => { e.stopPropagation(); t.remove(); act.run(); },
       // 알림 단추에서 누른 Enter·Space는 이 단추 몫이에요 (영상 작업실의 Space 재생 같은 단축키로 새지 않게). Esc는 알림만 닫아요
       onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.remove(); } } }, act.label));

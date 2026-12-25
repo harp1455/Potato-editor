@@ -1158,11 +1158,11 @@ function myAnimOpts(o, key) {
 // 꾸밈 파일(.potelook.json): 꾸밈과 그 꾸밈이 쓰는 내 움직임을 한 파일로 주고받아요
 async function lookExport(L) {
   const name = `${String(L.name).replace(/[\\/:*?"<>|]/g, '_')}${LOOK_EXT}`;
-  if (await download(new Blob([JSON.stringify(lookFile(L, LOOKS), null, 2)], { type: 'application/json' }), name)) toast(`'${name}'로 저장했어요. 다른 컴퓨터의 포테 스튜디오에서 '꾸밈 파일 불러오기'로 넣어요.`);
+  if (await download(new Blob([JSON.stringify(lookFile(L, LOOKS), null, 2)], { type: 'application/json' }), name)) toast(`'${name}' 파일로 저장했어요. 다른 컴퓨터의 포테 스튜디오에서 '꾸밈 파일 불러오기'로 넣어요.`);
 }
 export function lookImport(files) {
   const go = async f => {
-    let R; try { R = readLookFile(JSON.parse(await f.text()), LOOKS); } catch (e) { toast(`'${f.name}'을 불러오지 못했어요. ${e instanceof SyntaxError ? '꾸밈 파일 모양이 아니에요.' : e.message}`, 'err'); return; }
+    let R; try { R = readLookFile(JSON.parse(await f.text()), LOOKS); } catch (e) { toast(`'${f.name}' 파일을 불러오지 못했어요. ${e instanceof SyntaxError ? '꾸밈 파일 모양이 아니에요.' : e.message}`, 'err'); return; }
     const had = myLooks().find(x => x.name === R.name); let mode = 'add';
     if (had) { mode = await new Promise(res => dialog({ title: '같은 이름의 꾸밈', body: h('p.dlg-text', null, `'${R.name}' 꾸밈이 이미 있어요. 불러온 꾸밈으로 바꿀까요, 둘 다 둘까요?`), buttons: [{ label: '그만두기', run: () => res(null) }, { label: '둘 다 두기', run: () => res('both') }, { label: '바꾸기', primary: true, run: () => res('swap') }], onClose: () => res(null) })); if (!mode) return; }
     if (mode !== 'swap' && myLooks().length >= LOOKS_MAX) { toast(`내 꾸밈은 ${LOOKS_MAX}가지까지 저장해요. 안 쓰는 꾸밈을 지우고 다시 불러와 주세요.`, 'err'); return; }
@@ -2005,7 +2005,7 @@ export async function addClip(f, o = {}) {
     if (j >= 0) { const y = s.scenes[j]; if (y.fade > 0) setTr(x, y.trans || '', y.fade); s.scenes.splice(j, 1, x); }   // 바꿔 넣으면 넘김은 그대로
     else { newTr(s, [x]); s.scenes.splice(o.at == null ? s.scenes.length : clamp(o.at, 0, s.scenes.length), 0, x); noFirst(s, [x]); }
     V.sel = new Set([x.id]); V.focus = null; clipOf(id); commit(o.label || '영상 넣기');
-    b.done(j >= 0 ? `장면을 영상 '${f.name}'으로 바꿨어요 (${D.toFixed(1)}초).` : `영상 '${f.name}'을 클립 하나로 넣었어요 (${D.toFixed(1)}초).`); return 1;
+    b.done(j >= 0 ? `장면을 영상 '${f.name}' 파일로 바꿨어요 (${D.toFixed(1)}초).` : `영상 '${f.name}' 파일을 클립 하나로 넣었어요 (${D.toFixed(1)}초).`); return 1;
   } catch (e) { b.done(e.message || '영상을 넣지 못했어요.', 'err'); return 0; }
   finally { URL.revokeObjectURL(url); }
 }
@@ -2195,7 +2195,7 @@ export async function addFiles(files, at, t) {
     } else if (k === 'aud') a += await addSounds([{ blob: f, name: f.name, t0: t ?? V.t }], '소리 넣기');
     else step(await clipToScenes(f, false, pos) || 0);
   }
-  if (bad.length) toast(`${bad.slice(0, 3).map(x => `'${x}'`).join(', ')}${bad.length > 3 ? ` 외 ${bad.length - 3}개` : ''}은 넣을 수 없는 파일이에요. 그림·영상·움짤·소리 파일을 넣어 주세요.`, 'err');
+  if (bad.length) toast(`넣을 수 없는 파일이 있어요: ${bad.slice(0, 3).map(x => `'${x}'`).join(', ')}${bad.length > 3 ? ` 외 ${bad.length - 3}개` : ''}. 그림·영상·움짤·소리 파일을 넣어 주세요.`, 'err');
   else if (n && !a && L.every(x => x[1] === 'pic')) toast(`그림 ${n}장을 장면으로 ${placeWord(n0)}넣었어요. 보관함에도 들어갔어요.`);   // 맨 끝이 아니면 몇 번째에 들어갔는지도
   if (n) showMade();   // 넣은 장면이 미리보기에 보이게
   return n + a;
@@ -2553,7 +2553,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.addPicked', title: '보관함에서 고른 것을 장면으로 (영상은 클립, 소리는 소리 줄)', menu: '영상', group: 'in', enabled: () => picked.size > 0, run: () => placeFromBin([...picked]) });
   addCmd({ id: 'video.import', title: '영상·움짤 파일 불러오기… (영상은 클립 하나로)', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: 'mp4 gif webp 불러오기 클립', run: () => importClip() });
   addCmd({ id: 'video.importFrames', title: '영상을 한 장씩 장면으로 풀어 불러오기…', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: 'mp4 프레임 움짤처럼 장면 나누기', run: () => importClip(true) });
-  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const w = await soundCheck(f); if (!w) return badSounds([f.name]); const s = ensureSeq(), id = uid('a'); PEAKS.set(id, w); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}'을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
+  addCmd({ id: 'video.audio', title: '소리 파일 넣기…', menu: '영상', group: 'in', sub: '종류별로 불러오기', words: '음악 배경음 더빙 mp3 wav', run: () => { const i = h('input', { type: 'file', accept: 'audio/*' }); i.onchange = async () => { const f = i.files[0]; if (!f) return; const w = await soundCheck(f); if (!w) return badSounds([f.name]); const s = ensureSeq(), id = uid('a'); PEAKS.set(id, w); await idb.put('blobs', 'aud:' + id, f); ownTracks(s).push({ id, name: f.name, vol: 1, t0: ownTracks(s).length ? +V.t.toFixed(2) : 0, from: 0 }); V.focus = { k: 'aud', id }; commit('소리 넣기'); toast(`'${f.name}' 파일을 넣었어요. 재생하면 같이 들려요.`); }; i.click(); } });
   addCmd({ id: 'video.fromCut', title: '컷 작업실 페이지를 장면으로 넣기…', menu: '영상', group: 'in', words: '지금 페이지 컷마다 말풍선 웹툰 홍보 쇼츠', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', group: 'add', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });

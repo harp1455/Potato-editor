@@ -182,10 +182,16 @@ body[data-mode="single"] .rail { display: none; }
 .dlg-head h2 { font-size: 13px; font-weight: 600; }
 .dlg-body { padding: 16px; overflow: auto; min-height: 0; user-select: text; }
 .dlg-text { line-height: 1.75; font-size: 13px; } .dlg-text + .dlg-text, .dlg-text + .plan { margin-top: 10px; }
+.note-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--potato); text-decoration: underline; cursor: pointer; }   /* 긴 설명의 '자세히'·'접기' (검수 105) */
 .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--strip); border-radius: 0 0 6px 6px; }
 .toasts { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 60; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
 .toast { padding: 7px 14px; background: #ececec; color: #1c1c1c; border-radius: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.4); max-width: 520px; }
 .toast.err { background: var(--bad); color: #2a0f0b; }
+/* 창 제목 줄에 접어 둔 알림 (작은 화면에서 창이 꽉 찰 때, 검수 20): 가장 새 것 하나만 한 줄로. 몸은 누름을 받지 않고 단추만 받아요 */
+.toasts.tuck > .toast:not(:last-child) { display: none; }
+.toasts.tuck > .toast { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding-top: 5px; padding-bottom: 5px; pointer-events: none; }
+.toasts.tuck .toast-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.toasts.tuck .toast-act { pointer-events: auto; }
 
 .pal-dlg { width: 560px; align-self: start; margin-top: 8vh; } .pal-dlg .dlg-head { display: none; } .pal-dlg .dlg-body { padding: 0; }
 .pal-input { width: 100%; height: 42px; padding: 0 16px; background: transparent; border: 0; border-bottom: 1px solid var(--line); font-size: 14px; outline: 0; }
@@ -489,7 +495,7 @@ label.batch-row { cursor: pointer; } .batch-row input[type=checkbox] { accent-co
 
 .help { max-height: 68vh; overflow: auto; display: grid; gap: 6px; } .help h3 { margin: 10px 0 2px; font-size: 13px; }
 /* 긴 설명의 뒤쪽 '알아 둘 것'은 따로 한 덩이로 (검수 104), '이번 판에 새로 생긴 것'의 열기·자세히 (검수 65) */
-.help-more { display: block; margin-top: 6px; } .help-step { display: block; margin-top: 3px; } .help-more b { color: var(--text); font-weight: 600; }
+.help-more { display: block; margin-top: 6px; } .help-step { display: block; margin-top: 3px; } .help-more b { color: var(--text); font-weight: 600; } .help-more + .help-more { margin-top: 3px; }
 .help-go { display: inline-flex; gap: 10px; margin-left: 8px; white-space: nowrap; } .help tr.help-hit th, .help tr.help-hit td { background: var(--raise); }
 
 .vid-chip.fx { top: 4px; height: 14px; line-height: 14px; background: none; box-shadow: inset 0 0 0 1px var(--potato); color: var(--dim); }
