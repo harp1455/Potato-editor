@@ -97,7 +97,7 @@ def exercise(browser, path):
     page.wait_for_selector('.toast.err:has-text("저장하지 못한 그림이 메모리에")')   # 지우지 않고 백업하라고 알려요
     assert ev('__potato.store.failedHeld()') > 1000
     assert ev('!__potato.state.saved && !!__potato.state.saveErr')
-    assert page.locator('.st-save').inner_text() == '저장 못 함'
+    assert page.locator('.st-save').inner_text() == '작업 저장 못 함'
     assert ev(DISK) == old and ev(PIXEL) == [17, 17, 17, 255]
     assert ev("async () => {try {await __potato.store.newProject('다른 작업'); return false} catch {return true}}")
     assert ev(ID) == new

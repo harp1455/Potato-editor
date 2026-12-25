@@ -5,11 +5,12 @@ import { h, fmtKeys } from '../ui/dom.js';
 import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
-import { appApi, writeInto, download, saveFiles } from '../core/files.js';
+import { appApi, writeInto, download, saveFiles, fileThere } from '../core/files.js';
 import { toast, dialog, busy } from '../ui/overlay.js';
-import { flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts } from './image.js';
+import { logErr } from '../core/errlog.js';
+import { flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts, skipWhy, tellSkipped, dlWhere } from './image.js';
 import { fitBake, fitField } from './imgfit.js';   // 용량 맞추기
-import { fitTail } from '../core/fitsize.js';
+import { fitTail, fitMax } from '../core/fitsize.js';
 
 // ---- 고친 그림판 알아보기 ----
 // 서명: 픽셀이 아니라 그림판 값(크기·바탕·레이어 목록)의 글을 짧게 줄인 것. 이름·검토 표시·안내선은 빼요 (이름만 바꾼 것은 고친 게 아니에요)
@@ -34,7 +35,9 @@ export const changedList = () => { const ids = changedIds(); return state.projec
 
 // ---- 저장할 곳과 설정 ----
 // 설정(이 컴퓨터에 남아요): 형식·화질·크기·NAI 정보·뒤에 붙일 말·같은 이름이면·하위 폴더·바로 저장. 저장할 곳은 작업마다 (작업에 이름·경로, 브라우저 폴더 허락은 저장 공간에)
-export const saveOpt = () => ({ fmt: 'same', q: 92, k: 1, meta: 'strip', suffix: '', clash: 'over', dirs: false, auto: false, ...(settings.get('imgSave') || {}) });
+// 저장은 원래 파일 자리에 덮어쓸 수 있어서 NAI 정보는 처음에 '남기기'예요 (내보내기는 따로 만드는 사본이라 처음에 '지우기').
+// overOk = 덮어써도 된다고 이미 답한 것: 'over'(같은 이름 덮어쓰기, 처음 한 번 물어요) · 'nai'(NAI 정보가 지워지는 덮어쓰기) · 'small'(크기가 줄어드는 덮어쓰기)
+export const saveOpt = () => ({ fmt: 'same', q: 92, k: 1, meta: 'keep', suffix: '', clash: 'over', dirs: false, auto: false, overOk: [], ...(settings.get('imgSave') || {}) });
 export const target = () => state.project.saveTo || null;   // { name, path(설치판) }
 const canDir = () => !!appApi() || !!window.showDirectoryPicker;   // 폴더에 바로 쓸 수 있는지 (아니면 내려받기)
 const handles = new Map();   // 작업 id → 브라우저가 준 폴더 (저장 공간에도 'save:작업 id'로 남겨요)
@@ -72,7 +75,7 @@ export function saveDialog(go = false) {
     const where = h('b.save-where'), pickB = h('button.btn.small', { onclick: async () => { if (await pickTarget()) show(); } });
     const show = () => { const t = target(); where.textContent = !can ? '내려받기' : t ? t.name : '아직 고르지 않았어요'; pickB.textContent = t ? '바꾸기…' : '폴더 고르기…'; pickB.hidden = !can; };
     const qv = h('span.field-unit', null, String(O.q)), qi = h('input.range', { type: 'range', min: 50, max: 100, value: O.q, 'aria-label': '화질', oninput: e => { O.q = +e.target.value; qv.textContent = e.target.value; } }), qrow = h('label.field', null, h('span.field-name.w', FW, '화질'), qi, qv);
-    const fit = fitField(O, () => O.fmt === 'png' || O.fmt === 'same');   // 용량 맞추기 (원래 형식이면 PNG일 수 있어요)
+    const fit = fitField(O, () => O.fmt === 'png' || O.fmt === 'same', true);   // 용량 맞추기 (원래 형식이면 PNG일 수 있어요)
     const lossy = () => { const on = O.fmt !== 'png'; qi.disabled = !on; qrow.style.opacity = on ? '' : '.45'; qrow.title = on ? 'JPG·WebP에만 쓰여요' : 'PNG는 화질을 낮추지 않아요'; fit.sync(); };
     const chk = (k, label, title, off) => h('label.check', { title }, h('input', { type: 'checkbox', checked: !!O[k] && !off, disabled: !!off, 'aria-label': label, onchange: e => { O[k] = e.target.checked; } }), label);
     const body = h('div.vid-form', null,
@@ -85,8 +88,8 @@ export function saveDialog(go = false) {
       can ? pickField(O, '같은 이름', 'clash', [['over', '덮어쓰기 (고친 것이 그 자리에 바로)'], ['num', '번호 붙여 새로 ((2), (3)…)']]) : null,
       chk('dirs', '보관함 폴더 모양대로 하위 폴더 만들기', '폴더째 연 그림은 보관함의 폴더 이름으로 하위 폴더를 만들어 그 안에 저장해요'),
       chk('auto', '고칠 때마다 바로 저장 (손을 멈추고 2초 뒤)', '저장할 폴더를 골랐을 때만 돼요. 고친 그림판을 한 장씩 조용히 저장해요. 자동 흰칠을 확인하지 않은 그림판과 AI 일이 도는 동안은 기다려요.', !can),
-      h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요. 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
-    const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can, cap: O.cap });
+      h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요 (같은 이름의 파일을 처음 덮어쓸 때와, 덮어쓰면 NAI 정보가 지워지거나 크기가 줄어들 때는 먼저 물어요). 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
+    const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can, cap: O.cap, overOk: saveOpt().overOk });
     const d = dialog({ title: '그림 저장 설정', body, onClose: () => res(ok), buttons: [{ label: '취소' }, { label: go ? '저장하기' : '확인', primary: true, run: () => {
       keep(); armAuto();
       if (go && can && !target()) { pickTarget().then(p => { if (p) { ok = true; d.close(); } else show(); }); return false; }   // 저장할 곳을 아직 안 골랐으면 지금 골라요 (누른 그 자리에서)
@@ -97,10 +100,17 @@ export function saveDialog(go = false) {
 }
 
 // ---- 저장하기 ----
-let busyN = 0, queue = Promise.resolve();   // 한 번에 하나씩 (자동 저장과 Ctrl+S가 겹쳐도 차례로)
+let busyN = 0, queue = Promise.resolve(), handN = 0;   // 한 번에 하나씩 (자동 저장과 Ctrl+S가 겹쳐도 차례로). handN = 손으로 누른 저장이 도는 중
 export const saving = () => busyN > 0;
 // list = 저장할 그림판들. auto = 고칠 때마다 바로 저장 (묻지 않고 조용히). 결과 true면 저장했어요
-export function saveCanvases(list, auto = false) { const r = queue.then(() => run1(list, auto)); queue = r.catch(() => {}); return r; }
+// 손으로 누른 저장이 도는 동안 또 누르면 같은 그림을 두 번 만들지 않고 기다려 달라고 해요 (큰 그림은 용량 맞추기에 몇 초 걸려요)
+export function saveCanvases(list, auto = false) {
+  if (!auto && handN) { toast('그림을 저장하는 중이에요. 다 되면 알려 드릴게요.'); return Promise.resolve(false); }
+  if (!auto) handN++;
+  const r = queue.then(() => run1(list, auto)); queue = r.catch(() => {});
+  if (!auto) r.then(() => { handN--; }, () => { handN--; });
+  return r;
+}
 async function run1(list, auto) {
   const now = () => list.map(c => state.project.canvases.find(x => x.id === c.id)).filter(Boolean);   // 그사이 되돌리기 등으로 바뀌었으면 지금 그림판으로 (지운 것은 빼요)
   list = now(); if (!list.length) return false;
@@ -129,40 +139,72 @@ async function write(list, O, quiet) {
     to = a.to;
   }
   busyN++; emit();
-  const b = !quiet && list.length > 1 ? busy(`그림을 저장하는 중이에요. 0 / ${list.length}`) : null, done = {}, files = [], used = new Set(); let n = 0, bumped = 0, err = null;
+  const many = list.length > 1, b = !quiet && (many || fitMax(O.cap)) ? busy(many ? `그림을 저장하는 중이에요. 0 / ${list.length}` : '그림을 용량에 맞춰 저장하는 중이에요. 큰 그림은 조금 걸려요.') : null, done = {}, files = [], outs = [], used = new Set(), skipped = []; let n = 0, bumped = 0, err = null, stop = null;
+  const okd = new Set(O.overOk || []); let num = O.clash === 'num';   // 덮어써도 된다고 답한 것, 이번 저장은 번호 붙여 새로
   try {
     for (const [i, c] of list.entries()) {
       const s = sigOf(c), src = originOf(c), ext = (O.fmt === 'same' ? extOf(src) || 'png' : O.fmt).toLowerCase();
       const dir = O.dirs && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
-      const r = await fitBake(c, await flatten(c), ext, O.k, O.q, keep, O.cap); n += r.n;   // 용량 맞추기로 PNG를 바꿨으면 이름 끝도 바뀌어요
+      let r; try { r = await fitBake(c, await flatten(c), ext, O.k, O.q, keep, O.cap); } catch (e) { skipped.push(skipWhy(c, e, '저장하')); if (b && many) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`); continue; }   // 막힌 그림판(너무 길어서 WebP가 안 되는 등)만 빼고 나머지는 저장해요
+      n += r.n;   // 용량 맞추기로 PNG를 바꿨으면 이름 끝도 바뀌어요
       let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + r.ext, k = 2; const base = rel;
       while (used.has(rel.toLowerCase())) rel = base.replace(/(\.[^./]+)$/, m => `(${k++})${m}`);   // 한 번에 저장하는 그림판끼리 이름이 같으면 서로 덮지 않게
       used.add(rel.toLowerCase());
-      if (to) { const got = await writeInto(to, rel, r.blob, O.clash !== 'num'); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit }); used.add(got.toLowerCase()); }
-      else files.push({ name: rel, blob: r.blob, fit: r.fit });
-      done[c.id] = s; if (b) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
+      if (to && !num) {   // 같은 이름의 파일을 덮어쓰기 전에: 처음 한 번, 그리고 NAI 정보가 지워지거나 크기가 줄어드는 덮어쓰기는 답하기 전까지 물어요
+        const kinds = ['over', ...(src && src.meta && (!keep || r.lost) ? ['nai'] : []), ...(O.k < 1 || (r.fit && r.fit.k < 1) ? ['small'] : [])];
+        if (kinds.some(x => !okd.has(x)) && await fileThere(to, rel)) {
+          if (quiet) { stop = 'ask'; break; }   // 바로 저장은 묻지 않아요: 손으로 저장할 때 물어요
+          const a = await askOver(t ? t.name : '', rel.split('/').pop(), kinds, r, list.length - i - 1);
+          if (!a) { stop = 'cancel'; break; }
+          if (a === 'num') num = true;
+          else { kinds.forEach(x => okd.add(x)); const keepOk = a === 'always' ? kinds : kinds.filter(x => x === 'over'); if (keepOk.some(x => !(saveOpt().overOk || []).includes(x))) settings.set('imgSave', { ...saveOpt(), overOk: [...new Set([...(saveOpt().overOk || []), ...keepOk])] }); }   // 같은 이름 덮어쓰기는 한 번 답하면 다음부터 묻지 않아요
+        }
+      }
+      if (to) { const got = await writeInto(to, rel, r.blob, !num); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit, lost: r.lost }); used.add(got.toLowerCase()); }
+      else files.push({ name: rel, blob: r.blob, fit: r.fit, lost: r.lost });
+      done[c.id] = s; outs.push(c); if (b && many) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
     }
   } catch (e) { err = e; }
   if (b) b.done('');
+  if (!quiet) tellSkipped(skipped, '저장하');
+  else if (skipped.length) { skipped.forEach(x => logErr('이미지 작업실', '바로 저장: ' + x)); autoStop = 'err'; }   // 바로 저장은 알림 없이 기록에만, 표시는 '쉬고 있어요'
   let ok = !err;
   if (!to && files.length && !err) ok = files.length === 1 ? await download(files[0].blob, files[0].name.split('/').pop()) : !!await saveFiles(files, fileSafe(state.project.name) + ' 그림판.zip');   // 폴더에 못 쓰는 브라우저: 내려받기
   if (to || ok) putSigs(Object.fromEntries(Object.entries(done)));   // 쓴 것만 '저장함'으로 (그사이 또 고쳤으면 그대로 ● 이에요)
-  busyN--; if (ok) autoStop = null; emit();
+  busyN--; if (ok && !stop && !skipped.length) autoStop = null; if (stop === 'ask') autoStop = 'ask'; emit();
   const nm = to ? (t ? t.name : '') : '', saved = Object.keys(done).length;
   if (err) {
     const gone = err && (err.name === 'NotFoundError' || /not ?found|no such|cannot find|os error 2|os error 3/i.test(String(err.message || err)));
-    const msg = (saved ? `그림 ${saved}장은 저장했지만 나머지는 저장하지 못했어요. ` : '그림을 저장하지 못했어요. ') + (gone ? `'${nm}' 폴더를 찾지 못했어요. 옮기거나 지웠다면 다시 골라 주세요.` : err.name === 'NotAllowedError' ? `'${nm}' 폴더에 쓸 허락이 없어요.` : `(${String(err.message || err).slice(0, 80)})`);
+    const why = String(err.message || err), msg = (saved ? `그림 ${saved}장은 저장했지만 나머지는 저장하지 못했어요. ` : '그림을 저장하지 못했어요. ') + (gone ? `'${nm}' 폴더를 찾지 못했어요. 옮기거나 지웠다면 다시 골라 주세요.` : err.name === 'NotAllowedError' ? `'${nm}' 폴더에 쓸 허락이 없어요.` : /[가-힣]/.test(why) ? why : `(${why.slice(0, 120)})`);   // 앱이 만든 안내 글은 자르지 않아요
     if (quiet) { autoStop = 'err'; emit(); }
     toast(msg, 'err', to ? again(() => saveCanvases(list)) : null);
     return false;
   }
-  if (!ok) return false;
-  if (quiet) return true;   // 자동 저장은 탭의 ●가 사라지는 것으로 알려요
-  const tail = naiTail(list, files, keep, n) + fitTail(files, O.cap) + (bumped ? ' 같은 이름이 있어서 번호를 붙였어요.' : '');
+  if (stop === 'cancel' && !files.length) return false;
+  if (!ok || !files.length) return false;
+  if (quiet) return !stop;   // 자동 저장은 탭의 ●가 사라지는 것으로 알려요
+  const tail = naiTail(outs, files, keep, n) + fitTail(files, O.cap) + (bumped ? ' 같은 이름이 있어서 번호를 붙였어요.' : '') + (stop === 'cancel' ? ' 나머지 그림판은 저장하지 않았어요.' : '');
   const what = files.length === 1 ? `그림 1장('${files[0].name.split('/').pop()}')을` : `그림 ${files.length}장을`;
   if (to) toast(`${what} '${nm}'에 저장했어요.` + tail);
-  else toast(`${what} 내려받기로 저장했어요.` + tail);
-  return true;
+  else toast(`${what} 내려받기로 저장했어요.` + dlWhere() + tail);
+  return !stop;
+}
+// 덮어쓰기 전에 묻는 창. kinds = 'over'(같은 이름) · 'nai'(NAI 정보가 지워져요) · 'small'(크기가 줄어요). more = 뒤에 남은 그림판 수
+// 결과 'over'(이번만 덮어쓰기, 같은 이름 덮어쓰기는 다음부터 안 물어요) | 'always'(이런 덮어쓰기는 다음부터 안 물어요) | 'num'(번호 붙여 새로) | null(취소)
+function askOver(folder, leaf, kinds, r, more) {
+  return new Promise(res => {
+    let out = null; const loss = kinds.filter(x => x !== 'over'), w = r && r.w, hh = r && r.h;
+    const ck = loss.length ? h('input', { type: 'checkbox', 'aria-label': '다음부터 이런 덮어쓰기는 묻지 않기' }) : null;
+    const lines = [h('p.dlg-text', null, `${folder ? `'${folder}' 폴더에 ` : ''}같은 이름의 파일이 벌써 있어요 ('${leaf}'). 덮어쓰면 그 파일은 되돌릴 수 없어요.`)];
+    if (kinds.includes('nai')) lines.push(h('p.dlg-text', null, '덮어쓰면 그 그림에 든 NAI 정보(프롬프트·설정)가 지워져요. 남기려면 번호를 붙여 새로 저장하거나, 그림 저장 설정에서 NAI 정보를 \'남기기\'로 바꿔 PNG로 저장해요.'));
+    if (kinds.includes('small')) lines.push(h('p.dlg-text', null, `크기를 줄인 그림${w && hh ? `(${w} × ${hh})` : ''}이 그 자리에 들어가요. 원래 크기의 그림은 남지 않아요.`));
+    if (more > 0) lines.push(h('p.dlg-text', null, `저장할 그림판이 ${more}개 더 있어요. 고른 것을 이번 저장의 나머지 그림판에도 써요.`));
+    lines.push(ck ? h('label.check', null, ck, '다음부터 이런 덮어쓰기는 묻지 않기') : h('p.dlg-text', null, '한 번 덮어쓰기를 고르면 다음부터 같은 이름은 묻지 않고 덮어써요. 그림 저장 설정의 \'같은 이름\'에서 바꿀 수 있어요.'));
+    dialog({ title: '원래 파일을 덮어쓸까요?', body: h('div.vid-form', null, ...lines), onClose: () => res(out), buttons: [
+      { label: '취소' },
+      { label: '번호 붙여 새로', primary: true, run: () => { out = 'num'; } },
+      { label: '덮어쓰기', danger: true, run: () => { out = ck && ck.checked ? 'always' : 'over'; } }] });
+  });
 }
 export const saveChanged = () => { const L = changedList(); if (!L.length) { toast(state.project.canvases.length ? `고친 그림판이 없어요. 모두 저장돼 있어요.${target() ? ` (저장할 곳: '${target().name}')` : ''}` : '열린 그림판이 없어요.'); return Promise.resolve(false); } return saveCanvases(L); };
 
@@ -184,7 +226,7 @@ async function autoRun() {
 export function unsavedChip() {
   const n = changedIds().size, k = fmtKeys(keysOf('file.saveChanged')), t = target();
   if (!n && !saving()) return null;
-  const stop = autoStop && autoOn() ? (autoStop === 'perm' ? ' 바로 저장이 폴더 허락을 기다려요. 한 번 눌러 주세요.' : ' 바로 저장을 쉬고 있어요. 눌러서 저장하면 다시 해요.') : '';
+  const stop = autoStop && autoOn() ? (autoStop === 'perm' ? ' 바로 저장이 폴더 허락을 기다려요. 한 번 눌러 주세요.' : autoStop === 'ask' ? ' 바로 저장이 덮어쓰기 확인을 기다려요. 한 번 눌러 주세요.' : ' 바로 저장을 쉬고 있어요. 눌러서 저장하면 다시 해요.') : '';
   return h('button.doc-unsaved', { title: `고친 뒤 저장하지 않은 그림판이에요. 눌러서 모두 저장해요${k ? ` (${k})` : ''}.${t ? ` 저장할 곳: '${t.name}'.` : ''}${stop}`, onclick: () => saveChanged() }, saving() ? '저장하는 중…' : `● 저장 안 한 그림판 ${n}${stop ? ' !' : ''}`);
 }
 

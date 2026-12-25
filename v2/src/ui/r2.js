@@ -18,7 +18,8 @@ import { APP_NAME_EN, NS } from '../core/brand.js';
 import { prepFields, prepKeep, deployPrep, deployItems, deployKinds, doneSize, sizeText, renameNotes, skipSame, estimate } from './r2prep.js';
 import { normPrep, prepBake, prepOver } from '../core/r2prep.js';
 
-const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
+import { mbText } from '../core/fitsize.js';   // 파일 크기 글은 앱 어디서나 같게 (용량 맞추기와 같은 MB 셈)
+const fmtSize = n => mbText(n || 0);
 const fmtDate = s => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const baseOf = k => k.split('/').pop(), dirOf = k => k.split('/').slice(0, -1).join('/');
 const say = e => (e && e.message) || 'R2와 이야기하지 못했어요.';

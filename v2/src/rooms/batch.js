@@ -9,6 +9,7 @@ import { settings } from '../core/settings.js';
 import { addCmd, keyName, keysOf } from '../core/cmd.js';
 import { mediaIn, usedIds } from '../core/library.js';
 import { stripMeta, saveFiles, canvasBlob, hasMeta, pngText, withPngText } from '../core/files.js';
+import { clearStealth } from '../core/files.js';   // 용량 맞추기: 숨은 정보는 한 번만 지워요
 import { runJob, charMask, upscale, check } from '../core/ai.js';
 import { ensurePacks, censorMask, censorCfg, lineArt, lineDialog } from '../ui/aitools.js';
 import { censorTabs, czFinish, isAuto, RV, czBusy, czRunning } from '../ui/czreview.js';
@@ -148,10 +149,11 @@ async function makeOne(o, R, m, job, say, cover, pre) {
   if (type === 'image/jpeg') { const d = mk(c.width, c.height), g = d.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, d.width, d.height); g.drawImage(c, 0, 0); c = d; }   // JPG는 투명이 없어서 흰 바탕
   // NAI 정보: 지우기면 투명도 끝 비트에 숨은 정보까지 지워요. 남기기면 투명도는 그대로, PNG면 글자 칸도 옮겨 담아요
   // 용량 맞추기를 켰으면 넘지 않을 때까지 화질 → 크기 차례로 줄여 다시 구워요 (PNG는 고른 대로 크기를 줄이거나 형식을 바꿔요)
-  let tx = null; const keepN = o.meta === 'keep', F = fitOf(o.cap);
+  let tx = null; const keepN = o.meta === 'keep', F = fitOf(o.cap), once = !keepN && !!fitMax(o.cap) && type !== 'image/jpeg';
+  if (once) { const d = mk(c.width, c.height); d.getContext('2d').drawImage(c, 0, 0); clearStealth(d); c = d; }   // 용량을 맞추며 여러 번 구울 때마다 지우지 않게, 굽기 전에 한 번만 지운 그림으로 (검수 66번)
   const enc = async (t, q, k) => {
     let cc = k < 1 ? resize(c, k) : c; if (t === 'image/jpeg' && type !== 'image/jpeg') cc = onWhite(cc);
-    let b = await canvasBlob(cc, t, q / 100, keepN); if (!b) throw new Error('그림을 만들지 못했어요 (너무 커요)');
+    let b = await canvasBlob(cc, t, q / 100, keepN || once); if (!b) throw new Error('그림을 만들지 못했어요 (너무 커요)');
     if (keepN && t === 'image/png') b = await withPngText(b, tx || (tx = await pngText(src)));
     return b;
   };

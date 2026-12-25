@@ -244,11 +244,11 @@ async function paintPv(x) {
   } catch (e) { if (tok === PV.seq) PV.cap.textContent = e.message || '미리 보지 못했어요.'; }
 }
 
-// '저장'의 용량 맞추기 칸. png = PNG로 나갈 수 있는지 (그때만 'PNG면' 칸이 나와요)
+// '저장'의 용량 맞추기 칸. png = PNG로 나갈 수 있는지 (그때만 'PNG가 넘을 때' 칸이 나와요)
 export function fitRows(x, png) {
   const F = fitOf(x.B.cap), set = patch => { x.B.cap = { ...F, ...patch }; x.keep(); x.update(); };
   return [h('label.batch-row', null, h('input', { type: 'checkbox', checked: F.on, 'data-k': 'cap.on', onchange: e => set({ on: e.target.checked }) }),
     h('span', null, h('b', null, '용량 맞추기'), h('small', null, F.on ? `JPG·WebP는 넘는 그림만 화질을 낮춰 맞추고, 화질 ${MIN_Q}으로도 넘으면 크기를 조금 줄여요. 넘는 파일은 만들지 않아요.` : '올리는 곳의 용량 제한에 맞춰요. 넘는 그림만 화질을 낮추거나 크기를 조금 줄여요.')),
     h('span.batch-ctl', null, h('input.num.batch-num', { type: 'number', min: 0.05, max: 500, step: 0.1, value: F.mb, disabled: !F.on, 'aria-label': '용량 (MB 이하)', 'data-k': 'cap.mb', onchange: e => set({ mb: Math.round(clamp(+e.target.value || F.mb, 0.05, 500) * 100) / 100 }) }), h('span', null, 'MB 이하'))),
-  F.on && png && x.row('PNG면', 'PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.', h('select.text', { 'aria-label': 'PNG가 넘을 때', 'data-k': 'cap.png', onchange: e => set({ png: e.target.value }) }, FIT_PNG.map(([v, t]) => h('option', { value: v, selected: F.png === v }, t))))].filter(Boolean);
+  F.on && png && x.row('PNG가 넘을 때', 'PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.', h('select.text', { 'aria-label': 'PNG가 넘을 때', 'data-k': 'cap.png', onchange: e => set({ png: e.target.value }) }, FIT_PNG.map(([v, t]) => h('option', { value: v, selected: F.png === v }, t))))].filter(Boolean);
 }

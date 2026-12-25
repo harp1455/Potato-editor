@@ -4,10 +4,10 @@
 import { h } from '../ui/dom.js';
 import { state, commit, canvasOf, newCanvas, addLayer, addMedia, uid, pendRec } from '../core/store.js';
 import { settings } from '../core/settings.js';
-import { download, saveFiles } from '../core/files.js';
+import { download, saveFiles, clearStealth } from '../core/files.js';
 import { toast, busy } from '../ui/overlay.js';
 import { readPsd, writePsd, isPsdName, blendOf, blendKey } from '../core/psd.js';
-import { flatten, keepRedo, bgOn, fixGroups, fileSafe, clipBase, exportGuard, importList } from './image.js';
+import { flatten, keepRedo, bgOn, fixGroups, fileSafe, clipBase, exportGuard, importList, originOf, dlWhere } from './image.js';
 
 export const isPsd = f => !!f && isPsdName(f.name);
 const baseName = n => String(n).replace(/\.[a-z0-9]+$/i, '');
@@ -107,22 +107,23 @@ function pickPsd() {
 }
 
 // ---- 내보내기 ----
-// 레이어 하나를 그림판 자리에 맞춰 구운 화소 (불투명도·섞는 법·클리핑은 빼고: 그것들은 PSD 값으로 따로 담아요). 그려진 곳만 잘라서 { left, top, w, h, data }
-async function bakeLayer(c, l) {
-  const cv = await flatten({ id: c.id, name: c.name, w: c.w, h: c.h, bg: 'transparent', layers: [{ ...l, opacity: 1, blend: '', clip: false, visible: true, group: undefined }] });
+// 레이어 하나를 그림판 자리에 맞춰 구운 화소 (불투명도·섞는 법·클리핑은 빼고: 그것들은 PSD 값으로 따로 담아요). 그려진 곳만 잘라서 { left, top, w, h, data, n }
+// strip = NAI 정보 지우기: 투명도 끝 비트 등에 숨은 프롬프트를 지워요 (n = 지운 화소 수)
+async function bakeLayer(c, l, strip = false) {
+  const cv = await flatten({ id: c.id, name: c.name, w: c.w, h: c.h, bg: 'transparent', layers: [{ ...l, opacity: 1, blend: '', clip: false, visible: true, group: undefined }] }), n = strip ? clearStealth(cv) : 0;
   const W = c.w, H = c.h, d = cv.getContext('2d').getImageData(0, 0, W, H).data, a32 = new Uint32Array(d.buffer, d.byteOffset, W * H);
   let y0 = 0, y1 = H - 1, x0 = W, x1 = -1;
   const rowHas = y => { for (let i = y * W, e = i + W; i < e; i++) if (a32[i] >>> 24) return true; return false; };   // 화소 한 칸의 맨 윗바이트가 투명도 (작은 끝 먼저인 컴퓨터)
-  while (y0 < H && !rowHas(y0)) y0++; if (y0 >= H) return { left: 0, top: 0, w: 0, h: 0, data: null };
+  while (y0 < H && !rowHas(y0)) y0++; if (y0 >= H) return { left: 0, top: 0, w: 0, h: 0, data: null, n };
   while (y1 > y0 && !rowHas(y1)) y1--;
   for (let y = y0; y <= y1; y++) { const r = y * W; let x = 0; while (x < x0 && !(a32[r + x] >>> 24)) x++; x0 = Math.min(x0, x); x = W - 1; while (x > x1 && !(a32[r + x] >>> 24)) x--; x1 = Math.max(x1, x); }
   const w = x1 - x0 + 1, hh = y1 - y0 + 1, out = new Uint8ClampedArray(w * hh * 4);
   for (let y = 0; y < hh; y++) out.set(d.subarray(((y0 + y) * W + x0) * 4, ((y0 + y) * W + x0 + w) * 4), y * w * 4);
-  return { left: x0, top: y0, w, h: hh, data: out };
+  return { left: x0, top: y0, w, h: hh, data: out, n };
 }
-// 그림판 하나 → { blob, adj(레이어로 담지 못한 보정 수) }. 시험에서도 써요
-export async function psdOf(c, onStep) {
-  const L = c.layers, out = [], lit = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1; let adj = c.adj ? 1 : 0, gid = null;
+// 그림판 하나 → { blob, adj(레이어로 담지 못한 보정 수), n(지운 숨은 정보 화소 수) }. strip = NAI 정보 지우기 (레이어마다와 합친 그림 모두). 시험에서도 써요
+export async function psdOf(c, onStep, strip = false) {
+  const L = c.layers, out = [], lit = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1; let adj = c.adj ? 1 : 0, gid = null, n = 0;
   if (!lit) throw new Error('이 컴퓨터에서는 PSD를 만들 수 없어요.');
   const shut = () => { if (gid) { const g = (c.groups || []).find(x => x.id === gid) || {}; out.push({ kind: 'open', name: g.name || '묶음', opacity: g.op != null && g.op < 1 ? Math.max(0, g.op) * 255 : 255, visible: true, shut: (settings.get('layerFold') || []).includes(gid) }); gid = null; } };
   if (bgOn(c)) { const t = mkCv(c.w, c.h), g = t.getContext('2d'); g.fillStyle = c.bg; g.fillRect(0, 0, c.w, c.h); out.push({ kind: 'layer', name: '바탕색', left: 0, top: 0, w: c.w, h: c.h, data: g.getImageData(0, 0, c.w, c.h).data, opacity: 255, visible: true }); }
@@ -131,34 +132,39 @@ export async function psdOf(c, onStep) {
     if (l.adjLayer) { adj++; continue; }   // 보정 레이어는 화소가 없어요: 합친 그림에만 들어가요
     const g = l.group && (c.groups || []).some(x => x.id === l.group) ? l.group : null;
     if (g !== gid) { shut(); if (g) { out.push({ kind: 'end' }); gid = g; } }
-    out.push({ kind: 'layer', name: l.name || `레이어 ${i + 1}`, ...await bakeLayer(c, l), opacity: Math.round((l.opacity == null ? 1 : l.opacity) * 255), visible: l.visible !== false, clip: !!clipBase(L, i), blend: blendKey(l.blend), locked: !!l.locked, lockA: !!l.lockA });
+    const px = await bakeLayer(c, l, strip); n += px.n;
+    out.push({ kind: 'layer', name: l.name || `레이어 ${i + 1}`, ...px, opacity: Math.round((l.opacity == null ? 1 : l.opacity) * 255), visible: l.visible !== false, clip: !!clipBase(L, i), blend: blendKey(l.blend), locked: !!l.locked, lockA: !!l.lockA });
     await tick();
   }
   shut();
-  const flat = await flatten(c), parts = writePsd({ w: c.w, h: c.h, layers: out, composite: flat.getContext('2d').getImageData(0, 0, c.w, c.h).data });
-  return { blob: new Blob(parts, { type: 'image/vnd.adobe.photoshop' }), adj };
+  const flat = await flatten(c); if (strip) n += clearStealth(flat);
+  const parts = writePsd({ w: c.w, h: c.h, layers: out, composite: flat.getContext('2d').getImageData(0, 0, c.w, c.h).data });
+  return { blob: new Blob(parts, { type: 'image/vnd.adobe.photoshop' }), adj, n };
 }
-// list = 내보낼 그림판들 (없으면 지금 그림판). 한 장이면 파일 하나, 여러 장이면 고른 폴더나 ZIP
-export async function exportPsd(list) {
+// list = 내보낼 그림판들 (없으면 지금 그림판). 한 장이면 파일 하나, 여러 장이면 고른 폴더나 ZIP.
+// meta = NAI 정보 'strip' | 'keep' (없으면 그림판 내보내기의 마지막 선택, 처음에는 지우기)
+export async function exportPsd(list, meta) {
+  const strip = (meta || (settings.get('meta') === 'keep' ? 'keep' : 'strip')) !== 'keep';
   list = (Array.isArray(list) && list.length ? list : [canvasOf()]).filter(Boolean); if (!list.length) { toast('열린 그림판이 없어요.'); return false; }
   if (exportGuard.ask && !await exportGuard.ask(list)) return false;
-  const b = busy('PSD를 만드는 중이에요.'), files = []; let adj = 0;
+  const b = busy('PSD를 만드는 중이에요.'), files = []; let adj = 0, n = 0;
   try {
     for (const [i, c] of list.entries()) {
-      const say = list.length > 1 ? ` (그림판 ${i + 1} / ${list.length})` : '', r = await psdOf(c, (k, n) => b.set(`PSD를 만드는 중이에요. 레이어 ${k + 1} / ${n}${say}`)); adj += r.adj;
+      const say = list.length > 1 ? ` (그림판 ${i + 1} / ${list.length})` : '', r = await psdOf(c, (k, m) => b.set(`PSD를 만드는 중이에요. 레이어 ${k + 1} / ${m}${say}`), strip); adj += r.adj; n += r.n;
       let name = fileSafe(c.name) + '.psd', k = 2; while (files.some(f => f.name.toLowerCase() === name.toLowerCase())) name = `${fileSafe(c.name)}(${k++}).psd`;
       files.push({ name, blob: r.blob });
     }
   } catch (e) { b.done(e && e.code === 'big' ? 'PSD로 담기에는 그림이 너무 커요. 그림판 크기나 레이어 수를 줄여 주세요.' : `PSD를 만들지 못했어요. (${String((e && e.message) || e).slice(0, 80)})`, 'err'); return false; }
   b.done('');
-  const tail = adj ? ' 보정 레이어와 전체 보정은 레이어로 담지 못해서 미리보기 그림에만 들어 있어요.' : '';
-  if (files.length === 1) { if (!await download(files[0].blob, files[0].name)) return false; toast(`'${files[0].name}'로 내보냈어요. 포토샵·클립 스튜디오 같은 프로그램에서 레이어째 열려요.` + tail); return true; }
+  const nai = strip ? (n || list.some(c => (originOf(c) || {}).meta) ? ' NAI 정보는 지웠어요.' : '') : list.some(c => (originOf(c) || {}).meta) ? ' PSD에는 프롬프트 글 칸이 담기지 않아요.' : '';
+  const tail = nai + (adj ? ' 보정 레이어와 전체 보정은 레이어로 담지 못해서 미리보기 그림에만 들어 있어요.' : '');
+  if (files.length === 1) { if (!await download(files[0].blob, files[0].name)) return false; toast(`'${files[0].name}'로 내보냈어요.${dlWhere()} 포토샵·클립 스튜디오 같은 프로그램에서 레이어째 열려요.` + tail); return true; }
   const r = await saveFiles(files, fileSafe(state.project.name) + ' PSD.zip'); if (!r) return false;
-  toast((r === 'dir' ? `PSD ${files.length}개를 고른 폴더에 저장했어요.` : `PSD ${files.length}개를 ZIP으로 묶어 저장했어요.`) + tail); return true;
+  toast((r === 'dir' ? `PSD ${files.length}개를 고른 폴더에 저장했어요.` : `PSD ${files.length}개를 ZIP으로 묶어 저장했어요.` + dlWhere()) + tail); return true;
 }
-// 내보내기 창에 넣는 줄: 고른 범위 그대로 PSD로 (창은 닫아요)
-export const psdRow = getList => h('div.field', null, h('span.field-name.w', { style: 'min-width:58px' }, 'PSD'),
-  h('button.btn.small', { title: '레이어를 합치지 않고 그대로 담아요. 포토샵·클립 스튜디오 같은 프로그램에서 이어서 고칠 수 있어요. 위의 형식·크기·화질과는 상관없이 원래 크기로 만들어요.', onclick: e => { const list = getList(), d = e.target.closest('.dlg'), x = d && [...d.querySelectorAll('button')].find(n => n.textContent === '취소'); if (x) x.click(); exportPsd(list); } }, '레이어째 PSD로 내보내기'));
+// 내보내기 창에 넣는 줄: 고른 범위 그대로 PSD로 (창은 닫아요). getMeta() = 창의 NAI 정보 칸 ('strip'이면 숨은 프롬프트도 지워요)
+export const psdRow = (getList, getMeta) => h('div.field', null, h('span.field-name.w', { style: 'min-width:58px' }, 'PSD'),
+  h('button.btn.small', { title: '레이어를 합치지 않고 그대로 담아요. 포토샵·클립 스튜디오 같은 프로그램에서 이어서 고칠 수 있어요. 위의 형식·크기·화질과는 상관없이 원래 크기로 만들고, NAI 정보 칸은 따라요.', onclick: e => { const list = getList(), meta = getMeta && getMeta(), d = e.target.closest('.dlg'), x = d && [...d.querySelectorAll('button')].find(n => n.textContent === '취소'); if (x) x.click(); exportPsd(list, meta); } }, '레이어째 PSD로 내보내기'));
 // 명령은 image.js가 파일 메뉴의 내보내기 명령들 바로 뒤에 올려요 (메뉴 차례가 등록 차례라서)
 export function psdCmds(addCmd) {
   const inImage = () => settings.get('room') === 'image';

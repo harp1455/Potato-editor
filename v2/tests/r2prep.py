@@ -121,7 +121,7 @@ def main():
         check('움직이는 그림' in page.inner_text('.r2-dep [data-k="prepNote"]') and '.webp' in page.inner_text('.r2-dep [data-k="prepNote"]'), '움직이는 그림은 그대로이고 확장자가 바뀐다고 알려요')
         page.click('[data-act="go"]'); page.wait_for_selector('.r2-rowi[data-key="PP/01.png"]')
         page.wait_for_function("(document.querySelector('[data-k=prepSize]')?.textContent || '').includes('준비 뒤')")
-        size = page.inner_text('[data-k=prepSize]'); mb = [float(x) for x in re.findall(r'약 ([\d.]+) (?:MB|KB|B)', size)]
+        size = page.inner_text('[data-k=prepSize]'); mb = [float(x) for x in re.findall(r'약 ([\d.]+) ?(?:GB|MB|KB|B)', size)]
         check('→' in size and len(mb) == 2, f'올릴 그림 크기를 준비 전·뒤로 어림해 보여 줘요 ({size})')
         title = lambda k: page.get_attribute(f'.r2-rowi[data-key="{k}"]', 'title') or ''
         check(page.get_attribute('.r2-rowi[data-key="PP/07.png"]', 'data-state') == 'hold' and '형식을 바꾸면 이름이 같아지는 파일이 있어요 (07.webp)' in title('PP/07.png'), 'WebP로 바꾸면 이름이 겹치는 그림은 보류하고, 원래 이름인 07.webp가 자리를 지켜요')
