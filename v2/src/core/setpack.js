@@ -1,14 +1,15 @@
 // 백업에 함께 넣는 설정 묶음 (검수 15): 설정, 이미지 코드 표, 영상 자막 번역 설정, 내 필터(.cube) 그림, 내 흰칠 모델.
 // '모든 작업 백업'과 자동 백업(따로 '포테 설정 … [settings].zip')에 들어가요. 되살릴 때는 '백업 들여오기'에서 물어본 뒤 되살려요.
 // 비밀은 넣지 않아요: 제미나이 키(apiKey)는 빼고, R2 열쇠는 원래 설정에 없어요(이 PC의 보안 저장소). 이 PC에만 맞는 값
-// (AI 팩 폴더, 자동 백업 폴더, 성인 확인)과 파일을 함께 넣지 않는 목록(받은 글꼴, 내 리깅 모델)도 빼요
+// (AI 팩 폴더, 자동 백업 폴더, 성인 확인, 키를 어디에 둘지 고른 것, 금고의 옛 키를 지울 표시)과 파일을 함께 넣지 않는 목록(받은 글꼴, 내 리깅 모델)도 빼요.
+// 키를 어디에 둘지('이 창에만 기억')는 이 PC에서 고른 보안 선택이라, 다른 PC의 백업이 바꾸면 이 창에만 두던 키가 브라우저에 적히거나 저장해 둔 키가 지워져요
 import { settings } from './settings.js';
 import { idb } from './store.js';
 import { NS } from './brand.js';
 
 export const SET_DIR = 'pote-settings/';
 const JSON_NAME = SET_DIR + 'settings.json';
-const SKIP = new Set(['apiKey', '__at', 'packDir', 'autoBackup', 'updSeen', 'adult', 'adultAt', 'askedAdult', 'czMine', 'czMineAt', 'myFonts', 'localFonts', 'myModels']);
+const SKIP = new Set(['apiKey', '__at', 'packDir', 'autoBackup', 'updSeen', 'adult', 'adultAt', 'askedAdult', 'czMine', 'czMineAt', 'myFonts', 'localFonts', 'myModels', 'keyKeep', 'geminiKeyDrop']);
 export const keepOut = k => SKIP.has(k) || /secret|token|password|apikey/i.test(k);
 const LOCAL = k => k === NS + '.codes' || k.startsWith(NS + '.codes.') || k === NS + 'VsCfg';
 const MINE = ['det', 'segN', 'segM'];
@@ -70,7 +71,8 @@ export function packChanges(pk) {
 // 되살리기. putMine(list) = 내 흰칠 모델 넣기 (ui/czlearn.js). 결과 { settings: 바뀐 칸 수, tables: 넣거나 바꾼 코드 표 수, mine: 모델 수, fail: 못 적은 수 }
 export async function applyPack(pk, putMine) {
   const j = pk.json || {}, r = { settings: 0, tables: 0, mine: 0, fail: 0 };
-  r.settings = settings.adopt(Object.fromEntries(Object.entries(j.settings || {}).filter(([k]) => !keepOut(k)))).length;
+  // 사용자가 되살리기를 골랐으니 이번 실행에서 바꾼 칸도 백업 값으로 바꿔요. 자주 바뀌는 화면 자리 값(지금 연 작업실 등)만 이번에 바꿨으면 그대로 둬요
+  r.settings = settings.adopt(Object.fromEntries(Object.entries(j.settings || {}).filter(([k]) => !keepOut(k))), k => !BUSY.test(k)).length;
   // 코드 표: 이 PC에 없는 표는 넣고, 같은 표가 있으면 백업 것이 더 새것일 때만 바꿔요 (바꾸기 전 것은 되돌리기 한 벌로 남겨요)
   const L = j.local || {}, idx = NS + '.codes';
   const theirs = (() => { try { return JSON.parse(L[idx] || '[]') || []; } catch (_) { return []; } })(), ours = readJ(idx) || [];

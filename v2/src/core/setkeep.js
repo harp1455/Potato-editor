@@ -38,13 +38,14 @@ export async function beforeClose(ms = 3500) {
 }
 
 // 설치판: 닫기 전에 lib.rs가 'pote-before-close'를 보내요. 다 적은 뒤 'close_ready'로 닫아요.
-// 듣기를 붙인 다음에야 'close_guard'로 '닫기 전에 알려 주세요'라고 해요 (못 붙였으면 예전처럼 바로 닫혀요)
-export function guardClose() {
+// 듣기를 붙인 다음에야 'close_guard'로 '닫기 전에 알려 주세요'라고 해요 (못 붙였으면 예전처럼 바로 닫혀요). onClosing = 저장하는 동안 보여 줄 것 (main.js의 알림)
+export function guardClose(onClosing) {
   const T = typeof window !== 'undefined' ? window.__TAURI__ : null;
   if (!T || !T.event || !T.event.listen || !T.core || !T.core.invoke) return;
   let going = false;
   T.event.listen('pote-before-close', async () => {
     if (going) return; going = true;
+    try { if (onClosing) onClosing(); } catch (_) { /* 못 보여도 닫아요 */ }
     try { await beforeClose(); } finally { T.core.invoke('close_ready').catch(() => {}); }
   }).then(() => T.core.invoke('close_guard')).catch(() => { /* 예전 앱 껍데기: 바로 닫혀요 */ });
 }

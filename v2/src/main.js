@@ -1112,8 +1112,8 @@ async function start() {
   setTellHandler(t => toast(t));   // 컷·영상 작업실의 되돌리기가 알릴 것 (다른 작업실에서 한 일이라 여기서는 안 되돌리는 것 등)
   let warned = false; setOtherTabHandler(k => { if (k === 'reloaded') toast('다른 탭에서 고친 내용을 불러왔어요.'); else if (!warned) { warned = true; toast('이 작업이 다른 탭에도 열려 있어요. 한쪽에서 고치면 다른 쪽이 그 내용을 따라가요. 두 탭에서 동시에 고치지는 마세요.'); } });
   loadMyFonts();   // 받아 둔 글꼴(글꼴 모음)을 글꼴 목록에 올려요. 파일은 쓸 때 읽어요
-  settings.onFail(() => idb.get('blobs', 'settings:failTold').catch(() => 0).then(t => { if (Date.now() - (+t || 0) < 20 * 36e5) return; idb.put('blobs', 'settings:failTold', Date.now()).catch(() => {}); toast('설정 칸이 꽉 차서 설정을 그곳에 적지 못했어요. 대신 다른 저장 공간에 한 벌 적어 두어서 다시 켜도 그대로예요. 설정 칸을 비우면 제자리에 다시 적어요.', 'err', { label: '설정 칸 보기', run: () => import('./ui/lsview.js').then(f => f.openStoreView()) }); }));   // 하루에 한 번만 (켤 때마다 되풀이하지 않게, 검수 55)
-  guardClose();   // 설치판: 창을 닫기 전에 설정·기록·작업을 다 적어요 (검수 122)
+  settings.onFail(() => idb.get('blobs', 'settings:failTold').catch(() => 0).then(t => { if (Date.now() - (+t || 0) < 20 * 36e5) return; idb.put('blobs', 'settings:failTold', Date.now()).catch(() => {}); toast('설정 칸이 꽉 차서 설정을 그곳에 적지 못했어요. 대신 다른 저장 공간에 한 벌 적어 두어서 다시 켜도 그대로예요.' + (keyPlace().where === 'plain' && geminiKey() && settings.unsaved('apiKey') ? ' 다만 제미나이 키는 그곳에 적지 않아서, 다시 켜면 키를 다시 넣어야 해요.' : '') + ' 설정 칸을 비우면 제자리에 다시 적어요.', 'err', { label: '설정 칸 보기', run: () => import('./ui/lsview.js').then(f => f.openStoreView()) }); }));   // 하루에 한 번만 (켤 때마다 되풀이하지 않게, 검수 55)
+  guardClose(() => toast('설정과 작업을 저장하고 닫는 중이에요. 잠깐만 기다려 주세요.'));   // 설치판: 창을 닫기 전에 설정·기록·작업을 다 적어요. 그동안 아무 표시가 없으면 한 번 더 눌러 저장 중에 닫히니 알려요 (검수 122)
   const bootErr = await boot(); tidyMedia().catch(() => {}); setTimeout(() => gcBlobs().catch(() => {}), 8000);   // 켤 때 저장 공간 정리: 보관함에서 뺀 그림처럼 어디에도 안 쓰는 조각을 지워요
   loadRecent(); addEventListener('visibilitychange', () => { if (document.hidden) thumbNow(); });   // 창을 내릴 때 작업 목록 미리보기를 새로
   if (bootErr) setTimeout(() => toast('마지막 작업을 열지 못해서 새 작업으로 시작했어요. 파일 메뉴의 작업 목록에서 다시 열어 볼 수 있어요. (' + bootErr + ')', 'err'), 300);   // 작업을 열 때 안 쓰는 그림을 치워요
