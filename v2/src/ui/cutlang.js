@@ -4,7 +4,7 @@ import { settings } from '../core/settings.js';
 import { state } from '../core/store.js';
 import { saveFiles } from '../core/files.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
-import { SRC, LANGS, nameKo, viewOf, langsIn, langCount, switchAll, clearLang, srcText, isMine, isOld, crowd } from '../core/langs.js';
+import { SRC, LANGS, nameKo, viewOf, langsIn, langCount, switchAll, clearLang, srcText, isMine, isOld, crowd, resettle } from '../core/langs.js';
 
 export const viewNow = K => viewOf(K.pages());
 // 보는 말 바꾸기: 모든 페이지가 함께 바뀌고, 되돌리기 한 번이에요
@@ -69,10 +69,14 @@ export function langExport(K) {
   const sel = (label, k, opts, num) => h('label.field', null, h('span.field-name.w', null, label), h('select.text', { 'aria-label': label, onchange: ev => { O[k] = num ? +ev.target.value : ev.target.value; } }, opts.map(([v, t]) => h('option', { value: v, selected: String(O[k]) === String(v) }, t))));
   const line = c => { const { n, all: a, old } = langCount(P, c), left = a - n - old, why = [old ? `원문이 바뀐 ${old}개는 옛 번역으로` : '', left > 0 ? `나머지 ${left}개는 원문으로` : ''].filter(Boolean); return h('label.check', null, h('input', { type: 'checkbox', checked: pick.has(c), 'aria-label': nameKo(c) + ' 내보내기', onchange: ev => { if (ev.target.checked) pick.add(c); else pick.delete(c); } }), nameKo(c) + (c === SRC ? '' : ` · 번역 ${n} / ${a}` + (why.length ? ` (${why.join(', ')} 나가요)` : ''))); };
   const crowded = langCrowd(K, have);   // 번역해서 커진 말풍선이 겹치거나 컷 밖으로 나간 곳을 미리 알려요
-  dialog({ title: '언어별로 한꺼번에 내보내기', body: h('div.vid-form', null,
+  // 자리 다시 잡기: 그 언어들의 말풍선만 원문 자리를 기준으로 겹치지 않는 가까운 자리로 옮겨요 (원문은 그대로, 되돌리기 한 번)
+  const fixAll = () => { K.flush(); const n = crowded.reduce((s, [c]) => s + resettle(K.pages(), c, K.fit), 0); if (n) K.commit(`${crowded.map(([c]) => nameKo(c)).join(' · ')} 말풍선 자리 다시 잡기`); d.close(); langExport(K); const left = langCrowd(K, have);
+    toast(n ? `말풍선 ${n}개의 자리를 다시 잡았어요. 원문 자리는 그대로예요. 마음에 안 들면 Ctrl+Z로 되돌려요.` + (left.length ? ' 컷이 좁아서 아직 겹치는 곳은 창에 남아 있어요.' : '') : '더 옮길 자리가 없어요. 컷이 좁으면 그 언어로 보며 말풍선 크기·글자 크기를 줄여 주세요.'); };
+  const d = dialog({ title: '언어별로 한꺼번에 내보내기', body: h('div.vid-form', null,
     h('p.dlg-text', null, `고른 언어마다 폴더를 따로 만들어 모든 페이지(${P.length}쪽)를 저장해요. 번역이 없는 대사는 원문으로 나가요.` + (have.length ? '' : ' 아직 번역한 언어가 없어서 원문만 있어요. 대사 번역이나 보는 언어에서 다른 언어로 직접 써 보세요.')),
     h('div.vid-form', { role: 'group', 'aria-label': '내보낼 언어' }, all.map(line)),
-    crowded.length ? h('p.panel-note.lang-crowd', { role: 'status' }, '번역해서 커진 말풍선이 서로 겹치거나, 꼬리가 다른 말풍선에 닿거나, 컷 밖으로 나가는 곳이 있어요: ' + crowded.map(([c, n, where]) => `${nameKo(c)} ${n}곳 (${where.slice(0, 4).join(', ')}${where.length > 4 ? ' 등' : ''})`).join(' · ') + '. 보는 언어를 그 언어로 바꿔 말풍선 크기·자리를 고친 뒤 내보내면 깔끔해요. 그 언어에서 옮긴 자리는 그 언어에만 남아요.') : '',
+    crowded.length ? [h('p.panel-note.lang-crowd', { role: 'status' }, '번역해서 커진 말풍선이 서로 겹치거나, 꼬리가 다른 말풍선에 닿거나, 컷 밖으로 나가는 곳이 있어요: ' + crowded.map(([c, n, where]) => `${nameKo(c)} ${n}곳 (${where.slice(0, 4).join(', ')}${where.length > 4 ? ' 등' : ''})`).join(' · ') + '. 자리 다시 잡기를 누르거나, 보는 언어를 그 언어로 바꿔 말풍선 크기·자리를 고친 뒤 내보내면 깔끔해요. 그 언어에서 옮긴 자리는 그 언어에만 남아요.'),
+      h('div.btn-row', null, h('button.btn.small', { title: '그 언어의 말풍선만 겹치지 않는 가까운 자리로 옮겨요. 원문 자리는 그대로예요', onclick: fixAll }, '자리 다시 잡기'))] : '',
     h('div.field-row', null, sel('파일', 'fmt', [['png', 'PNG (가장 깨끗함)'], ['jpeg', 'JPG (작은 용량)'], ['webp', 'WebP']]), sel('크기', 'k', [[1, '그대로'], [2, '2배'], [0.5, '절반']], true)),
     h('label.field', { title: '웹툰처럼 긴 페이지를 이 높이마다 잘라 여러 장으로 저장해요. 0이면 자르지 않아요.' }, h('span.field-name.w', null, '세로로 자르기'), h('input.num', { type: 'number', min: 0, step: 100, value: O.cut, 'aria-label': '세로로 자르기', oninput: ev => { O.cut = Math.max(0, Math.round(parseFloat(ev.target.value) || 0)); } })),
     K.hasCover(P) ? sel('가리기', 'cover', [['cover', '가린 판 (공개용)'], ['raw', '원본 판 (가리기·자동 흰칠을 빼고)'], ['both', '둘 다 (가림·원본 폴더로 나눠서)']]) : ''),

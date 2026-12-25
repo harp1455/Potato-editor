@@ -611,7 +611,7 @@ function vsRenderLeft() {
       <p class="muted small" style="margin:2px 0 0">구간은 '분:초'로 적어요. 비워 두면 영상 전체예요. 먼저 몇 분만 해 보고 전체를 돌리면 좋아요.</p></div>
     <div class="sec"><h3>② 번역</h3>
       <div class="row"><span class="l">원문</span><select data-f="src" ${B}>${opt(VS_SRC, vsCfg.src)}</select></div>
-      <div class="row"><span class="l">번역할 말</span><select data-f="dst" ${B}>${opt(VS_DST, vsCfg.dst)}</select></div>
+      <div class="row"><span class="l">번역할 언어</span><select data-f="dst" ${B}>${opt(VS_DST, vsCfg.dst)}</select></div>
       <div class="row"><span class="l">읽기 모델</span><select data-f="readModel" ${B}>${mopt(vsCfg.readModel)}</select></div>${mprice('readModel')}
       <div class="row"><span class="l">번역 모델</span><select data-f="trModel" ${B}>${mopt(vsCfg.trModel)}</select></div>${mprice('trModel')}
       ${mnote}<p class="muted small" style="margin:2px 0 4px">읽기는 자막 조각 그림에서 글자를 옮겨 적는 일이라 Gemini 3.8 Flash로 충분하고, 번역도 Gemini 3.8 Flash면 자연스러워요. 더 매끄러운 번역이 필요하면 값이 더 드는 Gemini 4 Carbon을 골라요. 금액은 오늘 요금표로 어림한 값이에요.</p>

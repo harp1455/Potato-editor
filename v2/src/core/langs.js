@@ -3,7 +3,8 @@
 //  - e.tv = 지금 e.text가 어느 말인지 ('src' = 원문, 없으면 원문). e.tr = { src: 원문, ja: …, en: … } 지금 안 보이는 말들
 //  - e.trf = 1: 그 말 번역이 아직 없어서 원문을 빌려 보여 주는 중 (안 고치고 떠나면 번역으로 남기지 않아요)
 //  - e.trb = { 말: [넓이, 높이, 가운데 x, 가운데 y, 꼬리 끝 x, 꼬리 끝 y] }: 말풍선은 말마다 크기와 자리를 따로 기억해요 (검수 22).
-//    자리는 지금 보이는 말풍선에서 떨어진 거리라서, 컷을 옮기거나 원문에서 옮기면 모든 언어가 같이 따라와요. [넓이, 높이]만 있으면 예전처럼 자리를 같이 써요
+//    자리는 지금 보이는 말풍선에서 떨어진 거리라서, 컷을 옮기거나 원문에서 옮기면 모든 언어가 같이 따라와요. [넓이, 높이]만 있으면 예전처럼 자리를 같이 써요.
+//    다른 언어로 보며 옮기거나(moveHere) 크기·꼬리를 바꾸면(holdHidden) 그 언어 자리만 바뀌어요
 //  - e.trs = { 말: 그 번역을 만들 때의 원문 }: 원문을 고친 뒤 남은 옛 번역을 알아봐요 (검수 11)
 //  - 페이지 pg.lv = 보는 말 (없으면 원문). 그림 속 글자 번역 덮개는 ln = 그 말이고, 다른 말로 볼 때는 pg.trOv에 넣어 둬요
 //  - 예전 작업(이런 칸이 하나도 없는 것)은 지금 대사가 원문이라 예전과 똑같이 열리고 그려져요
@@ -28,12 +29,21 @@ export const isOld = (e, L) => L !== SRC && !!(e.trs && e.trs[L] != null) && has
 const tidy = e => { for (const k of ['tr', 'trb', 'trs']) if (e[k] && !Object.keys(e[k]).length) delete e[k]; };
 // 말풍선의 자리 [넓이, 높이, 가운데 x, 가운데 y, 꼬리 끝 x, 꼬리 끝 y]. 반올림하지 않아서 오가도 자리가 밀리지 않아요
 const placeOf = e => [e.w, e.h, e.x + e.w / 2, e.y + e.h / 2, e.tx ?? null, e.ty ?? null];
+const boxOf = p => [p[2] - p[0] / 2, p[3] - p[1] / 2, p[0], p[1]];   // 자리 → 상자 [x, y, 넓이, 높이]
 const putPlace = (e, p) => { e.w = p[0]; e.h = p[1]; e.x = p[2] - p[0] / 2; e.y = p[3] - p[1] / 2; if (p[4] != null && e.tx != null) { e.tx = p[4]; e.ty = p[5]; } };
 // trb 한 칸(보이는 자리에서 떨어진 거리) ↔ 절대 자리
 const absOf = (r, live) => (r.length < 4 ? [r[0], r[1], ...live.slice(2)] : [r[0], r[1], live[2] + r[2], live[3] + r[3], live[4] == null ? null : live[4] + (r[4] || 0), live[5] == null ? null : live[5] + (r[5] || 0)]);
 const relOf = (p, live) => { const d = [p[2] - live[2], p[3] - live[3], p[4] == null || live[4] == null ? 0 : p[4] - live[4], p[5] == null || live[5] == null ? 0 : p[5] - live[5]].map(v => (Math.abs(v) < 1e-6 ? 0 : v)); return d.some(v => v) ? [p[0], p[1], ...d] : [p[0], p[1]]; };
 // 보이는 자리를 p로 바꾸고, 숨은 언어들의 자리는 제자리에 두어요
 function moveLive(e, p) { const trb = e.trb || {}, old = placeOf(e), A = {}; for (const k of Object.keys(trb)) A[k] = absOf(trb[k], old); putPlace(e, p); const now = placeOf(e); for (const k of Object.keys(A)) trb[k] = relOf(A[k], now); }
+// 다른 언어로 보는 중에 보이는 말풍선의 크기·꼬리를 바꿀 때(글자에 맞추기·대사 고치기·손잡이·꼬리 끌기) 숨은 언어 자리는 제자리에 두어요 (검수 22).
+// 바꾸기 전에 불러서 숨은 언어 자리를 절대 자리로 받아 두고, 돌려준 함수를 바꾼 뒤에 불러 새 자리에서 다시 재요. 원문으로 보거나 원문을 빌려 보여 주는 중이면 예전처럼 모든 언어가 따라와요
+export function holdHidden(e) {
+  if (!e || e.type !== 'bubble' || tvOf(e) === SRC || e.trf || !e.trb) return () => {};
+  const trb = e.trb, old = placeOf(e), A = {}; for (const k of Object.keys(trb)) A[k] = absOf(trb[k], old);
+  return () => { if (e.trb !== trb) return; const now = placeOf(e); for (const k of Object.keys(A)) if (trb[k]) trb[k] = relOf(A[k], now); };
+}
+export const pinHidden = (e, fn) => { const done = holdHidden(e), r = fn(); done(); return r; };
 // 다른 언어로 보는 중에 말풍선만 옮기면(컷은 빼고) 그 언어 자리만 옮겨요: 원문과 다른 언어 자리는 제자리에 두어요. 컷과 함께 옮기거나 원문을 빌려 보여 주는 말풍선이면 모든 언어가 같이 옮겨져요
 export function moveHere(list, dx, dy) {
   if ((!dx && !dy) || list.some(o => o.type === 'panel')) return;
@@ -89,17 +99,38 @@ export function settle(pg, e, was, fit, wasOf = new Map()) {
   const inside = (v, a, b, len) => (len > b - a ? a + (b - a - len) / 2 : Math.min(Math.max(v, a), b - len)), at = (x, y) => [inside(x, lo[0], hi[0], e.w), inside(y, lo[1], hi[1], e.h)];
   const pen = e.w * e.h * 0.15, clash = (x, y, o) => { const E = partsOf(e, x, y), O = partsOf(o); return meet(E, O) + (tipHit(tipOf(e, x, y), O) ? pen : 0) + (tipHit(tipOf(o), E) ? pen : 0); };
   const cost = ([x, y]) => others.reduce((s, o) => s + clash(x, y, o), 0), x0 = e.x, y0 = e.y, gap = m / 2;
-  const cand = [at(x0, y0)];
   const mid = o => { const b = o === e ? was : wasOf.get(o); return b ? [b[0] + b[2] / 2, b[1] + b[3] / 2] : [o.x + o.w / 2, o.y + o.h / 2]; }, me = mid(e);
-  for (const o of others) if (clash(...cand[0], o) > 0) {
-    const c = mid(o), t = tipOf(o), [bx, by] = cand[0]; cand.push(at(me[0] <= c[0] ? o.x - gap - e.w : o.x + o.w + gap, by), at(bx, me[1] <= c[1] ? o.y - gap - e.h : o.y + o.h + gap));
+  const near = ([bx, by]) => { const cand = [[bx, by]]; for (const o of others) if (clash(bx, by, o) > 0) {
+    const c = mid(o), t = tipOf(o); cand.push(at(me[0] <= c[0] ? o.x - gap - e.w : o.x + o.w + gap, by), at(bx, me[1] <= c[1] ? o.y - gap - e.h : o.y + o.h + gap));
     if (tipHit(t, partsOf(e, bx, by))) cand.push(at(me[0] <= c[0] ? t[0] - gap - e.w : t[0] + gap, by), at(bx, me[1] <= c[1] ? t[1] - gap - e.h : t[1] + gap));   // 다른 말풍선의 꼬리 끝도 비켜요
-  }   // 원문에서 위에 있던 것은 위로, 아래 있던 것은 아래로 비켜서 읽는 차례를 지켜요
-  const best = cand.map(c => [c, cost(c), Math.hypot(c[0] - x0, c[1] - y0)]).sort((a, b) => a[1] - b[1] || a[2] - b[2])[0][0];
+  } return cand; };   // 원문에서 위에 있던 것은 위로, 아래 있던 것은 아래로 비켜서 읽는 차례를 지켜요
+  const top = L => L.map(c => [c, cost(c), Math.hypot(c[0] - x0, c[1] - y0)]).sort((a, b) => a[1] - b[1] || a[2] - b[2])[0];
+  let pick = top(near(at(x0, y0)));
+  for (let k = 0; k < 3 && pick[1] > 0; k++) { const nx = top(near(pick[0])); if (!(nx[1] < pick[1])) break; pick = nx; }   // 한 번 비켜서 또 다른 것에 닿으면 그 자리에서 한 번 더 비켜요 (두 방향을 함께 비켜야 할 때)
+  const best = pick[0];
   if (Math.abs(best[0] - x0) < 0.5 && Math.abs(best[1] - y0) < 0.5) return changed;
   const p = placeOf(e), dx = best[0] - x0, dy = best[1] - y0, clip = (v, a, b) => Math.min(Math.max(v, a), b);
   p[2] += dx; p[3] += dy; if (p[4] != null) { const inPn = p[4] >= pn.x && p[4] <= pn.x + pn.w && p[5] >= pn.y && p[5] <= pn.y + pn.h; p[4] += dx; p[5] += dy; if (inPn) { p[4] = clip(p[4], pn.x, pn.x + pn.w); p[5] = clip(p[5], pn.y, pn.y + pn.h); } }   // 꼬리도 함께 옮겨요 (컷 안에 있던 꼬리 끝은 컷 안에서)
   moveLive(e, p); return true;
+}
+// 커진 말풍선 여럿의 자리를 한꺼번에 잡아요: 다 바꾼 뒤에(다른 말풍선도 새 크기일 때) 위에서 아래로, 읽는 차례대로. grown = [[말풍선, 커지기 전 상자 [x, y, 넓이, 높이]]]
+// 원문으로 보거나 원문을 빌려 보여 주는 말풍선, 크기·자리가 그대로인 말풍선은 빼요 (원문 자리는 그대로). 자리를 옮긴 말풍선 수
+export function settleAll(pg, grown, fit) {
+  const g = grown.filter(([e, was]) => e && was && pg.els.includes(e) && tvOf(e) !== SRC && !e.trf && !(was[0] === e.x && was[1] === e.y && was[2] === e.w && was[3] === e.h)), wasOf = new Map(pg.els.filter(o => o.type === 'bubble' && tvOf(o) !== SRC && !o.trf && o.trb && o.trb.src).map(o => [o, boxOf(absOf(o.trb.src, placeOf(o)))]));   // 다른 말풍선도 원문 자리를 '커지기 전'으로 봐요 (원문에서 겹쳐 있던 것만 일부러 겹친 것으로)
+  for (const [e, was] of g) wasOf.set(e, was);
+  return g.sort((a, b) => (a[1][1] + a[1][3] / 2) - (b[1][1] + b[1][3] / 2) || (a[1][0] + a[1][2] / 2) - (b[1][0] + b[1][2] / 2)).reduce((n, [e, was]) => n + (settle(pg, e, was, fit, wasOf) ? 1 : 0), 0);
+}
+// 이미 그 언어로 써 둔 말풍선의 자리 다시 잡기 (언어별 내보내기 창의 단추): 원문 자리를 커지기 전 상자로 보고 L 언어 자리만 다시 잡아요.
+// 원문 자리는 그대로이고, 보던 언어로 다시 돌아와요. 자리를 옮긴 말풍선 수
+export function resettle(pages, L, fit) {
+  let n = 0; if (!L || L === SRC) return 0;
+  for (const pg of pages || []) {
+    const back = pg.lv || SRC; if (back !== L) switchPage(pg, L, fit);
+    const grown = pg.els.filter(e => e.type === 'bubble' && tvOf(e) === L && !e.trf).map(e => [e, boxOf(e.trb && e.trb.src ? absOf(e.trb.src, placeOf(e)) : placeOf(e))]);
+    n += settleAll(pg, grown, fit);
+    if (back !== L) switchPage(pg, back, fit);
+  }
+  return n;
 }
 // 내보내기 전에 살펴볼 곳: 컷 밖으로 나간 말풍선, 서로 겹친 말풍선·글자. 이름표 모음 (원문과 견줘 새로 생긴 것만 알려요)
 export function crowd(pg) {
@@ -120,7 +151,7 @@ export function switchPage(pg, L, fit) {
   if (st[L]) { for (const { at, el } of st[L].sort((a, b) => a.at - b.at)) pg.els.splice(Math.min(at, pg.els.length), 0, el); n += st[L].length; delete st[L]; }
   if (Object.keys(st).length) pg.trOv = st; else delete pg.trOv;
   const grown = []; for (const e of pg.els) { const r = switchEl(e, L, fit); if (r) n++; if (Array.isArray(r)) grown.push([e, r]); }
-  if (L !== SRC) { const wasOf = new Map(grown); for (const [e, was] of grown.sort((a, b) => (a[1][1] + a[1][3] / 2) - (b[1][1] + b[1][3] / 2) || (a[1][0] + a[1][2] / 2) - (b[1][0] + b[1][2] / 2))) settle(pg, e, was, fit, wasOf); }   // 다 바꾼 뒤에(다른 말풍선도 새 크기일 때) 위에서 아래로, 읽는 차례대로 자리를 잡아요
+  if (L !== SRC) settleAll(pg, grown, fit);
   if (L === SRC) delete pg.lv; else pg.lv = L;
   return n;
 }
