@@ -5,6 +5,7 @@ C. 같은 그림 알림은 그림판을 가리지 않아요 (단추 말고는 �
    '보관함 것 쓰기'는 같은 이름의 탭을 만들지 않고, 고치지 않은 그림판에 ●를 붙이지 않아요. 명령 찾기에서 '글씨'·'글자 크기'로 설정을 찾아요
 D. MV 꾸미기 창 글은 해요체"""
 import base64
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 PAGE = 'file://' + str(HERE.parent.parent / 'dist' / 'v2' / 'index.html')
-S = Path('/home/claude/b17-samples')
+spec = importlib.util.spec_from_file_location('samples', HERE / 'samples.py'); samples = importlib.util.module_from_spec(spec); spec.loader.exec_module(samples)
 P = lambda page, js, a=None: page.evaluate(js, a)
 FAIL = []
 B64 = lambda b: base64.b64encode(b).decode()
@@ -174,7 +175,7 @@ def sB(pw):
 def sC(pw):
     print('C. 같은 그림 알림이 그림판을 가리지 않아요 (1280×720) · 보관함 것 쓰기 · 명령 찾기')
     br, page = start(pw, (1280, 720)); P(page, FAKE)
-    A1 = (S / 'char_A_01.png').read_bytes(); CP = (S / 'char_A_01 복사본.png').read_bytes()
+    A1 = CP = samples.char_png()   # 같은 그림 두 파일 (이름만 달라요)
     write_fs(page, '내 그림/char_A_01.png', A1); write_fs(page, '내 그림/char_A_01 복사본.png', CP)   # 두 파일을 연 폴더
     open_bytes(page, 'char_A_01.png', A1); page.wait_for_timeout(300); clear_toasts(page)
     open_bytes(page, 'char_A_01 복사본.png', CP); page.wait_for_selector('.toast >> text=보관함 것 쓰기'); page.wait_for_timeout(200)
