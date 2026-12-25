@@ -506,7 +506,7 @@ with sync_playwright() as pw:
     bl1 = px(240, 30); assert bl1[0] > 200 and bl1[2] < 80 and bl0[2] > 200, (bl0, bl1)   # 파랑 → 빨강
     sset('input[aria-label="필터 세기"]', 0); assert label() == '보정: 필터 세기' and P(page, A0 + ".lutA") == 0 and px(240, 30) == bl0
     rec(lambda: page.select_option('select[aria-label="필터 파일"]', '')); assert label() == '필터 파일 빼기' and not P(page, A0 + ".lut")
-    for f, msg in [(ONED, '1D 필터는 못 써요'), (BADC, '.cube 파일을 읽지 못했어요')]:
+    for f, msg in [(ONED, '쓸 수 없는 종류예요'), (BADC, '필터로 읽지 못했어요')]:   # 어려운 말(1D·3D LUT) 없이 (검수 93번)
         with page.expect_file_chooser() as fc: page.click('button >> text=.cube LUT 불러오기')
         fc.value.set_files(f); page.wait_for_selector('.toast >> text=' + msg)
     # 다른 그림 색에 맞추기 (Ctrl+Alt+M): 고르기 창에서 다른 그림판을 누르면 그 밝기·색 분위기로. 세기 0이면 원래대로

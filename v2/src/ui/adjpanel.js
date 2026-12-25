@@ -3,7 +3,7 @@
 import { h, drag, clamp } from './dom.js';
 import { state, commit, emit } from '../core/store.js';
 import { settings } from '../core/settings.js';
-import { run, canRun, cmd } from '../core/cmd.js';
+import { run, canRun, cmd, isApp } from '../core/cmd.js';
 import { drawSoon, adjQuick, putAdj, adjThumbSrc, adjBase } from '../rooms/image.js';
 import { CURVE0, curveAt, BANDS, CHS, LV0, curveKey, ST0, GRAIN0, histOf, glOk, cubeOf, lvSame, cuSame, hslSame } from '../rooms/adjfx.js';
 import { myLuts, useLut, forgetLut, matchMenu } from '../rooms/adjmore.js';
@@ -166,5 +166,5 @@ function cmBox(t, pre) {
 export function advBox(t, pre = '') {
   if (isCv(t) !== !!pre) pre = isCv(t) ? '전체 ' : '';
   return [toneBox(t, pre), hslBox(t, pre), fxBox(t, pre), lutBox(t, pre), cmBox(t, pre),
-    glOk() ? null : h('p.panel-note', { style: 'color:var(--bad)' }, '이 컴퓨터에서는 그래픽카드 계산(WebGL2)을 쓸 수 없어서 곡선·레벨의 채널별 값, 색깔별, 효과, 필터 파일, 색 맞추기가 그림에 안 보여요.')].filter(Boolean);   // 패널은 el.append로 붙여서 빈 칸(null)이 글자로 찍히지 않게
+    glOk() ? null : h('p.panel-note', { style: 'color:var(--bad)' }, `이 컴퓨터에서는 곡선·레벨의 채널별 값, 색깔별, 효과, 필터 파일, 색 맞추기를 쓸 수 없어서 그림에 안 보여요. ${isApp() ? '그래픽 드라이버를 업데이트해 보세요.' : '브라우저 설정에서 하드웨어 가속을 켜 보세요.'}`)].filter(Boolean);   // 패널은 el.append로 붙여서 빈 칸(null)이 글자로 찍히지 않게
 }
