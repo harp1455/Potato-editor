@@ -334,7 +334,7 @@ with sync_playwright() as pw:
     key('Control+z'); P(page, "(() => { %s.adj = { bright: 10 }; __potato.store.commit('보정: 밝기'); })()" % BASE); page.wait_for_timeout(100)
     v = undone_nudge('ArrowDown'); rec(lambda: P(page, "__potato.run('layer.adjToAll')")); redo_ok(v, '보정을 다른 그림판에')
     v = undone_nudge('ArrowLeft'); n = P(page, "__potato.state.project.canvases.length")
-    page.locator('.doc-tab').nth(n - 1).locator('button.icon-btn').click(); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === %d" % (n - 1)); assert P(page, "__potato.state.project.activeCanvas") == me; redo_ok(v, '다른 탭 지우기')
+    page.locator('.doc-tab').nth(n - 1).locator('button.icon-btn').click(); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function("__potato.state.project.canvases.length === %d" % (n - 1)); assert P(page, "__potato.state.project.activeCanvas") == me; redo_ok(v, '다른 탭 지우기')
     v = undone_nudge('ArrowUp'); mid = P(page, "__potato.state.project.media.find(m => !m.hidden).id"); rec(lambda: P(page, "__potato.image.openMedia('%s')" % mid))
     while P(page, "__potato.state.project.activeCanvas") != me: P(page, "__potato.run('canvas.prev')"); page.wait_for_timeout(80)
     redo_ok(v, '새 탭 열기')

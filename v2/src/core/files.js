@@ -65,10 +65,12 @@ export async function zipImages(f, dir = '', list = null) {
   for (const e of list || await zipList(f)) {
     const segs = e.name.split('/'), leaf = segs.pop();
     if (!IMG.test(leaf) || leaf.startsWith('._') || segs.includes('__MACOSX')) continue;
-    out.push({ file: new File([await e.blob()], leaf, { type: 'image/' + leaf.split('.').pop().toLowerCase().replace('jpg', 'jpeg') }), dir: [base, ...segs.filter(Boolean)].join('/') });
+    out.push({ file: new File([await e.blob()], leaf, { type: 'image/' + leaf.split('.').pop().toLowerCase().replace('jpg', 'jpeg') }), dir: [base, ...segs.filter(okSeg)].join('/') });   // '.'·'..' 폴더 이름은 버려요 (저장할 때 고른 폴더 밖을 가리키지 않게)
   }
   return out;
 }
+// 폴더 이름 한 칸으로 써도 되는지: 빈 칸과 '.'·'..'(지금 폴더·위 폴더라는 뜻)은 안 돼요
+export const okSeg = s => { const t = String(s || '').trim(); return !!t && t !== '.' && t !== '..'; };
 // 고르거나 놓은 [{ file, dir }]에서 ZIP은 풀고 작업 파일은 opener로 보내요 → 그림만 남은 [{ file, dir }] (숫자 차례)
 // 돌려준 목록의 .jobs = 열어 준 작업 파일 수, .bad = 풀지 못한 ZIP 수
 export async function expandItems(items) {
@@ -315,6 +317,8 @@ export async function download(blob, name) {
   catch (e) { toast('파일을 저장하지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
 }
 const safe = s => String(s).replace(/[\\:*?"<>|]/g, '_').trim() || '이름 없음';
+// '폴더/하위/이름.png' → 쓸 칸들. 빈 칸·'.'·'..'은 빼요 (ZIP·보관함에서 온 이상한 폴더 이름이 고른 폴더 밖을 가리키지 않게)
+const segsOf = rel => { const a = String(rel).split('/'), leaf = a.pop(); return [...a.filter(okSeg).map(safe), okSeg(leaf) ? safe(leaf) : '이름 없음']; };
 // 설치판에서 파일 쓰기: 큰 파일(백업 ZIP 등)은 16MB씩 이어 붙여 써서 몇 GB여도 메모리에 다 올리지 않아요 (쓰기 권한은 writeFile 하나로)
 async function writeBig(T, path, blob) {
   const CH = 16 << 20;
@@ -327,7 +331,7 @@ async function writeBig(T, path, blob) {
 // to = { path } (설치판에서 고른 폴더) 또는 { handle } (브라우저가 허락한 폴더). rel = '하위 폴더/이름.png'.
 // over = 같은 이름이 있으면 덮어쓰기 (아니면 이름 뒤에 (2), (3)…을 붙여 새로). 결과 = 실제로 쓴 이름 (rel 모양)
 export async function writeInto(to, rel, blob, over) {
-  const segs = String(rel).split('/').map(safe), leaf = segs.pop(), bump = n => leaf.replace(/(\.[^.]+)?$/, m => `(${n})${m}`);
+  const segs = segsOf(rel), leaf = segs.pop(), bump = n => leaf.replace(/(\.[^.]+)?$/, m => `(${n})${m}`);
   const T = to.path ? appApi() : null; let name = leaf, n = 2;
   if (T) {
     let sub = to.path; for (const s of segs) sub = await T.path.join(sub, s);
@@ -340,6 +344,15 @@ export async function writeInto(to, rel, blob, over) {
     const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(blob); await w.close();
   }
   return [...segs, name].join('/');
+}
+// 저장할 곳에 그 이름의 파일이 벌써 있는지 (덮어쓰기 전에 물어보려고). 하위 폴더가 아직 없으면 없는 거예요
+export async function fileThere(to, rel) {
+  const segs = segsOf(rel), leaf = segs.pop(), T = to.path ? appApi() : null;
+  try {
+    if (T) { let sub = to.path; for (const s of [...segs, leaf]) sub = await T.path.join(sub, s); return !!await T.fs.exists(sub); }
+    let dir = to.handle; for (const s of segs) dir = await dir.getDirectoryHandle(s);
+    await dir.getFileHandle(leaf); return true;
+  } catch (_) { return false; }   // 없거나(NotFound) 같은 이름의 폴더예요: 덮어쓰지 않아요
 }
 // 학습 자료 폴더 고르기: 설치판은 폴더 고르는 창, 브라우저는 폴더 허락. 결과 { to, leaf(고른 폴더 이름) } 또는 null(취소)
 export async function pickFolder(id, title) {
@@ -355,7 +368,7 @@ export async function saveFiles(files, zipName) {
     let dir = null; try { dir = await T.dialog.open({ directory: true, recursive: true, title: '저장할 폴더 고르기' }); } catch (_) { /* 아래에서 취소로 봄 */ }
     if (!dir) return false;
     for (const f of files) {
-      const segs = String(f.name).split('/').map(safe), leaf = segs.pop(); let sub = dir; for (const sg of segs) sub = await T.path.join(sub, sg);
+      const segs = segsOf(f.name), leaf = segs.pop(); let sub = dir; for (const sg of segs) sub = await T.path.join(sub, sg);
       if (sub !== dir) await T.fs.mkdir(sub, { recursive: true });
       let p = await T.path.join(sub, leaf), n = 2; while (await T.fs.exists(p)) p = await T.path.join(sub, leaf.replace(/(\.[^.]+)?$/, m => `(${n++})${m}`));
       await T.fs.writeFile(p, new Uint8Array(await f.blob.arrayBuffer()));
@@ -368,7 +381,7 @@ export async function saveFiles(files, zipName) {
     catch (e) { if (e && e.name === 'AbortError') return false; root = null; }
     if (root) {
       for (const f of files) {
-        const segs = f.name.split('/').map(safe), leaf = segs.pop(); let dir = root;
+        const segs = segsOf(f.name), leaf = segs.pop(); let dir = root;
         for (const s of segs) dir = await dir.getDirectoryHandle(s, { create: true });
         let name = leaf, n = 2;
         for (;;) { try { await dir.getFileHandle(name); name = leaf.replace(/(\.[^.]+)?$/, m => `(${n++})${m}`); } catch (_) { break; } }
@@ -379,7 +392,7 @@ export async function saveFiles(files, zipName) {
   }
   // 같은 이름이 둘이면 뒤의 것에 (2), (3)…을 붙여요 (풀 때 덮어쓰이지 않게)
   const used = new Set(), uniq = name => { let out = name, n = 2; while (used.has(out.toLowerCase())) out = name.replace(/(\.[^./]+)?$/, m => `(${n++})${m}`); used.add(out.toLowerCase()); return out; };
-  download(await makeZip(files.map(f => ({ name: uniq(f.name.split('/').map(safe).join('/')), blob: f.blob }))), zipName);
+  download(await makeZip(files.map(f => ({ name: uniq(segsOf(f.name).join('/')), blob: f.blob }))), zipName);
   return 'zip';
 }
 

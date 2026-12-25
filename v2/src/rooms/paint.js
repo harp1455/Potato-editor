@@ -7,6 +7,8 @@ import { fillMask, leaked } from '../core/fillmask.js';   // 흰칠 채우기의
 import { fillPlusOn, fillPlus } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
 import { symWrap, aidApi } from './rulers.js';   // 좌우 대칭·자
 import { xWants, xStroke, gradStops } from './paintx.js';   // 붓 종류·부드러운 지우개·여러 색 그라디언트
+import { tooBig } from '../core/fitsize.js';
+import { toast } from '../ui/overlay.js';
 
 export const PAINT_TOOLS = [
   { id: 'brush', title: '붓', key: 'P', icon: 'brush', hint: '끌어서 그려요. 그린 것은 그리기 레이어에 들어가요. Shift를 누르고 누르면 앞서 찍은 곳에서 곧은 선으로 이어져요. [ ]로 굵기를 바꾸고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
@@ -37,6 +39,7 @@ const pngFile = async (t, name) => new File([await new Promise(r => t.toBlob(r, 
 // 그릴 레이어: 고른 레이어가 그리기 레이어면 거기에, 아니면 바로 위의 그리기 레이어에, 그것도 없으면 그 위에 새로 만들어요.
 // 그림 레이어를 고른 채 칠하면 고른 레이어는 그대로예요 (자동 흰칠·AI 도구·지우기가 계속 그림을 다루게)
 async function target(c) {
+  if (tooBig(c.w, c.h)) { const e = new Error(`그림판이 너무 커서(${c.w} × ${c.h}) 그릴 수 없어요. 그림판 크기를 줄여 주세요.`); toast(e.message, 'err'); throw e; }   // 브라우저가 그릴 수 있는 크기를 넘으면 붓질이 말없이 사라져요
   const cur = layerOf(), ok = x => x && x.paint && !x.locked && x.visible;
   const above = cur ? c.layers[c.layers.indexOf(cur) + 1] : c.layers[c.layers.length - 1], got = ok(cur) ? cur : ok(above) ? above : null;
   if (got && await cover(c, got)) return got;

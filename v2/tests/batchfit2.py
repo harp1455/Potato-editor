@@ -55,7 +55,7 @@ def s1(pw):
       let c = ''; try { await F.fitEncode(enc, 'image/webp', 90, { max: 0, w, h: hh }); c = 'made'; } catch (e) { c = (e.why || '') + ':' + e.message; }
       return { c, png, max, a: [a.fit, a.why || '', a.tries, F.fitFail(a, 2, '긴그림')], b: [b.fit, b.type, b.blob.size <= max, await dims(b.blob)], plain: F.fitFail({ fit: false }, 2) }; }""" % NOISE, [W, H])
     ok(r['a'][0] is False and r['a'][1] == 'tall' and r['a'][2] == 1, 'PNG → WebP: 너무 길면 만들어 보지도 않고 맞췄다고 하지 않아요', r['a'])
-    ok("'긴그림' 그림은 너무 길어서" in r['a'][3] and '16383px' in r['a'][3] and "'PNG면'" in r['a'][3], '까닭 글: 너무 길어서 WebP로 못 바꾸니 다른 것을 고르라고', r['a'][3])
+    ok("'긴그림' 그림은 너무 길어서" in r['a'][3] and '16383px' in r['a'][3] and "'PNG가 넘을 때'" in r['a'][3], '까닭 글: 너무 길어서 WebP로 못 바꾸니 다른 것을 고르라고', r['a'][3])
     ok(r['b'][0] and r['b'][1] == 'image/jpeg' and r['b'][2] and r['b'][3] == [W, H], 'PNG → JPG는 길이 그대로 맞춰요 (잘리지 않아요)', r['b'])
     ok(r['c'].startswith('tall:') and '너무 길어서' in r['c'], 'WebP로 저장할 때도(용량 맞추기 없이) 잘린 그림을 만들지 않고 알려요', r['c'])
     ok(r['plain'] == '2MB 안으로 맞추지 못했어요. 용량을 조금 늘려 주세요.', '다른 까닭이면 예전 글 그대로', r['plain'])

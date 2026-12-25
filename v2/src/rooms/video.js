@@ -2072,7 +2072,7 @@ async function explodeClip(x) {
 // 움직이지 않는 그림 파일(한 장짜리 WebP·GIF 등)은 보관함에 그대로 넣고 보통 길이의 장면 하나로
 async function addStill(f, at) {
   const { made, failed } = await importItems([{ file: f, dir: '' }]);
-  if (!made.length) { toast(`'${failed[0] || f.name}'은 열 수 없는 그림이에요.`, 'err'); return 0; }
+  if (!made.length) { toast(`'${failed[0] || f.name}' 파일은 그림 파일이 아니거나 망가져서 열 수 없어요. 다른 파일을 골라 주세요.`, 'err'); return 0; }
   return addScenes(made.map(m => m.id), 0, '장면 넣기', at);
 }
 // ---- 움직임 장면: 캐릭터 움직임·입체 움짤을 장면 한 칸으로 (장 그림은 보관함에 쌓이지 않아요) ----

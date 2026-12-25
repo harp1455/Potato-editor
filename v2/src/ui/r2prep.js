@@ -8,7 +8,8 @@ import { normPrep, prepOn, prepDecide, prepBlob, prepSig, prepOver, imgInfo, blo
 
 export const prepNow = () => normPrep(settings.get('r2Prep'));
 export const prepKeep = p => settings.set('r2Prep', normPrep(p));
-const fmtSize = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B');
+import { mbText } from '../core/fitsize.js';   // 파일 크기 글은 앱 어디서나 같게 (용량 맞추기와 같은 MB 셈)
+const fmtSize = n => mbText(n || 0);
 
 // 고르는 칸 묶음. p = 지금 값, set(새 값), opt = { over(원본 덮어쓰기), lock('WebP로 못 바꾸는 까닭'), meta('keep'이면 NAI 정보 남기기), names(이름이 어떻게 되는지 한 줄) }
 export function prepFields(p, set, opt = {}) {

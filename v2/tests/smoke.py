@@ -54,7 +54,7 @@ with sync_playwright() as pw:
     fc.value.set_files(b)
     page.wait_for_function("__potato.state.project.media.length === 2 && __potato.state.project.canvases.length === 2")
     assert P(page, "__potato.state.project.activeCanvas === __potato.state.project.canvases[1].id") and len(P(page, "__potato.state.project.canvases[0].layers")) == 1
-    page.click('.doc-tab:has-text("인물") .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    page.click('.doc-tab:has-text("인물") .icon-btn'); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function("__potato.state.project.canvases.length === 1")
     page.dblclick('.media >> nth=1')
     page.wait_for_function("__potato.state.project.canvases[0].layers.length === 2")
 

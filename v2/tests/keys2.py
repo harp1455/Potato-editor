@@ -150,7 +150,7 @@ with sync_playwright() as pw:
     assert any('에서도 써요' in t and '이미지 작업실' in t for t in toasts(page)), toasts(page)
     # c) 작업실 명령에 공통 키를 주면, 그 작업실에서만 그쪽으로 가요
     bind(page, 'cut.export', 'Control+s'); assert KEYS(page, 'cut.export') == 'Ctrl+S' and KEYS(page, 'file.save') == 'Ctrl+S'
-    assert any('컷 작업실에서는 Ctrl + S 키가' in t and "'지금 저장'" in t for t in toasts(page)), toasts(page)
+    assert any('컷 작업실에서는 Ctrl + S 키가' in t and "'작업 저장 (앱 안에만)'" in t for t in toasts(page)), toasts(page)
     # d) 숨은 다른 키(Ctrl+Y)와 겹치면 원래 명령 이름(다시 하기)으로 알려요 (빈 이름 '' 대신)
     bind(page, 'view.palette', 'Control+y'); assert KEYS(page, 'view.palette') == 'Ctrl+Y' and KEYS(page, 'edit.redoY') == ''
     assert any("'다시 하기'(모든 작업실)" in t for t in toasts(page)), toasts(page)
@@ -436,7 +436,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Alt+5'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
     assert FX() and any('이미지 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)
     # 그림판이 하나도 없는 이미지 작업실: 컷 일은 몰래 되돌리지 않고, 그림판을 지운 일은 되돌려요
-    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 0")
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function("__potato.state.project.canvases.length === 0")
     page.keyboard.press('Alt+2'); page.wait_for_timeout(150); P(page, PICK); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(200); els1 = ELS(); assert els1 > els0
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
     assert ELS() == els1 and any('컷 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)

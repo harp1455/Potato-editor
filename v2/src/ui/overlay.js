@@ -6,8 +6,8 @@ import { cmds, canUse, keysOf, run, roomOf, awayRoom, ROOM_NAMES, blind } from '
 import { settings } from '../core/settings.js';
 import { hold } from '../core/store.js';
 
-let openMenu = null;
-export function closeMenu() { if (openMenu) { openMenu.remove(); openMenu = null; document.querySelectorAll('.mb-item.on').forEach(b => b.classList.remove('on')); } }
+let openMenu = null, menuBack = null;   // menuBack = 방금 닫은 메뉴를 연 단추 (메뉴에서 연 창을 닫으면 초점을 여기로 돌려요)
+export function closeMenu() { if (openMenu) { menuBack = { el: openMenu.owner, at: Date.now() }; openMenu.remove(); openMenu = null; document.querySelectorAll('.mb-item.on').forEach(b => b.classList.remove('on')); } }
 
 // items: [{ label, keys, run, disabled, checked } | '-' | { head } | { label, sub: [items] }]. sub = 옆으로 펼치는 작은 메뉴 (▸)
 function fillMenu(m, items) {
@@ -40,7 +40,7 @@ function subMenu(m, b, items, focus) {
 }
 export function showMenu(items, x, y, owner) {
   closeMenu();
-  const m = h('div.menu', { role: 'menu' });
+  const m = h('div.menu', { role: 'menu' }); m.owner = owner && owner.focus ? owner : null;
   fillMenu(m, items);
   document.body.append(m);
   if (owner || lastKeyboard) { const first = m.querySelector('.menu-item:not(:disabled)'); if (first) first.focus({ preventScroll: true }); }
@@ -93,7 +93,8 @@ export function toast(text, kind = '', act = null) {
 
 // ---- 대화 창 ----
 export function dialog({ title, body, buttons = [], wide = false, onClose, dismiss = true }) {
-  const prev = document.activeElement;
+  let prev = document.activeElement;
+  if ((!prev || prev === document.body) && menuBack && menuBack.el && menuBack.el.isConnected && Date.now() - menuBack.at < 1500) prev = menuBack.el;   // 메뉴 줄('파일' 등)에서 연 창: 메뉴 항목은 사라졌으니 닫으면 그 메뉴 이름 단추로
   const box = h('div.dlg' + (wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', 'aria-label': title || '' });
   const back = h('div.dlg-back', null, box);
   const close = v => { if (!back.isConnected) return; back.remove(); document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); if (onClose) onClose(v); };
@@ -108,7 +109,7 @@ export function dialog({ title, body, buttons = [], wide = false, onClose, dismi
   if (dismiss) back.addEventListener('pointerdown', e => { if (e.target === back) close(); });
   document.addEventListener('keydown', onKey, true);
   document.body.append(back);
-  const f = box.querySelector('[autofocus]') || box.querySelector('.dlg-body input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), .dlg-body textarea') || box.querySelector('.btn.primary') || box.querySelector('button');
+  const f = box.querySelector('[autofocus]') || [...box.querySelectorAll('.dlg-body input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), .dlg-body textarea')].find(x => !x.disabled && x.offsetParent !== null) || box.querySelector('.btn.primary') || box.querySelector('button');   // 꺼지거나 숨은 칸은 건너뛰어요 (초점이 창 밖에 남지 않게)
   if (f) f.focus();
   return { el: box, close };
 }
