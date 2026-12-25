@@ -345,7 +345,7 @@ async function deliver(o, out, { pid, name, fails, failed = [], why = new Map(),
   let to = o.out;
   if (to === 'r2') {   // R2로 배포: 처리본은 올리고, 손대지 않은 것은 R2 안에서 복사해요. 실패한 그림은 보류돼요 (ui/r2.js)
     if (state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서 R2로 배포하지 못했어요. 그 작업에서 다시 해 주세요.', 'err'); return; }
-    (await import('../ui/r2.js')).deployBatch({ out, failed, left, name, preset: o.r2Preset || '', plain: x => !touched && !x.found && !x.ed });   // plain = 흰칠할 곳이 없어서 원본 그대로인 그림 (그림판에서 고친 그림은 처리본을 올려요)
+    (await import('../ui/r2.js')).deployBatch({ out, failed, left, name, preset: o.r2Preset || '', plain: x => !touched && !x.found && !x.ed, cap: fitMax(o.cap) });   // plain = 흰칠할 곳이 없어서 원본 그대로인 그림 (그림판에서 고친 그림은 처리본을 올려요). cap = 용량 맞추기 한도 (배포가 다시 굽지 않게)
     return;
   }
   if (to !== 'file' && state.project.id !== pid) { toast('도는 동안 다른 작업으로 바뀌어서, 보관함 대신 파일로 저장해요.', 'err'); to = 'file'; }

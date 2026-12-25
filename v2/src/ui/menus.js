@@ -47,6 +47,10 @@ export function subOf(c) {
   if (c.sub) return c.sub;
   if (c.menu === '레이어' && c.group === 'el') return '넣기';
   if (c.id.startsWith('crop.')) return '자르기';
+  // 파일 메뉴가 화면(900px) 아래로 넘치지 않게 R2 일곱 줄, 그림판 관리 다섯 줄, 여러 크기·PSD 세 줄을 작은 메뉴 하나씩으로 묶어요 (명령 찾기·단축키는 그대로)
+  if (c.menu === '파일' && c.group === 'r2') return 'R2 (가져오기·배포·폴더 정리)';
+  if (c.menu === '파일' && c.group === 'canvas') return '그림판 관리 (새 빈 그림판·복제·지우기)';
+  if (/^file\.(exportSet|exportPsd|openPsd)$/.test(c.id)) return '여러 크기로 내보내기·PSD';
   return null;
 }
 

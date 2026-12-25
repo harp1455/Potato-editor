@@ -14,11 +14,11 @@ import { getClient, r2Media } from './r2.js';
 const say = e => (e && e.message) || 'R2와 이야기하지 못했어요.';
 
 export function r2MetaDialog(init = {}) {
-  if (!profiles().length) { toast('R2 연결이 없어요. 파일 메뉴의 \'R2 연결 설정…\'에서 먼저 만들어 주세요.', 'err'); return null; }
+  if (!profiles().length) { toast('R2 연결이 없어요. 파일 → R2 ▸ \'R2 연결 설정…\'에서 먼저 만들어 주세요.', 'err'); return null; }
   let pf = init.pf || (currentProfile() || profiles()[0]).id, dir = init.dir || (settings.get('r2Last') || {})[pf] || '', client = null, rows = null, run = null;
   const body = h('div.r2-meta'), stat = h('p.dlg-text.r2-status', { role: 'status' });
   const tell = (t, kind = '') => { stat.textContent = t; stat.className = 'dlg-text r2-status' + (kind ? ' ' + kind : ''); };
-  const d = dialog({ title: 'R2에서 프롬프트가 남은 그림 찾기', wide: true, dismiss: false, body, onClose: () => { if (run) run.abort(); }, buttons: [{ label: '닫기', primary: true }] });
+  const d = dialog({ title: 'R2에서 프롬프트가 남은 그림 찾기', wide: true, outside: false, body, onClose: () => { if (run) run.abort(); }, buttons: [{ label: '닫기', primary: true }] });   // ×·Esc로도 닫혀요 (도는 중이면 멈춰요)
   d.el.classList.add('r2-dlg');
   const left = () => (rows || []).filter(r => r.state !== 'ok');
   function draw() {
@@ -70,6 +70,6 @@ export function r2MetaDialog(init = {}) {
       tell(`${ok}장에서 프롬프트를 지웠어요.${bad ? ` ${bad}장은 지우지 못했어요.` : ''}${signal.aborted ? ' 도중에 멈췄어요.' : ''} 공개 주소에는 옛 그림이 잠시 더 보일 수 있어요. 급하면 Cloudflare에서 캐시를 지워 주세요.`, bad ? 'err' : 'ok');
     });
   }
-  draw();
+  draw(); const first = body.querySelector('[data-k=dir]'); if (first) first.focus();   // 처음에는 폴더 칸에
   return d;
 }
