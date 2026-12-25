@@ -29,7 +29,7 @@ export function noteOf(use, slot, cur) {
 // HTML 글로 만드는 창(영상 자막 번역)용: <option>들. 목록에 없는 이름이면 '직접 입력…'에 그 이름을 붙여 골라 둬요
 export function optionsHtml(use, cur, esc) {
   const L = modelsFor(use), mine = !L.some(m => m.id === cur);
-  return L.map(m => `<option value="${esc(m.id)}" title="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(optLabel(use, m))}</option>`).join('') + `<option value="${CUSTOM}" ${mine ? 'selected' : ''}>${mine && cur ? esc(`직접 입력: ${cur}`) : '직접 입력…'}</option>`;
+  return L.map(m => `<option value="${esc(m.id)}" ${m.id === cur ? 'selected' : ''}>${esc(optLabel(use, m))}</option>`).join('') + `<option value="${CUSTOM}" ${mine ? 'selected' : ''}>${mine && cur ? esc(`직접 입력: ${cur}`) : '직접 입력…'}</option>`;
 }
 // o = { use, slot(알림을 기억하는 칸 이름), label(칸 이름, aria-label), value, onChange(이름), nameCls(.field-name에 붙일 것, 예: '.w') }
 // 고른 이름은 숨은 이름 칸(input, aria-label = label)에도 늘 들어 있어요. '직접 입력…'을 고르면 그 칸이 보여요
@@ -42,11 +42,11 @@ export function modelPick(o) {
   const price = h('p.panel-note.model-price', { style: 'margin:2px 0 0' });
   const paintNote = () => { const t = d && cur === REC[o.use] ? `${goneText(d.id)} 그래서 추천하는 ${modelName(REC[o.use])} 모델로 바꿨어요.` : noteOf(o.use, o.slot, cur); note.textContent = t; note.hidden = !t; price.textContent = priceLine(o.use, cur); price.hidden = !price.textContent; };
   const set = v => { v = String(v || '').trim(); if (!v || v === cur) return; cur = v; dropMoved(o.slot); o.onChange(v); paintNote(); };
-  const sel = h('select.text', { 'aria-label': o.label, title: '요금은 오늘 구글 요금표로 어림한 값이에요', style: 'field-sizing:content;min-width:0',   // 넓힐 수 있는 곳에서는 고른 이름이 다 보이게
+  const sel = h('select.text', { 'aria-label': o.label, title: '요금은 오늘 구글 요금표로 어림한 값이에요', style: 'field-sizing:content;min-width:0',   // 넓힐 수 있는 곳에서는 고른 이름이 다 보이게 (아주 긴 이름은 창 넓이까지만: 아래 div.model-pick의 max-width)
     onchange: () => { if (sel.value === CUSTOM) { custom = true; box.hidden = false; inp.focus(); inp.select(); return; } custom = false; box.hidden = true; inp.value = sel.value; set(sel.value); } },
-    L.map(m => h('option', { value: m.id, title: m.id, selected: !custom && m.id === cur }, optLabel(o.use, m))), h('option', { value: CUSTOM, selected: custom }, '직접 입력…'));
+    L.map(m => h('option', { value: m.id, selected: !custom && m.id === cur }, optLabel(o.use, m))), h('option', { value: CUSTOM, selected: custom }, '직접 입력…'));
   const inp = h('input.text', { type: 'text', value: cur, 'aria-label': o.label, placeholder: '모델 이름 (예: gemini-…)', spellcheck: 'false', autocomplete: 'off', oninput: () => set(inp.value) });
   const box = h('label.field', { hidden: !custom }, h('span.field-name' + (o.nameCls || ''), null, '모델 이름'), inp);
   paintNote();
-  return h('div.model-pick', null, h('label.field', { style: 'width:auto;max-width:100%' }, h('span.field-name' + (o.nameCls || ''), null, o.label), sel), box, price, note);
+  return h('div.model-pick', { style: 'max-width:100%;min-width:0' }, h('label.field', { style: 'width:auto;max-width:100%' }, h('span.field-name' + (o.nameCls || ''), null, o.label), sel), box, price, note);
 }
