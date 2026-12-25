@@ -6,8 +6,10 @@
 #   5) 검수 122 설치판 닫기: 닫기 전에 설정(두 곳)·작업 저장을 다 끝낸 뒤 'close_ready'를 불러요
 #   6) 검수 15  모든 작업 백업에 설정·코드 표·내 꾸밈·내 흰칠 모델이 들어가고 비밀(제미나이 키)은 빠져요. 새 프로필에서 되살려요
 #   7) 검수 79·86·87  흰칠 넓히기·흐리게는 '가리기' 묶음에 이미지·컷에서만, 설정 > AI 팩의 이름 정리
+#   8) 2차 검증에서 남은 것: 사용법 '새로 생긴 것'의 자세히가 모두 제자리로(86), 백업 알림 조사·넣은 것만 말하기, 설정만 든 ZIP을
+#      같은 PC에 들여오면 바꿀 것이 없다고 알리기, 설정 칸 보기의 크기 단위, 설정 한 벌 더에 제미나이 키를 적지 않기
 #   python3 -I tests/b18_g8.py [번호…]
-import base64, os, sys, tempfile
+import base64, os, re, sys, tempfile
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -146,6 +148,13 @@ def s3(br):   # 검수 53·54
     P(A, "__potato.run('app.settings')"); A.wait_for_selector('.dlg'); A.locator('.dlg button, .dlg [role=tab]').filter(has_text='AI 팩').first.click()
     A.locator('.dlg .pack', has_text='기본 팩').locator('button', has_text='넣기').click(); A.wait_for_selector('.dlg[aria-label="AI 팩 넣기"]'); txt = A.inner_text('.dlg[aria-label="AI 팩 넣기"]')
     ok('파일 이름 6개를 하나씩 눌러 모두 받아요' in txt and '받은 파일 6개를 한꺼번에' in txt and 'ZIP 하나로 묶어 넣어도 돼요' in txt, '받은 파일 6개를 한꺼번에(또는 ZIP 하나로) 놓으면 된다고 알려요 (검수 54)', txt)
+    ok(A.locator('.dlg[aria-label="AI 팩 넣기"] [data-act="packZip"]').count() == 0, '릴리스에 묶음 ZIP이 없으면(지금) 한 번에 받기 단추를 보이지 않아요')
+    A.keyboard.press('Escape'); A.wait_for_timeout(300)
+    # 릴리스에 묶음 ZIP을 올리고 packs.json에 적으면: 맨 위에 '한 번에 받기' 하나로 받게 해요
+    P(A, "Object.assign(__potato.packs.MAN.packs.base, { zip: 'pote-base-pack.zip', zipSize: 56900000 })")
+    A.locator('.dlg .pack', has_text='기본 팩').locator('button', has_text='넣기').click(); A.wait_for_selector('.dlg[aria-label="AI 팩 넣기"] [data-act="packZip"]')
+    z = P(A, "(() => { const a = document.querySelector('.dlg[aria-label=\"AI 팩 넣기\"] [data-act=packZip]'); return [a.href, a.textContent, document.querySelector('.dlg[aria-label=\"AI 팩 넣기\"]').innerText]; })()")
+    ok(z[0].endswith('/releases/download/packs-7/pote-base-pack.zip') and z[1] == '기본 팩 한 번에 받기 (ZIP 하나, 57MB)' and "'한 번에 받기'를 눌러 ZIP 하나를 받아요" in z[2], "묶음 ZIP이 있으면 '한 번에 받기' 하나로 받게 해요 (검수 54)", z)
     A.close(); app.close()
 
 
@@ -254,9 +263,76 @@ def s7(br):   # 검수 79·86·87
     A.close(); app.close()
 
 
+def s8(br):   # 2차 검증에서 남은 것
+    print('8. 사용법 새 소식, 백업 알림, 설정 칸 보기, 한 벌 더의 키 (검수 86·15·55)')
+    app = App(br); A = app.open(fake=False)
+    # 사용법 맨 앞 '이번 판에 새로 생긴 것': 줄 이름이 새 이름이고, 자세히가 모두 아래 설명 줄로 가요 (검수 86)
+    A.keyboard.press('F1'); A.wait_for_selector('.help'); A.wait_for_timeout(200)
+    NEW = '.help-sec[data-sec="이번 판에 새로 생긴 것"]'
+    rows = P(A, "s => [...document.querySelectorAll(s + ' tr')].map(t => [t.dataset.row, [...t.querySelectorAll('.help-go button')].some(b => b.textContent === '자세히')])", NEW)
+    ok('내 흰칠 모델' in [r[0] for r in rows] and '내 검열 모델' not in [r[0] for r in rows], "새 소식 줄도 '내 흰칠 모델'로 불러요", rows)
+    bad = []
+    for name, more in rows:
+        if not more: continue
+        A.locator(NEW + ' tr[data-row="%s"]' % name).locator('button', has_text='자세히').click(); A.wait_for_timeout(120)
+        hit = P(A, "[...document.querySelectorAll('.help tr.help-hit')].map(t => t.closest('.help-sec').dataset.sec + '|' + t.dataset.row)")
+        if not hit or hit[0].startswith('이번 판에'): bad.append(name)
+        P(A, "document.querySelectorAll('.help tr.help-hit').forEach(t => t.classList.remove('help-hit'))")
+    ok(not bad and len([r for r in rows if r[1]]) >= 10, "새 소식의 '자세히'가 모두 아래 설명 줄로 가요", bad)
+    A.locator(NEW + ' tr[data-row="내 흰칠 모델"]').locator('button', has_text='자세히').click(); A.wait_for_timeout(150)
+    hit = P(A, "[...document.querySelectorAll('.help tr.help-hit')].map(t => t.closest('.help-sec').dataset.sec + '|' + t.dataset.row)")
+    ok(hit == ['AI 도구|내 흰칠 모델'], "'내 흰칠 모델'의 자세히는 AI 도구의 내 흰칠 모델 설명으로 가요", hit)
+    A.keyboard.press('Escape'); A.wait_for_timeout(200)
+    # 백업 끝 알림: 조사는 끝 말에 맞추고, 실제로 넣은 것만 말해요 (모델·코드 표가 없으면 '설정'만)
+    P(A, "async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; await __potato.image.importFiles([new File([await new Promise(r => c.toBlob(r))], '그림.png', { type: 'image/png' })], { asNew: true }); }")
+    A.wait_for_function("__potato.state.saved"); clear = "document.querySelectorAll('.toast').forEach(t => t.remove())"
+    with A.expect_download(): P(A, "__potato.run('file.backup')")
+    wait_toast(A, '로 저장했어요'); t = ' '.join(toasts(A))
+    ok('작업 1개를 백업 파일' in t and '개을' not in t, "이 작업 백업 알림이 '작업 1개를'이에요", t)
+    P(A, clear)
+    with A.expect_download(): P(A, "__potato.run('file.backupAll')")
+    wait_toast(A, '로 저장했어요'); t = ' '.join(toasts(A))
+    ok('작업 1개와 설정을 백업 파일' in t and '코드 표' not in t and '흰칠 모델' not in t, '모델·코드 표가 없으면 모든 작업 백업 알림에 설정만 말해요', t)
+    P(A, clear)
+    P(A, "() => { localStorage.setItem('pote.codes', JSON.stringify([{ id: 't1', name: '표', at: 1000 }])); localStorage.setItem('pote.codes.t1', JSON.stringify({ id: 't1', rounds: [] })); }")
+    with A.expect_download(): P(A, "__potato.run('file.backupAll')")
+    wait_toast(A, '로 저장했어요'); t = ' '.join(toasts(A))
+    ok('작업 1개와 설정·이미지 코드 표를 백업 파일' in t and '흰칠 모델' not in t, '코드 표가 있으면 그것도 말하고 조사를 맞춰요', t)
+    P(A, clear)
+    # 같은 PC에 설정만 든 ZIP(자동 백업의 [settings].zip 모양)을 들여오면, 바뀔 것이 없다고 알려요
+    b64 = P(A, """async () => { const z = await __potato.backup.backupZip([], null, false, { settings: 'settings' }), u8 = new Uint8Array(await z.blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768)); return btoa(s); }""")
+    zp = os.path.join(TMP, '포테 설정 [settings].zip'); open(zp, 'wb').write(base64.b64decode(b64))
+    with A.expect_file_chooser() as fc: P(A, "__potato.run('file.restore')")
+    fc.value.set_files(zp); wait_toast(A, '바꿀 것이 없어요'); t = ' '.join(toasts(A))
+    ok('이 백업에 든 설정, 이미지 코드 표 1개는 이 컴퓨터와 같아서 바꿀 것이 없어요.' in t and A.locator('.dlg').count() == 0, '같은 PC에서 설정만 든 ZIP을 들여오면 바꿀 것이 없다고 알려요', t)
+    P(A, clear)
+    # 설정 칸 보기: 한도(5MB)와 같은 단위로 세요
+    P(A, "(() => { let i = 0; for (const n of [262144, 32768, 4096, 512, 64, 8]) { const s = 'x'.repeat(n); try { for (; i < 2000; i++) localStorage.setItem('남의칸' + i, s); } catch (_) { } } return i; })()")
+    P(A, "__potato.run('file.autoBackup')"); A.wait_for_selector('.set-pane [data-act="lsView"]'); A.click('.set-pane [data-act="lsView"]')
+    A.wait_for_selector('.dlg[aria-label="설정 칸 보기"]'); v = A.inner_text('.dlg[aria-label="설정 칸 보기"]')
+    m = re.search(r'설정 칸 5MB 가운데 ([\d.]+)MB\((\d+)%\)를 쓰고 있어요', v)
+    ok(m and 4.5 <= float(m.group(1)) <= 5.5 and 90 <= int(m.group(2)) <= 100, '꽉 찬 설정 칸을 5MB 가운데 몇 MB(몇 %)로 앞뒤 맞게 보여요', v[:200])
+    A.locator('.dlg[aria-label="설정 칸 보기"] .pack', has_text='이 프로그램 것이 아닌 칸').locator('button').click()
+    c = A.inner_text('.dlg[aria-label$="비우기"]'); ok(re.search(r'칸 \d+개\([\d.]+MB\)를 비울까요', c), '비우기 창의 크기와 조사도 맞아요', c[:200])
+    A.click('.dlg[aria-label$="비우기"] .dlg-foot >> text=비우기'); wait_toast(A, '비웠어요'); A.keyboard.press('Escape'); A.keyboard.press('Escape')
+    # 설정 한 벌 더에는 제미나이 키를 적지 않아요. 키를 지우고 곧바로 창이 끝나도 지운 키가 남지 않아요
+    KEY = 'AIzaMIRROR' + 'q' * 29
+    P(A, "k => __potato.settings.set('apiKey', k)", KEY); P(A, "__potato.settings.flush()")
+    m = P(A, "__potato.store.idb.get('blobs', 'settings:mirror')")
+    ok(m and 'apiKey' not in m['data'] and KEY not in str(m) and m['data'].get('theme'), '설정 한 벌 더에는 제미나이 키가 없어요', list((m or {}).get('data', {}))[:8])
+    ok(P(A, LS).get('apiKey') == KEY, 'HTML판 키는 예전처럼 설정 칸에 남아요')
+    A.close()
+    # 예전 판이 키까지 적어 둔 더 새 한 벌이 있어도, 거기서 키를 되살리지 않아요
+    app.offline(IDB + "(o => o.put({ at: 9e15, data: { theme: 'light', apiKey: 'AIzaOLDMIRROR' } }, 'settings:mirror'))")
+    app.offline("(() => { const d = %s; d.apiKey = ''; d.__at = 1000; localStorage.setItem('pote.settings', JSON.stringify(d)); return 1; })()" % LS)
+    B = app.open(fake=False); B.wait_for_function("__potato.settings.get('theme') === 'light'")
+    ok(P(B, "__potato.settings.get('apiKey')") == '', '예전 한 벌에 남은 키는 되살리지 않아요', P(B, "__potato.settings.get('apiKey')"))
+    B.close(); app.close()
+
+
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome')
-    for i, f in enumerate([s1, s2, s3, s4, s5, s6, s7], 1):
+    for i, f in enumerate([s1, s2, s3, s4, s5, s6, s7, s8], 1):
         if len(sys.argv) > 1 and str(i) not in sys.argv[1:]: continue
         try: f(br)
         except Exception as e: ok(False, f'{f.__name__} 멈춤', repr(e)[:600])

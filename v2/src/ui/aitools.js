@@ -86,6 +86,9 @@ export async function ensureModels(packs, why = '', own = false) {
     // 파일 이름을 누르면 그 파일만 바로 받아져요 (릴리스 페이지에서 25개 중에 찾지 않아도 돼요)
     const draw = () => list.replaceChildren(...miss.map(f => h('li', null, h('a', { href: PACK_URL + f.file, target: '_blank', rel: 'noopener', title: '눌러서 이 파일 받기' }, h('code', null, f.file)), h('span', null, mb(f.size)))));
     draw();
+    // 팩 파일을 묶은 ZIP 하나가 릴리스에 있으면(packs.json 팩의 "zip": 파일 이름, "zipSize": 크기) 그것 하나만 받으면 돼요 (검수 54). 받은 ZIP은 풀지 않고 그대로 넣어요
+    const zips = (ps => ps.every(p => p && p.zip) ? ps : [])([...new Set(miss.map(f => f.pack))].map(p => MAN.packs[p]));
+    const one = zips.length ? h('div.btn-row', null, ...zips.map(p => h('a.btn.primary', { href: PACK_URL + p.zip, target: '_blank', rel: 'noopener', 'data-act': 'packZip' }, `${p.label} 한 번에 받기 (ZIP 하나${p.zipSize ? ', ' + mb(p.zipSize) : ''})`))) : null;
     const add = async fs => {
       fs = (await unpackZips(fs)).filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일이나, 그 파일들을 묶은 ZIP을 넣어 주세요.'; return; }
       note.textContent = '파일을 확인하는 중이에요.';
@@ -98,7 +101,8 @@ export async function ensureModels(packs, why = '', own = false) {
       ondragleave: e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; },
       ondrop: e => { e.preventDefault(); e.stopPropagation(); box.style.outline = ''; add([...e.dataTransfer.files]); } },
       h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${lead(why)}${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서 파일을 직접 받아 넣어야 해요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
-      h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, miss.length > 1 ? `아래 파일 이름 ${miss.length}개를 하나씩 눌러 모두 받아요. 이름은 어려워도 바꾸지 마세요.` : '아래 파일 이름을 눌러 받아요. 이름은 바꾸지 마세요.'),
+      one ? h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, `'한 번에 받기'를 눌러 ZIP 하나를 받아요. 풀지 않아도 돼요.`), h('li', null, "받은 ZIP을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 파일을 하나씩 받으려면 아래 이름을 눌러요.")) : null, one,
+      one ? null : h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, miss.length > 1 ? `아래 파일 이름 ${miss.length}개를 하나씩 눌러 모두 받아요. 이름은 어려워도 바꾸지 마세요.` : '아래 파일 이름을 눌러 받아요. 이름은 바꾸지 마세요.'),
         h('li', null, miss.length > 1 ? `받은 파일 ${miss.length}개를 한꺼번에 골라 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 하나씩 넣지 않아도 돼요. ZIP 하나로 묶어 넣어도 돼요.` : "받은 파일을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요.")),
       list,
       h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),

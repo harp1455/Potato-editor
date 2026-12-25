@@ -759,7 +759,8 @@ async function backup(ids, name) {
     b.set('저장하는 중이에요.');
     const ok = await download(r.blob, `${APP_NAME} 백업 ${new Date().toISOString().slice(0, 10)}${ids ? ' ' + (name || state.project.name || '') : ''}.zip`);
     const lost = r.missing && r.missing.length ? ` 없는 파일 ${r.missing.length}개는 빠졌어요.` : '';
-    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `작업 ${r.count}개${r.set ? '와 설정·이미지 코드 표·내 흰칠 모델' : ''}을 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.${r.set ? ' 제미나이 키와 R2 열쇠는 넣지 않았어요.' : ''}` + lost : '', ok && lost ? 'err' : '');
+    const with_ = r.set ? ['설정', r.set.tables && '이미지 코드 표', r.set.mine && '내 흰칠 모델'].filter(Boolean).join('·') : '', what = `작업 ${r.count}개${with_ ? '와 ' + with_ : ''}`;   // 실제로 넣은 것만, 조사는 끝 말에 맞춰요
+    b.done(ok && r.recovery ? '현재 편집 내용을 복구용 ZIP에 담았어요. 이 컴퓨터의 작업 저장은 실패했어요. 창을 닫기 전에 저장 공간을 확보하고 다시 저장해 주세요.' + lost : ok ? `${what}${eul(what)} 백업 파일(${mbText(r.blob.size)})로 저장했어요. 백업 들여오기로 언제든 되살려요.${r.set ? ' 제미나이 키와 R2 열쇠는 넣지 않았어요.' : ''}` + lost : '', ok && lost ? 'err' : '');
   } catch (e) { b.done('백업하지 못했어요. ' + (e.message || ''), 'err'); }
 }
 // 파일 고르기 → 작업 파일 열기 (백업 ZIP)
@@ -788,7 +789,7 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
     if (items.length) { toast(`'${file.name}'은 백업이 아니라 그림 묶음이라 보관함에 넣었어요.`); await importInto(items); return; }
     toast(e.message || '들여오지 못했어요.', 'err'); return;
   }
-  if (!info.projects.length) { if (info.settings) await restoreSet(info); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
+  if (!info.projects.length) { if (info.settings) await restoreSet(info, true); else toast('이 백업에는 작업이 들어 있지 않아요.', 'err'); if (info.close) info.close(); return; }
   if (held() && !await askLeave('백업을 들여올 수 있어요')) return;
   const dup = info.projects.filter(x => x.exists); let how = 'skip';
   if (dup.length) { how = await askHow(dup, info.projects.length - dup.length); if (!how) return; }
@@ -805,9 +806,12 @@ async function restoreFlow(file, { stay = false, info: given = null } = {}) {
   finally { if (info.close) info.close(); }
 }
 // 백업에 든 설정·이미지 코드 표·내 흰칠 모델 되살리기: 지금 설정이 바뀌니 먼저 물어요 (검수 15)
-async function restoreSet(info) {
+async function restoreSet(info, alone) {
   const w = info.settings.what || {}, has = [w.settings && '설정', w.tables && `이미지 코드 표 ${w.tables}개`, w.mine && `내 흰칠 모델 ${w.mine}개`].filter(Boolean).join(', ');
-  if (!(await import('./core/setpack.js')).packChanges(info.settings)) return;   // 이 PC와 다 같으면 묻지 않아요
+  if (!(await import('./core/setpack.js')).packChanges(info.settings)) {   // 이 PC와 다 같으면 묻지 않아요. 설정만 든 ZIP이면 아무 일 없이 끝난 것처럼 보이지 않게 알려요
+    if (alone) toast(`이 백업에 든 ${has || '설정'}${jo(has || '설정', '은/는')} 이 컴퓨터와 같아서 바꿀 것이 없어요.`);
+    return;
+  }
   if (!await confirmBox('설정도 되살릴까요?', `이 백업에는 ${has || '설정'}도 들어 있어요. 이 컴퓨터에 되살리면 지금 설정이 백업 때 설정으로 바뀌어요. 이 컴퓨터에 있는 코드 표는 백업 것이 더 새것일 때만 바꿔요. 제미나이 키와 R2 열쇠는 백업에 없어서 다시 적어 주세요.`, '되살리기')) return;
   try {
     const [{ applyPack }, cz] = await Promise.all([import('./core/setpack.js'), import('./ui/czlearn.js')]), r = await applyPack(info.settings, cz.putMineFiles);

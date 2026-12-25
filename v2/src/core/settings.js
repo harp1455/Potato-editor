@@ -56,7 +56,7 @@ function save() {
   try { writeOut(); }
   catch (_) {
     try { trimLogs(); writeOut(); }
-    catch (e) { failing = e; if (!failNoted && fails.size) { failNoted = true; fails.forEach(f => { try { f(e); } catch (_) { /* 알리지 못해도 이번 실행 동안은 유지 */ } }); } }   // 저장 공간이 막혀 있어도 이번 실행 동안은 유지
+    catch (e) { failing = e; if (mirrorT) { clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, 60); } if (!failNoted && fails.size) { failNoted = true; fails.forEach(f => { try { f(e); } catch (_) { /* 알리지 못해도 이번 실행 동안은 유지 */ } }); } }   // 저장 공간이 막혀 있어도 이번 실행 동안은 유지. 한 벌 더가 하나뿐인 사본이라 조금만 모으고 곧 적어요
   }
 }
 const subs = new Set();
