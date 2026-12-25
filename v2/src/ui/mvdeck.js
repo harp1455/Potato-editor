@@ -6,7 +6,7 @@ import { settings } from '../core/settings.js';
 import { CUES, cueLength } from '../core/mvbeats.js';
 import { STUDIO, GRADE_KINDS, FRAME_KINDS, PARTS, TEXT_PARTS, recipeValue, applyParts } from '../core/mvstudio.js';
 import { SHOTS, shot, LOOKS as SCENE_LOOKS } from '../core/mvcamera.js';
-import { TABS, KIND, cueTags, cueWords, lookTags, lookWords, inTab, listed, search, nameHit, nameRank, toggleIn, pushRecent, fxWords, fxPreWords } from '../core/mvfind.js';
+import { TABS, KIND, cueTags, cueWords, lookTags, lookWords, inTab, listed, search, nameHit, nameRank, wholeHit, toggleIn, pushRecent, fxWords, fxPreWords } from '../core/mvfind.js';
 
 let A = null;   // 영상 작업실 안쪽 것 (video.js가 건네요)
 export const registerDeck = api => { A = api; };
@@ -237,7 +237,10 @@ export function openDeck(opt = {}) {
     const secs = k || tab === 'all' ? SECS.all : SECS[tab];
     list.classList.toggle('mixed', !secs && !['cue', 'cam'].includes(tab));   // 종류가 섞인 칸에만 그림 위에 종류 이름
     // 찾을 때는 이름이 맞는 것을 종류 묶음보다 먼저 맨 위 줄에 모아요 (검수 34)
-    const named = k ? its.filter(it => nameHit(it, k)).sort((a, b) => nameRank(a, k) - nameRank(b, k)) : [], rest = named.length ? its.filter(it => !named.includes(it)) : its, top = named.length ? [h('h3.mvk-sec', null, `이름이 맞는 것 ${named.length}가지`), grid(named, true)] : [];
+    const named = k ? its.filter(it => nameHit(it, k)).sort((a, b) => nameRank(a, k) - nameRank(b, k)) : [], left = named.length ? its.filter(it => !named.includes(it)) : its, top = named.length ? [h('h3.mvk-sec', null, `이름이 맞는 것 ${named.length}가지`), grid(named, true)] : [];
+    // 다음 줄: 찾는 말이 낱말 하나와 통째로 맞는 것 (몇 개뿐일 때만. 'BL'이면 하트·설렘이 blur·blinds 같은 말이 든 것보다 먼저)
+    const exact = k ? left.filter(it => wholeHit(it, k)) : [], two = exact.length > 0 && exact.length <= 12, rest = two ? left.filter(it => !exact.includes(it)) : left;
+    if (two) top.push(h('h3.mvk-sec', null, `찾는 말이 딱 맞는 것 ${exact.length}가지`), grid(exact, true));
     const blocks = secs ? secs.map(([sk, label]) => { const L = rest.filter(it => secOf(it) === sk); return L.length ? [h('h3.mvk-sec', null, sk === 'pre' ? `${label} ${L.length}가지` : label), grid(L)] : null; }) : [grid(rest)];
     list.replaceChildren(...(!k && NOTE[tab] ? [h('p.panel-note', null, NOTE[tab])] : []), ...(its.length ? [...top, ...blocks.flat().filter(Boolean)] : [h('p.mvk-empty', null, k ? `'${k}'에 맞는 것이 없어요. 다른 말로 찾아보세요. (예: 튀어나오기, 띠, 네온, 하트, 카메라)` : EMPTY[tab] || '이 대상에 쓸 수 있는 것이 없어요.')]));
     countEl.textContent = k ? `찾은 것 ${its.length}가지 · 모든 묶음에서 찾아요` : '';

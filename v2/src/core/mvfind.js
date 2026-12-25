@@ -195,9 +195,14 @@ export function nameRank(item, q) {
   if (onlyCho(w)) return choWords(n).join('').startsWith(w) ? 0 : 1;
   return H.startsWith(w) || (ws.length === 1 && w.length > 1 && H.startsWith(w.slice(0, -1)) && partHit(H, w)) ? 0 : 1;
 }
-// 앞쪽에 이름이 맞는 것부터 (같으면 원래 차례)
+// 이름이 안 맞으면 찾는 말이 낱말 하나와 통째로 같은 것을 먼저 ('BL'로 찾으면 blur·blinds·blink보다 하트·설렘이 앞에)
+export function wholeHit(item, q) {
+  const ws = words(q), W = item._ws || (item._ws = new Set([item.name, item.words].join(' ').toLowerCase().split(SEP).filter(Boolean)));
+  return ws.length > 0 && ws.every(w => W.has(w));
+}
+// 앞쪽에 이름이 맞는 것부터, 다음은 낱말이 통째로 맞는 것 (같으면 원래 차례)
 export function search(items, q) {
-  const byName = it => (nameHit(it, q) ? nameRank(it, q) : 2);
+  const byName = it => (nameHit(it, q) ? nameRank(it, q) : wholeHit(it, q) ? 2 : 3);
   return items.map((it, i) => [it, i]).filter(([it]) => !it.off && matches(it, q)).sort((a, b) => byName(a[0]) - byName(b[0]) || a[1] - b[1]).map(x => x[0]);
 }
 
