@@ -6,7 +6,7 @@ import { foldText } from '../ui/dom.js';
 import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath, shaOf, shaKnown, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
-import { appApi, writeInto, download, saveFiles, fileInfo, cleanRel } from '../core/files.js';
+import { appApi, writeInto, download, saveFiles, fileInfo, cleanRel, hasMeta } from '../core/files.js';
 import { toast, dialog, busy } from '../ui/overlay.js';
 import { logErr } from '../core/errlog.js';
 import { flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts, skipWhy, tellSkipped, dlWhere } from './image.js';
@@ -145,6 +145,7 @@ async function isOrig(src, rel, there) {
   if (!src.size || there.size !== src.size) return false;
   try { const a = shaKnown(src) || await shaOf(await mediaBlob(src.id)), b = await shaOf(await there.blob()); return !a || !b || a === b; } catch (_) { return true; }
 }
+const metaThere = async there => { try { const b = await there.blob(); return !!b && !!await hasMeta(b); } catch (_) { return false; } };   // 덮을 파일에 NAI 정보가 있는지
 async function write(list, O, quiet) {
   const can = canDir(), keep = O.meta === 'keep', t = target();
   let to = null;
@@ -175,11 +176,12 @@ async function write(list, O, quiet) {
       // 앱이 이 저장할 곳에 써 둔 파일(지난 저장)은 묻지 않고 덮어요 (바로 저장이 두 번째부터 멈추지 않게)
       const there = to && !num && ['over', 'nai', 'small'].some(x => !okd.has(x)) ? await fileInfo(to, rel) : null;
       if (there && !mineOf(t, rel, there)) {
-        const orig = await isOrig(src, rel, there);
-        const kinds = ['over', ...(orig && src.meta && (!keep || r.lost) ? ['nai'] : []), ...(orig && (O.k < 1 || (r.fit && r.fit.k < 1)) ? ['small'] : [])];
+        const orig = await isOrig(src, rel, there), meta = src && src.meta && keep && !r.lost;   // meta: 새 파일에도 NAI 정보가 남아요
+        const nai = orig ? src.meta && !meta : !meta && await metaThere(there);   // 원래 그림이 아닌 파일도 그 안의 NAI 정보가 없어지면 물어요 (같은 이름 덮어쓰기를 한 번 답했어도)
+        const kinds = ['over', ...(nai ? ['nai'] : []), ...(orig && (O.k < 1 || (r.fit && r.fit.k < 1)) ? ['small'] : [])];
         if (kinds.some(x => !okd.has(x))) {
           if (quiet) { stop = 'ask'; break; }   // 바로 저장은 묻지 않아요: 손으로 저장할 때 물어요
-          const a = await askOver(t ? t.name : '', rel.split('/').pop(), kinds, r, list.length - i - 1);
+          const a = await askOver(t ? t.name : '', rel.split('/').pop(), kinds, r, list.length - i - 1, orig);
           if (!a) { stop = 'cancel'; break; }
           if (a === 'num') num = true;
           else { kinds.forEach(x => okd.add(x)); const keepOk = a === 'always' ? kinds : kinds.filter(x => x === 'over'); if (keepOk.some(x => !(saveOpt().overOk || []).includes(x))) settings.set('imgSave', { ...saveOpt(), overOk: [...new Set([...(saveOpt().overOk || []), ...keepOk])] }); }   // 같은 이름 덮어쓰기는 한 번 답하면 다음부터 묻지 않아요
@@ -218,15 +220,18 @@ async function write(list, O, quiet) {
 }
 // 덮어쓰기 전에 묻는 창. kinds = 'over'(같은 이름) · 'nai'(NAI 정보가 지워져요) · 'small'(크기가 줄어요). more = 뒤에 남은 그림판 수
 // 결과 'over'(이번만 덮어쓰기, 같은 이름 덮어쓰기는 다음부터 안 물어요) | 'always'(이런 덮어쓰기는 다음부터 안 물어요) | 'num'(번호 붙여 새로) | null(취소)
-function askOver(folder, leaf, kinds, r, more) {
+function askOver(folder, leaf, kinds, r, more, orig = true) {
   return new Promise(res => {
     let out = null; const loss = kinds.filter(x => x !== 'over'), w = r && r.w, hh = r && r.h;
     const ck = loss.length ? h('input', { type: 'checkbox', 'aria-label': '다음부터 이런 덮어쓰기는 묻지 않기' }) : null;
     const lines = [h('p.dlg-text', null, `${folder ? `'${folder}' 폴더에 ` : ''}같은 이름의 파일이 벌써 있어요 ('${leaf}'). 덮어쓰면 그 파일은 되돌릴 수 없어요.`)];
-    if (kinds.includes('nai')) lines.push(h('p.dlg-text', null, '덮어쓰면 그 그림에 든 NAI 정보(프롬프트·설정)가 지워져요. 남기려면 번호를 붙여 새로 저장하거나, 그림 저장 설정에서 NAI 정보를 \'남기기\'로 바꿔 PNG로 저장해요.'));
+    if (kinds.includes('nai')) lines.push(h('p.dlg-text', null, orig ? '덮어쓰면 그 그림에 든 NAI 정보(프롬프트·설정)가 지워져요. 남기려면 번호를 붙여 새로 저장하거나, 그림 저장 설정에서 NAI 정보를 \'남기기\'로 바꿔 PNG로 저장해요.'
+      : '그 파일은 이 그림판을 연 그림이 아닌데, 안에 NAI 정보(프롬프트·설정)가 들어 있어요. 덮어쓰면 그 정보도 함께 없어져요. 남기려면 번호를 붙여 새로 저장해요.'));
     if (kinds.includes('small')) lines.push(h('p.dlg-text', null, `크기를 줄인 그림${w && hh ? `(${w} × ${hh})` : ''}이 그 자리에 들어가요. 원래 크기의 그림은 남지 않아요.`));
     if (more > 0) lines.push(h('p.dlg-text', null, `저장할 그림판이 ${more}개 더 있어요. 고른 것을 이번 저장의 나머지 그림판에도 써요.`));
-    lines.push(ck ? h('label.check', null, ck, '다음부터 이런 덮어쓰기는 묻지 않기') : h('p.dlg-text', null, '한 번 덮어쓰기를 고르면 다음부터 같은 이름은 묻지 않고 덮어써요. 그림 저장 설정의 \'같은 이름\'에서 바꿀 수 있어요.'));
+    lines.push(h('p.dlg-text', null, ck ? '덮어쓰기를 고르면 다음부터 같은 이름은 묻지 않고 덮어써요. 위처럼 NAI 정보가 없어지거나 크기가 줄어드는 덮어쓰기는 아래 칸을 켜지 않으면 다음에도 물어요. 그림 저장 설정의 \'같은 이름\'에서 바꿀 수 있어요.'
+      : '한 번 덮어쓰기를 고르면 다음부터 같은 이름은 묻지 않고 덮어써요. 그림 저장 설정의 \'같은 이름\'에서 바꿀 수 있어요.'));   // 체크 칸이 있어도 같은 이름 덮어쓰기는 기억해요 (검수 2번)
+    if (ck) lines.push(h('label.check', null, ck, '다음부터 이런 덮어쓰기는 묻지 않기'));
     dialog({ title: '원래 파일을 덮어쓸까요?', body: h('div.vid-form', null, ...lines), onClose: () => res(out), buttons: [
       { label: '취소' },
       { label: '번호 붙여 새로', primary: true, run: () => { out = 'num'; } },
