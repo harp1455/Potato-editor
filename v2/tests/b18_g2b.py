@@ -189,6 +189,7 @@ def anim_long(pw):
     out = run_bin(page, [lid, sid], extra={'fmt': 'same', 'cap': {'on': True, 'mb': 0.05, 'png': 'webp'}})
     t = toasts(page)
     ok("1장은 하지 못했어요: '웹툰_긴그림_800x18000.png'(" in t and '너무 길어서' in t, '못 한 그림은 끝 알림에 이름과 까닭이 나와요', t)
+    ok("(너무 길어서 WebP로 바꿀 수 없어요)" in t and "'PNG가 넘을 때'" in t, '까닭 속 괄호가 겹치지 않고, 아주 긴 그림이면 고르는 법도 알려요 (검수 46번)', t)
     P(page, SETB, {'cap': {'on': False}, 'fmt': 'same'})
     # ---- 47. 미리 보기: 긴 그림은 잘라 크게, 앞·뒤 단추 ----
     P(page, "ids => { __potato.picked.clear(); ids.forEach(i => __potato.picked.add(i)); __potato.emit(); }", [lid, sid])

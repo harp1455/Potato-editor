@@ -193,7 +193,7 @@ async function makeOne(o, R, m, job, say, cover, pre) {
     return b;
   };
   const r = await fitEncode(enc, type, o.q, { max: fitMax(o.cap), png: F.png, w: c.width, h: c.height });
-  if (!r.fit) throw new Error(fitFail(r, F.mb));
+  if (!r.fit) throw Object.assign(new Error(fitFail(r, F.mb)), { tall: r.why === 'tall' });   // tall: 끝 알림에 고르는 법을 덧붙여요 (검수 46번)
   return { blob: r.blob, ext: EXT[r.type], found, missed, fit: fitMax(o.cap) ? r : null, tall, ed: !!ed };
 }
 // 그림판에서 검토한 그림판 → 흰칠을 뺀 그림과 흰칠만 (흰칠은 맨 끝에 얹어요. 전체 보정은 화면처럼 흰칠에도 입혀요)
@@ -214,7 +214,7 @@ async function pass(title, list, fn) {
       for (let i = 0; i < list.length; i++) {
         check(j); const m = list[i], line = `${i + 1} / ${list.length}: ${m.name}`; RUN.at = i; say(line, i / list.length);
         try { const r = await fn(m, j, (t, p) => say(`${line} (${t})`, (i + (p || 0)) / list.length)); if (r) got.push(r); }
-        catch (e) { if (j.stop || e.message === 'stop') throw e; fails++; failed.push(m); why.set(m.id, { t: e.message || '실패', anim: !!e.anim }); logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }
+        catch (e) { if (j.stop || e.message === 'stop') throw e; fails++; failed.push(m); why.set(m.id, { t: e.message || '실패', anim: !!e.anim, tall: !!e.tall }); logErr('일괄 처리', `${m.name}: ${e.message || '실패'}`, e.detail || ''); }
       }
       say('마무리하는 중', 1);
     });
@@ -343,7 +343,8 @@ const why1 = t => { const s = String(t || '실패').split(/(?<=요)[.!]?\s+|(?<=
 function failText(failed = [], why = new Map()) {
   const an = failed.filter(m => (why.get(m.id) || {}).anim), rest = failed.filter(m => !an.includes(m)), names = L => L.slice(0, 2).map(m => `'${m.name}'`).join(', ') + (L.length > 2 ? ` 외 ${L.length - 2}장` : '');
   return (an.length ? ` 움직이는 그림 ${an.length}장(${names(an)})은 처리하면 첫 장만 남아서 손대지 않았어요.` : '')
-    + (rest.length ? ` ${rest.length}장은 하지 못했어요: ${rest.slice(0, 2).map(m => `'${m.name}'(${why1((why.get(m.id) || {}).t)})`).join(', ')}${rest.length > 2 ? ` 외 ${rest.length - 2}장` : ''}. 오류 기록에도 남겼어요.` : '');
+    + (rest.length ? ` ${rest.length}장은 하지 못했어요: ${rest.slice(0, 2).map(m => `'${m.name}'(${why1((why.get(m.id) || {}).t)})`).join(', ')}${rest.length > 2 ? ` 외 ${rest.length - 2}장` : ''}. 오류 기록에도 남겼어요.` : '')
+    + (rest.some(m => (why.get(m.id) || {}).tall) ? " 아주 긴 그림은 용량 맞추기의 'PNG가 넘을 때'에서 '크기를 줄여서 PNG 그대로'나 'JPG로 바꿔서 맞추기'를 골라 주세요." : '');
 }
 async function deliver(o, out, { pid, name, fails, failed = [], why = new Map(), left = [], touched = true }) {
   const n = out.length, hits = out.filter(x => x.found).length, msg = [];
