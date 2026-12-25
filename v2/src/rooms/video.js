@@ -17,7 +17,8 @@ import { ensurePacks } from '../ui/aitools.js';
 import { legacyAi } from '../legacy/shim.js';
 import { addCmd, run, cmd, canRun, keysOf as keyOf, labOn } from '../core/cmd.js';
 import { encodeFit, estimate, canMp4, mp4Rate, outSize, animFps } from '../core/encode.js';
-import { openClipReader } from '../core/clipread.js';   // 내보낼 때 클립을 차례로 풀어 쓰기 (검수 25)
+import { openClipReader, within, LIMIT as clipLimit } from '../core/clipread.js';   // 내보낼 때 클립을 차례로 풀어 쓰기 (검수 25)
+export { clipLimit };   // 시험용: 풀기 기다림 한도를 줄여 봐요
 import { download, canvasBlob, byName } from '../core/files.js';
 import { importItems } from '../core/library.js';
 import { picked, pics } from '../ui/bin.js';
@@ -117,22 +118,23 @@ function clipFrame(x, p) {
 // 고르는 장면은 <video>를 옮겼을 때와 같아요. 이 컴퓨터가 못 푸는 형식이거나 풀다 막히면 예전처럼 <video>를 옮겨 찾아요
 let PREP = 0, CLIP_FAST = true;   // PREP = 지금 그리는 장 번호 (o.pic은 그 장에만 써요)
 export const clipFast = v => { CLIP_FAST = !!v; };   // 시험용: false면 예전처럼 장마다 옮겨 찾아요
-async function fastPic(o, id, st, tok) {
+// 풀기가 멈춰 정한 시간 안에 장이 안 오면(clipread.js LIMIT) 그 클립만 예전처럼 옮겨 찾아요. halt = 멈추기를 눌렀는지 (기다리지 않고 멈춰요)
+async function fastPic(o, id, st, tok, halt) {
   if (!CLIP_FAST || o.rd === false) return false;
   try {
-    if (!o.rd) { const b = await idb.get('blobs', 'clip:' + id); o.rd = (b && await openClipReader(b)) || false; if (!o.rd) return false; }
-    const c = await o.rd.at(st); if (!c) return false;
+    if (!o.rd) { const b = await idb.get('blobs', 'clip:' + id); o.rd = (b && await within(openClipReader(b), clipLimit.open, r => { if (r) r.close(); }, halt)) || false; if (!o.rd) return false; }
+    const c = await o.rd.at(st, halt); if (!c) return false;
     o.pic = c; o.picAt = tok; return true;
-  } catch (_) { if (o.rd) o.rd.close(); o.rd = false; return false; }
+  } catch (e) { if (o.rd) o.rd.close(); o.rd = false; if (e && e.message === 'stopped') throw e; return false; }
 }
 function closeReaders() { for (const o of CLIP.values()) { if (o.rd) o.rd.close(); o.rd = null; o.pic = null; } PREP++; }
 const clipSeek = (v, t) => new Promise(res => { if (Math.abs(v.currentTime - t) < 0.001 && !v.seeking) return res(); let done = false; const ok = () => { if (!done) { done = true; res(); } }; v.addEventListener('seeked', ok, { once: true }); setTimeout(ok, 4000); v.currentTime = t; });
 // 내보낼 때: t초에 보이는 클립 장면(겹쳐 바뀌는 중이면 앞 장면도)을 정확히 그 화면에 맞춰 둬요
-async function clipPrep(s, t) {
+async function clipPrep(s, t, halt) {
   await picPrep(s, t);   // 얹은 영상·장면 필터 파일 (vpic.js)
   let a = 0, i = 0; for (; i < s.scenes.length - 1 && t + 1e-9 >= a + s.scenes[i].dur; i++) a += s.scenes[i].dur;
   const x = s.scenes[i], prev = s.scenes[i - 1], tok = ++PREP; if (!x) return;
-  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); const st = clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02)); if (!await fastPic(o, y.clip, st, tok)) await clipSeek(o.el, st); };
+  const go = async (y, lt) => { const o = clipOf(y.clip); await o.wait; if (!o.ok) return; o.el.pause(); const st = clamp(rampSrc(y, lt / y.dur), 0, Math.max(0, (o.el.duration || 1e9) - 0.02)); if (!await fastPic(o, y.clip, st, tok, halt)) await clipSeek(o.el, st); };
   if (x.clip) await go(x, clamp(t - a, 0, x.dur));
   if (prev && prev.clip && prev.clip !== x.clip && t - a < Math.min(x.fade || 0, x.dur)) await go(prev, prev.dur);
 }
@@ -856,7 +858,7 @@ function pickCue(o,v) {
   commit('프레임 연출 선택'); if(v)noteUse('cue:'+v);   // MV 꾸미기 모음의 '최근'에
 }
 // 다섯 곳(빠른 꾸미기·내 꾸밈·프레임 연출·MV 프리셋·공간 카메라)에서 같은 모음 창을 그 칸으로 열어요
-const deckBtn=(btn,tab,more)=>btn('MV 꾸미기 모음…',()=>openDeck({tab,...more}),'빠른 꾸미기·내 꾸밈·프레임 연출·MV 프리셋·카메라를 한 창에서 찾아 골라요 (즐겨찾기·최근)');
+const deckBtn=(btn,tab,more)=>btn('MV 꾸미기 모음…',()=>openDeck({tab,...more}),'빠른 꾸미기·내 꾸밈·프레임 연출·MV 프리셋·카메라·효과를 한 창에서 찾아 골라요 (즐겨찾기·최근)');
 const songBpm=s=>s.mvBpm||Math.round((tracksOf(s)||[]).find(a=>a.beats&&a.beats.bpm)?.beats.bpm||0)||120;
 function beatRows(PU,s,o) {
   const {fold,pickOne,num,paint,btn}=PU;
@@ -1305,7 +1307,7 @@ const EXP0 = { mp4: { size: 0, q: 75, mb: 0 }, webp: { size: 800, fps: 0, q: 90,
 const expSet = () => { const v = settings.get('videoExport') || {}; return { fmt: v.fmt, mp4: { ...EXP0.mp4, ...v.mp4 }, webp: { ...EXP0.webp, ...v.webp }, gif: { ...EXP0.gif, ...v.gif } }; };
 const mbOf = b => mbText(b);   // 크기 글은 앱 어디서나 하나로 (1MB = 1,000,000바이트, 검수 98)
 // 내보낼 때 그리는 법: 영상 클립은 그 시각의 화면을 찾은 뒤에 그려요
-const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t); renderSeq(g, s, t, w, hh); PREP++; trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
+const exportSrc = (s, stop) => ({ W: s.w, H: s.h, fps: s.fps, total: total(s), render: async (g, t, w, hh) => { if (stop && stop()) throw new Error('stopped'); const now = loadAt(s, t); warmAhead(s, t, 6, 2); await now; await clipPrep(s, t, stop); renderSeq(g, s, t, w, hh); PREP++; trimPics(t); } });   // 그 시각에 보이는 그림만 올리고 지나간 것은 내려요 (수백 장면도 메모리가 차지 않게). 2초 안에 시작하는 다음 장면(여섯까지)은 만드는 사이에 미리 풀어요
 // 내보내기 전에 다 올려 둬요: 장면 그림·영상 클립·얹는 그림, 그리고 글자·자막에 쓴 글꼴 파일 (처음 몇 장이 기본 글꼴로 나오지 않게)
 async function fontsLoad(s) {
   const L = [...(s.overs || []).filter(o => o.text != null && o.font), ...(s.caps || []).filter(c => c.font)]; if (!L.length || !document.fonts) return;
@@ -2556,7 +2558,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.fromImage', title: '이미지 작업실 그림판을 장면으로 넣기', menu: '영상', group: 'in', words: '지금 그림 캔버스 흰칠 글자 레이어 합쳐서', enabled: () => !!canvasOf(), run: sendImage });
   addCmd({ id: 'video.addText', title: '지금 시각에 글자 얹기', menu: '영상', group: 'add', keys: 'T', words: '자막 스티커 타이틀 텍스트', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => addTextOver() });
   addCmd({ id: 'video.addStyled', title: `꾸민 글자 얹기… (빠른 꾸미기 ${TPRE.length}가지)`, menu: '영상', group: 'add', words: '예능 자막 네온 타자기 프리셋 스타일', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => openDeck({ tab: 'look', mode: 'new' }) });   // MV 꾸미기 모음의 '글자 꾸밈' 칸에서 새 글자로
-  addCmd({ id: 'video.mvDeck', title: 'MV 꾸미기 모음… (연출·꾸밈·프리셋·카메라 한곳에서)', menu: '영상', group: 'add', words: '프레임 연출 둘러보기 빠른 꾸미기 내 꾸밈 mv 프리셋 공간 카메라 색감 장식 즐겨찾기 최근 찾기 모션 효과 애니메이션', enabled: () => inRoom() && !!seqOf() && (seqOf().scenes.length > 0 || !!curItem()), run: () => openDeck() });
+  addCmd({ id: 'video.mvDeck', title: 'MV 꾸미기 모음… (연출·꾸밈·프리셋·카메라·효과 한곳에서)', menu: '영상', group: 'add', words: '프레임 연출 둘러보기 빠른 꾸미기 내 꾸밈 mv 프리셋 공간 카메라 색감 장식 즐겨찾기 최근 찾기 모션 효과 애니메이션', enabled: () => inRoom() && !!seqOf() && (seqOf().scenes.length > 0 || !!curItem()), run: () => openDeck() });
   addCmd({ id:'video.mvStudio',title:'MV 프리셋 불러오기…',menu:'영상',group:'add',words:'부분 프리셋 색감 카메라 글꼴 폰트 세로 조판',enabled:any,run:()=>{const s=seqOf(), f=curItem();if(s)mvPresetDialog(s,picks(s)[0],f?.k==='over'?f.o:null);} });
   addCmd({ id: 'video.addFx', title: '효과 넣기… (눈·번쩍·카메라 화면·빠른 묶음)', menu: '영상', group: 'add', words: '파티클 눈 비 벚꽃 하트 번쩍 흔들림 캠코더 cctv 레터박스 fx 효과 묶음', enabled: any, run: fxDialog });
   addCmd({ id: 'video.addCap', title: '지금 시각에 자막 넣기', menu: '영상', group: 'add', words: '자막 subtitle caption', enabled: () => !!seqOf(), run: () => { const s = seqOf(), id = uid('k'), T = total(s), t0 = +(V.t >= T - 0.05 ? 0 : V.t).toFixed(2); (s.caps || (s.caps = [])).push({ id, text: '자막', t0, dur: +Math.max(0.5, Math.min(2, T - t0 || 2)).toFixed(2), pos: 'bottom', size: 5 }); V.focus = { k: 'cap', id }; if (cv) wantFocus = id; commit('자막 넣기'); } });
@@ -2628,7 +2630,7 @@ export function registerVideoCmds() {
   addCmd({ id: 'video.export', title: '영상 내보내기…', menu: '영상', group: 'out', keys: 'Ctrl+E', words: 'mp4 gif webp 저장 export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: exportDialog });
   addCmd({ id: 'video.exportM', title: '', room: 'video', keys: 'Ctrl+M', of: 'video.export', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: () => run('video.export') });   // 8.x의 Ctrl+M도 같이
   addCmd({ id: 'video.snap', title: '시간 막대 자석', menu: '영상', group: 'play', keys: 'S', words: '자석 달라붙기 스냅 snap', checked: snapOn, run: () => { settings.set('vidSnap', !snapOn()); toast(snapOn() ? '자석을 켰어요. 끌면 재생 막대와 다른 끝에 달라붙어요.' : '자석을 껐어요. 끌어도 달라붙지 않아요 (S로 다시 켜요).'); } });
-  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; await loadAt(s, V.t); GRAB++; try { await clipPrep(s, V.t); renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); } finally { GRAB--; draw(); } const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
+  addCmd({ id: 'video.frame', title: '지금 화면을 PNG로 저장', menu: '영상', group: 'out', enabled: () => !!seqOf() && seqOf().scenes.length > 0, run: async () => { const s = seqOf(), c = document.createElement('canvas'); c.width = s.w; c.height = s.h; await loadAt(s, V.t); GRAB++; try { await clipPrep(s, V.t); renderSeq(c.getContext('2d'), s, V.t, s.w, s.h); } finally { GRAB--; if (!grabbing()) closeReaders(); draw(); } const name = `${outName(s)} ${V.t.toFixed(2)}초.png`; if (await download(await canvasBlob(c, 'image/png'), name)) toast(`'${name}'로 저장했어요.`); } });
   addCmd({ id: 'video.sendCut', title: '영상 작업실로 보내기… (페이지·컷을 장면으로)', menu: '컷', group: 'send', words: '영상 장면 움짤 쇼츠 홍보', enabled: () => (state.project.pages || []).length > 0, run: fromCutDialog });
   addCmd({ id: 'video.sendImage', title: '그림판을 영상 작업실 장면으로 보내기', menu: '레이어', group: 'send', words: '영상 장면 움짤', enabled: () => !!canvasOf(), run: sendImage });
   addEventListener('keydown', e => {

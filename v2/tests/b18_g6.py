@@ -3,7 +3,9 @@ A. 소리: 열 수 없는 소리 파일은 넣지 않고 알려요(36) · 소리
    MP4 알림은 실제로 섞인 소리를 보고 알려요(14) · MP4 용량 맞추기가 안 되면 MP4 창에 있는 것만 말해요(94)
 B. 영상 클립 내보내기: 클립을 처음부터 차례로 풀어 써서 빨라지고, 그린 화면은 예전(장마다 옮겨 찾기)과 같아요(25)
 C. MV 꾸미기 모음: 연출 이름의 번호(01 ·)를 뺐어요(100) · 첫소리는 낱말 안에서만, 이름이 맞는 것을 맨 위에, 영어 찾는 말(34)
-   한글을 치는 중에도 찾아요(61) · 효과(눈·하트) 묶음(23) · 키보드(화살표·Tab 자리)·눌림 표시·움직임 줄이기(68) · 안내 문구(91)"""
+   한글을 치는 중에도 찾아요(61) · 효과(눈·하트) 묶음(23, 'BL'은 낱말이 통째로 맞는 하트·설렘이 먼저) · 키보드(화살표·Tab 자리)·눌림 표시·움직임 줄이기(68) · 안내 문구(91)
+D. 2차 검수에서 찾은 것: 얹는 영상의 '앞 자르기'가 아래 '시간'의 '시작'과 같은 이름이 아니에요(80 고친 뒤) ·
+   영상 풀기가 오류 없이 멈춰도 내보내기가 끝나고(그 클립만 예전 방법으로), '멈추기'가 바로 들어요(25 고친 뒤)"""
 import base64, math, os, struct, sys, tempfile, time, wave
 from playwright.sync_api import sync_playwright
 
@@ -218,6 +220,7 @@ def deck(br, calm=False):
     got = fill('눈'); ok('눈' in got and '눈 오는 밤' in got, "'눈'으로 눈 효과와 '눈 오는 밤' 묶음을 찾아요", got[:8])
     got = fill('하트'); ok('하트' in got and '설렘' in got, "'하트'로 하트 효과와 '설렘' 묶음을 찾아요", got[:8])
     got = fill('효과'); ok(len(got) >= 30, "'효과'로 찾으면 효과가 모두 나와요", len(got))
+    got = fill('BL'); ok(set(got[:2]) == {'하트', '설렘'} and secs()[:1] == ['찾는 말이 딱 맞는 것 2가지'], "'BL'로 찾으면 찾는 말이 딱 맞는 하트·설렘이 맨 위 줄에 (blur·blinds 같은 영어 말이 든 것보다 먼저)", got[:6], secs()[:2])
     fill(''); go('fx')
     ok(secs() == ['빠른 묶음 (여러 효과를 한 번에)', '떠다니는 것', '화면 효과', '카메라 화면'], '효과 칸: 효과 넣기 창과 같은 네 묶음', secs())
     page.wait_for_timeout(1200); px = P(PAINTED, DLG + ' .vid-trt canvas')
@@ -260,10 +263,64 @@ def deck(br, calm=False):
     close(); ok(not page.errs, '화면 오류 없음', page.errs); ctx.close()
 
 
+# 영상 풀기(WebCodecs)가 오류 없이 멈춘 컴퓨터 흉내: __hang이 켜지면 풀어 낸 장을 내주지 않고, flush도 끝나지 않아요 (<video>는 그대로 돌아요)
+HANG = """(() => { const R = window.VideoDecoder; if (!R) return; window.__hang = false;
+  window.VideoDecoder = class extends R { constructor(init) { super({ output: f => { if (window.__hang) f.close(); else init.output(f); }, error: init.error }); }
+    flush() { return window.__hang ? new Promise(() => {}) : super.flush(); } }; })()"""
+CLIP64 = CLIP.replace("return __potato.video.addFiles(", "const u8 = new Uint8Array(muxer.target.buffer); let bs = ''; for (let i = 0; i < u8.length; i += 8192) bs += String.fromCharCode(...u8.subarray(i, i + 8192)); await __potato.video.addFiles(").replace("{ type: 'video/mp4' })]); }", "{ type: 'video/mp4' })]); return btoa(bs); }")
+
+
+def regress(br):
+    print('D. 2차 검수: 얹는 영상 칸 이름 · 풀기가 멈춰도 내보내기 (80·25)')
+    ctx = br.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True); ctx.add_init_script(HANG)
+    page = ctx.new_page(); page.set_default_timeout(20000); page.errs = []
+    page.on('pageerror', lambda e: page.errs.append(str(e))); page.route('https://**', lambda r: r.abort())
+    page.goto(PAGE); page.click('text="아니요"'); page.wait_for_function("window.__potato && __potato.store && __potato.video && __potato.enc")
+    P = lambda js, a=None: page.evaluate(js, a)
+    toasts = lambda: ' '.join(page.locator('.toast').all_inner_texts())
+    page.keyboard.press('Alt+3'); page.wait_for_selector('.vid-room')
+    mp4 = P(CLIP64); page.wait_for_function(SQ + ".scenes.length === 1 && !!%s.scenes[0].clip" % SQ, timeout=30000)
+    P("() => { const s = __potato.video.seqOf(); s.fps = 30; s.w = 320; s.h = 180; __potato.store.commit('준비'); }")
+    path = os.path.join(D, '얹을 번호.mp4'); open(path, 'wb').write(base64.b64decode(mp4))
+    # ---- 얹는 영상 칸: '앞 자르기'(영상 안에서 몇 초부터)와 '시간 · 시작'(언제 나타날지)이 다른 이름 ----
+    P("__potato.video.seek(0.2)"); page.keyboard.press('Escape')
+    with page.expect_file_chooser() as fc: P("__potato.run('video.addOverClip')")
+    fc.value.set_files(path); page.wait_for_function("(%s.overs || []).length === 1 && !!%s.overs[0].clip" % (SQ, SQ), timeout=20000)
+    page.wait_for_timeout(200)
+    f = P("""(() => { const i = document.querySelector('.vid-side input[aria-label*="얹는 영상의 몇 초부터 쓸지"]'); if (!i) return null; const fl = i.closest('.field'), u = fl.querySelector('.field-unit'), nx = fl.nextElementSibling;
+      return { name: fl.querySelector('.field-name').textContent, aria: i.getAttribute('aria-label'), unit: u.textContent, ur: u.getBoundingClientRect().right, uw: u.scrollWidth, ucw: u.clientWidth, nl: nx ? nx.getBoundingClientRect().left : 1e9, nt: nx ? nx.textContent : '',
+        names: [...document.querySelectorAll('.vid-side .field-name')].map(n => n.textContent) }; })()""")
+    ok(f and f['name'] == '앞 자르기' and f['aria'].startswith('앞 자르기'), "얹는 영상 안에서 몇 초부터 쓸지는 '앞 자르기' (읽어 주는 이름도 같은 말로 시작)", f)
+    ok(f and f['names'].count('시작') == 1, "'시작'은 '시간' 묶음의 나타나는 때 하나뿐이에요", f and f['names'])
+    ok(f and f['unit'] == '초' and f['ur'] <= f['nl'] + 0.5 and f['uw'] <= f['ucw'] + 1 and '짧으면 되풀이' in f['nt'], "'초'가 옆의 '짧으면 되풀이'를 덮지 않아요", f)
+    ok('소리도 같이 나와요' in page.locator('.vid-side').inner_text() and '소리는 나오지 않아요' not in page.locator('.vid-side').inner_text(), '얹은 영상 소리 안내가 실제와 같아요 (같이 나와요)')
+    P("() => { const s = __potato.video.seqOf(); s.overs = []; __potato.store.commit('빼기'); }")
+    # ---- 풀기가 멈춘 컴퓨터: 한도가 지나면 그 클립만 예전 방법으로 (끝없이 기다리지 않아요) ----
+    times = [(i + 0.5) / 30 for i in range(12)]
+    P("() => { Object.assign(__potato.video.clipLimit, { open: 3000, first: 1500, next: 800 }); window.__hang = true; }")
+    r = P("""async ([times]) => { const w = 320, h = 180, idx = d => { let v = 0; for (let k = 0; k < 7; k++) { const x = k * 44 + 22, y = 20; if (d.data[(y * w + x) * 4] > 128) v |= 1 << k; } return v; };
+      const t0 = performance.now(); const A = await Promise.race([__potato.video.exportFrames(times, w, h, true), new Promise(r => setTimeout(() => r(null), 60000))]); return A ? { ms: performance.now() - t0, ix: A.map(idx) } : null; }""", [times])
+    ok(r is not None, '풀기가 멈춰도 그리기가 끝나요 (예전에는 끝없이 기다렸어요)')
+    if r:
+        good = sum(1 for i, v in enumerate(r['ix']) if v == i)
+        print('    멈춘 풀기 → 예전 방법: %.1f초, 맞는 장 %d/%d' % (r['ms'] / 1000, good, len(times)))
+        ok(good >= len(times) * 4 // 5, '예전 방법으로 돌아가 맞는 장을 그려요', r['ix'])
+    # ---- 멈추기: 한도를 길게 두어도 누르면 바로 멈춰요 ----
+    P("() => { Object.assign(__potato.video.clipLimit, { open: 60000, first: 60000, next: 60000 }); document.querySelectorAll('.toast').forEach(t => t.remove()); }")
+    page.click('.vid-bar >> text=내보내기'); page.wait_for_selector('.dlg >> text=영상 내보내기'); page.click('.choice-item >> text=영상 (MP4)')
+    page.click('.dlg-foot >> text=내보내기'); page.wait_for_selector('.dlg >> text=파일을 만드는 중이에요'); page.wait_for_timeout(1500)
+    t0 = time.time(); page.click('.dlg-foot >> text=멈추기')
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('내보내기를 멈췄어요'))", timeout=15000)
+    ok(time.time() - t0 < 5, "풀기가 멈춰 있어도 '멈추기'를 누르면 바로 멈춰요", '%.1f초' % (time.time() - t0))
+    P("window.__hang = false"); page.wait_for_timeout(200)
+    ok(not page.locator('.dlg >> text=파일을 만드는 중이에요').count(), '진행 창이 닫혔어요')
+    ok(not page.errs, '화면 오류 없음', page.errs); ctx.close()
+
+
 with sync_playwright() as pw:
     br = pw.chromium.launch(channel='chrome', args=['--autoplay-policy=no-user-gesture-required'])
     t0 = time.time()
-    sounds(br); clips(br); deck(br); deck(br, calm=True)
+    sounds(br); clips(br); deck(br); deck(br, calm=True); regress(br)
     br.close()
     print('%.0f초' % (time.time() - t0))
 if FAIL: print('틀린 것:', FAIL); sys.exit(1)
