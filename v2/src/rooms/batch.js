@@ -92,12 +92,13 @@ async function prep(R, m, blob) {
 }
 // 그림판에서 고친 그림 (검수 1번): 이미지 작업실에서 흰칠·가리기 붓으로 고친 그림판이 있으면 보관함 원본 대신 그 그림판 그대로를 바탕으로 써요
 // (R2 배포가 고친 그림판을 쓰는 것과 같아요). 결과 { base, cover(자동 흰칠 레이어만, 맨 끝에 얹어요), pc } 또는 null
-// 따라 하기면 고친 그림판을 한 장으로 만들어 맨 아래 레이어 자리에 넣어요. 따라 할 그림판이 바로 그 그림판이면 따라 하기가 그대로 해요
+// 따라 하기면 고친 그림판을 한 장으로 만들어 맨 아래 레이어 자리에 넣어요. 따라 할 그림판이 바로 그 그림판이면 그 그림판 그대로예요
+// (따라 하기는 자동 흰칠을 빼고 떼어 와서, 따라 하기로 하면 그 그림판의 자동 흰칠이 빠진 원본이 나갔어요)
+const selfOf = (o, R, pc) => !!(pc && R && o.src !== 'snap' && activeCanvas() === pc);
 async function edPre(o, R, m) {
   if (o.edits === 'orig') return null;
   const pc = editedOf(m); if (!pc) return null;
-  if (!R) return { ...(await preOf(pc)), pc };
-  if (o.src !== 'snap' && activeCanvas() === pc) return null;
+  if (!R || selfOf(o, R, pc)) return { ...(await preOf(pc)), pc };
   // 고친 그림판을 보관함에 안 보이는 그림으로 만들어 써요 (그림판으로 열어 검토하기·컷에 놓기와 같아요). 그림판 합치기는 보관함 목록에서 그림 크기를 읽어서,
   // 목록에 없는 임시 그림을 넣으면 크기가 0이 되어 빈 그림이 나왔어요
   const id = await flatMedia(pc, m), fm = state.project.media.find(x => x.id === id), { flatten } = await import('./image.js');
@@ -297,11 +298,11 @@ async function startTabs(o, all, R, name, pid) {
   list = list.slice(0, MAX_OPEN);
   if (parkGet() && !await confirmBox('검토하던 일괄 처리', '그림판에서 검토하던 일괄 처리가 있어요. 그것은 그만두고 새로 열까요? 열어 둔 그림판은 그대로 남아요.', '새로 열기')) return;
   const P = state.project, made = [], base = n => n.replace(/\.[a-z0-9]+$/i, ''), fmOf = new Map();
-  if (R) for (const m of list) { const pc = o.edits !== 'orig' && editedOf(m); if (pc && !(o.src !== 'snap' && activeCanvas() === pc)) fmOf.set(m.id, await flatMedia(pc, m)); }   // 따라 하기: 고친 그림판을 한 장으로 만들어 맨 아래에
+  if (R) for (const m of list) { const pc = o.edits !== 'orig' && editedOf(m); if (pc && !selfOf(o, R, pc)) fmOf.set(m.id, await flatMedia(pc, m)); }   // 따라 하기: 고친 그림판을 한 장으로 만들어 맨 아래에
   for (const m of list) {
     let c;
-    const pc = o.edits !== 'orig' && editedOf(m), self = pc && R && o.src !== 'snap' && activeCanvas() === pc;   // 그림판에서 고친 그림은 그 그림판 그대로 (검수 1번)
-    if (R) { const fm = pc && !self ? P.media.find(x => x.id === fmOf.get(m.id)) : null; c = clone(R.c); c.id = uid('c'); c.layers = c.layers.map((l, i) => ({ ...(i ? l : baseOf(R, fm || m)), id: uid('l') })); P.canvases.push(c); }   // 따라 하기: 그 그림판 모양에 이 그림을 맨 아래로
+    const pc = o.edits !== 'orig' && editedOf(m), self = selfOf(o, R, pc);   // 그림판에서 고친 그림은 그 그림판 그대로 (검수 1번). 따라 할 그림판이 바로 그 그림판이면 자동 흰칠까지 그대로
+    if (R && !self) { const fm = pc ? P.media.find(x => x.id === fmOf.get(m.id)) : null; c = clone(R.c); c.id = uid('c'); c.layers = c.layers.map((l, i) => ({ ...(i ? l : baseOf(R, fm || m)), id: uid('l') })); P.canvases.push(c); }   // 따라 하기: 그 그림판 모양에 이 그림을 맨 아래로
     else if (pc) { c = clone(pc); c.id = uid('c'); c.layers = c.layers.map(l => ({ ...l, id: uid('l') })); delete c.czr; delete c.from; P.canvases.push(c); }
     else { c = newCanvas('', m.w, m.h); addLayer(c, m); }
     c.name = base(m.name); c.src = m.id; made.push({ cid: c.id, mid: m.id });
