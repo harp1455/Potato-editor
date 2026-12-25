@@ -1,5 +1,6 @@
 """베타 17 검수: 흰칠 붓·일괄 처리·컷 놓기 (python3 -I tests/b18_g2b.py)
 1. 그림판에서 흰칠한 그림을 컷에 놓거나 일괄 처리하면 가린 그대로 나가요 (컷은 한 번 묻고, 일괄 처리는 '그림판에서 고친 대로'가 처음 값). 보관함 썸네일에 '그림판에서 고침'
+   따라 하기로 다른 그림판을 따라 해도 흰칠한 그대로 나가요(빈 그림이 아니에요). 영상 장면으로 넣을 때도 물어요. '원래 그림으로'는 이번 한 번만
 3. 가리기 붓 처음 값(부드럽게 20%)이어도 붓 동그라미 안쪽은 다 가려요 (부드러운 곳은 바깥에만)
 4. 움직이는 WebP는 일괄 처리(워터마크 등)에서 손대지 않고 알려요. 손볼 것이 없으면 움직이는 그대로 나가요
 46. WebP로 만들 수 없는 긴 그림은 원래 형식으로 저장하고, 못 한 그림은 끝 알림에 이름과 까닭이 나와요
@@ -117,7 +118,40 @@ def main(pw):
     ok(len(out) == 1 and white(P(page, PIX, [out[0][0], 200, 150])), '아무것도 안 켜도(원본 그대로 길) 흰칠한 그대로 나가요', out)
     out = run_bin(page, [pid], extra={'edits': 'orig'})
     ok(len(out) == 1 and pink(P(page, PIX, [out[0][0], 200, 150])), "'보관함의 원래 그림으로'를 고르면 원본으로 해요", out)
+    ok(P(page, "__potato.settings.get('batch').edits") == 'canvas' and "다음 일괄 처리는 다시 '그림판에서 고친 대로'" in toasts(page),
+       "'보관함의 원래 그림으로'는 이번 한 번만이고, 다음 일괄 처리는 다시 고친 대로예요", P(page, "__potato.settings.get('batch').edits"), toasts(page))
     P(page, SETB, {'edits': 'canvas'})
+    # 보관함 썸네일: 고친 그림도 '사용 중' 표시가 함께 붙어요 (그림판·컷에서 쓰는 그림이에요)
+    ok(P(page, "id => !!document.querySelector(`.bin-panel .media[data-id=\"${id}\"] .media-tag.used`) && !!document.querySelector(`.bin-panel .media[data-id=\"${id}\"] .media-tag.edited`)", pid),
+       "고친 그림 썸네일에 '사용 중'과 '그림판에서 고침'이 함께 붙어요")
+    # 따라 하기 + 다른 그림판 + 흰칠한 대상: 흰칠한 그대로에 따라 할 그림판의 밝기가 들어가요 (빈 그림이 아니에요)
+    P(page, "__potato.settings.set('room', 'image')"); page.wait_for_timeout(300)
+    P(page, MAKE, [[['따라할.png', 400, 300, 'rgb(40,160,60)']], {'asNew': True}]); page.wait_for_timeout(400)
+    P(page, "(() => { const c = " + AC + "; c.layers[0].adj = { bright: 30 }; __potato.store.commit('시험: 밝기'); })()")
+    P(page, "__potato.settings.set('room', 'batch')"); page.wait_for_selector('.batch-row')
+    P(page, "ids => { __potato.picked.clear(); ids.forEach(i => __potato.picked.add(i)); __potato.emit(); }", [pid])
+    P(page, SETB, {'from': 'picked', 'follow': True, 'src': 'live', 'wm': {'on': True, 'kind': 'text', 'text': 'WM', 'pos': 'tl', 'op': 100}}); page.wait_for_selector('[data-k="fxPreview"]')
+    page.wait_for_function("(() => { const s = __potato.fit.fx.previewState(); return !s.busy && s.text.includes('입혀 본'); })()"); page.wait_for_timeout(300)
+    pv = P(page, "(() => { const c = document.querySelector('[data-k=fxPreview]'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return [n, c.width * c.height]; })()")
+    ok(pv[0] > pv[1] * 0.9, '따라 하기 미리 보기에 흰칠한 그림이 보여요 (빈 바둑판이 아니에요)', pv)
+    out = run_bin(page, [pid], extra={'follow': True, 'src': 'live', 'wm': {'on': True, 'kind': 'text', 'text': 'WM', 'pos': 'tl', 'op': 100}})
+    c1, c2 = (P(page, PIX, [out[0][0], 200, 150]), P(page, PIX, [out[0][0], 380, 280])) if out else ([0] * 4, [0] * 4)
+    ok(len(out) == 1 and white(c1) and c2[3] == 255 and pink(c2) and c2[2] > 140, '따라 하기 + 다른 그림판이어도 흰칠한 그대로에 밝기가 들어가요 (빈 그림이 아니에요)', out, c1, c2, toasts(page))
+    P(page, SETB, {'follow': False, 'wm': {'on': False}})
+    # 영상 작업실에 장면으로 넣을 때도 한 번 물어요 (컷과 같아요)
+    P(page, "__potato.settings.set('room', 'video')"); page.wait_for_timeout(300)
+    SC = "(__potato.state.project.sequences || []).flatMap(s => s.scenes || [])"
+    P(page, "id => { window.__pv = __potato.video.placeFromBin([id]); }", pid); page.wait_for_selector('.dlg >> text=그림판에서 고친 그림이 있어요')
+    ok(P(page, "document.activeElement.textContent") == '그림판에서 고친 대로', "영상에 넣을 때도 처음 단추는 '그림판에서 고친 대로'예요")
+    page.keyboard.press('Enter'); P(page, "window.__pv"); page.wait_for_timeout(300)
+    sc = P(page, SC + ".at(-1)")
+    ok(sc and sc['mediaId'] != pid and white(P(page, PIX, [sc['mediaId'], 200, 150])), '영상 장면에도 흰칠한 그대로 들어가요 (검수 1번)', sc and sc.get('mediaId'))
+    P(page, "id => { window.__pv = __potato.video.placeFromBin([id]); }", pid); page.wait_for_selector('.dlg >> text=그림판에서 고친 그림이 있어요'); page.click('.dlg-foot >> text=원래 그림으로'); P(page, "window.__pv"); page.wait_for_timeout(300)
+    ok(P(page, SC + ".at(-1).mediaId") == pid, "영상에서도 '원래 그림으로'를 고르면 보관함 원본을 넣어요")
+    n_sc = len(P(page, SC))
+    P(page, "id => { window.__pv = __potato.video.placeFromBin([id]); }", pid); page.wait_for_selector('.dlg >> text=그림판에서 고친 그림이 있어요'); page.keyboard.press('Escape'); P(page, "window.__pv"); page.wait_for_timeout(200)
+    ok(len(P(page, SC)) == n_sc, '영상에서도 창을 닫으면 넣지 않아요')
+    P(page, "__potato.settings.set('room', 'batch')"); page.wait_for_selector('.batch-row')
     # ---- 64. 선명하게 막대 ----
     P(page, SETB, {'adj': {'on': True}}); page.wait_for_selector('input[data-k="adj.sharp"]')
     page.locator('input[data-k="adj.sharp"]').fill('50'); page.locator('input[data-k="adj.sharp"]').dispatch_event('change'); page.wait_for_timeout(150)

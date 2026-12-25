@@ -35,6 +35,7 @@ export * as vsound from './vsound.js';   // 시험용
 export * as vautocap from '../ui/vautocap.js';   // 시험용
 import { vpicInit, picPrep, drawAdj, colorRows, rampSrc, rampMax, rampSplit, rampFrame, speedRows, blendOp, maskDraw, overClipPic, overClipSize, overTick, overRows, addOverClip, rampOn, rampV, setRamp } from './vpic.js';   // 그림 쪽 더하기: 장면 색 보정·서서히 바뀌는 빠르기·섞는 법·가리기·영상 위에 영상
 export * as vpic from './vpic.js';
+import { swapEdited } from './edited.js';   // 그림판에서 고친(흰칠한) 그림은 고친 대로 넣을지 물어요 (검수 1번, 컷과 같아요)
 
 const SIZES = [[1920, 1080, '가로 1080p'], [1280, 720, '가로 720p'], [1080, 1920, '세로 1080p (쇼츠·릴스)'], [720, 1280, '세로 720p'], [1080, 1350, '세로 4:5'], [1080, 1080, '정사각형 1080'], [3840, 2160, '가로 4K']];
 const even = v => Math.max(16, Math.min(4096, Math.round(v / 2) * 2));
@@ -462,7 +463,8 @@ export function placeScenes(ids, at = insAt()) {
 // 보관함의 파일은 그대로 두고 영상 쪽에 한 벌 담아요 (보관함에서 빼도 영상에서는 그대로 나와요)
 const binFile = async m => { const b = await mediaBlob(m.id); return b ? new File([b], m.name, { type: b.type || (m.type === 'audio' ? 'audio/mpeg' : 'video/mp4') }) : null; };
 export async function placeFromBin(ids, at = insAt(), t) {
-  const L = [].concat(ids).map(id => state.project.media.find(m => m.id === id)).filter(Boolean); if (!L.length) return 0;
+  ids = await swapEdited([].concat(ids)); if (!ids) return 0;   // 흰칠한 그림이 가리기 전 원본으로 장면에 들어가지 않게 (검수 1번)
+  const L = ids.map(id => state.project.media.find(m => m.id === id)).filter(Boolean); if (!L.length) return 0;
   if (!L.some(isAvMedia)) return placeScenes(L.map(m => m.id), at);
   const n0 = seqOf() ? seqOf().scenes.length : 0; let pos = at, n = 0, a = 0, bad = 0;
   for (let i = 0; i < L.length; i++) {

@@ -204,7 +204,7 @@ async function alphaWork() {
 // 컷 작업실에서 '한 번 누르면 놓기'(8.x 방식)를 켰는지 (설정 → 화면)
 const quickPlace = () => room() === 'cut' && settings.get('binClick') === 'place';
 function mediaEl(m, siblings) {
-  const on = picked.has(m.id), no = ORDER.get(m.id), ed = EDITED.has(m.id), used = USED.has(m.id) && !ed, r = room(), isA = isAvMedia(m) ? false : m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
+  const on = picked.has(m.id), no = ORDER.get(m.id), ed = EDITED.has(m.id), used = USED.has(m.id), r = room(), isA = isAvMedia(m) ? false : m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
   const av = isAvMedia(m), kindWord = m.type === 'audio' ? '소리' : '영상';
   const twiceHint = av ? (r === 'video' ? (m.type === 'audio' ? '두 번 누르면 재생 막대 자리에 소리로 들어가요' : '두 번 누르면 영상 클립으로 들어가요') : '영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요') : r === 'cut' ? (quickPlace() ? '누르면 컷으로 놓여요' : '두 번 누르면 컷으로 놓여요') : r === 'video' ? '두 번 누르면 장면으로 들어가요' : r === 'batch' ? '두 번 누르면 이미지 작업실에서 열어요' : '두 번 누르면 레이어로 올라가요';
   return h('button.media' + (on ? '.on' : ''), {
