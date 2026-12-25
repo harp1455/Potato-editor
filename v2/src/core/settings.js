@@ -79,14 +79,15 @@ export const settings = {
   // 다른 탭이 그사이 디스크에 적은 값을 이 탭에도 읽어 와요 (이 탭에서 바꾸고 아직 못 적은 칸은 그대로). 기록을 고치기 전에 써요 (검수 9)
   fresh(...ks) { const disk = readDisk(); for (const k of ks) if (!dirty.has(k) && k in disk) data[k] = disk[k]; },
   failed: () => !!failing,   // 지난번에 설정 칸에 못 적었는지 (저장 공간이 꽉 참)
+  unsaved: k => dirty.has(k),   // 이 칸을 바꾼 뒤 아직 설정 칸에 못 적었는지 (꽉 차서)
   // 한 벌 더 적는 곳을 이어요 (core/setkeep.js). 적을 것이 남아 있으면 바로 적고, 다 적을 때까지 기다리는 Promise를 돌려줘요
   mirrorTo(f) { mirrorFn = f; if (mirrorOut) mirrorNow(); },
   flush() { if (dirty.size) save(); if (!mirrorOut) mirrorOut = { ...data, ...readDisk(), __at: stamp || +readDisk().__at || 0 }; return mirrorNow(); },
   diskAt: () => loadAt,
-  // 한 벌 더 적어 둔 것이 더 새것일 때 그 값으로 되살려요 → 바뀐 칸 이름들
-  adopt(o) {
+  // 한 벌 더 적어 둔 것이 더 새것일 때 그 값으로 되살려요 → 바뀐 칸 이름들. 이번 실행에서 바꾼 칸은 건너뛰어요. over(k)가 참인 칸은 그래도 바꿔요 (백업 되살리기)
+  adopt(o, over) {
     const out = [];
-    for (const [k, v] of Object.entries(o || {})) { if (k === '__at' || OLD_KEY.test(k) || touched.has(k) || JSON.stringify(v) === JSON.stringify(data[k])) continue; data[k] = v; dirty.add(k); out.push(k); }
+    for (const [k, v] of Object.entries(o || {})) { if (k === '__at' || OLD_KEY.test(k) || (touched.has(k) && !(over && over(k))) || JSON.stringify(v) === JSON.stringify(data[k])) continue; data[k] = v; dirty.add(k); out.push(k); }
     if (out.length) { save(); out.forEach(k => subs.forEach(f => f(k, data[k]))); }
     return out;
   },
