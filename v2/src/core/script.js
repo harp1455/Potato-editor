@@ -3,30 +3,39 @@
 //  - AI가 쓴 꼴의 줄머리('- 민수:', '1. 민수:', '**민수:**')는 떼고 이름을 읽어요
 //  - 'N:'·'내레이션:'은 해설 상자, 괄호로 감싼 '(…)'는 생각 말풍선. '민수(속마음):', '(속마음) 민수:', '민수: (속마음) …', '(생각) …'도 생각 말풍선
 //  - 빈 줄이나 '---'(또는 '#2', '2컷')은 다음 컷. '# 1화'·'1화'·'S#3' 같은 제목·회차 줄도 말풍선으로 넣지 않고 다음 컷으로 읽어요
+//    ('씬 2'·'1화'·'제2화 만남'처럼 헷갈리는 꼴은 대본 맨 앞이나 빈 줄·나누기 바로 뒤에 올 때만. 앞 대사에 이어진 줄과 '민수:' 다음 줄은 대사)
 //  - 다음 줄을 더 들여 쓰면 앞 말풍선에 이어지는 줄이에요 (이름이 붙은 줄은 들여 써도 새 말풍선)
 //  - 대사 없이 '[문이 열린다]'만 있는 줄은 이름이 아니라 지문이라 해설 상자로 넣어요
 
-const NAR = /^(n|na|nar|narr|narration|narrator|내레이션|나레이션|해설|자막|설명)$/i;   // 해설 상자로 넣을 이름
+const NAR = /^(n|na|nar|narr|narration|narrator|내레이션|나레이션|해설|자막|설명|지문)$/i;   // 해설 상자로 넣을 이름
 const THINK = /^(독백|생각|속마음|속으로|마음의 ?소리)$/;   // 이름 자리에 이것이 오면 생각 말풍선
 const NOTE_THINK = /생각|속마음|속으로|독백|마음/;   // '민수(속마음): …', '민수 (속으로): …'
 // 줄 앞이나 대사 앞에 붙인 생각 표시: '(속마음) 민수: …', '민수: (속마음) …', '[생각] …'
 const THINK_TAG = /^[(（[【]\s*(?:독백|생각|속마음|속으로|마음의 ?소리|마음 ?속)\s*[)）\]】]\s*/;
 const SEP = /^\s*(?:-{3,}|(?:- ){2,}-|={3,}|—{2,}|_{3,}|\*{3,}|(?:\* ){2,}\*|#\s*\d+\s*|\[?\s*(?:컷|panel|Panel|PANEL)\s*\d+\s*\]?|\[?\s*\d+\s*(?:컷|번\s*컷)\s*\]?)\s*$/;
-// 제목·회차 줄: '# 1화', '## 체육관', '1화', '제2화 만남', '1화. 만남', '<2화>', '[3화]', '(2화)', 'S#3', 'S#1. 체육관', '씬 2', 'EP.1', 'Chapter 1'
-// 짧고 문장처럼 끝나지 않는 줄만이에요: '제 2화 같은 소리 하네', '장면 3 다시 찍자', '(1화에서 처음 만났을 때부터 좋아했어)'는 대사
-const HEAD_MD = /^#{1,6}\s+\S/;   // 마크다운 제목 ('# 1화')
+// 제목·회차 줄: '# 1화', '#1화', '## 체육관', '1화', '제2화 만남', '1화. 만남', '<2화>', '[3화]', '(2화)', 'S#3', 'S#1. 체육관', '씬 2', 'EP.1', 'Chapter 1'
+// 짧고 문장처럼 끝나지 않는 줄만이에요: '제 2화 같은 소리 하네', '장면 3 다시 찍자', '씬 3 다시 찍어 줘', '(1화에서 처음 만났을 때부터 좋아했어)'는 대사
+const HEAD_MD = /^#{1,6}(?:\s+\S|\s*\d+\s*화(?=[\s.:：\-–—|]|$))/;   // 마크다운 제목 ('# 1화', 띄어 쓰지 않은 '#1화')
 const HEAD = /^(?:S\s*#\s*\d+|제\s*\d+\s*화|\d+\s*화(?=\s*(?:[.:：\-–—|]|$))|(?:씬|장면|scene|ep|episode|에피소드|chapter|챕터)\s*[.#]?\s*\d+)(?=[\s.:：\-–—|]|$)(.*)$/i;
 const BOX = /^[<〈《[【]([^<>〈〉《》[\]【】()（）]{0,30})[>〉》\]】]$/;   // '<2화>', '[3화 그날의 약속]' (괄호 '( )'는 생각 말풍선이라 빼요)
 const PAREN = /^[(（]\s*(?:제\s*)?\d+\s*화\s*[)）]$/;   // '(2화)'처럼 회차만 괄호에 싼 줄
-// 문장처럼 끝나는 말: 물음표·느낌표·말줄임, '~다·요·야·해·네·자·어…'로 끝나는 말 ('남자·바다·편지' 같은 낱말은 빼요)
-const ENDS = /(?:[?!？！…~～]|\.{2,}|[다요야해네자지까냐니어아죠래걸군데게]\.?)$/, NOUN_END = /(?:남자|여자|바다|편지|반지)$/;
+// 문장처럼 끝나는 말: 물음표·느낌표·말줄임, '~다·요·야·해·네·자·어·봐·줘…'로 끝나는 말, '좋더라·어때·하지 마·보러 가·하고 와·가자고·찍어라·다시 하면·찍을 때·했음' ('남자·바다·편지' 같은 낱말은 빼요)
+const ENDS = /(?:[?!？！…~～]|\.{2,}|[다요야해네자지까냐니어아죠래걸군데게봐줘]\.?|더라|어때|거든|(?:^|\s)[가와마]|(?:들어|나|올라|내려|돌아|따라|넘어|다녀)[가와]|지 ?마|[자다라냐]고|[어아해여봐와줘거]라|(?:하|보|오|되|으|다)면|[을할볼갈될올] ?때|(?:했|봤|갔|왔|됐|였|었|았|겠|좋|있|없|싫)음)$/, NOUN_END = /(?:남자|여자|바다|편지|반지)$/;
+const EN = /\b(?:i|you|we|he|she|they|is|was|are|were|am|do|does|did|don't|can't|won't|let's|it's|i'm|will|would|can|could|should)\b/i;   // 'Episode 5 was great'
 const sentence = t => { t = t.trim(); return ENDS.test(t) && !NOUN_END.test(t); };
-function isTitle(t) {
-  t = t.trim(); if (HEAD_MD.test(t) || PAREN.test(t)) return true;
-  if (t.length > 32) return false;
-  let m = BOX.exec(t); if (m) return /\d+\s*화/.test(m[1]) && !sentence(m[1]);
-  m = HEAD.exec(t); return !!m && !sentence(m[1]);
+// 제목·회차 줄인지: 0 아니에요, 1 대본 맨 앞이나 빈 줄·나누기 바로 뒤일 때만 제목 ('씬 2', '1화', '제2화 만남' — 대답이나 이어지는 말일 수도 있어요),
+// 2 어디서나 제목 ('# 1화', '<2화>', '(2화)', 'S#3', 'S#1. 체육관', '1화 - 첫 만남'처럼 대사로는 안 쓰는 꼴)
+function titleKind(t) {
+  t = t.trim(); if (HEAD_MD.test(t) || PAREN.test(t)) return 2;
+  if (t.length > 32) return 0;
+  let m = BOX.exec(t); if (m) return /\d+\s*화/.test(m[1]) && !sentence(m[1]) ? 2 : 0;
+  m = HEAD.exec(t); if (!m || sentence(m[1])) return 0;
+  const tail = m[1].trim(), cut = /^[.:：\-–—|]/.test(tail), rest = tail.replace(/^[.:：\-–—|]+\s*/, '');
+  if (!cut && EN.test(tail)) return 0;
+  if (/^S\s*#/i.test(t) && !tail) return 2;
+  return cut && rest ? 2 : 1;   // 'S#2 체육관'·'씬 2 체육관'처럼 띄어 쓰기만 한 꼴은 1
 }
+const isTitle = t => titleKind(t) > 0;
 const BAD = '\\s:：\\[\\]【】()（）「」『』"\'“”‘’<>/';
 const WORD = `[^${BAD}]{1,12}`;
 // 이름: 대사 (이름은 한두 낱말, 쌍점 뒤는 비어도 돼요: '민수:' 다음 줄부터 민수의 대사)
@@ -64,12 +73,14 @@ function nameOf(line, plain) {
 }
 
 // 대본 읽기. o.names = false면 이름을 떼지 않아요 (줄 전체가 대사). o.plain: 이름으로 읽지 않을 이름들 ('그러니까 결론은: …' 같은 문장)
-// o.titles = false면 제목·회차 줄로 보이는 줄도 대사로 넣어요
+// o.titles = false면 제목·회차 줄로 보이는 줄도 대사로 넣어요. o.says: 대사로 넣을 줄들, o.heads: 제목으로 뺄 줄들 (줄 글 그대로, 줄마다 고른 것)
 // 돌려주는 것: { items: [{ text, who: 이름 열쇠('' = 이름 없음), name, kind: 'say' | 'nar' | 'think', blk: 몇 번째 덩어리, line: 대본의 몇 번째 줄(0부터), hd: 앞에서 이어받은 이름('민수:', 줄에 이름이 있으면 '') }],
-//   speakers: [{ key, name, n, nar, ind: 앞 말풍선 아래로 들여 쓴 줄에서만 읽은 이름 }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지, heads: 말풍선으로 넣지 않은 제목·회차 줄 }
+//   speakers: [{ key, name, n, nar, ind: 앞 말풍선 아래로 들여 쓴 줄에서만 읽은 이름 }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지,
+//   heads: 말풍선으로 넣지 않은 제목·회차 줄, alike: 제목처럼 보이지만 대사로 넣은 줄 (앞 대사에 이어진 줄, '민수:' 다음 줄, '대사로 넣기'를 고른 줄) }
 export function parseScript(raw, o = {}) {
-  const names = o.names !== false, titles = o.titles !== false, plain = o.plain && o.plain.length ? new Set(o.plain.map(keyOf)) : null, items = [], speakers = new Map(), heads = [];
-  let blk = 0, seen = false, last = 'none', cur = null, prev = null;
+  const names = o.names !== false, titles = o.titles !== false, plain = o.plain && o.plain.length ? new Set(o.plain.map(keyOf)) : null, items = [], speakers = new Map(), heads = [], alike = [];
+  const says = new Set((o.says || []).map(t => String(t).trim())), force = new Set((o.heads || []).map(t => String(t).trim()));
+  let blk = 0, seen = false, last = 'none', cur = null, prev = null, named = false;   // named: 앞 줄(빈 줄은 건너요)이 '민수:'만 있는 줄
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
   const brk = n => { if (seen) blk += n; };   // 첫 대사 앞의 나누기는 셈하지 않아요
   const nameAt = L => (names ? nameOf(L, plain) : null);
@@ -81,8 +92,10 @@ export function parseScript(raw, o = {}) {
     const L = lines[ln];
     if (!L.trim()) { if (last === 'text') { brk(1); last = 'blank'; } prev = null; continue; }   // 빈 줄 여러 개는 한 번만
     const under = !!prev && last === 'text' && indent(L) > prev.ind;   // 앞 말풍선 아래로 더 들여 쓴 줄 ('  (2화 보고 와)'도 제목이 아니라 이어지는 말)
-    const title = titles && !under && isTitle(L);
-    if (title) heads.push(L.trim());   // 제목·회차 줄은 말풍선이 아니라 다음 컷
+    // 제목·회차 줄은 말풍선이 아니라 다음 컷. 헷갈리는 꼴('씬 3 다시 찍어 줘', '12화')은 덩어리 첫 줄일 때만, '민수:' 다음 줄은 그 사람 대사
+    const t = L.trim(), tk = titles && !under ? titleKind(t) : 0, after = named; named = false;
+    const title = titles && !under && (force.has(t) || (tk > 0 && !says.has(t) && !after && (tk === 2 || last !== 'text')));
+    if (title) heads.push(t); else if (tk && !SEP.test(L)) alike.push(t);
     if (SEP.test(L) || title) { if (last !== 'blank') brk(1); last = 'sep'; prev = null; continue; }   // 빈 줄 바로 뒤의 '---'는 같은 나누기
     const nm = nameAt(L);
     // 앞 말풍선보다 더 들여 쓴 줄은 그 말풍선의 다음 줄이에요 (이름이나 생각 표시가 붙은 줄은 들여 써도 새 말풍선)
@@ -92,7 +105,7 @@ export function parseScript(raw, o = {}) {
       if (!nm.text.trim()) {
         // 대사 없는 대괄호 줄 '[문이 열린다]'가 이름보다 지문 같으면 해설 상자로 넣어요 (다음 줄의 말하는 사람은 그대로)
         if (nm.br && !speakers.has(keyOf(nm.name)) && (stagey(nm.name) || !nextSays(ln))) { add({ text: nm.name, who: '', name: '', kind: 'nar', blk, line: ln, hd: '' }, L); continue; }
-        cur = { name: nm.name, note: nm.note }; prev = null; continue;   // '민수:'만 있는 줄: 다음 줄부터 민수
+        cur = { name: nm.name, note: nm.note }; prev = null; named = true; continue;   // '민수:'만 있는 줄: 다음 줄부터 민수
       }
       who = { name: nm.name, note: nm.note }; cur = who; text = nm.text.trim(); own = true;
     }
@@ -108,7 +121,7 @@ export function parseScript(raw, o = {}) {
     if (key) speakers.get(key).n++;
     add({ text, who: key, name: key ? speakers.get(key).name : '', kind, blk, line: ln, hd: !own && who ? `${who.name}${who.note ? `(${who.note})` : ''}:` : '' }, L);
   }
-  return { items, speakers: [...speakers.values()], blocks: items.length ? items.at(-1).blk + 1 : 0, cut: items.some(i => i.blk > 0), heads };
+  return { items, speakers: [...speakers.values()], blocks: items.length ? items.at(-1).blk + 1 : 0, cut: items.some(i => i.blk > 0), heads, alike };
 }
 
 // 컷을 읽는 차례로: 위에서 아래로 줄을 묶고(줄 안의 어느 컷과든 세로로 반 넘게 겹치면 같은 줄), 줄 안에서는 왼쪽부터(dir = 'rtl'이면 오른쪽부터).
