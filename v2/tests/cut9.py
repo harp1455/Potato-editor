@@ -26,7 +26,7 @@ with sync_playwright() as pw:
     SX = lambda x: box['x'] + V()['ox'] + x * V()['zoom']; SY = lambda y: box['y'] + V()['oy'] + y * V()['zoom']
     px = "(() => { const c = document.querySelector('canvas.viewport'), r = c.getBoundingClientRect(), k = c.width / r.width, d = c.getContext('2d').getImageData(Math.round((%f - r.left) * k), Math.round((%f - r.top) * k), 1, 1).data; return [d[0], d[1], d[2]]; })()"
     # 가리기 도구: 오른쪽에서 붓과 흰칠을 고르고 칠하면, 칠한 자리만 흰색이 되고 이어 칠하면 한 가리기에 모여요
-    page.keyboard.press('x'); page.wait_for_selector('.vid-side >> text=가리기 도구'); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'brush'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'white')
+    page.keyboard.press('k'); page.wait_for_selector('.vid-side >> text=가리기 도구'); page.select_option('.vid-side select[aria-label="가릴 모양"]', 'brush'); page.select_option('.vid-side select[aria-label="가리는 법"]', 'white')
     page.fill('.vid-side input[aria-label="붓 굵기"]', '50'); page.keyboard.press('Tab')
     for yy in (200, 300): page.mouse.move(SX(200), SY(yy)); page.mouse.down(); page.mouse.move(SX(500), SY(yy + 10), steps=6); page.mouse.up()
     cv = P(page, ELS + ".at(-1)"); assert P(page, ELS + ".length") == 2 and cv['type'] == 'cover' and cv['shape'] == 'brush' and len(cv['strokes']) == 2 and cv['kind'] == 'white', cv

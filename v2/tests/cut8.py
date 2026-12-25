@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Escape'); n3 = P(page, ELS + ".length"); bigp = P(page, ELS + ".filter(e => e.type === 'panel').sort((a, b) => b.h - a.h)[0]")
     px = "(() => { const c = document.querySelector('canvas.viewport'), r = c.getBoundingClientRect(), k = c.width / r.width, d = c.getContext('2d').getImageData(Math.round((%f - r.left) * k), Math.round((%f - r.top) * k), 1, 1).data; return [d[0], d[1], d[2]]; })()"
     ex, ey = SX(bigp['x']), SY(bigp['y'] + bigp['h'] * 0.8); before = P(page, px % (ex + 4, ey))   # 컷 테두리 바로 안쪽: 테두리의 검정과 그림 색이 섞여야 해요
-    page.keyboard.press('x'); page.mouse.move(ex - 20, ey - 30); page.mouse.down(); page.mouse.move(ex + 60, ey + 30, steps=3); page.mouse.up(); page.wait_for_timeout(150)
+    page.keyboard.press('k'); page.mouse.move(ex - 20, ey - 30); page.mouse.down(); page.mouse.move(ex + 60, ey + 30, steps=3); page.mouse.up(); page.wait_for_timeout(150)
     cvr = P(page, ELS + ".at(-1)"); assert P(page, ELS + ".length") == n3 + 1 and cvr['type'] == 'cover' and cvr['kind'] == 'mosaic', cvr
     page.keyboard.press('v'); page.keyboard.press('Escape'); page.wait_for_timeout(150); after = P(page, px % (ex + 4, ey)); assert after != before, (before, after)
     page.wait_for_selector('.el-row'); assert page.locator('.el-row').count() == n3 + 1; shot(page, '99-cover')
@@ -119,7 +119,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); page.keyboard.press('Control+z'); assert P(page, ELS + ".length") == n2
     # 선으로 자르기: 비스듬히 그으면 컷이 두 조각이 되고, 사이가 벌어지고, 그림은 제자리에 이어져요
     page.keyboard.press('Escape'); big = P(page, ELS + ".filter(e => e.type === 'panel').sort((a, b) => b.h - a.h)[0]"); np0 = P(page, ELS + ".filter(e => e.type === 'panel').length")
-    page.keyboard.press('k'); page.mouse.move(SX(big['x'] - 30), SY(big['y'] + big['h'] * 0.3)); page.mouse.down(); page.mouse.move(SX(big['x'] + big['w'] + 30), SY(big['y'] + big['h'] * 0.6), steps=4); page.mouse.up()
+    page.keyboard.press('s'); page.mouse.move(SX(big['x'] - 30), SY(big['y'] + big['h'] * 0.3)); page.mouse.down(); page.mouse.move(SX(big['x'] + big['w'] + 30), SY(big['y'] + big['h'] * 0.6), steps=4); page.mouse.up()
     ps = P(page, ELS + ".filter(e => e.type === 'panel')"); assert len(ps) == np0 + 1, len(ps); two = [e for e in ps if e.get('poly')]; assert len(two) == 2 and all(len(e['poly']) == 4 and e['mediaId'] == big['mediaId'] for e in two), two
     top, bot = sorted(two, key=lambda e: e['y']); assert top['y'] == big['y'] and abs(bot['y'] + bot['h'] - big['y'] - big['h']) < 1 and top['h'] + bot['h'] > big['h']   # 비스듬해서 두 상자가 겹쳐요
     page.wait_for_timeout(200); shot(page, '97-slice'); page.keyboard.press('v'); page.keyboard.press('Control+z'); assert P(page, ELS + ".filter(e => e.type === 'panel').length") == np0
