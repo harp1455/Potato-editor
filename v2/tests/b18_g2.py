@@ -123,6 +123,14 @@ def main(pw):
         fc.value.set_files([str(mp3)]); page.wait_for_selector('.dlg >> text=같은 파일이 있어요', timeout=30000)
         ok(page.locator('.dlg >> text=같은 그림이 있어요').count() == 0, "소리 파일이면 창 제목이 '같은 파일이 있어요'예요 (검수 97번)")
         page.keyboard.press('Escape'); page.wait_for_timeout(300)
+        # 겹친 것은 그림이고 함께 넣는 것이 소리이면 나머지는 '파일 N개'로 세요 (소리를 '장'으로 세지 않아요)
+        import wave
+        wb = io.BytesIO(); w = wave.open(wb, 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b'\x00\x10' * 8000); w.close()
+        with page.expect_file_chooser() as fc: P(page, "document.querySelector('[aria-label=\"그림 넣기\"]').click()")
+        fc.value.set_files([{'name': '다 넷째.png', 'mimeType': 'image/png', 'buffer': C}, {'name': '삑.wav', 'mimeType': 'audio/wav', 'buffer': wb.getvalue()}]); page.wait_for_selector('.dlg >> text=같은 그림이 있어요', timeout=30000)
+        txt = page.locator('.dlg').inner_text()
+        ok('나머지 파일 1개는 그대로 들어가요' in txt and '나머지 1장' not in txt, "나머지가 소리이면 '파일 1개'로 세요 (검수 97번)", txt)
+        page.keyboard.press('Escape'); page.wait_for_timeout(500)
     else: print('  (시험 소리 파일이 없어서 97번 소리 시험은 건너뛰어요)')
     ok(not page.errs, '화면 오류가 없어요', page.errs); br.close()
 
@@ -150,6 +158,18 @@ def r2(pw):
         ok('아직 안 가져옴' in txt and '배포' in txt, '건너뛰면 배포에서 빠진다고 알려요', txt)
         page.keyboard.press('Escape'); page.wait_for_function("window.__R"); r = P(page, "window.__R")
         ok(r['made'] == ['EV/한장.png'], '창을 닫아도 가져와요', r)
+        # (검수 4번 둘레) 일괄 처리 → R2 배포: 움직이는 그림은 '움직이는 그림이라 손대지 않았어요'라는 까닭으로 보류돼요
+        fr = [Image.new('RGB', (120, 90), c) for c in ((200, 30, 30), (30, 30, 200))]; ab = io.BytesIO(); fr[0].save(ab, 'WEBP', save_all=True, append_images=fr[1:], duration=200, loop=0)
+        m.put('AN/01.png', png_bytes(120, 90, (10, 120, 200)), 'image/png'); m.put('AN/02.webp', ab.getvalue(), 'image/webp')
+        P(page, GO, [pf, 'AN/']); page.wait_for_function("window.__R"); ok(len(P(page, "window.__R")['made']) == 2, 'AN을 가져왔어요')
+        P(page, "__potato.settings.set('room', 'batch')"); page.wait_for_selector('.batch-row')
+        fid = P(page, "__potato.state.project.folders.find(f => f.name === 'AN' && !f.parent).id")
+        P(page, "f => __potato.settings.set('batch', { ...(__potato.settings.get('batch') || {}), from: f, out: 'r2', cz: false, follow: false, wm: { on: true, kind: 'text', text: 'WM' } })", fid)
+        page.wait_for_function("document.querySelector('select[data-k=out]')?.value === 'r2'"); P(page, "__potato.run('batch.run')")
+        page.wait_for_selector('.r2-dep', timeout=60000); page.click('[data-act="go"]'); page.wait_for_selector('.r2-rows')
+        hold = P(page, "[...document.querySelectorAll('.r2-rowi[data-state=hold]')].map(e => [e.getAttribute('data-key'), e.getAttribute('title')])")
+        ok(len(hold) == 1 and hold[0][0].endswith('02.webp') and '움직이는 그림' in (hold[0][1] or ''), "R2 배포에서 움직이는 그림은 까닭('움직이는 그림이라 손대지 않았어요')과 함께 보류돼요", hold)
+        page.keyboard.press('Escape'); page.wait_for_timeout(300)
     finally:
         ok(not page.errs, '화면 오류가 없어요', page.errs); br.close(); m.close()
 

@@ -12,23 +12,24 @@ export { findDupes } from '../core/dupes.js';   // 시험용: __potato.dupes.fin
 const jo = (w, a, b) => josa(w, a + '/' + b);   // 숫자·영어로 끝나도 읽는 소리로 (core/josa.js)
 const unitOf = files => (files.every(isImage) ? ['그림', '장'] : ['파일', '개']);
 // 오래 걸리면(예전 그림이 많아 지문을 세야 할 때) 진행 알림을 띄워요
-async function look(f) {
-  let b = null; const t = setTimeout(() => { b = busy('같은 그림이 보관함에 있는지 보는 중이에요.'); }, 500);
-  try { return await f((i, n) => b && b.set(`같은 그림이 보관함에 있는지 보는 중이에요. ${i} / ${n}`)); } finally { clearTimeout(t); if (b) b.done(''); }
+async function look(f, what = '그림') {   // what: 소리·영상이 섞이면 '파일' (검수 97번)
+  let b = null; const t = setTimeout(() => { b = busy(`같은 ${what}${jo(what, '이', '가')} 보관함에 있는지 보는 중이에요.`); }, 500);
+  try { return await f((i, n) => b && b.set(`같은 ${what}${jo(what, '이', '가')} 보관함에 있는지 보는 중이에요. ${i} / ${n}`)); } finally { clearTimeout(t); if (b) b.done(''); }
 }
 // 보관함에서 있는 그림을 보여 줘요 (보관함 패널이 없으면 조용히 넘어가요). pick = 골라 두고 보관함을 펴서 보여 주기(보관함에 넣기를 건너뛰었을 때),
 // 아니면 보관함이 보일 때 반짝이기만 해요 (열기·놓기: 골라 둔 그림·찾기·왼쪽 판은 그대로, 검수 21번)
 const show = (ms, pick = true) => import('./bin.js').then(b => b.showMedia && b.showMedia(ms.map(m => m.id), { pick })).catch(() => {});
 // 한 번 묻기: 'skip' 건너뛰기 | 'add' 그래도 넣기. 창을 닫으면 건너뛰기. rows = [[넣을 이름, 보관함의 그림 | { with: 함께 넣는 파일 이름 }]]
 // r2 = R2에서 가져오기: '이 폴더 자리로 가져오기'가 처음 단추이고, 창을 닫아도 가져와요 (건너뛰면 그 폴더에서 배포할 때 빠져서, 검수 8번)
-function ask(rows, total, what, cnt, r2 = false) {
+// rest = 나머지(겹치지 않은) 파일의 [이름, 세는 말] (소리·영상이 섞이면 '파일 N개', 검수 97번)
+function ask(rows, total, what, cnt, r2 = false, rest = [what, cnt]) {
   const n = rows.length, nn = `${n}${cnt}`, inBin = rows.filter(([, m]) => !m.with).length;
   return new Promise(res => {
     const list = h('ul', { style: 'margin:6px 0 10px;padding-left:18px;font-size:12px;line-height:1.6;max-height:160px;overflow:auto' }, ...rows.slice(0, 6).map(([name, m]) => { const at = m.folder ? folderPath(m.folder) : ''; return h('li', null, `'${name}'`, h('span', { style: 'color:var(--faint)' }, m.with ? ` → 함께 넣는 '${m.with}'` : ` → 보관함의 '${m.name}'${at ? ` (${at})` : ''}`)); }), n > 6 && h('li', { style: 'color:var(--faint)' }, `외 ${n - 6}${cnt}`));
     const head = inBin === n ? `이미 보관함에 있는 ${what} ${nn}${jo(nn, '이', '가')} 있어요.` : !inBin ? `함께 넣는 ${what} 가운데 똑같은 ${what} ${nn}${jo(nn, '이', '가')} 있어요.` : `이미 보관함에 있거나 함께 넣는 것과 똑같은 ${what} ${nn}${jo(nn, '이', '가')} 있어요.`;
     const tail = r2 ? `건너뛰면 R2의 그 ${what}${jo(what, '은', '는')} '아직 안 가져옴'으로 남고, 이 폴더에서 고쳐 배포할 때 빠져요. 가져오면 R2의 폴더 자리 그대로 보관함에 들어가요.`
       : `건너뛰면 그 ${what}${jo(what, '은', '는')} 넣지 않고${inBin ? ', 보관함에 있는 것을 골라 보여 드려요' : ' 하나만 넣어요'}. 이름이 달라도 내용이 똑같은 파일이에요.`;
-    const body = h('div', null, h('p.dlg-text', null, head + (n < total ? ` 나머지 ${total - n}${cnt}${jo(cnt, '은', '는')} 그대로 들어가요.` : '')), list, h('p.dlg-text', null, tail));
+    const body = h('div', null, h('p.dlg-text', null, head + (n < total ? ` 나머지 ${rest[1] === '장' ? '' : rest[0] + ' '}${total - n}${rest[1]}${jo(rest[1], '은', '는')} 그대로 들어가요.` : '')), list, h('p.dlg-text', null, tail));
     const buttons = r2 ? [{ label: '건너뛰기', value: 'skip' }, { label: '이 폴더 자리로 가져오기', primary: true, value: 'add' }] : [{ label: '그래도 넣기', value: 'add' }, { label: '건너뛰기', primary: true, value: 'skip' }];
     dialog({ title: what === '그림' ? '같은 그림이 있어요' : '같은 파일이 있어요', body, onClose: v => res(v || (r2 ? 'add' : 'skip')), buttons });   // 소리·영상이 섞이면 '같은 파일' (검수 97번)
   });
@@ -64,7 +65,7 @@ function addAnyway(items, base, pid, what, cnt) {
 //   after(pairs) = 다 넣은 뒤 부르면 알리고 보관함에서 보여요 (pairs = [[새로 넣은 그림, 보관함의 그림 | 앞 파일로 넣은 그림]]) }
 export async function askDupes(items, how = 'skip', base = null) {
   const out = { have: new Map(), self: new Map(), near: new Map(), twin: new Map(), after: () => {} };
-  const have = await look(step => findDupes(items.map(i => i.file), step)), pid = state.project.id;
+  const have = await look(step => findDupes(items.map(i => i.file), step), unitOf(items.map(i => i.file))[0]), pid = state.project.id;
   // 열기·놓기는 이름까지 같을 때만 있는 그림을 써요 (이름이 다르면 탭 이름·저장할 파일 이름이 달라져서 예전처럼 새로 넣어요).
   // 이름만 다른 같은 그림은 멈추지 않는 알림으로 알리고 '보관함 것 쓰기'로 바꿀 수 있어요 (검수 52번)
   if (how === 'reuse') {
@@ -91,7 +92,7 @@ export async function askDupes(items, how = 'skip', base = null) {
     return out;
   }
   const dups = items.filter(i => have.has(i.file) || self.has(i.file)), olds = [...new Set(have.values())], [what, cnt] = unitOf(dups.map(i => i.file)), nn = `${dups.length}${cnt}`;
-  if (await ask(dups.map(i => [i.file.name, have.get(i.file) || { with: self.get(i.file).name }]), items.length, what, cnt) === 'add') return out;
+  if (await ask(dups.map(i => [i.file.name, have.get(i.file) || { with: self.get(i.file).name }]), items.length, what, cnt, false, unitOf(items.filter(i => !dups.includes(i)).map(i => i.file))) === 'add') return out;
   out.have = have; out.self = self;
   const lead = !self.size ? '이미 보관함에 있는' : !have.size ? '함께 넣는 것끼리 똑같은' : '이미 보관함에 있거나 함께 넣는 것과 똑같은';
   out.after = () => { if (olds.length) show(olds); toast(`${lead} ${what} ${nn}${jo(nn, '은', '는')} 건너뛰었어요.` + (olds.length ? ' 보관함에서 골라 두었어요.' : ` 같은 ${what}${jo(what, '은', '는')} 하나만 넣었어요.`)); };

@@ -670,7 +670,7 @@ export function r2Deploy(init = {}) {
 }
 // 일괄 처리 결과로 배포 창 열기 (rooms/batch.js의 받을 곳 'R2로 배포')
 //   out = [{ m, blob, ext, found, missed }], failed·left = 처리하지 못한 그림, plain(x) = 손댄 것이 없어 원본 그대로인지, cap = 용량 맞추기 한도(바이트, 꺼졌으면 0)
-export async function deployBatch({ out, failed = [], left = [], name = '', preset = '', plain = () => false, cap = 0 }) {
+export async function deployBatch({ out, failed = [], left = [], name = '', preset = '', plain = () => false, cap = 0, why = new Map() }) {   // why = 못 한 그림의 까닭 (그림 id → { t, anim })
   const edited = new Map(), held = new Map(), notes = new Map(); let other = 0;
   for (const x of out) {
     const r = x.m && x.m.r2; if (!r) { other++; continue; }
@@ -679,7 +679,7 @@ export async function deployBatch({ out, failed = [], left = [], name = '', pres
     edited.set(r.k, { name: '일괄 처리' + (x.missed ? ` (윤곽 실패 ${x.missed}곳, 확인함)` : ''), sig: 'h:' + await blobHash(blob), ext, ...(cap ? { cap } : {}), make: async () => blob });   // cap: 용량을 맞춘 그림은 배포에서 다시 굽지 않아요
     if (!x.found && x.missed) notes.set(r.k, '자동으로 칠하지 못한 곳이 있었어요');
   }
-  for (const m of failed) if (m.r2) held.set(m.r2.k, '일괄 처리에서 실패했어요. 오류 기록을 보고 다시 처리해 주세요');
+  for (const m of failed) if (m.r2) held.set(m.r2.k, (why.get(m.id) || {}).anim ? '움직이는 그림이라 손대지 않았어요 (처리하면 첫 장만 남아요)' : '일괄 처리에서 실패했어요. 오류 기록을 보고 다시 처리해 주세요');   // 움직이는 그림은 까닭을 그대로 (검수 4번)
   for (const m of left) if (m.r2) held.set(m.r2.k, '일괄 처리를 멈춰서 처리하지 못했어요');
   if (!edited.size && !held.size && !notes.size) { toast('R2에서 가져온 그림이 없어서 배포할 것이 없어요. 대상을 R2에서 가져온 폴더로 골라 주세요.', 'err'); return null; }
   if (other) toast(`R2에서 온 그림이 아닌 ${other}장은 뺐어요.`);
