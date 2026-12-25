@@ -16,10 +16,11 @@ export const TABS = [
   ['studio', 'MV 프리셋', '장면 색감·카메라·글꼴을 묶은 MV 프리셋'],
   ['cam', '카메라', 'MV 공간 카메라 경로'],
   ['color', '색·장식', '장면 색감·MV 색감·화면 장식'],
+  ['fx', '효과', '눈·하트·번쩍 같은 화면 효과와 빠른 묶음 (지금 시각부터 넣어요)'],
   ['mine', '내 것', '내가 저장한 꾸밈과 MV 프리셋'],
 ];
 // 종류 이름 (섞인 칸에서 그림 위에 작게)
-export const KIND = { cue: '연출', pre: '빠른 꾸미기', mine: '내 꾸밈', studio: 'MV 프리셋', shot: '카메라', look: '장면 색감', grade: 'MV 색감', frame: '화면 장식' };
+export const KIND = { cue: '연출', pre: '빠른 꾸미기', mine: '내 꾸밈', studio: 'MV 프리셋', shot: '카메라', look: '장면 색감', grade: 'MV 색감', frame: '화면 장식', fx: '효과', fxpre: '효과 묶음' };
 
 // 연출 60가지: [묶음(in 등장 · out 퇴장 · shape 도형·띠), 찾는 말]. 잔움직임(L)과 그림·화면(글자 전용이 아닌 것)은 연출 표에서 바로 읽어요
 const CUE = {
@@ -84,6 +85,17 @@ const CUE = {
   halo: ['in', '흩뿌리기 둘레 머리 후광 둥글게 바깥'],
   breathe: ['in', '모였다 벌어지기 숨 호흡 확 모이기'],
 };
+// 영어로 찾는 말 (검수 34: 'neon'·'glitch'로 찾으면 0개이던 것)
+const EN = {
+  glide: 'parallax slide', letters: 'cross beat', paper: 'paper band open', star: 'star split', settle: 'shrink underline', dust: 'dust fade', film: 'film roll', tape: 'tape band',
+  duet: 'merge cross', tiles: 'tiles type', bloom: 'stretch vertical', badge: 'badge star sticker', fan: 'stretch horizontal', rise: 'rise up slide', type: 'typewriter typing cursor', pop: 'pop bounce cute',
+  drop: 'drop bounce fall', flip: 'flip turn card', swing: 'swing hang', gather: 'focus blur gather', marker: 'highlight marker', stamp: 'stamp impact', wave: 'wave', jitter: 'jitter shake hand drawn',
+  glitch: 'glitch noise digital rgb', slice: 'slice cut', wipe: 'wipe reveal', iris: 'iris circle', blinds: 'blinds curtain', shutter: 'shutter puzzle', punch: 'zoom punch impact', strobe: 'strobe neon flash blink',
+  beat: 'beat pulse', drift: 'drift float', polaroid: 'polaroid photo frame', stairs: 'stairs steps', spread: 'spread', squash: 'squash stretch jelly', converge: 'converge gather', weave: 'weave cross',
+  popleave: 'pop exit leave', brush: 'brush handwriting calligraphy', float: 'float up', counter: 'counter', cross: 'cross plus', chips: 'chips color type', boxstar: 'box star', typebar: 'type bar band',
+  tag: 'tag label sticker', mirror: 'mirror reflect', shift: 'shift glow', ring: 'ring circle', nibble: 'nibble exit', lead: 'lead big letter', framestack: 'frame stack box', snap: 'snap', underline: 'underline line',
+  bend: 'bend curve', halo: 'halo scatter', breathe: 'breathe',
+};
 export const cueKnown = id => id in CUE;
 // row = 연출 표 한 줄 [id, 이름, 길이, 대상, 설명, 표시]
 export function cueTags(row) {
@@ -92,7 +104,7 @@ export function cueTags(row) {
   if (row[3] !== 'text') t.add('pic');
   return [...t];
 }
-export const cueWords = id => CUE[id]?.[1] || '';
+export const cueWords = id => [CUE[id]?.[1] || '', EN[id] || ''].join(' ').trim();
 // 빠른 꾸미기·내 꾸밈은 담긴 값으로 묶어요 (움직임: [이름, 초] 또는 { n, d })
 const nm = a => (Array.isArray(a) ? a[0] : a && a.n) || '';
 export function lookTags(P) {
@@ -103,28 +115,89 @@ export function lookTags(P) {
   if (P.box) t.add('shape');
   return [...t];
 }
-const TFX_W = { shiver: '떨림 덜덜', wave: '물결', neon: '네온 빛', rainbow: '무지개 색', glitch: '글리치 지지직', float: '둥실 떠다니기' };
-const PER_W = { type: '타자기 한 글자씩', each: '한 글자씩', drop: '떨어지기', blur: '번짐 흐림 잔광' };
-export const lookWords = P => [P.glow ? '후광 빛 반짝' : '', P.box ? '상자 배경 자막' : '', PER_W[P.per] || '', TFX_W[P.tfx] || '', nm(P.aloop) ? '계속 반복' : ''].filter(Boolean).join(' ');
+const TFX_W = { shiver: '떨림 덜덜 shake', wave: '물결 wave', neon: '네온 빛 neon glow', rainbow: '무지개 색 rainbow', glitch: '글리치 지지직 glitch', float: '둥실 떠다니기 float' };
+const PER_W = { type: '타자기 한 글자씩 typing', each: '한 글자씩', drop: '떨어지기 drop', blur: '번짐 흐림 잔광 blur' };
+// 효과(효과 넣기 창과 같은 것)의 찾는 말 (검수 23: 모음 창에서 '하트'·'눈'·'glitch'를 찾지 못하던 것)
+const FX_W = {
+  snow: '눈 겨울 하얀 snow winter', rain: '비 빗줄기 우울 rain', sakura: '벚꽃 꽃잎 봄 sakura petal flower', hearts: '하트 사랑 설렘 고백 로맨스 심쿵 연애 bl heart love romance',
+  sparkle: '반짝이 반짝 sparkle glitter', stars: '별 별빛 밤 star', confetti: '색종이 축하 파티 confetti party', bubbles: '비눗방울 거품 bubble', embers: '불티 불꽃 불 ember fire', bokeh: '빛망울 보케 bokeh',
+  focus: '집중선 만화 강조 focus manga', speed: '속도선 빠르게 달리기 speed', shake: '흔들림 진동 충격 shake', zoom: '줌 펀치 확대 쾅 zoom punch', flash: '번쩍 섬광 하얗게 flash',
+  invert: '반전 색 번쩍 invert', glitch: '글리치 지지직 노이즈 glitch noise', vhs: 'vhs 비디오 옛날 노이즈 레트로 retro', grain: '필름 질감 노이즈 옛날 grain film', leak: '빛 번짐 라이트 따뜻 light leak',
+  vignette: '비네팅 가장자리 어둡게 vignette', bw: '흑백 회상 mono black white',
+  'cam-rec': '캠코더 녹화 rec', 'cam-phone': '폰 휴대폰 촬영 phone', 'cam-vf': '뷰파인더 viewfinder', 'cam-vhs': 'vhs 비디오 레트로 retro', 'cam-cctv': 'cctv 감시 카메라', 'cam-film': '필름 프레임 film', 'cam-letterbox': '레터박스 영화 시네마 letterbox cinema',
+};
+const FX_G = { p: '떠다니는 것 파티클 particle', s: '화면 효과 screen', c: '카메라 화면 camera' };
+const FXPRE_W = { '설렘': '하트 사랑 고백 로맨스 심쿵 bl romance love', '충격': '놀람 쾅 shock', '공포': '무서운 호러 horror', '회상': '과거 기억 옛날 flashback', '벚꽃 엔딩': '봄 spring', '옛날 비디오': '레트로 retro', '축하 파티': 'party', '눈 오는 밤': 'winter' };
+export const fxWords = (k, g) => [FX_W[k] || '', FX_G[g] || '', '효과 fx effect'].join(' ');
+export const fxPreWords = (n, ks) => [FXPRE_W[n] || '', ...ks.map(k => FX_W[k] || ''), '효과 묶음 fx effect'].join(' ');
+export const lookWords = P => [P.glow ? '후광 빛 반짝 glow' : '', P.box ? '상자 배경 자막 box' : '', PER_W[P.per] || '', TFX_W[P.tfx] || '', nm(P.aloop) ? '계속 반복' : ''].filter(Boolean).join(' ');
 
 // ---- 찾기: 띄어쓰기·가운뎃점·문장부호는 빼고, 여러 낱말은 모두 들어 있어야 해요. 'ㅌㅌ'처럼 자음만 적으면 첫소리로 ----
-export const norm = s => String(s || '').toLowerCase().replace(/[\s·・,.\-_/()'"…!?~:]+/g, '');
+const SEP = /[\s·・,.\-_/()'"…!?~:]+/g;
+export const norm = s => String(s || '').toLowerCase().replace(SEP, '');
 const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
 export const cho = s => [...String(s || '')].map(c => { const k = c.charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 ? CHO[Math.floor(k / 588)] : c; }).join('');
 const onlyCho = w => /^[ㄱ-ㅎ]+$/.test(w);
+// 첫소리 찾기는 낱말 하나의 첫머리부터만 맞춰요 (검수 34: 찾는 말을 띄어쓰기 없이 붙여 '색감 필터 톤'이 'ㅌㅌ'에 걸리던 것).
+// 이름은 낱말을 이어 적어도 돼요 ('ㄴㅇㅅㅇ' → 네온 사인)
+const choWords = s => String(s || '').toLowerCase().split(SEP).filter(Boolean).map(cho);
+function choHit(item, w, nameOnly) {
+  const N = item._chn || (item._chn = choWords(item.name)), K = item._chk || (item._chk = choWords(item.words));
+  for (let i = 0; i < N.length; i++) if (N.slice(i).join('').startsWith(w)) return true;
+  return !nameOnly && K.some(k => k.startsWith(w));
+}
+// 한글을 치는 중이면 마지막 글자가 아직 덜 만들어졌어요 (검수 61: '네온'을 치다 '넹'·'네오'일 때 '맞는 것이 없어요'가 깜빡이던 것).
+// 마지막 글자는 앞으로 될 수 있는 모양까지 맞춰 봐요: '넹' → 네 + ㅇ으로 시작하는 글자, '네오' → 네 + 오·온·와…, '네ㅇ' → 네 + ㅇ…·넹
+const SYL = c => { const k = (c || '').charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 ? [Math.floor(k / 588), Math.floor(k % 588 / 28), k % 28] : null; };
+const JONG = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+const J2C = j => CHO.indexOf(JONG[j]);   // 홑받침 → 첫소리 (겹받침이면 -1)
+const JX = { 3: [1, 19], 5: [4, 22], 6: [4, 27], 9: [8, 1], 10: [8, 16], 11: [8, 17], 12: [8, 19], 13: [8, 25], 14: [8, 26], 15: [8, 27], 18: [17, 19] };   // 겹받침 = [앞 받침, 뒤 받침]
+const VX = { 8: [9, 10, 11], 9: [10], 13: [14, 15, 16], 14: [15], 18: [19] };   // ㅗ → ㅘ·ㅙ·ㅚ, ㅜ → ㅝ·ㅞ·ㅟ, ㅡ → ㅢ
+// w의 마지막 글자를 덜 만든 것으로 보고 H에 들어 있는지
+function partHit(H, w) {
+  if (H.includes(w)) return true;
+  const c = w[w.length - 1], pre = w.slice(0, -1), S = SYL(c), alts = [];
+  if (S) {
+    const [L, V, T] = S;
+    if (!T) alts.push([pre, (u, i) => { const x = SYL(u[i]); return !!x && x[0] === L && (x[1] === V || (VX[V] || []).includes(x[1])); }]);
+    else alts.push([pre, (u, i) => { const x = SYL(u[i]); if (!x || x[0] !== L || x[1] !== V) return false; if ((JX[x[2]] || [])[0] === T) return true;   // 겹받침이 되는 중 (달 → 닭)
+      const n = SYL(u[i + 1]), to = JX[T] ? (x[2] === JX[T][0] ? J2C(JX[T][1]) : -1) : x[2] === 0 ? J2C(T) : -1;   // 받침이 다음 글자 첫소리로 넘어가는 중 (넹 → 네온, 닭 → 달기)
+      return to >= 0 && !!n && n[0] === to; }]);
+  } else if (/[ㄱ-ㅎ]/.test(c) && pre) {
+    const ci = CHO.indexOf(c), ji = JONG.indexOf(c), P = SYL(pre[pre.length - 1]);
+    if (ci >= 0) alts.push([pre, (u, i) => { const x = SYL(u[i]); return !!x && x[0] === ci; }]);
+    if (ji > 0 && P && !P[2]) alts.push([pre.slice(0, -1), (u, i) => { const x = SYL(u[i]); return !!x && x[0] === P[0] && x[1] === P[1] && (x[2] === ji || (JX[x[2]] || [])[0] === ji); }]);
+  } else if (/[ㅏ-ㅣ]/.test(c) && pre) alts.push([pre, () => true]);
+  for (const [p, ok] of alts) for (let i = H.indexOf(p); i >= 0; i = H.indexOf(p, i + 1)) { if (ok(H, i + p.length)) return true; if (!p) { for (let j = 1; j <= H.length; j++) if (ok(H, j)) return true; break; } }
+  return false;
+}
 // item = { name, note, words, tags, kind }
 export function hay(item) {
   const tabs = (item.tags || []).map(t => (TABS.find(x => x[0] === t) || [])[1] || '').join(' ');
   return norm([item.name, item.note, item.words, KIND[item.kind], tabs].join(' '));
 }
+const words = q => String(q || '').trim().split(/\s+/).map(norm).filter(Boolean);
+// 낱말마다: 자음만이면 첫소리로, 아니면 글자로 (마지막 낱말은 치는 중일 수 있어요)
+const every = (ws, H, chOk) => ws.every((w, k) => (onlyCho(w) ? chOk(w) : k === ws.length - 1 ? partHit(H, w) : H.includes(w)));
 export function matches(item, q) {
-  const ws = String(q || '').trim().split(/\s+/).map(norm).filter(Boolean); if (!ws.length) return true;
-  const H = item._hay || (item._hay = hay(item)), C = item._cho || (item._cho = norm(cho([item.name, item.words].join(' '))));
-  return ws.every(w => (onlyCho(w) ? C.includes(w) : H.includes(w)));
+  const ws = words(q); if (!ws.length) return true;
+  return every(ws, item._hay || (item._hay = hay(item)), w => choHit(item, w, false));
+}
+// 이름에 맞는지 (찾은 것 중 맨 위 줄에 따로 보여요)
+export function nameHit(item, q) {
+  const ws = words(q); return ws.length > 0 && every(ws, item._nm || (item._nm = norm(item.name)), w => choHit(item, w, true));
+}
+// 이름이 맞는 것 중에서도 이름 첫머리부터 맞는 것을 앞에 ('글자 ·' 같은 앞머리는 빼고 봐요. 'ㄴㅇ'이면 '…돌아 나오기'보다 '네온 사인'이 먼저)
+const HEAD = /^(글자|공통|그림)\s*·\s*/;
+export function nameRank(item, q) {
+  const ws = words(q); if (!ws.length) return 1;
+  const n = String(item.name || '').replace(HEAD, ''), w = ws[0], H = norm(n);
+  if (onlyCho(w)) return choWords(n).join('').startsWith(w) ? 0 : 1;
+  return H.startsWith(w) || (ws.length === 1 && w.length > 1 && H.startsWith(w.slice(0, -1)) && partHit(H, w)) ? 0 : 1;
 }
 // 앞쪽에 이름이 맞는 것부터 (같으면 원래 차례)
 export function search(items, q) {
-  const w = norm(q), byName = it => (norm(it.name).includes(w) ? 0 : 1);
+  const byName = it => (nameHit(it, q) ? nameRank(it, q) : 2);
   return items.map((it, i) => [it, i]).filter(([it]) => !it.off && matches(it, q)).sort((a, b) => byName(a[0]) - byName(b[0]) || a[1] - b[1]).map(x => x[0]);
 }
 
@@ -137,6 +210,7 @@ export function inTab(item, tab) {
     case 'studio': return item.kind === 'studio';
     case 'cam': return item.kind === 'shot';
     case 'color': return item.kind === 'look' || item.kind === 'grade' || item.kind === 'frame';
+    case 'fx': return item.kind === 'fx' || item.kind === 'fxpre';
     case 'mine': return item.kind === 'mine' || (item.kind === 'studio' && !!item.my);
     default: return !item.off && (item.tags || []).includes(tab);
   }

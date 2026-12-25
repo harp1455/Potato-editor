@@ -107,7 +107,7 @@ export function overRows(U, s, o) {
   if (o.text != null) return [];
   const m = o.mask || null, what = o.clip ? '얹는 영상' : '얹는 그림', setM = (k, v) => { o.mask = { ...(o.mask || {}), [k]: v }; commit(what + ' 가리기'); };
   return [
-    ...(o.clip ? [h('div.field-row', null, U.num('영상의', +(o.from || 0).toFixed(2), 0.1, 0, v => { o.from = +clamp(v, 0, Math.max(0, (o.cd || 36000) - 0.05)).toFixed(3); commit('얹는 영상 시작 자리'); }, '초부터', '얹는 영상의 몇 초부터 쓸지'),
+    ...(o.clip ? [h('div.field-row', null, U.num('시작', +(o.from || 0).toFixed(2), 0.1, 0, v => { o.from = +clamp(v, 0, Math.max(0, (o.cd || 36000) - 0.05)).toFixed(3); commit('얹는 영상 시작 자리'); }, '초', '얹는 영상의 몇 초부터 쓸지'),   // '초부터'는 단위 칸을 넘쳐 옆 글자를 덮어요 (검수 80)
         U.tick('짧으면 되풀이', o.loop, v => { if (v) o.loop = true; else delete o.loop; commit('얹는 영상 되풀이'); }, '얹은 시간이 영상보다 길면 처음부터 다시 틀어요 (먼지·빛 같은 무늬 영상에 좋아요)')),
       h('div.btn-row', null, U.btn('영상 길이에 맞추기', () => { o.dur = +Math.max(0.1, (o.cd || 1) - (o.from || 0)).toFixed(2); commit('얹는 영상 길이'); }, '영상이 한 번 끝나는 길이로 맞춰요')),
       h('p.panel-note', null, `영상 '${o.name || ''}' (전체 ${(o.cd || 0).toFixed(1)}초). 얹은 영상의 소리는 나오지 않아요. 영상보다 길게 두면 마지막 화면에 머물러요.`)] : []),
