@@ -101,16 +101,16 @@ with sync_playwright() as pw:
     # 못 올리는 내 모델 → '내 리깅 모델(…)' 문구 (팩은 지우지 않아요)
     assert add(page, onnx('broken'), 'eye', 'broken.onnx') is False and P(page, M + ".slotState('eye')") is None   # 판정에서 막혀요 (돌려 보지 못함)
     P(page, "(async () => { const b = new Uint8Array([%s]); const r = { slot: 'eye', meta: {} }; await %s.addVersion('eye', 'broken.onnx', b, r); })()" % (','.join(map(str, onnx('broken'))), M))
-    e = P(page, "__potato.ai.aiLoad('eye').then(() => 'loaded', e => e.message)"); assert e.startswith('내 리깅 모델(눈 찾기)을 올리지 못했어요. 설정 > AI 팩 > 내 리깅 모델에서'), e
+    e = P(page, "__potato.ai.aiLoad('eye').then(() => 'loaded', e => e.message)"); assert e.startswith('내 리깅 모델(눈 찾기)을 불러오지 못했어요.') and '설정 > AI 팩 > 내 리깅 모델에서' in e, e
     P(page, M + ".dropSlot('eye')"); assert P(page, M + ".slotState('eye')") is None and not any(k.startswith('mymodel:eye:') for k in P(page, "__potato.store.idb.keys('blobs')"))
     # 윤곽 모델이 '정밀하게'(SAM 2.1)면 디코더는 바꿔 끼우지 않아요
     assert add(page, ok['samD'], 'samD', 'dec.onnx') and P(page, M + ".useMine('samD')") is True
     P(page, "__potato.settings.set('samModel', 'big')"); assert P(page, M + ".useMine('samD')") is False and P(page, "__potato.ai.modelSource.mine('samD')") is None
     P(page, "__potato.settings.set('samModel', 'fast')"); P(page, M + ".dropSlot('samD')")
-    # 흰칠 자리(내 검열 모델)는 예전 그대로 함께 돌아요
+    # 흰칠 자리(내 흰칠 모델)는 예전 그대로 함께 돌아요
     P(page, "__potato.settings.set('czMine', { det: { name: 'cz.onnx', size: 9, at: 1, on: true } }); __potato.store.idb.put('blobs', 'czmine:det', new Blob([new Uint8Array(9)]))")
     assert P(page, "__potato.ai.modelSource.about('deep')")['group'] == 'censor' and P(page, "__potato.ai.modelSource.about('person')")['group'] == 'rig'
-    assert P(page, "__potato.ai.modelSource.label('deep').where") == '내 검열 모델' and P(page, "__potato.ai.modelSource.label('person').what") == '내 리깅 모델(사람 찾기 (캐릭터 움직이기))'
+    assert P(page, "__potato.ai.modelSource.label('deep').where") == '내 흰칠 모델' and P(page, "__potato.ai.modelSource.label('person').what") == '내 리깅 모델(사람 찾기 (캐릭터 움직이기))'
     P(page, "__potato.settings.set('czMine', {})")
 
     # ---- 4) 모델팩: 모두 맞아야 한 번에, 팩 넣기 전으로, 만들기 ----

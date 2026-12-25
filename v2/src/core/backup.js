@@ -2,10 +2,12 @@
 // 그림이 수천 장이어도 파일 내용을 한꺼번에 메모리에 올리지 않아요 (4GB가 넘으면 ZIP64로 만들고, 들여올 때도 필요한 조각만 읽어요)
 import { idb, state, saveSure, mediaBlob, blobKeys, uid, announce, guardRefs } from './store.js';
 import { makeZip, zipList, sniff } from './files.js';
+import { settingsFiles, readPack } from './setpack.js';
 
 // ids가 없으면 모든 작업. onStep(끝난 수, 전체, 무엇을)
 // allowMissing: 없는 필수 파일을 빼고라도 묶기 (사용자가 그러자고 했을 때만). 아니면 없는 파일 목록을 e.missing에 담아 멈춰요
-export async function backupZip(ids, onStep, allowMissing = false) {
+// o.settings: 설정·코드 표·내 흰칠 모델도 함께 (모든 작업 백업, 검수 15). ids가 빈 목록이면 설정만 (자동 백업의 설정 ZIP)
+export async function backupZip(ids, onStep, allowMissing = false, o = {}) {
   const active = state.project.id, include = !ids || ids.includes(active);
   const recovery = include && !await saveSure();
   if (include && state.project.id !== active) throw new Error('작업이 바뀌었어요. 다시 백업해 주세요.');
@@ -34,7 +36,8 @@ export async function backupZip(ids, onStep, allowMissing = false) {
       const e = new Error(`'${missing[0].project}' 작업의 필수 파일 '${missing[0].name}'${missing.length > 1 ? ` 등 ${missing.length}개` : ''}이 없어요. 창을 닫지 말고 원본을 확인해 주세요.`);
       e.missing = missing; throw e;
     }
-    return { missing, blob: await makeZip(files, (a, n) => onStep && onStep(a, n, 'zip')), count: ps.length, recovery };
+    const set = o.settings ? await settingsFiles(o.settings === true ? 'all' : o.settings) : null; if (set) files.push(...set.files);
+    return { missing, blob: await makeZip(files, (a, n) => onStep && onStep(a, n, 'zip')), count: ps.length, recovery, set: set && set.what };
   } finally { free(); }
 }
 
@@ -46,7 +49,7 @@ export async function readBackup(file) {
   if (!info || info.kind !== 'potato2-backup') throw new Error('포테 스튜디오의 백업 파일이 아니에요.');
   const have = new Set(await idb.keys('projects')), projects = [];
   for (const e of es.filter(e => /^projects\/[^/]+\.json$/.test(e.name))) { const p = await txt(e).catch(() => null); if (p && p.id && Array.isArray(p.media)) projects.push({ p, exists: have.has(p.id) }); }
-  return { at: info.at || 0, projects, entries: new Map(es.filter(e => e.name.startsWith('blobs/')).map(e => [decodeURIComponent(e.name.slice(6)), e])) };
+  return { at: info.at || 0, projects, entries: new Map(es.filter(e => e.name.startsWith('blobs/')).map(e => [decodeURIComponent(e.name.slice(6)), e])), settings: await readPack(es).catch(() => null) };
 }
 
 // 들여오기. 이미 있는 작업은 how에 따라: copy = 사본으로(새 작업), over = 백업 때 모습으로 덮어쓰기, skip = 그대로 두기

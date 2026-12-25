@@ -61,7 +61,7 @@ with sync_playwright() as pw:
 
     # ---- 1) 여러 개 한 번에 넣기 → 자리는 알아서 ----
     assert add_many(page, ['det', 'segN', 'segM']) == 3
-    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('내 검열 모델 3개를 넣고 켰어요'))")
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('내 흰칠 모델 3개를 넣고 켰어요'))")
     assert names(page) == NAMES, names(page)
     info = P(page, "__potato.store.idb.get('blobs', 'czmine:info')"); assert sorted(info['m']) == ['det', 'segM', 'segN'] and info['at'] == P(page, "__potato.settings.get('czMineAt')"), info
     page.close()
@@ -78,7 +78,7 @@ with sync_playwright() as pw:
     assert 'czMine' not in offline(LS)
     page = open_app()
     assert names(page) == NAMES, names(page)
-    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('사라졌던 내 검열 모델 기록') && t.innerText.includes('정밀하게'))")
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('사라졌던 내 흰칠 모델') && t.innerText.includes('정밀 모양 모델'))")
     assert P(page, "['det','segN','segM'].map(s => %s.useMine(s))" % HK) == [True, True, True]
     page.close()
     assert sorted(offline(LS)['czMine']) == ['det', 'segM', 'segN']
@@ -92,7 +92,7 @@ with sync_playwright() as pw:
     offline("(() => { const d = %s; delete d.czMine; delete d.czMineAt; localStorage.setItem('pote.settings', JSON.stringify(d)); return 1; })()" % LS)
     offline(IDB + "(o => o.delete('czmine:info'))")
     page = open_app()
-    m = P(page, "__potato.settings.get('czMine')"); assert sorted(m) == ['det', 'segM', 'segN'] and all(v['on'] and v['name'] == '전에 넣은 모델' for v in m.values()), m
+    m = P(page, "__potato.settings.get('czMine')"); assert sorted(m) == ['det', 'segM', 'segN'] and all(v['on'] and v['name'] == NAMES[k] for k, v in m.items()), m   # 파일에 적어 둔 이름으로 되살려요
     assert m['segM']['size'] == len(FILES['segM'])
     page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('다시 넣지 않아도 돼요'))")
     P(page, "L.length = 0"); P(page, "__potato.ai.aiLoad('deep')"); assert P(page, "L") == [['deep', len(FILES['det'])]]
@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     offline(IDB + "(o => o.delete('czmine:segM'))")
     page = open_app()
     assert sorted(P(page, "__potato.settings.get('czMine')")) == ['det', 'segN']
-    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('정밀하게) 파일이 저장 공간에 없어서 기본 모델로'))")
+    page.wait_for_function("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('정밀 모양 모델 파일이 저장 공간에 없어서 기본 모델로'))")
     # 지운 모델은 다시 켜도 되살아나지 않아요 (지우다 남은 파일도 정리해요)
     P(page, "%s.dropMine('segN')" % HK); assert sorted(P(page, "__potato.settings.get('czMine')")) == ['det']
     page.close()
@@ -117,7 +117,7 @@ with sync_playwright() as pw:
     assert P(page, "L.map(x => x[0])") == ['deep', 'deep']
     P(page, "__potato.ai.aiReset(); L.length = 0; FAILS.deep = 5")
     msg = P(page, "__potato.ai.aiLoad('deep').then(() => 'ok', e => e.message)")
-    assert msg.startswith('내 찾기 모델을 올리지 못했어요. 한 번 더 해 보고') and '기본 모델로 바꿔' in msg, msg
+    assert msg.startswith('내 찾기 모델을 불러오지 못했어요. 자동 흰칠을 한 번 더 눌러 보고') and '내 흰칠 모델에서 기본 모델로 바꿔' in msg, msg
     # 파일이 없으면 다시 해 봐도 같아서 바로 알려요
     P(page, "__potato.ai.aiReset(); L.length = 0; FAILS.deep = 0")
     P(page, "__potato.store.idb.del('blobs', 'czmine:det')")
@@ -136,8 +136,8 @@ with sync_playwright() as pw:
     P(page, "(() => { const f = Storage.prototype.setItem; window.__realSet = f; Storage.prototype.setItem = function (k, v) { if (k === 'pote.settings') throw new DOMException('full', 'QuotaExceededError'); return f.call(this, k, v); }; })()")
     P(page, "__potato.settings.set('newW', 1111); __potato.settings.set('newW', 1112)")
     assert P(page, "__potato.settings.get('newW')") == 1112   # 이번 실행 동안은 그대로
-    page.wait_for_function("[...document.querySelectorAll('.toast')].filter(t => t.innerText.includes('설정을 저장하지 못했어요')).length === 1")
-    assert P(page, "JSON.parse(localStorage.getItem('pote.errlog')).length") == 100
+    page.wait_for_function("[...document.querySelectorAll('.toast')].filter(t => t.innerText.includes('설정 칸이 꽉 차서 설정을 그곳에 적지 못했어요')).length === 1")
+    assert P(page, "JSON.parse(localStorage.getItem('pote.errlog')).length") in (100, 101)   # 줄인 100개 + 방금 남긴 알림 하나 (알림은 하루 한 번인지 본 뒤에 떠요)
     P(page, "(() => { Storage.prototype.setItem = window.__realSet; })()")
     P(page, "__potato.settings.set('newH', 2222)"); d = P(page, LS); assert d['newW'] == 1112 and d['newH'] == 2222, d   # 다시 적을 수 있게 되면 못 적은 칸까지 함께
     page.close()

@@ -208,7 +208,7 @@ export async function autoCaps(o = {}) {
       made.push(...linesOf(await ask(model, wav, o, len, kind, b.ai), P.t0 + p / RATE, len));
     }
     if (state.project !== P0 || R.seqOf() !== s) { b.done('그사이 다른 작업을 열어서 자막을 넣지 않았어요.'); return 0; }
-    const spent = spentText(cost.end(how === plan)), mn = modelName(model), way = how === 'new' ? `받아쓰기 전용 모델(${modelName(STT)})로 낱말마다 시각을 맞췄어요${o.dst ? `. 번역은 ${mn} 모델이 했어요` : ''}.` : mixed ? `앞부분은 받아쓰기 전용 모델로, 나머지는 그 모델이 안 돼서(${why}) 예전 방식(${mn} 모델)으로 받아 적었어요.` : why ? `받아쓰기 전용 모델을 쓸 수 없어서(${why}) 예전 방식(${mn} 모델)으로 받아 적었어요.` : `예전 방식(${mn} 모델)으로 받아 적었어요.`;   // 어느 쪽으로 했는지 한 줄로
+    const spent = spentText(cost.end(how === plan)), mn = modelName(model), way = how === 'new' ? `받아쓰기 전용 모델(${modelName(STT)})로 낱말마다 시각을 맞췄어요${o.dst ? `. 번역은 ${mn} 모델이 했어요` : ''}.` : mixed ? `앞부분은 받아쓰기 전용 모델로, 나머지는 예전 방식인 ${mn} 모델로 받아 적었어요. 중간부터 받아쓰기 전용 모델이 안 됐어요. ${why}.` : why ? `받아쓰기 전용 모델을 쓸 수 없었어요. ${why}. 그래서 예전 방식인 ${mn} 모델로 받아 적었어요.` : `예전 방식인 ${mn} 모델로 받아 적었어요.`;   // 어느 쪽으로 했는지 한 줄로 (까닭은 괄호에 넣지 않고 따로 한 문장으로, 검수 103)
     if (!made.length) { b.done('말소리를 찾지 못했어요. 음악이나 효과음만 있으면 자막이 만들어지지 않아요. ' + way + (spent ? ` ${spent}` : '')); return 0; }
     // 자막 모양은 고르고 있던 자막을 따라가요 (없으면 아래 가운데, 보통 크기)
     const c0 = R.V.focus && R.V.focus.k === 'cap' ? (s.caps || []).find(c => c.id === R.V.focus.id) : null, look = c0 ? JSON.parse(JSON.stringify(c0)) : { pos: 'bottom', size: 5 };

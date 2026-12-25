@@ -62,14 +62,15 @@ async function shape0(d, label) {
 }
 
 const LABEL = { padUp: '흰칠 여유 넓히기', padDown: '흰칠 여유 좁히기', softUp: '흰칠 가장자리 더 흐리게', softDown: '흰칠 가장자리 덜 흐리게', reset: '흰칠 넓히기·흐리게 처음으로' };
+const HOMES = ['image', 'cut'];   // 이미지·컷 작업실에서만 보여요 (영상 작업실 AI 칸에 흐린 줄로 나오지 않게, 검수 79)
 export function registerCoverFit() {
   const on = () => (room() === 'image' || room() === 'cut') && canShape();
   const W = '흰칠 여유 넓히기 부드럽게 흐리게 윤곽 가장자리 경계 패딩 feather';
-  addCmd({ id: 'cover.padUp', title: LABEL.padUp, menu: 'AI', group: 'cz', keys: 'Alt+]', words: W, enabled: on, run: () => shapeCovers({ pad: STEP }, LABEL.padUp) });
-  addCmd({ id: 'cover.padDown', title: LABEL.padDown, menu: 'AI', group: 'cz', keys: 'Alt+[', words: W, enabled: () => on() && (shapeNow() || {}).pad > 0, run: () => shapeCovers({ pad: -STEP }, LABEL.padDown) });
-  addCmd({ id: 'cover.softUp', title: LABEL.softUp, menu: 'AI', group: 'cz', keys: 'Alt+Shift+]', words: W, enabled: on, run: () => shapeCovers({ soft: STEP }, LABEL.softUp) });
-  addCmd({ id: 'cover.softDown', title: LABEL.softDown, menu: 'AI', group: 'cz', keys: 'Alt+Shift+[', words: W, enabled: () => on() && (shapeNow() || {}).soft > 0, run: () => shapeCovers({ soft: -STEP }, LABEL.softDown) });
-  addCmd({ id: 'cover.shapeReset', title: LABEL.reset, menu: 'AI', group: 'cz', words: W, enabled: () => on() && !!((shapeNow() || {}).pad || (shapeNow() || {}).soft), run: () => shapeCovers({ reset: true }, LABEL.reset) });
+  addCmd({ id: 'cover.padUp', title: LABEL.padUp, menu: 'AI', group: 'cz', homes: HOMES, keys: 'Alt+]', words: W, enabled: on, run: () => shapeCovers({ pad: STEP }, LABEL.padUp) });
+  addCmd({ id: 'cover.padDown', title: LABEL.padDown, menu: 'AI', group: 'cz', homes: HOMES, keys: 'Alt+[', words: W, enabled: () => on() && (shapeNow() || {}).pad > 0, run: () => shapeCovers({ pad: -STEP }, LABEL.padDown) });
+  addCmd({ id: 'cover.softUp', title: LABEL.softUp, menu: 'AI', group: 'cz', homes: HOMES, keys: 'Alt+Shift+]', words: W, enabled: on, run: () => shapeCovers({ soft: STEP }, LABEL.softUp) });
+  addCmd({ id: 'cover.softDown', title: LABEL.softDown, menu: 'AI', group: 'cz', homes: HOMES, keys: 'Alt+Shift+[', words: W, enabled: () => on() && (shapeNow() || {}).soft > 0, run: () => shapeCovers({ soft: -STEP }, LABEL.softDown) });
+  addCmd({ id: 'cover.shapeReset', title: LABEL.reset, menu: 'AI', group: 'cz', homes: HOMES, words: W, enabled: () => on() && !!((shapeNow() || {}).pad || (shapeNow() || {}).soft), run: () => shapeCovers({ reset: true }, LABEL.reset) });
 }
 // 단추 줄: 여유 [−] n [+]  흐리게 [−] n [+]  (검토 줄, 레이어 속성, 컷 요소 속성에서 같이 써요)
 export function coverFitRow(o = {}) {

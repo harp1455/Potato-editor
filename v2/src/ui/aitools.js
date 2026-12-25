@@ -6,7 +6,7 @@ import { MAN, PACK_PAGE, PACK_URL, canDownload, missingFiles, packGet, packAdd, 
 import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, aiFree, aiHeld, fileIdOf, peopleMasks, splitPieces, aiHooks } from '../core/ai.js';
 import { openSplit } from './peoplesplit.js';
 import PARTS_SERVER from '../../tools/potato_parts_server.py';
-import { download } from '../core/files.js';
+import { download, zipList } from '../core/files.js';
 import { sel, selFor, selMask, selBounds } from '../core/select.js';
 import { fillHole, legacyAi, aiLine } from '../legacy/shim.js';
 import { settings } from '../core/settings.js';
@@ -39,7 +39,16 @@ export function layerOf() {
 }
 
 function pickPackFiles() {
-  return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
+  return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz,.zip' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
+}
+// 받은 팩 파일을 ZIP 하나로 묶어 놓아도 돼요: ZIP 속 .gz 파일을 꺼내요 (검수 54). ZIP이 아닌 것은 그대로
+async function unpackZips(fs) {
+  const out = [];
+  for (const f of fs) {
+    if (!/\.zip$/i.test(f.name)) { out.push(f); continue; }
+    try { for (const e of await zipList(f)) { const n = e.name.split('/').pop(); if (/\.gz$/i.test(n)) out.push(new File([await e.blob()], n)); } } catch (_) { out.push(f); }   // 못 읽는 ZIP은 맞지 않는 파일로 알려요
+  }
+  return out;
 }
 // 팩 받기: AI 작업 줄(상태 줄)에 진행이 보이고, 거기서 멈출 수 있어요. 받는 동안에도 되돌리기와 다른 일은 그대로 돼요
 async function fetchPacks(ids, label) {
@@ -53,6 +62,8 @@ async function fetchPacks(ids, label) {
   } catch (e) { toast(e.message || packErrText(e), 'err'); return false; }
   return !(await missingFiles(ids)).length;
 }
+// 받기 창 첫 문장의 앞: '모델을 살펴보려면 '처럼 '…려면'으로 끝나면 그대로, 아니면 '이 기능에는'을 붙여요 (검수 53: '…려면 이 기능에는'이 어색했어요)
+const lead = why => (/려면 $/.test(why) ? why : `${why}이 기능에는 `);
 // 필요한 팩이 다 있는지 보고, 없으면 받거나 넣게 해요. 준비되면 true
 export const ensurePacks = (models, why) => ensureModels(['czWasm', ...models.map(fileIdOf)], why);
 // packs = 모델 파일 이름(id)들, why = 받기 창 앞에 붙일 까닭 (깨진 팩을 지웠을 때 등), own = 설정의 팩 칸에서 바로 연 것
@@ -63,7 +74,7 @@ export async function ensureModels(packs, why = '', own = false) {
   if (canDownload()) {
     // 다른 기능이 벌써 받고 있으면 다시 묻지 않고 같이 기다려요
     const busyNow = packsInFlight(miss.map(f => f.id)).length === miss.length;
-    if (!busyNow && !await confirmBox('AI 팩 받기', `${why}이 기능에는 ${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
+    if (!busyNow && !await confirmBox('AI 팩 받기', `${lead(why)}${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
     if (busyNow) toast(`${names}을 벌써 받고 있어요. 다 받으면 이어서 해요.`);
     if (await fetchPacks(packs, names)) return true;
     if (window.__TAURI__) return false;
@@ -76,7 +87,7 @@ export async function ensureModels(packs, why = '', own = false) {
     const draw = () => list.replaceChildren(...miss.map(f => h('li', null, h('a', { href: PACK_URL + f.file, target: '_blank', rel: 'noopener', title: '눌러서 이 파일 받기' }, h('code', null, f.file)), h('span', null, mb(f.size)))));
     draw();
     const add = async fs => {
-      fs = fs.filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일을 넣어 주세요.'; return; }
+      fs = (await unpackZips(fs)).filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일이나, 그 파일들을 묶은 ZIP을 넣어 주세요.'; return; }
       note.textContent = '파일을 확인하는 중이에요.';
       const r = await packAdd(fs); miss = await missingFiles(packs); draw();
       note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}은 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
@@ -86,7 +97,9 @@ export async function ensureModels(packs, why = '', own = false) {
       ondragover: e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.stopPropagation(); box.style.outline = '2px dashed var(--potato)'; } },
       ondragleave: e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; },
       ondrop: e => { e.preventDefault(); e.stopPropagation(); box.style.outline = ''; add([...e.dataTransfer.files]); } },
-      h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${why}이 기능에는 ${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서, 아래 파일 이름을 눌러 하나씩 받은 뒤 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어 주세요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${lead(why)}${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서 파일을 직접 받아 넣어야 해요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, miss.length > 1 ? `아래 파일 이름 ${miss.length}개를 하나씩 눌러 모두 받아요. 이름은 어려워도 바꾸지 마세요.` : '아래 파일 이름을 눌러 받아요. 이름은 바꾸지 마세요.'),
+        h('li', null, miss.length > 1 ? `받은 파일 ${miss.length}개를 한꺼번에 골라 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 하나씩 넣지 않아도 돼요. ZIP 하나로 묶어 넣어도 돼요.` : "받은 파일을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요.")),
       list,
       h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
         h('button.btn.primary', { onclick: async () => { const fs = await pickPackFiles(); if (fs.length) add(fs); } }, '받은 파일 넣기')),
@@ -503,7 +516,7 @@ export async function packsPane(redraw) {
   return [
     h('p.set-note', null, dl ? 'AI 도구가 쓰는 모델 묶음이에요. 필요한 것만 받아 두면 돼요. 그림은 이 컴퓨터 안에서만 처리해요.' : 'AI 도구가 쓰는 모델 묶음이에요. HTML판은 팩을 스스로 받을 수 없어서, 내려받은 파일을 넣어 줘야 해요. 그림은 이 컴퓨터 안에서만 처리해요.'),
     h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
-      h('button.btn', { onclick: async () => { const fs = await pickPackFiles(); if (!fs.length) return; const b = busy('파일을 확인하는 중이에요.'); const r = await packAdd(fs); b.done(r.added.length ? `팩 파일 ${r.added.length}개를 넣었어요.` : '맞는 팩 파일이 없어요.', r.added.length ? '' : 'err'); redraw(); } }, '받은 파일 넣기')),
+      h('button.btn', { onclick: async () => { const fs = await pickPackFiles(); if (!fs.length) return; const b = busy('파일을 확인하는 중이에요.'); const r = await packAdd(await unpackZips(fs)); b.done(r.added.length ? `팩 파일 ${r.added.length}개를 넣었어요.` : '맞는 팩 파일이 없어요.', r.added.length ? '' : 'err'); redraw(); } }, '받은 파일 넣기')),
     window.__TAURI__ && window.__TAURI__.dialog && h('b', null, 'AI 팩 저장 폴더'),
     window.__TAURI__ && window.__TAURI__.dialog && h('div.disk-pick', null,
       h('p.set-note', null, packDirOf() ? h('code.disk-path', null, packDirOf()) : '기본 자리 (C 드라이브의 사용자 폴더 안)', ' 팩은 모두 합치면 1GB가 넘어요. 바꾸면 이미 받은 팩도 새 폴더로 옮겨요.'),
@@ -513,9 +526,9 @@ export async function packsPane(redraw) {
     h('b', null, '처리 장치'),
     h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드(WebGPU)가 되면 그쪽으로 빠르게 해요. 안 되면 CPU로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, aiDevice() ? `지금은 ${aiDevice()}로 처리하고 있어요.` : 'AI 도구를 처음 쓸 때 처리 장치를 골라요.' + (self.crossOriginIsolated ? ' CPU로 할 때는 여러 스레드로 나눠서 빨리 해요.' : '')),
-    h('b', null, '윤곽 모델'),
-    h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
-    h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
+    h('b', null, '고르기 윤곽 모델'),
+    h('div.choice', { role: 'radiogroup' }, [['fast', '작은 모델', '금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '큰 모델', '옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 큰 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+    h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요. 흰칠의 빠른·정밀 모양 모델은 자동 흰칠 창에서 따로 골라요.'),
     ...minePane(redraw),
     ...(labOn('character') ? rigPane(redraw) : []),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
@@ -606,7 +619,7 @@ function censorDialog() {
   const draw = () => box.replaceChildren(
     H('p.dlg-text', null, '그림 속 성기를 찾아 그 윤곽대로 가려요. 윤곽이 잘 안 따지는 곳은 더 가까이, 더 넓게, 자리를 옮겨 가며 다시 봐요. 결과는 새 레이어로 올라가서 끄고 켜거나 지울 수 있어요. 그림은 이 컴퓨터 안에서만 처리해요.'),
     H('label.field', { title: '보이는 그대로는 그림판의 모든 레이어를 합친 그림에서 찾아서, 다른 레이어에 드러난 곳도 놓치지 않아요. 고른 레이어는 그 레이어 그림만 봐요 (열린 그림판 모두에서는 고른 레이어가 없는 그림판은 바탕 그림을 봐요). 일괄 처리와 컷 작업실은 늘 보이는 그대로 찾아요.' }, H('span.field-name.w', null, '찾을 그림'), H('select.text', { 'aria-label': '찾을 그림', onchange: e => set('src', e.target.value) }, [['view', '보이는 그대로 (그림판 전체)'], ['layer', '고른 레이어만']].map(([v, t]) => H('option', { value: v, selected: k.src === v }, t)))),
-    H('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '가벼운 모델로 모양을 따요. 대부분 이걸로 충분해요.'], ['precise', '정밀하게', '큰 모델이라 모양이 더 정확하고 항문도 잘 찾아요. 몇 배 느려요.']].map(([v, t, d]) => H('label.choice-item' + (k.model === v ? '.on' : ''), null, H('input', { type: 'radio', name: 'czm', checked: k.model === v, onchange: () => set('model', v) }), H('span', null, H('b', null, t), H('small', null, d))))),
+    H('div.choice', { role: 'radiogroup' }, [['fast', '빠른 모양 모델', '가벼운 모델로 모양을 따요. 대부분 이걸로 충분해요.'], ['precise', '정밀 모양 모델', '큰 모델이라 모양이 더 정확하고 항문도 잘 찾아요. 몇 배 느려요. 흰칠 정밀 팩이 필요해요.']].map(([v, t, d]) => H('label.choice-item' + (k.model === v ? '.on' : ''), null, H('input', { type: 'radio', name: 'czm', checked: k.model === v, onchange: () => set('model', v) }), H('span', null, H('b', null, t), H('small', null, d))))),
     H('div.btn-row', null, chk('male', '남성 성기'), chk('female', '여성 성기'), chk('anus', '항문')),
     H('label.check', { title: '멀리서 그린 장면이나 손에 가려 작게 나온 것을 더 잘 찾아요. 시간은 몇 배 걸려요. 꺼 두어도, 하나도 못 찾았을 때는 알아서 한 번 더 꼼꼼히 찾아요.' }, H('input', { type: 'checkbox', checked: !!k.small, onchange: e => set('small', e.target.checked) }), '작게 나온 것도 찾기 (느려요)'),
     rng('sens', '민감도', 0, 100, ''), rng('pad', '여유', 0, 12, ''),

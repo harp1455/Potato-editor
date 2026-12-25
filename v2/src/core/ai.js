@@ -163,7 +163,7 @@ export function aiLoad(key) {
           if (again && A.mt) { A.noThreads = true; A.note = '여러 스레드로 준비하지 못해서 한 스레드로 바꿨어요.'; }
           else if (again && m === 'timeout' && device() !== 'cpu') { A.cpu = true; A.note = '그래픽카드 준비가 멈춰서 CPU로 바꿔 다시 했어요. 이번에 켜 둔 동안은 CPU로 해요.'; }
           else if (again && own && tries === 0) { /* 다른 모델로 꽉 찬 일꾼을 비우고 한 번 더 */ }
-          else if (own && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') { const L = (modelSource.label && modelSource.label(key)) || { what: '내 검열 모델', where: '내 검열 모델' }; throw Object.assign(new Error(`${L.what}을 올리지 못했어요. 한 번 더 해 보고, 그래도 안 되면 설정 > AI 팩 > ${L.where}에서 기본 모델로 바꿔 주세요. 모델 파일이 깨졌을 때만 다시 넣으면 돼요.`), { detail: m }); }   // 내 모델이 문제면 팩을 지우지 않아요
+          else if (own && !/memory|alloc/i.test(m) && !stopLike(m) && m !== 'timeout') { const L = (modelSource.label && modelSource.label(key)) || { what: '내 모델', where: '내 흰칠 모델' }; throw Object.assign(new Error(`${L.what}을 불러오지 못했어요. ${L.again || '하던 일을 한 번 더 해 보고'}, 그래도 안 되면 설정 > AI 팩 > ${L.where}에서 기본 모델로 바꿔 주세요. 모델 파일이 깨졌을 때만 다시 넣으면 돼요.`), { detail: m }); }   // 검수 102: '올리지'는 R2 올리기와 헷갈려서 '불러오지'로   // 내 모델이 문제면 팩을 지우지 않아요
           else throw e;
           reset(e); A.loaded = { [key]: p };   // 일꾼을 새로 만드니 다른 모델은 다시 올려야 해요
         }

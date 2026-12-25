@@ -11,7 +11,7 @@ import { jobs } from '../core/ai.js';
 import { logErr } from '../core/errlog.js';
 import { persisted } from '../core/persist.js';
 
-const KEY = 'autoBackup', HANDLE = 'save:auto', SUB = '포테 자동 백업', DAY = 864e5, HOUR = 36e5;
+const KEY = 'autoBackup', HANDLE = 'save:auto', SUB = '포테 자동 백업', DAY = 864e5, HOUR = 36e5, SET_ID = 'settings', MINE_ID = 'czmodels';
 const cfg = () => ({ on: false, name: '', path: '', keep: 3, last: 0, tryAt: 0, askAt: 0, done: {}, ...(settings.get(KEY) || {}) });
 const put = o => settings.set(KEY, { ...cfg(), ...o });
 const canDir = () => !!appApi() || !!window.showDirectoryPicker;
@@ -82,8 +82,16 @@ async function runOnce({ now = Date.now(), all = false, gesture = false, onStep 
     const name = fileName(p, now); await ops.write(name, r.blob); await prune(ops, p.id, Math.max(1, cfg().keep), name);
     done[p.id] = marks.get(p.id); n++; put({ done });
   }
+  // 설정·이미지 코드 표·내 흰칠 모델은 바뀌었을 때만 '포테 설정 … [settings].zip' 하나로 (검수 15. 작업 ZIP마다 큰 모델을 넣지 않게)
+  const { settingsFiles } = await import('../core/setpack.js');
+  for (const [id, part, label] of [[SET_ID, 'settings', '포테 설정'], [MINE_ID, 'mine', '포테 내 흰칠 모델']]) {
+    const sp = await settingsFiles(part); if (part === 'mine' && !sp.what.mine && !done[id]) continue;   // 넣은 모델이 없으면 남기지 않아요
+    if (!all && sp.mark === done[id]) continue;
+    const r = await backupZip([], null, false, { settings: part }), name = fileName({ id, name: label }, now);
+    await ops.write(name, r.blob); await prune(ops, id, Math.max(1, cfg().keep), name); done[id] = sp.mark; put({ done });
+  }
   const ids = new Set(all0.map(p => p.id));
-  put({ last: now, tryAt: 0, done: Object.fromEntries(Object.entries(done).filter(([k]) => ids.has(k))) });
+  put({ last: now, tryAt: 0, done: Object.fromEntries(Object.entries(done).filter(([k]) => ids.has(k) || k === SET_ID || k === MINE_ID)) });
   return { n, lost };
 }
 export function backupNow(o) {
@@ -131,13 +139,16 @@ export function backupPane(again) {
   const now = h('button.btn', { 'data-act': 'abNow', disabled: !c.name, onclick: () => { now.disabled = true; now.textContent = '백업하는 중이에요…'; manual(again); } }, '지금 백업하기');
   return [
     h('h3', null, '자동 백업'),
-    h('p.set-note', null, '하루 한 번, 바뀐 작업을 작업마다 ZIP 하나로 이 폴더에 남겨요. 다른 드라이브나 클라우드 폴더(원드라이브·구글 드라이브)를 고르면 PC가 고장 나도 되살릴 수 있어요.'),
+    h('p.set-note', null, '하루 한 번, 바뀐 작업을 작업마다 ZIP 하나로 이 폴더에 남겨요. 설정, 이미지 코드 표, 내 꾸밈은 \'포테 설정\' ZIP으로, 내 흰칠 모델은 \'포테 내 흰칠 모델\' ZIP으로 바뀌었을 때 함께 남겨요. 다른 드라이브나 클라우드 폴더(원드라이브·구글 드라이브)를 고르면 PC가 고장 나도 되살릴 수 있어요.'),
+    h('p.set-note', null, '제미나이 키와 R2 열쇠는 백업에 넣지 않아요. 새 컴퓨터에서는 다시 적어 주세요. 받은 글꼴과 AI 팩도 넣지 않아서 다시 받으면 돼요.'),
     can ? h('label.check', null, h('input', { type: 'checkbox', 'data-k': 'abOn', checked: c.on && !!c.name, onchange: async e => { if (e.target.checked && !cfg().name) { if (!await pickDir()) e.target.checked = false; } else put({ on: e.target.checked }); again(); } }), '하루 한 번 자동으로 백업하기') : h('p.set-note', null, '이 브라우저는 폴더에 바로 저장하지 못해요. 크롬·엣지나 설치판에서 쓸 수 있어요.'),
     can && h('label.field', null, h('span.field-name', null, '백업할 폴더'), h('b', { 'data-k': 'abDir', title: c.path || c.name }, c.path || c.name || '아직 고르지 않았어요'), h('button.btn.small', { 'data-act': 'abPick', onclick: async () => { if (await pickDir()) again(); } }, c.name ? '바꾸기…' : '폴더 고르기…')),
     can && h('label.field', null, h('span.field-name', null, '작업마다 남길 개수'), h('select.text', { 'aria-label': '작업마다 남길 개수', 'data-k': 'abKeep', onchange: e => put({ keep: +e.target.value }) }, [2, 3, 5, 10].map(n => h('option', { value: n, selected: n === c.keep }, `최근 ${n}개`)))),
     can && h('div.btn-row', null, now, h('span.set-note', null, c.last ? `마지막 백업: ${new Date(c.last).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}` : '아직 백업하지 않았어요.')),
-    h('p.set-note', null, `백업은 고른 폴더 안의 '${SUB}' 폴더에 있어요. 되살릴 때는 파일 메뉴의 '백업 들여오기'로 그 ZIP을 열어요. 지난번 뒤로 바뀌지 않은 작업은 건너뛰어요.`),
+    h('p.set-note', null, `백업은 고른 폴더 안의 '${SUB}' 폴더에 있어요. 되살릴 때는 파일 메뉴의 '백업 들여오기'로 그 ZIP을 열어요. 설정과 내 흰칠 모델은 '포테 설정', '포테 내 흰칠 모델'로 시작하는 ZIP을 열면 물어본 뒤 되살려요. 지난번 뒤로 바뀌지 않은 작업은 건너뛰어요.`),
     h('h3', null, '저장 공간 보호'), safe,
+    h('div.btn-row', null, h('button.btn.small', { 'data-act': 'lsView', title: '설정을 적는 브라우저의 작은 저장 칸이 얼마나 찼는지 보고, 다시 만들 수 있는 기록을 비워요', onclick: () => import('./lsview.js').then(f => f.openStoreView()) }, '설정 칸 보기…'),
+      settings.failed() ? h('span.set-note', null, '설정 칸이 꽉 차서 설정을 다른 저장 공간에 적고 있어요.') : null),   // 검수 55
   ].filter(Boolean);
 }
 export function registerAutoBackup(open) {
