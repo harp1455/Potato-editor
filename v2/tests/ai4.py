@@ -312,8 +312,10 @@ with sync_playwright() as pw:
     assert sorted(map(tuple, P(page, "BZ"))) == [(200, 260), (240, 180), (240, 180)]   # 흰칠은 원래 크기 그림에서 찾아요
     PX = "async ([b, pts]) => { const u = Uint8Array.from(atob(b), c => c.charCodeAt(0)), m = await createImageBitmap(new Blob([u], { type: 'image/png' })), c = new OffscreenCanvas(m.width, m.height), g = c.getContext('2d'); g.drawImage(m, 0, 0); return [m.width, m.height, ...pts.map(([fx, fy]) => [...g.getImageData(Math.floor(m.width * fx), Math.floor(m.height * fy), 1, 1).data])]; }"
     zpx = lambda n, pts: page.evaluate(PX, [base64.b64encode(z.read(n)).decode(), pts])
-    a = zpx('캐릭터A/가.png', [(0.11, 0.11), (0.29, 0.29), (0.32, 0.32), (0.08, 0.08), (0.7, 0.7)]); assert a[:2] == [300, 225], a
+    a = zpx('캐릭터A/가.png', [(0.11, 0.11), (0.29, 0.29), (0.32, 0.32), (0.08, 0.5), (0.7, 0.7), (0.08, 0.08)]); assert a[:2] == [300, 225], a
     assert white(a[2]) and white(a[3]) and a[4][0] < 40 and a[5][0] < 40 and a[6][0] < 40, a   # 흰칠은 키우고 줄인 뒤에도 제자리 (둘레는 선화: 파란 그림은 진한 선)
+    # '가'를 고친 그림판이 둘이면 맨 나중 것('가 (1쪽 컷)', 12)에서 왼쪽 위에 얹은 '흰 네모')을 따라가요. 얹은 그림도 가린 것으로 세요 (검수 고침 3차, 끝까지 써 보기)
+    assert white(a[7]), a
     b = zpx('캐릭터A/나.png', [(0.2, 0.2), (0.7, 0.7)]); assert b[:2] == [231, 300] and white(b[2]) and b[3][0] < 40, b
     # 투명 바탕 선만 + JPG → PNG로 (투명이 남게), 굵은 선. 미리 보기 창에서 정하면 일괄 처리 설정만 바뀌어요 (이미지 작업실의 선화 설정은 그대로)
     la0 = P(page, "__potato.settings.get('lineArt')")
