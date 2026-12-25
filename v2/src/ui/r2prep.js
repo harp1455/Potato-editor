@@ -4,11 +4,12 @@ import { h } from './dom.js';
 import { settings } from '../core/settings.js';
 import { stripMeta } from '../core/files.js';
 import { pool, isPic, picExt, isBare, extOfKey } from '../core/r2.js';
-import { normPrep, prepOn, prepDecide, prepBlob, prepSig, prepOver, imgInfo, blobHead, estimate, mixedKinds, PREP_MAX, WEBP_TALL } from '../core/r2prep.js';
+import { normPrep, prepOn, prepDecide, prepBlob, prepSig, prepOver, imgInfo, blobHead, estimate, mixedKinds, PREP_MAX, WEBP_TALL, grew, noWebp, GREW } from '../core/r2prep.js';
 
 export const prepNow = () => normPrep(settings.get('r2Prep'));
 export const prepKeep = p => settings.set('r2Prep', normPrep(p));
-const fmtSize = n => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B');
+import { mbText } from '../core/fitsize.js';   // 파일 크기 글은 앱 어디서나 같게 (용량 맞추기와 같은 MB 셈)
+const fmtSize = n => mbText(n || 0);
 
 // 고르는 칸 묶음. p = 지금 값, set(새 값), opt = { over(원본 덮어쓰기), lock('WebP로 못 바꾸는 까닭'), meta('keep'이면 NAI 정보 남기기), names(이름이 어떻게 되는지 한 줄) }
 export function prepFields(p, set, opt = {}) {
@@ -46,32 +47,81 @@ export function sizeText(est, p, done = null) {
 // ---- R2로 배포 ----
 // 계획 전에: 손볼 그림을 처리본(edited)으로 넣어요. 이미 고친 그림은 처리본을 만든 뒤 이어서 손봐요.
 // a = { objects, edited, held, notes, p, over, copyRest, keepNai, src, local(o) → (() => Promise<Blob>) | null, remote(o) → Promise<Blob>, part(o) → Promise<Uint8Array>, probe(list), tell }
-// 결과 { work(손볼 수), anim(움직여서 그대로 둔 수), remote(R2에서 받아 바꿀 수) }
+// 결과 { work(손볼 수), anim(움직여서 그대로 둔 수), remote(R2에서 받아 바꿀 수), fit(일괄 처리에서 용량을 맞춰 그대로 둔 수) }
+export const FIT_KEEP = '일괄 처리에서 용량을 맞춘 그림이라 WebP·줄이기를 하지 않고 그대로 올려요';
 export async function deployPrep(a) {
-  const P = a.over ? prepOver(a.p) : normPrep(a.p), out = { work: 0, anim: 0, remote: 0 }; if (!prepOn(P)) return out;
+  const P = a.over ? prepOver(a.p) : normPrep(a.p), out = { work: 0, anim: 0, remote: 0, fit: 0 }; if (!prepOn(P)) return out;
   const list = a.objects.filter(o => o.key.startsWith(a.src) && !a.held.has(o.key) && (a.edited.has(o.key) || (!a.over && a.copyRest))), known = new Set(list.filter(isPic).map(o => o.key));
   await a.probe(list.filter(o => o.pic === undefined && isBare(o.key)));   // 확장자 없는 파일도 그림이면 알아봐요
   // 준비 값 표시에 NAI 정보 선택도 넣어요: 남기기로 올린 뒤 지우기로 바꾸면 '바뀐 것만'이 프롬프트가 남은 파일을 건너뛰지 않게
   const pics = list.filter(isPic), ps = prepSig(P) + (a.keepNai ? ':n' : ''); let n = 0;
+  const note = (k, t) => a.notes.set(k, [a.notes.get(k), t].filter(Boolean).join(' · '));
   await pool(pics, 6, async o => {
     const e = a.edited.get(o.key), get = a.local(o); let info = null;
     a.tell(`올릴 그림을 살펴보는 중이에요. ${++n} / ${pics.length}`);
+    // 일괄 처리에서 용량을 맞춘 그림은 다시 굽지 않아요 (검수 5): 화질이 한 번 더 떨어지고, 다시 구운 파일이 맞춘 용량을 넘을 수 있어요
+    if (e && e.cap) { out.fit++; note(o.key, FIT_KEEP); return; }
     // 고친 그림판·일괄 처리 결과는 늘 한 장짜리 그림이라 원본을 보지 않아요. 프롬프트만 지운 그림은 원본을 봐요 (움직이는 그림일 수 있어요)
     if (!e || e.strip) { try { info = imgInfo(get ? await blobHead(await get()) : await a.part(o)); } catch (err) { if (err && err.kind === 'stop') throw err; } }
-    const d = prepDecide(info, P, (e && !e.strip && e.ext) || picExt(o));
-    if (d.act === 'anim') { out.anim++; a.notes.set(o.key, [a.notes.get(o.key), d.label].filter(Boolean).join(' · ')); return; }
-    if (d.act !== 'work') { if (d.label) a.notes.set(o.key, [a.notes.get(o.key), d.label].filter(Boolean).join(' · ')); return; }   // 너무 길어서 WebP로 못 바꾸는 그림 등
+    const fmt = (e && !e.strip && e.ext) || picExt(o), d = prepDecide(info, P, fmt);
+    if (d.act === 'anim') { out.anim++; note(o.key, d.label); return; }
+    if (d.act !== 'work') { if (d.label) note(o.key, d.label); return; }   // 너무 길어서 WebP로 못 바꾸는 그림 등
     out.work++;
     // 올린 파일에 원본 ETag와 준비 값을 붙여 둬요: 보관함에 없는 그림은 배포 기록이 없어서, '바뀐 것만'이 이것으로 지난번 그대로인지 봐요
     const mark = sig => ({ 'pote-src': o.etag || '', 'pote-prep': sig });
-    // 이름을 .webp로 정했는데 열어 보니 WebP로 못 바꾸는 그림(아주 긴 그림)이면 다른 형식을 .webp 이름으로 올리지 않게 멈춰요
-    const webpOnly = b => { if (d.webp && b && b.type !== 'image/webp') throw new Error(WEBP_TALL); return b; };
-    if (e) { const sig = `${e.sig}:${ps}`; a.edited.set(o.key, { ...e, name: `${e.name} · ${d.label}`, ext: d.webp ? 'webp' : e.ext, sig, mark: mark(sig), prep: d, make: async () => webpOnly(await prepBlob(await e.make(), P, { keepNai: a.keepNai })) }); return; }
-    const base = get || (() => a.remote(o)); if (!get && known.has(o.key)) out.remote++;   // 보관함에 없던 그림 (확장자 없는 파일은 원래 그림으로 세지 않았어요)
-    const sig = `s:${o.etag}:${ps}`;
-    a.edited.set(o.key, { name: d.label, ext: d.webp ? 'webp' : extOfKey(o.key) ? '' : o.pic || '', sig, mark: mark(sig), prep: d, remote: !get, make: async () => { const b = await base(); return webpOnly(await prepBlob(a.keepNai ? b : await stripMeta(b), P, { keepNai: a.keepNai })); } });
+    const base = get || (() => a.remote(o)); if (!e && !get && known.has(o.key)) out.remote++;   // 보관함에 없던 그림 (확장자 없는 파일은 원래 그림으로 세지 않았어요)
+    // 바꾸기 전 파일: 처리본은 그것, 손대지 않은 그림은 (지우기면) 프롬프트를 지운 것
+    const pre = e ? () => e.make() : async () => { const b = await base(); return a.keepNai ? b : stripMeta(b); };
+    // 처리본 하나: p로 바꿔요. 이름을 .webp로 정했는데 열어 보니 WebP로 못 바꾸는 그림(아주 긴 그림)이면 다른 형식을 .webp 이름으로 올리지 않게 멈춰요.
+    // done = keepSmaller가 미리 바꿔 본 파일 (같은 그림을 두 번 굽지 않게)
+    const entry = (p, dd, sig, tail = '') => {
+      const conv = async b => { const x = await prepBlob(b, p, { keepNai: a.keepNai }); if (dd.webp && x && x.type !== 'image/webp') throw new Error(WEBP_TALL); return x; };
+      const it = { ...(e || {}), name: (e ? `${e.name} · ${dd.label}` : dd.label) + tail, ext: dd.webp ? 'webp' : e ? e.ext : extOfKey(o.key) ? '' : o.pic || '', sig, mark: mark(sig), prep: dd, remote: !e && !get, done: null, conv, make: async () => it.done || conv(await pre()) };
+      return it;
+    };
+    const sig = `${e ? e.sig : 's:' + o.etag}:${ps}`, it = entry(P, d, sig);
+    // WebP로 바꾸면 오히려 커지는 그림은 원래 형식으로 (검수 37). 올릴 줄만 keepSmaller가 한 번 바꿔 보고 back()으로 되돌려요.
+    // 고친 그림판은 처음부터 WebP로 구워서 견줄 것이 없어요
+    if (d.webp && !(e && e.bake)) {
+      it.pre = pre;
+      it.back = () => {
+        const P2 = noWebp(P), d2 = P2 && prepDecide(info, P2, fmt);
+        if (d2 && d2.act === 'work') return entry(P2, d2, sig + ':w0', ` · ${GREW}`);   // 줄이기만 해요
+        if (e) return e;   // 일괄 처리 결과·프롬프트만 지운 그림은 그대로
+        // 손대지 않은 그림: 보관함에 있는 것(프롬프트가 없는 것)이나 남기기면 R2 안에서 복사, R2에서 받는 그림은 프롬프트만 지워 올려요 (복사하면 남을 수 있어요)
+        return a.keepNai || get ? null : { name: 'NAI 정보 지움', strip: true, ext: extOfKey(o.key) ? '' : o.pic || '', sig: sig + ':w0', mark: mark(sig + ':w0'), remote: true, make: async () => stripMeta(await base()) };
+      };
+    }
+    a.edited.set(o.key, it);
   });
   return out;
+}
+// WebP로 바꾸면 오히려 커지는 그림(작은 그림·색이 적은 PNG)은 바꾸지 않아요 (검수 37). 올라갈 이름(.webp)은 계획 때 정해야 해서,
+// 계획을 세운 뒤 올릴 줄만 미리 한 번 바꿔 보고, 커지면 처리본을 원래 형식으로 되돌려요. 바꿔 본 파일은 올릴 때 그대로 써요 (모두 합쳐 너무 많으면 버리고 그때 다시 바꿔요).
+// head(key) → { meta } | null 을 주면(바뀐 것만 다시 배포): 지난번에 커져서 원래 형식으로 올린 R2 그림은 표시가 같으면 다시 받지 않고 바로 되돌려요.
+// 결과: 되돌린 수 (0이 아니면 계획을 다시 세워 주세요)
+const KEEP_MAX = 256 * 1048576;
+// 원래 형식으로 올렸다면 놓였을 이름: 확장자만 원본 것으로 (확장자를 떼고 올리면 이름이 같아요)
+const altTo = r => { const x = /\.[a-z0-9]+$/i.exec(r.key); return !x || !extOfKey(r.to) ? r.to : r.to.replace(/\.[a-z0-9]+$/i, '') + x[0]; };
+export async function keepSmaller(rows, edited, notes, { tell = () => {}, stop = () => false, head = null } = {}) {
+  const todo = rows.filter(r => r.state === 'wait' && r.how === 'put' && (edited.get(r.key) || {}).back); let n = 0, back = 0, kept = 0;
+  const revert = (e, r) => {
+    const x = e.back(); back++;
+    if (x) edited.set(r.key, x); else edited.delete(r.key);
+    if (!x || !x.prep) notes.set(r.key, [notes.get(r.key), GREW].filter(Boolean).join(' · '));
+  };
+  await pool(todo, 4, async r => {
+    if (stop()) return;
+    const e = edited.get(r.key); tell(`WebP로 바꿔 보는 중이에요 (오히려 커지는 그림은 원래 형식 그대로 올려요). ${++n} / ${todo.length}`);
+    if (head && e.remote) {
+      let i = null; try { i = await head(altTo(r)); } catch (_) { /* 모르면 바꿔 봐요 */ }
+      if (i && i.meta && i.meta['pote-src'] === r.etag && i.meta['pote-prep'] === r.sig + ':w0') { revert(e, r); return; }
+    }
+    let b0, b1; try { b0 = await e.pre(); b1 = await e.conv(b0); } catch (err) { if (err && err.kind === 'stop') throw err; return; }   // 못 바꾸면 올릴 때 다시 해 보고 까닭을 줄에 적어요
+    if (grew(b0, b1)) { revert(e, r); return; }
+    if (kept + b1.size <= KEEP_MAX) { kept += b1.size; e.done = b1; }
+  });
+  return back;
 }
 // 바뀐 것만 다시 배포: 보관함에 없어 R2에서 받아 바꾼 그림은, 대상 파일에 붙여 둔 표시(원본 ETag·준비 값)가 같으면 건너뛰어요.
 // HTML판은 버킷의 CORS가 그 표시를 보여 주지 않으면 못 읽어서 다시 올려요 (틀리지는 않아요). head(key) → { meta } | null

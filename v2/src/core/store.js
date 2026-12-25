@@ -5,6 +5,7 @@
 import { NS } from './brand.js';
 import { stealthIn } from './files.js';
 import { settings } from './settings.js';
+import { jo } from './josa.js';
 
 const DB = NS;
 let dbp = null;
@@ -229,10 +230,10 @@ export function putCanvas(from, id, p = state.project) {
   if (!n.layers.some(l => l.id === p.sel)) p.sel = n.layers.some(l => l.id === from.sel) ? from.sel : null;
 }
 const whereKo = i => ROOM_KO[areasOf(i)[0]] || '';
-const eun = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '는' : '은'; };   // 받침이 없으면 '는'
+const eun = w => jo(w, '은/는');   // 받침이 없으면 '는' (숫자·영어는 읽는 소리로)
 // 다른 작업실에서 한 일이라 여기서는 안 되돌린다는 말 (dir < 0 = 마지막 일, 아니면 다음 일)
 export const awayText = (i, dir) => { const l = hist.items[i].label; return `${dir < 0 ? '마지막' : '다음'} 일 '${l}'${eun(l)} ${whereKo(i)} 작업실에서 한 일이라 그 작업실에서 ${dir < 0 ? '되돌려요' : '다시 해요'}.`; };
-const eul = w => { const c = String(w).trim().slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 && !(c % 28) ? '를' : '을'; };
+const eul = w => jo(w, '을/를');
 
 // ---- 다시 하기 남기기 ----
 // 한 칸씩 뒤로 간 기록(다시 할 일)이 모두 한 곳만 바꾼 일(그림판 하나, 컷, 영상)이면, 뒤에 쌓일 기록에 잘려 나가지 않게 '되돌리기 · …' 기록으로 바꿔 둬요

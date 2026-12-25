@@ -1,6 +1,7 @@
 // 캐릭터 작업실: 그림 속 캐릭터를 나누고, 뼈대를 넣어 움직여요.
 // 움직임 편집 창은 8.x의 '캐릭터 움직이기'를 그대로 가져와 써요(legacy/shim.js). 나누는 단계는 2.0의 AI 도구와 고르는 도구로 해요.
 import { h } from '../ui/dom.js';
+import { jo } from '../core/josa.js';
 import { imgOnly } from '../ui/aicut.js';
 import { state, commit, canvasOf, ensureFolder, addMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
@@ -40,7 +41,7 @@ function framesDialog(frames, fps, name, rig) {
   const box = h('div');
   const fmts = [['mp4', '영상 (MP4)', '어디서나 열리고 용량이 작아요. 투명한 배경은 검게 돼요.', canMp4()], ['webp', '움짤 (WebP)', '화질이 좋고 투명한 배경도 돼요.', true], ['gif', '움짤 (GIF)', '어디에나 올릴 수 있지만 256색이고 용량이 커요.', true], ['webm', '영상 (WebM)', 'MP4를 못 만드는 곳에서 쓰는 영상이에요. 실제 길이만큼 걸려요.', !canMp4()]].filter(f => f[3]);
   const draw = () => box.replaceChildren(
-    h('p.dlg-text', null, `장면 ${frames.length}장, 초당 ${fps}장(${secs}초), ${W} × ${H}이에요.`),
+    h('p.dlg-text', null, `장면 ${frames.length}장, 초당 ${fps}장(${secs}초), ${W} × ${H}${jo(H, '이에요/예요')}.`),
     h('div.choice', { role: 'radiogroup' }, fmts.map(([v, t, d]) => h('label.choice-item' + (F.fmt === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'fmt', checked: F.fmt === v, onchange: () => { F.fmt = v; draw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('div.field-row', { style: 'margin-top:12px' },
       h('label.field', null, h('span.field-name.w', null, '크기'), h('select.text', { 'aria-label': '크기', onchange: e => { F.size = +e.target.value; } }, [[0, '그대로'], [1080, '긴 쪽 1080'], [800, '긴 쪽 800'], [640, '긴 쪽 640'], [480, '긴 쪽 480']].filter(([v]) => !v || v < Math.max(W, H)).map(([v, t]) => h('option', { value: v, selected: F.size === v }, t)))),

@@ -16,11 +16,11 @@ export const SCENE_PARTS = { camera:['mvCam'], color:['mvLook','mvGrade'], frame
 export const TEXT_PARTS = { face:FONT_GROUP, layout:['mvFlow','mvSpacing','mvLeading'], ink:['color','sw','sc','glow','glowColor','mvFill','mvPattern','box','boxColor','boxA'], motion:['ain','aloop','aout','gap','per','tfx','order','mvCadence','mvInkBeat','mvBeatAt','mvBeatFrames','mvCue','mvRate','mvDelay','mvAmount','mvPaper','mvEnd','mvRest','mvOrder','mvStep','mvAccent','mvAlive','mvDrop'] };
 export const FRAME_KINDS = [['','없음'],['etch','판화 테두리'],['card','네 모서리 눈금'],['diptych','두 패널 매트'],['dots','망점 포인트']];
 export const STUDIO = [
-  { id:'paper', name:'판화와 세로 가사', note:'고정 장식 속으로 위로 이동하는 화면. 세로 명조가 글자별로 들어옵니다.',
+  { id:'paper', name:'판화와 세로 가사', note:'고정 장식 속으로 위로 이동하는 화면. 세로 명조가 글자마다 들어와요.',
     camera:()=>[{t:0,x:0,y:8,z:22,roll:0},{t:.28,x:0,y:2,z:19,roll:0,e:'out'},{t:.82,x:0,y:-7,z:23,roll:0,e:'linear'},{t:1,x:0,y:-7,z:23,roll:0,e:'hold'}],
     grade:{look:'gray',amount:.9,tone:'#668098'}, frame:{kind:'etch',color:'#f5f4df',amount:.95,margin:4},
     face:'jpSerif', type:{mvFlow:'vertical',mvSpacing:.04,mvLeading:1.25,mvFill:.85,mvCadence:2,sw:2,sc:'#e9e9d8',per:'each',gap:.09,ain:{n:'fadeInUp',d:.23}}},
-  { id:'outline', name:'윤곽 스냅', note:'짧은 컷처럼 갑자기 조여지는 구도. 빈 윤곽 글자와 망점으로 박자를 잡습니다.',
+  { id:'outline', name:'윤곽 스냅', note:'짧은 컷처럼 갑자기 조여지는 구도. 빈 윤곽 글자와 망점으로 박자를 잡아요.',
     camera:()=>[{t:0,x:0,y:0,z:9,roll:0},{t:.21,x:-4,y:-2,z:29,roll:2,e:'hold'},{t:.37,x:-3,y:-1,z:23,roll:0,e:'out'},{t:.76,x:3,y:1,z:31,roll:-2,e:'hold'},{t:1,x:3,y:1,z:22,roll:0,e:'out'}],
     grade:{look:'charcoal',amount:.74,tone:'#6d8995'}, frame:{kind:'dots',color:'#ec2246',amount:.85,margin:12},
     face:'latinSerif',type:{mvFlow:'horizontal',mvSpacing:-.05,mvLeading:1.25,mvFill:.1,mvPattern:'hatch',mvCadence:3,mvInkBeat:true,mvBeatAt:7,mvBeatFrames:6,sw:3,sc:'#faf7ed',ain:{n:'zoomIn',d:.12},aout:{n:'fadeOut',d:.18}}},

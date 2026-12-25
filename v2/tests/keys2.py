@@ -150,7 +150,7 @@ with sync_playwright() as pw:
     assert any('에서도 써요' in t and '이미지 작업실' in t for t in toasts(page)), toasts(page)
     # c) 작업실 명령에 공통 키를 주면, 그 작업실에서만 그쪽으로 가요
     bind(page, 'cut.export', 'Control+s'); assert KEYS(page, 'cut.export') == 'Ctrl+S' and KEYS(page, 'file.save') == 'Ctrl+S'
-    assert any('컷 작업실에서는 Ctrl + S 키가' in t and "'지금 저장'" in t for t in toasts(page)), toasts(page)
+    assert any('컷 작업실에서는 Ctrl + S 키가' in t and "'작업 저장 (앱 안에만)'" in t for t in toasts(page)), toasts(page)
     # d) 숨은 다른 키(Ctrl+Y)와 겹치면 원래 명령 이름(다시 하기)으로 알려요 (빈 이름 '' 대신)
     bind(page, 'view.palette', 'Control+y'); assert KEYS(page, 'view.palette') == 'Ctrl+Y' and KEYS(page, 'edit.redoY') == ''
     assert any("'다시 하기'(모든 작업실)" in t for t in toasts(page)), toasts(page)
@@ -184,7 +184,7 @@ with sync_playwright() as pw:
     # ---- K4: 사용법. 알아 두면 좋은 키가 맨 위, 찾기, 내가 바꾼 키로 보여요. 예전 판(알파·8.x) 이야기는 없어요 ----
     page.keyboard.press('F1'); page.wait_for_selector('.dlg .help-sec'); shot(page, 'k03-help')
     secs = P(page, "[...document.querySelectorAll('.help-sec')].map(s => s.dataset.sec)")
-    assert secs[:2] == ['알아 두면 좋은 키', '시작하기'], secs
+    assert secs[:3] == ['이번 판에 새로 생긴 것', '알아 두면 좋은 키', '시작하기'], secs   # 새 판에 생긴 것이 맨 앞 (검수 65)
     for s in ['작업', '보기', '보관함', '이미지 작업실', '컷 작업실', '영상 작업실', '일괄 처리 작업실', 'AI 도구', 'NAI 정보·제미나이']: assert s in secs, s
     assert '캐릭터 작업실' not in secs   # 실험실에서 켜야 나와요
     rows = P(page, "[...document.querySelectorAll('.help tr')].map(r => [r.closest('.help-sec').dataset.sec, r.querySelector('th').textContent, r.querySelector('td').textContent])")
@@ -436,7 +436,7 @@ with sync_playwright() as pw:
     page.keyboard.press('Alt+5'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
     assert FX() and any('이미지 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)
     # 그림판이 하나도 없는 이미지 작업실: 컷 일은 몰래 되돌리지 않고, 그림판을 지운 일은 되돌려요
-    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 0")
+    page.keyboard.press('Alt+1'); page.wait_for_timeout(150); P(page, "__potato.run('canvas.close')"); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function("__potato.state.project.canvases.length === 0")
     page.keyboard.press('Alt+2'); page.wait_for_timeout(150); P(page, PICK); P(page, "__potato.run('cut.auto')"); page.wait_for_timeout(200); els1 = ELS(); assert els1 > els0
     page.keyboard.press('Alt+1'); page.wait_for_timeout(200); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Control+z'); page.wait_for_timeout(150)
     assert ELS() == els1 and any('컷 작업실에서 한 일이라' in t for t in toasts(page)), toasts(page)

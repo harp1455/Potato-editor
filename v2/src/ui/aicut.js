@@ -7,6 +7,7 @@ import { settings } from '../core/settings.js';
 import { addCmd } from '../core/cmd.js';
 import { runJob, check, charMask, upscale, aiErrText, takeAiNote, jobs } from '../core/ai.js';
 import { toast, confirmBox, dialog } from './overlay.js';
+import { jo } from '../core/josa.js';
 import { flatten, showCanvas, exportGuard } from '../rooms/image.js';
 import { aiPanel, aiAlive, aiLayer, aiSwap, aiCensor, aiPics, aiCover, aiFrom, aiShow, aiMap, aiEls, aiSig, aiClash } from '../rooms/cut.js';
 import { isEl, elsToCut, moveEls } from '../rooms/imgels.js';
@@ -58,7 +59,7 @@ export const bgCut = () => cutJob('배경 지우기', ['isnet'], async (j, say, 
 export const upCut = (k, model, label) => cutJob(label, [model], async (j, say, t) => {
   const bmp = await ensureBitmap(t.T.mediaId), up = await upscale(bmp, k, model, j, say); t.check(j);
   const m = await newPic(t, up, `${k}배`, false); t.check(j);
-  aiSwap(t, m.id); commit(label + ' (컷)'); toast(`화질을 키웠어요. 컷 속 그림이 ${up.width} × ${up.height}가 됐어요. 컷에 보이는 자리는 그대로이고, 원래 그림은 보관함에 남아 있어요.`);
+  aiSwap(t, m.id); commit(label + ' (컷)'); toast(`화질을 키웠어요. 컷 속 그림이 ${up.width} × ${up.height}${jo(up.height, '이/가')} 됐어요. 컷에 보이는 자리는 그대로이고, 원래 그림은 보관함에 남아 있어요.`);
 });
 // 선화: 이미지 작업실과 같은 창에서 미리 보고, 겹친 그림으로 올리거나 그림을 선화로 바꿔요
 export function lineCut() {
@@ -85,7 +86,7 @@ export async function cutEdit() {
   let c = P.canvases.find(x => of(x) && x.from.mid === t.T.mediaId);
   const old = !c && P.canvases.find(of);
   if (old) {
-    const v = await new Promise(res => dialog({ title: '이미지 작업실에서 고치기', onClose: res, body: h('p.dlg-text', null, `이 컷 그림으로 연 그림판 '${old.name}'이 있지만, 그 뒤에 컷 속 그림이 바뀌었어요 (화질 키우기 등). 지금 컷 그림으로 새로 열까요?`),
+    const v = await new Promise(res => dialog({ title: '이미지 작업실에서 고치기', onClose: res, body: h('p.dlg-text', null, `이 컷 그림으로 연 '${old.name}' 그림판이 있지만, 그 뒤에 컷 속 그림이 바뀌었어요 (화질 키우기 등). 지금 컷 그림으로 새로 열까요?`),
       buttons: [{ label: '취소' }, { label: '예전 그림판 보기', value: 'old' }, { label: '지금 그림으로 새로 열기', primary: true, value: 'new' }] }));
     if (!v || !aiAlive(t) || !state.project.canvases.includes(old)) return; if (v === 'old') c = old;
   }
@@ -129,7 +130,7 @@ function renderStrip() {
   if (room() !== 'image' || !host || !f) { if (strip) { strip.remove(); strip = null; sKey = ''; } return; }
   const key = JSON.stringify([c.id, !!t, t && t.pg.name, t && t.T.mediaId === f.mid]);
   if (strip && strip.parentNode === host && key === sKey) return; sKey = key;
-  const ns = h('div.cut-from', { role: 'status', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;padding:2px 8px 2px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:12px' },
+  const ns = h('div.cut-from', { role: 'status', style: 'display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;padding:2px 8px 2px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:calc(12px*var(--fs,1))' },
     h('span', { style: 'color:var(--dim)' }, t ? `'${t.pg.name}'의 컷 그림이에요.${t.T.mediaId === f.mid ? '' : ' 그 사이 컷 속 그림이 바뀌었어요.'} 고친 뒤 돌려보내면 그 컷에 보이는 자리 그대로 들어가요. 말풍선·글자는 컷 요소로 따로 들어가요.` : '이 그림판을 연 컷이 없어졌어요.'),
     h('span', { style: 'flex:1 0 8px' }),
     t && h('button.btn.small', { title: '그 컷을 컷 작업실에서 보여 줘요 (보내지 않아요)', onclick: () => aiShow(t) }, '컷 보기'),

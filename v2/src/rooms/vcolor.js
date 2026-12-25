@@ -58,7 +58,7 @@ function lutPick(L) {
   inp.click();
 }
 async function lutAdd(file, L) {
-  let T; try { T = parseCube(await file.text()); } catch (e) { toast(e && e.message === '1d' ? '1D 필터는 못 써요. 3D 필터(.cube)를 넣어 주세요.' : '.cube 파일을 읽지 못했어요. 3D LUT(.cube) 파일인지 봐 주세요.', 'err'); return; }
+  let T; try { T = parseCube(await file.text()); } catch (e) { toast(e && e.message === '1d' ? '이 필터 파일은 쓸 수 없는 종류예요. 보정 프로그램에서 색 보정용으로 내보낸 다른 .cube 파일을 넣어 주세요.' : `'${file.name}' 파일을 필터로 읽지 못했어요. 보정 프로그램에서 내보낸 .cube 필터 파일인지 봐 주세요.`, 'err'); return; }
   const name = file.name.replace(/\.cube$/i, '').trim().slice(0, 30) || '필터';
   const m = await addMedia(new File([await cubePng(T)], name + '.cube.png', { type: 'image/png' }), null, { hidden: true, lut: T.n });
   await ensureBitmap(m.id);

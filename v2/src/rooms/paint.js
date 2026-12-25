@@ -7,6 +7,8 @@ import { fillMask, leaked } from '../core/fillmask.js';   // 흰칠 채우기의
 import { fillPlusOn, fillPlus } from './fillplus.js';   // 채우기: 틈 막기·참고할 곳
 import { symWrap, aidApi } from './rulers.js';   // 좌우 대칭·자
 import { xWants, xStroke, gradStops } from './paintx.js';   // 붓 종류·부드러운 지우개·여러 색 그라디언트
+import { tooBig } from '../core/fitsize.js';
+import { toast } from '../ui/overlay.js';
 
 export const PAINT_TOOLS = [
   { id: 'brush', title: '붓', key: 'P', icon: 'brush', hint: '끌어서 그려요. 그린 것은 그리기 레이어에 들어가요. Shift를 누르고 누르면 앞서 찍은 곳에서 곧은 선으로 이어져요. [ ]로 굵기를 바꾸고, Alt를 누르고 누르면 그 자리 색을 뽑아요.' },
@@ -36,7 +38,11 @@ let lastPt = null, strokes = 0;
 const pngFile = async (t, name) => new File([await new Promise(r => t.toBlob(r, 'image/png'))], name, { type: 'image/png' });
 // 그릴 레이어: 고른 레이어가 그리기 레이어면 거기에, 아니면 바로 위의 그리기 레이어에, 그것도 없으면 그 위에 새로 만들어요.
 // 그림 레이어를 고른 채 칠하면 고른 레이어는 그대로예요 (자동 흰칠·AI 도구·지우기가 계속 그림을 다루게)
+// 브라우저가 그릴 수 있는 크기를 넘는 그림판이면 붓질이 말없이 사라져요: 붓을 대는 곳마다 먼저 보고 알림 한 번으로 그쳐요 (오류를 던지지 않아요). true면 그리지 않아요
+const bigWhy = c => `그림판이 너무 커서(${c.w} × ${c.h}) 그릴 수 없어요. 그림판 크기를 줄여 주세요.`;
+const bigStop = c => { if (!c || !tooBig(c.w, c.h)) return false; toast(bigWhy(c), 'err'); return true; };
 async function target(c) {
+  if (tooBig(c.w, c.h)) throw new Error(bigWhy(c));   // 붓을 대는 곳(bigStop)을 지나쳐 온 길은 그 길의 오류로 알려요
   const cur = layerOf(), ok = x => x && x.paint && !x.locked && x.visible;
   const above = cur ? c.layers[c.layers.indexOf(cur) + 1] : c.layers[c.layers.length - 1], got = ok(cur) ? cur : ok(above) ? above : null;
   if (got && await cover(c, got)) return got;
@@ -137,7 +143,8 @@ const coverBox = (c, d, pad) => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; 
 // 가리기·고치기: 모양대로 흰칠·모자이크·흐림·도장·메우기 따위를 만들어 그리기 레이어에 얹어요. 원래 그림은 그대로예요
 async function applyCover(c, d, api) {
   const o = d.o, kind = o.cover, soft = !d.hard && o.csoft > 0 ? (o.cshape === 'brush' ? o.csize : 60) * o.csoft / 200 : 0;   // hard = 흰칠 채우기: 가장자리를 흐리지 않아요
-  const maskOf = blur => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); return m; };
+  // solid = 가리는 방식(흰칠·모자이크·흐리게): 붓 동그라미 안쪽은 늘 다 가리고, 부드러운 가장자리는 동그라미 바깥에만 생겨요 (검수 3번: 가장자리에서 밑그림이 비치지 않게)
+  const maskOf = (blur, solid) => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); if (blur > 0 && solid) { mg.filter = 'none'; coverPath(mg, d, '#000'); } return m; };
   if (kind === 'aierase') {   // 칠한 곳을 고른 곳으로 바꿔서 AI 지우개에 맡겨요
     // AI 작업이 끝날 때까지 칠한 곳을 고른 곳으로 빌려 두고, 끝나면 고르던 곳을 그대로 돌려놔요
     const S = await import('../core/select.js'), { cmd } = await import('../core/cmd.js'); S.selFor(c); const back = S.selBorrow(maskOf(0));
@@ -150,7 +157,7 @@ async function applyCover(c, d, api) {
     S.g.save(); S.g.globalCompositeOperation = 'destination-out'; S.fromCanvas(S.g); S.g.drawImage(maskOf(soft), 0, 0); S.g.restore(); await S.done(COVER_LABEL.erase);
     if (wasText || wasEl) { const { toast } = await import('../ui/overlay.js'); toast(wasText ? TEXT_PIC : '말풍선·도형의 일부를 바꿔서 이제 그림이 됐어요. 다시 고치려면 Ctrl+Z로 되돌려요.'); } return;
   }
-  const m = maskOf(kind === 'heal' ? Math.max(soft, 2) : soft), out = mkc(c.w, c.h), g = out.getContext('2d'), k = Math.max(0.1, o.cstr / 50);
+  const m = maskOf(kind === 'heal' ? Math.max(soft, 2) : soft, HIDE_MODES.includes(kind)), out = mkc(c.w, c.h), g = out.getContext('2d'), k = Math.max(0.1, o.cstr / 50);
   if (kind === 'white') { g.fillStyle = o.ccolor; g.fillRect(0, 0, c.w, c.h); }
   else {
     const src = await api.flatten(c), size = Math.max(4, Math.round(Math.max(c.w, c.h) / (kind === 'mosaic' ? 60 : 50) * k));
@@ -186,6 +193,7 @@ let filling = false;
 export const coverFill = (c, p, api) => pendRec(coverFill0(c, p, api));   // 누르자마자 누른 Ctrl+Z는 채운 것이 기록된 뒤에
 async function coverFill0(c, p, api, o = P()) {
   if (filling) return { ok: false, why: 'busy' };
+  if (bigStop(c)) return { ok: false, why: 'big' };
   filling = true; const t0 = performance.now();
   try {
     const { toast } = await import('../ui/overlay.js');
@@ -211,6 +219,7 @@ async function coverFill0(c, p, api, o = P()) {
 }
 // 채우기(페인트통): 누른 곳과 비슷한 색이 이어진 곳을 지금 색으로. 보이는 그대로에서 찾고, 그리기 레이어에 칠해요 (원래 그림은 그대로)
 export const fillAt = (c, p, api) => pendRec((async () => {
+  if (bigStop(c)) return;
   if (p.x < 0 || p.y < 0 || p.x >= c.w || p.y >= c.h) return;
   const fp = fillPlusOn(); if (fp) return fillPlus(c, p, P(), fp, api, begin);   // 틈 막기·참고할 곳을 켰으면 fillplus.js가 채워요
   const o = P(), { wandMask } = await import('../core/select.js'), img = await api.flatten(c), m = wandMask(img, p.x, p.y, o.ftol, o.fcontig !== false, 4096);
@@ -221,6 +230,7 @@ export const fillAt = (c, p, api) => pendRec((async () => {
 })());
 // 지금 색으로 채우기: mask(고른 곳 캔버스)가 있으면 그곳만, 없으면 그림판 전체
 export const fillAll = (c, mask) => pendRec((async () => {
+  if (bigStop(c)) return;
   const o = P(), out = mkc(c.w, c.h), g = out.getContext('2d'); g.fillStyle = o.color; g.fillRect(0, 0, c.w, c.h);
   if (mask) { g.globalCompositeOperation = 'destination-in'; g.drawImage(mask, 0, 0, c.w, c.h); }
   const S = await begin(c); S.g.save(); S.fromCanvas(S.g); S.g.globalAlpha = o.alpha / 100; S.g.drawImage(out, 0, 0); S.g.restore(); await S.done('색 채우기');
@@ -232,6 +242,7 @@ function gradFill(g, d) {
   gr.addColorStop(0, o.color); gr.addColorStop(1, o.gclear ? o.color + '00' : o.gcolor2); g.fillStyle = gr; g.fillRect(0, 0, d.c.w, d.c.h);
 }
 export function gradDown(e, c, p, api) {
+  if (bigStop(c)) return;
   const o = P(), d = api.view.draft = { kind: 'grad', a: p, b: p, o, c }; let moved = false;
   return api.drag(e, ev => { let q = api.at(ev); if (ev.shiftKey) { const dx = q.x - p.x, dy = q.y - p.y, an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, L = Math.hypot(dx, dy); q = { x: p.x + Math.cos(an) * L, y: p.y + Math.sin(an) * L }; } d.b = q; moved = true; api.draw(); },
     () => { api.view.draft = null; api.draw(); if (!moved || Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < 3) return;
@@ -323,6 +334,7 @@ async function retext0(id, patch, label, fold, quiet) {
 
 // image.js의 pointerdown에서 불러요. api = { view, at, draw, drag, layerFromBlob }
 export async function paintDown(e, c, p, tool, api) {
+  if (tool !== 'text' && bigStop(c)) return;
   api = aidApi(api, p, tool);   // 자를 켰으면 붓·지우개가 곧게 그어져요 (rulers.js)
   const o = P(), { view, at, draw, drag } = api;
   if (tool === 'cover') {

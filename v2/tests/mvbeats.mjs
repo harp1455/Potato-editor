@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CUES,cueAt,cueBox,stars,badgeAt,letterAt,paperHeight,tapeWidth,remains,filmOffset} from '../src/core/mvbeats.js';
 import {applyParts,captureParts,recipeValue,STUDIO} from '../src/core/mvstudio.js';
+import {MOVES} from '../src/core/mvmoves.js';
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,[a,b].join('/'));
 const layer={text:'달빛',mvCue:'badge',t0:0};
 test('24,30,60fps 실제 초 기준 연속값과 즉시 교체가 일치한다',()=>{
@@ -17,7 +18,9 @@ test('24,30,60fps 실제 초 기준 연속값과 즉시 교체가 일치한다',
  close(cueAt({...layer,mvRate:200,mvDelay:6},.5,60).f,12);
  assert.equal(cueAt({text:'a',mvCue:'film'},0,24),null);
  assert.equal(cueAt({},0,24),null);
- assert.equal(CUES.filter(r=>/^0[1-3] · /.test(r[1])).length,13);
+ // 검수 100: 이름 앞 번호('01 ·'~'03 ·')를 쓰는 대상(공통·글자·그림)으로 바꿨어요. 영상에서 따온 연출은 그대로 13개예요.
+ assert.equal(CUES.length-MOVES.length,13);
+ assert.ok(CUES.every(r=>/^(공통|글자|그림) · /.test(r[1])));
 });
 test('235912 · 고정 전경과 분리한 움직임, 가사 세 박자와 띠',()=>{
  const box={cx:640,cy:304,hw:100,hh:100};

@@ -8,6 +8,7 @@ import { isImage } from '../core/files.js';
 import { parseCube, cubePng, labStats, cmMake, glOk, CM_KEYS } from './adjfx.js';
 import { adjTargets, putAdj, cleanAdj, flatten, adjThumbSrc, mainPic, keepRedo } from './image.js';
 import { isEl } from './imgels.js';
+import { isApp } from '../core/cmd.js';   // 그래픽 문제 안내: 설치판은 드라이버, 브라우저는 하드웨어 가속 (검수 93번)
 
 // ---- 필터 파일 (.cube 3D LUT) ----
 // 불러온 필터는 이 컴퓨터의 '내 필터 목록'에 남아서 다른 그림판·다른 작업에서도 골라 써요 (그림은 보관함에 숨겨 둬요)
@@ -20,7 +21,7 @@ export function lutLoad() {
   inp.click();
 }
 async function lutAdd(file) {
-  let L; try { L = parseCube(await file.text()); } catch (e) { toast(e && e.message === '1d' ? '1D 필터는 못 써요. 3D 필터(.cube)를 넣어 주세요.' : '.cube 파일을 읽지 못했어요. 3D LUT(.cube) 파일인지 봐 주세요.', 'err'); return; }
+  let L; try { L = parseCube(await file.text()); } catch (e) { toast(e && e.message === '1d' ? '이 필터 파일은 쓸 수 없는 종류예요. 보정 프로그램에서 색 보정용으로 내보낸 다른 .cube 파일을 넣어 주세요.' : `'${file.name}' 파일을 필터로 읽지 못했어요. 보정 프로그램에서 내보낸 .cube 필터 파일인지 봐 주세요.`, 'err'); return; }
   const name = file.name.replace(/\.cube$/i, '').trim().slice(0, 30) || '필터';
   const m = await addMedia(new File([await cubePng(L)], name + '.cube.png', { type: 'image/png' }), null, { hidden: true, lut: L.n });
   await ensureBitmap(m.id);
@@ -72,7 +73,7 @@ export function matchMenu(arg) {
   const card = r => {
     const pic = r.thumb ? h('img', { src: r.thumb, alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }) : h('canvas', { width: 120, height: 74, style: 'width:100%;height:74px;display:block' });
     if (!r.thumb) r.look().then(img => { if (!img || !pic.isConnected) return; const g = pic.getContext('2d'), k = Math.min(120 / img.width, 74 / img.height); g.drawImage(img, (120 - img.width * k) / 2, (74 - img.height * k) / 2, img.width * k, img.height * k); }).catch(() => {});
-    return h('button.bub-pre', { title: r.name, 'aria-label': r.name + ' 색에 맞추기', style: 'background:var(--well);color:var(--dim)', onclick: () => pick(r) }, pic, h('span', { style: 'display:block;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, r.name));
+    return h('button.bub-pre', { title: r.name, 'aria-label': r.name + ' 색에 맞추기', style: 'background:var(--well);color:var(--dim)', onclick: () => pick(r) }, pic, h('span', { style: 'display:block;font-size:calc(11px*var(--fs,1));line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, r.name));
   };
   const groups = ['이 그림판의 레이어', '그림판', '보관함 그림'].map(k => [k, rs.filter(r => r.kind === k)]).filter(([, v]) => v.length);
   const file = h('button.btn', { onclick: () => { const inp = h('input', { type: 'file', accept: 'image/*' }); inp.onchange = () => { const f = inp.files && inp.files[0]; if (f && isImage(f)) pick({ name: f.name, look: () => createImageBitmap(f) }); }; inp.click(); } }, '파일에서 고르기…');
@@ -107,4 +108,4 @@ export async function refitCm(t, a) {
 }
 // 그래픽카드(WebGL2)를 못 쓰면 새 보정은 그리지 못해요: 한 번만 알려요
 let noted = false;
-export function glNote() { if (noted || glOk()) return; noted = true; setTimeout(() => toast('이 컴퓨터에서는 그래픽카드 계산(WebGL2)을 쓸 수 없어서 색깔별·레벨·효과·필터 파일·색 맞추기가 그림에 안 보여요. 브라우저의 하드웨어 가속을 켜 주세요.', 'err'), 0); }
+export function glNote() { if (noted || glOk()) return; noted = true; setTimeout(() => toast(`이 컴퓨터에서는 색깔별·레벨·효과·필터 파일·색 맞추기를 쓸 수 없어서 그림에 안 보여요. ${isApp() ? '그래픽 드라이버를 업데이트해 보세요.' : '브라우저 설정에서 하드웨어 가속을 켜 보세요.'}`, 'err'), 0); }

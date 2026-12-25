@@ -20,11 +20,26 @@ export async function findDupes(files, onStep) {
   const one = async f => {
     const k = kindOf(f), ms = by.get(f.size).filter(m => (m.type || 'image') === k); if (!ms.length) return;
     const s = await shaOf(f); if (!s) return;
-    for (const m of ms) if (await shaM(m) === s) { out.set(f, m); return; }
+    // 내용이 같은 그림이 여러 장이면 이름까지 같은 것을 먼저 짝지어요 (검수 31번: 'char_A_01.png'이 '복사본'과 짝지어져 열 때 세 번째 사본이 생기지 않게)
+    let hit = null; for (const m of ms) if (await shaM(m) === s) { if (m.name === f.name) { hit = m; break; } if (!hit) hit = m; }
+    if (hit) out.set(f, hit);
   };
   let next = 0, done = 0;
   await Promise.all(Array.from({ length: Math.min(POOL, todo.length) }, async () => { while (next < todo.length) { const f = todo[next++]; await one(f).catch(() => {}); done++; if (onStep) onStep(done, todo.length); } }));
   if (got.size && state.project === p) patchMedia(got);   // 그사이 다른 작업을 열었으면 적지 않아요 (다음에 다시 세요)
+  return out;
+}
+// 한 번에 넣는 파일끼리 똑같은 것 (검수 31번): files = [File] (넣는 차례) → Map(파일 → 남길 같은 내용의 파일). 크기가 같은 것끼리만 지문을 세요.
+// 남길 것은 이름이 가장 짧은 것이에요 ('다.png'과 '다 사본.png'이면 '다.png')
+export async function findSelfDupes(files) {
+  const by = new Map(), out = new Map();
+  for (const f of files) if (f && f.size > 0 && f.size <= SHA_MAX) { const k = f.size + '|' + kindOf(f), a = by.get(k); if (a) a.push(f); else by.set(k, [f]); }
+  for (const g of by.values()) {
+    if (g.length < 2) continue;
+    const same = new Map();
+    for (const f of g) { const s = await shaOf(f).catch(() => ''); if (!s) continue; if (same.has(s)) same.get(s).push(f); else same.set(s, [f]); }
+    for (const fs of same.values()) { if (fs.length < 2) continue; const keep = fs.reduce((a, f) => (f.name.length < a.name.length ? f : a)); for (const f of fs) if (f !== keep) out.set(f, keep); }
+  }
   return out;
 }
 // R2에서 가져올 것 가운데 보관함에 이미 있는 그림: objects = [{ key, size }], fetch(o) → 그 파일(Blob). 크기가 같은 것만 미리 받아요

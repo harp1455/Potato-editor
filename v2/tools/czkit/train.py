@@ -4,8 +4,8 @@
 # 포테 스튜디오의 '흰칠 모델 가르칠 자료 내보내기'로 만든 자료(data-로 시작하는 폴더)로
 # 자동 흰칠이 쓰는 두 모델을 내 그림에 맞게 더 가르쳐요.
 #   1) 찾기 모델  (deepghs/anime_censor_detection의 censor_detect_v1.0_s, 640)
-#   2) 모양 모델 빠르게  (01miku/anime-nsfw-segm-yolo26의 nano, 640)
-#   3) 모양 모델 정밀하게 (같은 곳의 medium, 1280. 그래픽카드 메모리가 넉넉할 때나 코랩에서)
+#   2) 빠른 모양 모델  (01miku/anime-nsfw-segm-yolo26의 nano, 640)
+#   3) 정밀 모양 모델 (같은 곳의 medium, 1280. 그래픽카드 메모리가 넉넉할 때나 코랩에서)
 # 다 가르치면 '결과' 폴더에 포테 스튜디오에 바로 넣을 수 있는 .onnx 파일을 만들어요.
 #
 # 보통은 '학습하기.bat'을 두 번 눌러 켜요. 직접 켤 때:  python train.py [--task detect|segment|segment-m|all] [--yes]
@@ -45,9 +45,9 @@ SEG_NAMES = ['anus', 'nipple', 'penis', 'vagina', 'female face', 'male face', 'p
 TASKS = {
     'detect': dict(label='찾기 모델', url='https://huggingface.co/deepghs/anime_censor_detection/resolve/main/censor_detect_v1.0_s/model.pt',
                    pt='censor_detect_v1.0_s.pt', kind='detect', imgsz=640, opset=14, epochs=60, out='내-찾기-모델.onnx', names=DET_NAMES),
-    'segment': dict(label='모양 모델 (빠르게)', url='https://huggingface.co/01miku/anime-nsfw-segm-yolo26/resolve/main/nsfw-anime-nano-x640.pt',
+    'segment': dict(label='빠른 모양 모델', url='https://huggingface.co/01miku/anime-nsfw-segm-yolo26/resolve/main/nsfw-anime-nano-x640.pt',
                     pt='nsfw-anime-nano-x640.pt', kind='segment', imgsz=640, opset=20, epochs=80, out='내-모양-모델-빠르게.onnx', names=SEG_NAMES),
-    'segment-m': dict(label='모양 모델 (정밀하게)', url='https://huggingface.co/01miku/anime-nsfw-segm-yolo26/resolve/main/nsfw-anime-medium-x1280.pt',
+    'segment-m': dict(label='정밀 모양 모델', url='https://huggingface.co/01miku/anime-nsfw-segm-yolo26/resolve/main/nsfw-anime-medium-x1280.pt',
                       pt='nsfw-anime-medium-x1280.pt', kind='segment', imgsz=1280, opset=20, epochs=60, out='내-모양-모델-정밀하게.onnx', names=SEG_NAMES),
 }
 
@@ -362,7 +362,7 @@ def summary(done):
             rows.append(f"  확인용 그림 점수(모양): 가르치기 전 {pct(d['before'], 'mask')} → 가르친 뒤 {pct(d['after'], 'mask')}")
         rows.append('')
     rows += ['점수는 확인용 그림(전체의 15%쯤)에서 잰 거라 그림이 적으면 들쭉날쭉해요. 실제 그림 몇 장에 써 보고 고르는 게 가장 정확해요.',
-             '포테 스튜디오에 넣기: 설정 > AI 팩 > 내 검열 모델 > 내 모델 넣기에서 위 .onnx 파일을 고르세요.',
+             '포테 스튜디오에 넣기: 설정 > AI 팩 > 내 흰칠 모델 > 내 모델 넣기에서 위 .onnx 파일을 고르세요.',
              'AI 메뉴 > 자동 흰칠 더 > "기본 모델과 비교하기"로 원래 모델과 견줘 볼 수 있어요.']
     text = '\n'.join(rows)
     (OUT / '결과-요약.txt').write_text('﻿' + text.replace('\n', '\r\n'), encoding='utf-8')
@@ -372,7 +372,7 @@ def summary(done):
 
 def main():
     ap = argparse.ArgumentParser(description='포테 스튜디오 흰칠 모델 가르치기')
-    ap.add_argument('--task', choices=['ask', 'detect', 'segment', 'segment-m', 'all', 'both'], default='ask', help='detect=찾기 모델, segment=모양 모델(빠르게), segment-m=모양 모델(정밀하게), both=찾기+빠르게, all=셋 다')
+    ap.add_argument('--task', choices=['ask', 'detect', 'segment', 'segment-m', 'all', 'both'], default='ask', help='detect=찾기 모델, segment=빠른 모양 모델, segment-m=정밀 모양 모델, both=찾기+빠르게, all=셋 다')
     ap.add_argument('--epochs', type=int, default=0, help='반복 횟수 (0이면 알아서)')
     ap.add_argument('--batch', type=int, default=0, help='한 번에 볼 그림 수 (0이면 그래픽카드에 맞춰)')
     ap.add_argument('--patience', type=int, default=20, help='이만큼 반복해도 나아지지 않으면 일찍 끝내요')
@@ -401,9 +401,9 @@ def main():
     if task == 'ask':
         say('\n무엇을 가르칠까요?')
         say('  1) 찾기 모델 (놓치는 곳을 줄여요)')
-        say('  2) 모양 모델 빠르게 (흰칠 모양을 반듯하게)')
+        say('  2) 빠른 모양 모델 (흰칠 모양을 반듯하게)')
         say('  3) 둘 다 (1 → 2 차례로, 추천)')
-        say('  4) 모양 모델 정밀하게 (1280 크기. 4GB 그래픽카드에는 버거워요. 코랩 추천)')
+        say('  4) 정밀 모양 모델 (1280 크기. 4GB 그래픽카드에는 버거워요. 코랩 추천)')
         say('  q) 그만')
         a = ask('번호를 누르고 Enter [3]: ', '3')
         task = {'1': 'detect', '2': 'segment', '3': 'both', '4': 'segment-m'}.get(a[:1])

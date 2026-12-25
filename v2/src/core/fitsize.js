@@ -5,6 +5,9 @@
 
 export const MB = 1e6;   // 올리는 곳마다 MB 셈이 달라서(100만·약 105만 바이트) 작은 쪽으로 맞춰요. 어느 셈으로 봐도 넘지 않아요
 export const MIN_Q = 50;   // 이보다 낮은 화질은 뭉개져 보여서, 차라리 크기를 살짝 줄여요
+// 브라우저가 그릴 수 있는 그림판 크기: 한 변 65535px, 넓이 16384 × 16384 화소까지. 넘으면 붓질·저장·내보내기가 말없이 안 돼요
+export const CANVAS_MAX = Object.freeze({ side: 65535, area: 16384 * 16384 });
+export const tooBig = (w, h) => w > CANVAS_MAX.side || h > CANVAS_MAX.side || w * h > CANVAS_MAX.area;
 export const WEBP_MAX = 16383;   // WebP는 한 변이 16383px까지예요. 크롬은 더 긴 그림을 알리지 않고 잘라 버려요 (cut.js와 같아요)
 const TALL = `그림이 너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 만들 수 없어요. 크기를 줄이거나 PNG·JPG로 저장해 주세요.`;
 export const FIT0 = Object.freeze({ on: false, mb: 5, png: 'shrink' });
@@ -21,10 +24,11 @@ export function fitOf(v) {
   return f;
 }
 export const fitMax = v => { const f = fitOf(v); return f.on ? Math.floor(f.mb * MB) : 0; };   // 바이트 (꺼졌으면 0)
-export const mbText = b => (b < 0.1 * MB ? `${Math.max(1, Math.round(b / 1000))}KB` : `${(b / MB).toFixed(b < 10 * MB ? 2 : 1)}MB`);
+// 파일 크기 글: 앱 어디서나 이것 하나로 (1MB = 1,000,000바이트, 숫자와 단위는 붙여 써요: 25KB, 1.23MB, 2.4GB)
+export const mbText = b => (b < 1000 ? `${Math.max(0, Math.round(b || 0))}B` : b < 0.1 * MB ? `${Math.max(1, Math.round(b / 1000))}KB` : b < 1000 * MB ? `${(b / MB).toFixed(b < 10 * MB ? 2 : 1)}MB` : `${(b / (1000 * MB)).toFixed(1)}GB`);
 
 // enc(type, q, k) → Blob 또는 { blob, … } (q = 화질 0~100, k = 배율 0~1, 1이면 그대로)
-// o = { max(바이트, 0이면 한 번만 만들어요), png, w, h(처음 크기: 너무 작게 줄이지 않게), limit(만들어 보는 횟수, 기본 9) }
+// o = { max(바이트, 0이면 한 번만 만들어요), png, w, h(처음 크기: 너무 작게 줄이지 않게), limit(만들어 보는 횟수, 기본 9), hint(지난번에 맞춘 { type, q, k }: 먼저 해 봐요) }
 // 결과 { blob, out(enc가 준 것), type, q, k, tries, fit(넘지 않았는지), max, type0, q0 }
 export async function fitEncode(enc, type, q, o = {}) {
   const max = o.max || 0, limit = o.limit || 9, long = Math.max(o.w || 0, o.h || 0); let tries = 0;
@@ -32,18 +36,26 @@ export async function fitEncode(enc, type, q, o = {}) {
     tries++; const out = await enc(t, qq, k), blob = out && (out instanceof Blob ? out : out.blob); if (!blob) throw new Error('그림을 만들지 못했어요 (너무 커요)'); return { out, blob, type: t, q: qq, k }; };
   const done = (r, fit = true) => ({ ...r, tries, fit, max, type0: type, q0: q });
   const shrink = async last => {   // 넘친 만큼 넓이를 줄여요 (한 번에 적어도 10%). 화질은 그대로
-    const long = Math.max(o.w || 0, o.h || 0), kMin = long ? Math.min(1, 16 / long) : 0.02; let k = 1, cur = last, kBad = 1;   // kBad = 넘었던 가장 작은 배율
+    const long = Math.max(o.w || 0, o.h || 0), kMin = long ? Math.min(1, 16 / long) : 0.02; let k = 1, cur = last, kBad = 1, sBad = last.blob.size;   // kBad = 넘었던 가장 작은 배율, sBad = 그때 용량
     while (cur.blob.size > max) {
       if (k <= kMin || tries >= limit + 8) return done(cur, false);
-      kBad = k; k = Math.max(kMin, Math.min(k * 0.9, k * Math.sqrt(max / cur.blob.size) * 0.95));
+      kBad = k; sBad = cur.blob.size; k = Math.max(kMin, Math.min(k * 0.9, k * Math.sqrt(max / cur.blob.size) * 0.95));
       cur = await run(cur.type, cur.q, k);
     }
-    for (let i = 0; i < 2 && cur.blob.size < max * 0.85 && kBad - cur.k > 0.02; i++) {   // 너무 많이 줄였으면 그 사이를 두 번만 더 좁혀요 (조금이라도 크게)
-      const m = await run(cur.type, cur.q, (cur.k + kBad) / 2);
-      if (m.blob.size <= max) cur = m; else kBad = m.k;
+    // 너무 많이 줄였으면 넘었던 배율과의 사이를 좁혀요: 목표의 90%를 넘거나 배율 차이가 1%보다 작아질 때까지 (많아야 5번).
+    // 용량이 넓이(배율²)에 비례한다고 보고 목표의 95%가 될 배율을 어림해요 (반씩 좁히는 것보다 빨리 닿아요)
+    for (let i = 0; i < 5 && cur.blob.size < max * 0.9 && kBad - cur.k > 0.01 && tries < limit + 8; i++) {
+      const a = cur.k * cur.k, b = kBad * kBad, t = sBad > cur.blob.size ? (max * 0.95 - cur.blob.size) / (sBad - cur.blob.size) : 0.5;
+      const m = await run(cur.type, cur.q, Math.sqrt(a + (b - a) * Math.min(0.9, Math.max(0.1, t))));
+      if (m.blob.size <= max) cur = m; else { kBad = m.k; sBad = m.blob.size; }
     }
     return done(cur);
   };
+  const hk = o.hint;   // 지난번 값이 이번에도 넉넉히 맞으면 그대로 (바로 저장처럼 같은 그림판을 거듭 맞출 때 처음부터 다시 찾지 않게)
+  if (max && hk && (hk.type === type || (type === 'image/png' && hk.type === (TYPES[o.png] || type))) && !(hk.q === q && hk.k === 1 && hk.type === type)) {
+    const h = await run(hk.type, hk.q, hk.k).catch(() => null);
+    if (h && h.blob.size <= max && (h.blob.size >= max * 0.85 || (hk.q >= q && hk.k >= 1))) return done(h);   // 넉넉히 맞거나, 그 형식으로 가장 좋은 값(처음 화질·원래 크기)이면
+  }
   let r = await run(type, q, 1);
   if (!max || r.blob.size <= max) return done(r);
   let t = type;
@@ -62,7 +74,7 @@ export async function fitEncode(enc, type, q, o = {}) {
 
 const NAME = { 'image/png': 'PNG', 'image/jpeg': 'JPG', 'image/webp': 'WebP' };
 // 맞추지 못한 까닭 (알림 글). name = 그림 이름 (없으면 '')
-export const fitFail = (r, mb, name = '') => (r && r.why === 'tall' ? `${name ? `'${name}' 그림은 ` : ''}너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 바꿀 수 없어요. 'PNG면'에서 크기 줄이기나 JPG로 바꾸기를 골라 주세요.` : `${name ? `'${name}' 그림은 ` : ''}${mb}MB 안으로 맞추지 못했어요. 용량을 조금 늘려 주세요.`);
+export const fitFail = (r, mb, name = '') => (r && r.why === 'tall' ? `${name ? `'${name}' 그림은 ` : ''}너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 바꿀 수 없어요. 'PNG가 넘을 때'에서 '크기를 줄여서 PNG 그대로'나 'JPG로 바꿔서 맞추기'를 골라 주세요.` : `${name ? `'${name}' 그림은 ` : ''}${mb}MB 안으로 맞추지 못했어요. 용량을 조금 늘려 주세요.`);
 // 맞춘 일을 한 줄로: 'WebP로 바꿈 · 화질 92 → 78 · 크기 90%로 줄임'. 바꾼 게 없으면 ''
 export function fitHow(r) {
   if (!r || !r.max) return '';

@@ -5,6 +5,7 @@ import { h, icon } from './dom.js';
 import { state, addMedia, idb, uid, emit } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { toast, busy, confirmBox } from './overlay.js';
+import { jo } from '../core/josa.js';
 
 export const VAR = [['ink', '먹선'], ['outline', '흰 테두리'], ['white', '흰펜']];
 let packs = null, mine = null, minePending = null, query = '', cat = '';
@@ -109,14 +110,14 @@ export const showSfxTab = () => showTab();
 async function showTab() { const t = document.querySelector('.zone-tab[data-panel="sfx"]'); if (t) { if (!t.classList.contains('on')) t.click(); return; } const { togglePanel } = await import('./dock.js'); togglePanel('sfx'); }
 // 내가 넣은 효과음 하나 빼기 (우클릭): 번호가 밀리지 않게 표시만 하고 그림을 지워요
 async function removeWord(pk, i) {
-  const w = pk.words[i]; if (!w || !await confirmBox('효과음 빼기', `'${w.t || '효과음'}'을 효과음 탭에서 빼요. 이미 페이지에 놓은 것은 그대로 남아요.`, '빼기', true)) return;
+  const w = pk.words[i]; if (!w || !await confirmBox('효과음 빼기', `'${w.t || '효과음'}'${jo(w.t || '효과음', '을/를')} 효과음 탭에서 빼요. 이미 페이지에 놓은 것은 그대로 남아요.`, '빼기', true)) return;
   for (const v of Object.keys(w.v)) await idb.del('blobs', keyOf(pk.id, i, v)); w.off = true;
   if (pk.words.every(x => x.off)) mine = mine.filter(p => p !== pk); await saveMine(); emit();
 }
 async function removePack(pk) {
   if (!await confirmBox('효과음 팩 빼기', `'${pk.name}' 효과음 ${pk.words.length}개를 효과음 탭에서 빼요. 이미 페이지에 놓은 효과음은 그대로 남아요.`, '빼기', true)) return;
   for (const [i, w] of pk.words.entries()) for (const v of Object.keys(w.v)) await idb.del('blobs', keyOf(pk.id, i, v));
-  mine = mine.filter(p => p !== pk); await saveMine(); emit(); toast(`'${pk.name}'을 뺐어요.`);
+  mine = mine.filter(p => p !== pk); await saveMine(); emit(); toast(`'${pk.name}'${jo(pk.name, '을/를')} 뺐어요.`);
 }
 
 export const sfxPanel = {

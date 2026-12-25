@@ -1,4 +1,4 @@
-# 윤곽 모델 시험 (진짜 모델로): 작은 모델과 큰 모델(정밀 윤곽 팩)로 같은 곳을 눌러 보고, 큰 모델이 부위만 따는지 봐요
+# 윤곽 모델 시험 (진짜 모델로): 작은 모델과 큰 모델(큰 윤곽 팩)로 같은 곳을 눌러 보고, 큰 모델이 부위만 따는지 봐요
 #   python3 -I tests/outline.py 팩폴더   팩폴더에 test.png와 base·outline 팩 파일이 있어야 해요
 import functools, http.server, os, shutil, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
@@ -28,9 +28,9 @@ with sync_playwright() as pw:
     fc.value.set_files(src); page.wait_for_function("__potato.state.project.canvases.length === 1 && __potato.state.bitmaps.size === 1")
     assert page.evaluate("__potato.settings.get('samModel')") == 'fast'
     a = page.evaluate(RUN); print('작은 모델:', a); assert a['ids'] == ['czM_samE', 'czM_samD']
-    # 설정 > AI 팩에서 '정밀하게'를 고르면 큰 모델로 바뀌어요
-    page.keyboard.press('Control+,'); page.click('.set-tab >> text=AI 팩'); page.click('.choice-item >> text=정밀하게'); page.wait_for_function("__potato.settings.get('samModel') === 'big'")
-    assert page.locator('.pack >> text=정밀 윤곽 팩').count() == 1; page.keyboard.press('Escape')
+    # 설정 > AI 팩에서 '큰 모델'을 고르면 큰 모델로 바뀌어요
+    page.keyboard.press('Control+,'); page.click('.set-tab >> text=AI 팩'); page.click('.choice-item >> text=큰 모델'); page.wait_for_function("__potato.settings.get('samModel') === 'big'")
+    assert page.locator('.pack >> text=큰 윤곽 팩').count() == 1; page.keyboard.press('Escape')
     b = page.evaluate(RUN); print('큰 모델:', b); assert b['ids'] == ['czM_sam2E', 'czM_sam2D']
     assert 0.02 < b['skirt'] < 0.2, b       # 치마만 (작은 모델은 사람을 통째로 따요)
     assert 0.05 < b['head'] < 0.2 and 0.05 < a['head'] < 0.2, (a, b)   # 상자로 물으면 둘 다 머리

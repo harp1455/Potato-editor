@@ -6,7 +6,7 @@ import { MAN, PACK_PAGE, PACK_URL, canDownload, missingFiles, packGet, packAdd, 
 import { runJob, stopJob, check, aiErrText, takeAiNote, aiDevice, charMask, upscale, samMask, jobs, aiReset, aiFree, aiHeld, fileIdOf, peopleMasks, splitPieces, aiHooks } from '../core/ai.js';
 import { openSplit } from './peoplesplit.js';
 import PARTS_SERVER from '../../tools/potato_parts_server.py';
-import { download } from '../core/files.js';
+import { download, zipList } from '../core/files.js';
 import { sel, selFor, selMask, selBounds } from '../core/select.js';
 import { fillHole, legacyAi, aiLine } from '../legacy/shim.js';
 import { settings } from '../core/settings.js';
@@ -14,6 +14,7 @@ import { showPanel } from './dock.js';
 import { h as H } from './dom.js';
 import { flatten, samPick, layerFromBlob, layerPic, selInLayer, fit, picLayer } from '../rooms/image.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
+import { jo } from '../core/josa.js';
 import { registerCzCmds, censorHere, basePic } from './czreview.js';
 import { registerCoverFit } from './coverfit.js';
 import { registerCutAi } from './aicut.js';
@@ -39,13 +40,22 @@ export function layerOf() {
 }
 
 function pickPackFiles() {
-  return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
+  return new Promise(res => { const i = h('input', { type: 'file', multiple: true, accept: '.gz,.zip' }); i.onchange = () => res([...i.files]); i.oncancel = () => res([]); i.click(); });
+}
+// 받은 팩 파일을 ZIP 하나로 묶어 놓아도 돼요: ZIP 속 .gz 파일을 꺼내요 (검수 54). ZIP이 아닌 것은 그대로
+async function unpackZips(fs) {
+  const out = [];
+  for (const f of fs) {
+    if (!/\.zip$/i.test(f.name)) { out.push(f); continue; }
+    try { for (const e of await zipList(f)) { const n = e.name.split('/').pop(); if (/\.gz$/i.test(n)) out.push(new File([await e.blob()], n)); } } catch (_) { out.push(f); }   // 못 읽는 ZIP은 맞지 않는 파일로 알려요
+  }
+  return out;
 }
 // 팩 받기: AI 작업 줄(상태 줄)에 진행이 보이고, 거기서 멈출 수 있어요. 받는 동안에도 되돌리기와 다른 일은 그대로 돼요
 async function fetchPacks(ids, label) {
   try {
     const r = await runJob('AI 팩 받기', async (j, say) => {
-      say(`${label}을 받는 중`, 0);
+      say(`${label}${jo(label, '을/를')} 받는 중`, 0);
       await packGet(ids, (n, t) => say(`${label}: ${mb(n)} / ${mb(t)}`, t ? n / t : 1), j.signal);
       return true;
     }, { hold: false, ai: false, errText: packErrText, retry: () => fetchPacks(ids, label) });
@@ -53,6 +63,8 @@ async function fetchPacks(ids, label) {
   } catch (e) { toast(e.message || packErrText(e), 'err'); return false; }
   return !(await missingFiles(ids)).length;
 }
+// 받기 창 첫 문장의 앞: '모델을 살펴보려면 '처럼 '…려면'으로 끝나면 그대로, 아니면 '이 기능에는'을 붙여요 (검수 53: '…려면 이 기능에는'이 어색했어요)
+const lead = why => (/려면 $/.test(why) ? why : `${why}이 기능에는 `);
 // 필요한 팩이 다 있는지 보고, 없으면 받거나 넣게 해요. 준비되면 true
 export const ensurePacks = (models, why) => ensureModels(['czWasm', ...models.map(fileIdOf)], why);
 // packs = 모델 파일 이름(id)들, why = 받기 창 앞에 붙일 까닭 (깨진 팩을 지웠을 때 등), own = 설정의 팩 칸에서 바로 연 것
@@ -63,8 +75,8 @@ export async function ensureModels(packs, why = '', own = false) {
   if (canDownload()) {
     // 다른 기능이 벌써 받고 있으면 다시 묻지 않고 같이 기다려요
     const busyNow = packsInFlight(miss.map(f => f.id)).length === miss.length;
-    if (!busyNow && !await confirmBox('AI 팩 받기', `${why}이 기능에는 ${names}(${size})이 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
-    if (busyNow) toast(`${names}을 벌써 받고 있어요. 다 받으면 이어서 해요.`);
+    if (!busyNow && !await confirmBox('AI 팩 받기', `${lead(why)}${names}(${size})${jo(names, '이/가')} 필요해요. 한 번 받아 두면 계속 쓸 수 있어요. 받는 동안에도 다른 일을 할 수 있어요.`, '받기')) return false;
+    if (busyNow) toast(`${names}${jo(names, '을/를')} 벌써 받고 있어요. 다 받으면 이어서 해요.`);
     if (await fetchPacks(packs, names)) return true;
     if (window.__TAURI__) return false;
     miss = await missingFiles(packs); if (!miss.length) return true;
@@ -75,18 +87,24 @@ export async function ensureModels(packs, why = '', own = false) {
     // 파일 이름을 누르면 그 파일만 바로 받아져요 (릴리스 페이지에서 25개 중에 찾지 않아도 돼요)
     const draw = () => list.replaceChildren(...miss.map(f => h('li', null, h('a', { href: PACK_URL + f.file, target: '_blank', rel: 'noopener', title: '눌러서 이 파일 받기' }, h('code', null, f.file)), h('span', null, mb(f.size)))));
     draw();
+    // 팩 파일을 묶은 ZIP 하나가 릴리스에 있으면(packs.json 팩의 "zip": 파일 이름, "zipSize": 크기) 그것 하나만 받으면 돼요 (검수 54). 받은 ZIP은 풀지 않고 그대로 넣어요
+    const zips = (ps => ps.every(p => p && p.zip) ? ps : [])([...new Set(miss.map(f => f.pack))].map(p => MAN.packs[p]));
+    const one = zips.length ? h('div.btn-row', null, ...zips.map(p => h('a.btn.primary', { href: PACK_URL + p.zip, target: '_blank', rel: 'noopener', 'data-act': 'packZip' }, `${p.label} 한 번에 받기 (ZIP 하나${p.zipSize ? ', ' + mb(p.zipSize) : ''})`))) : null;
     const add = async fs => {
-      fs = fs.filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일을 넣어 주세요.'; return; }
+      fs = (await unpackZips(fs)).filter(f => /\.gz$/i.test(f.name)); if (!fs.length) { note.textContent = '.gz로 끝나는 팩 파일이나, 그 파일들을 묶은 ZIP을 넣어 주세요.'; return; }
       note.textContent = '파일을 확인하는 중이에요.';
       const r = await packAdd(fs); miss = await missingFiles(packs); draw();
-      note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}은 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
+      note.textContent = (r.added.length ? `${r.added.length}개를 넣었어요. ` : '') + (r.bad.length ? `${r.bad.join(', ')}${jo(r.bad.at(-1), '은/는')} 맞는 팩 파일이 아니거나 덜 받아진 파일이에요. ` : '') + (miss.length ? '' : '모두 준비됐어요.');
       if (!miss.length) setTimeout(() => d.close(), 700);
     };
     const box = h('div.pack-drop', {
       ondragover: e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); e.stopPropagation(); box.style.outline = '2px dashed var(--potato)'; } },
       ondragleave: e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; },
       ondrop: e => { e.preventDefault(); e.stopPropagation(); box.style.outline = ''; add([...e.dataTransfer.files]); } },
-      h('p.dlg-text', null, `${own ? `${names}을 넣어요.` : `${why}이 기능에는 ${names}이 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서, 아래 파일 이름을 눌러 하나씩 받은 뒤 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어 주세요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      h('p.dlg-text', null, `${own ? `${names}${jo(names, '을/를')} 넣어요.` : `${lead(why)}${names}${jo(names, '이/가')} 필요해요.`} HTML판은 팩을 스스로 받을 수 없어서 파일을 직접 받아 넣어야 해요. 한 번 넣으면 이 브라우저에 보관돼요. 설치판에서는 단추 하나로 받아져요.`),
+      one ? h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, `'한 번에 받기'를 눌러 ZIP 하나를 받아요. 풀지 않아도 돼요.`), h('li', null, "받은 ZIP을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 파일을 하나씩 받으려면 아래 이름을 눌러요.")) : null, one,
+      one ? null : h('ol.set-note', { style: 'margin:4px 0 8px;padding-left:20px' }, h('li', null, miss.length > 1 ? `아래 파일 이름 ${miss.length}개를 하나씩 눌러 모두 받아요. 이름은 어려워도 바꾸지 마세요.` : '아래 파일 이름을 눌러 받아요. 이름은 바꾸지 마세요.'),
+        h('li', null, miss.length > 1 ? `받은 파일 ${miss.length}개를 한꺼번에 골라 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요. 하나씩 넣지 않아도 돼요. ZIP 하나로 묶어 넣어도 돼요.` : "받은 파일을 이 창에 끌어다 놓거나 '받은 파일 넣기'로 넣어요.")),
       list,
       h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
         h('button.btn.primary', { onclick: async () => { const fs = await pickPackFiles(); if (fs.length) add(fs); } }, '받은 파일 넣기')),
@@ -313,8 +331,8 @@ export function registerAiCmds(openPacks) {
 // 레이어 그림을 키운 그림으로 바꾼 뒤 (AI 화질 키우기). 글자 레이어였으면 이제 그림 레이어예요 (글자를 고쳐도 키운 그림을 덮어쓰지 않게)
 export function grown(c, l, k, label, up) {
   delete l.text; const big = growWith(c, l, k), dof = c.layers.find(x => x.link && x.link.of === l.id && x.link.kind === 'dof' && x.visible); commit(label); if (big && canvasOf() === c) fit();
-  toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}로 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}가 됐어요. 보이는 크기는 그대로예요.`)
-    + (dof ? ` 위에 덮인 '${dof.name}'은 예전 그림으로 만든 것이라, 거리 흐림을 다시 하면 키운 그림으로 바꿔요.` : ''));
+  toast((big ? `화질을 키웠어요. 그림판도 ${c.w} × ${c.h}${jo(c.h, '으로/로')} 커져서, 내보내면 이 크기로 나가요.` : `화질을 키웠어요. 이 레이어 그림이 ${up.width} × ${up.height}${jo(up.height, '이/가')} 됐어요. 보이는 크기는 그대로예요.`)
+    + (dof ? ` 위에 덮인 '${dof.name}' 레이어는 예전 그림으로 만든 것이라, 거리 흐림을 다시 하면 키운 그림으로 바꿔요.` : ''));
 }
 const seg = (items, cur, pick, label) => h('div.seg', { role: 'group', 'aria-label': label, style: `grid-template-columns:repeat(${items.length},1fr)` }, items.map(([v, t, tip]) => h('button' + (cur() === v ? '.on' : ''), { type: 'button', title: tip || '', 'aria-pressed': String(cur() === v), onclick: e => { pick(v); for (const b of e.target.parentNode.children) { const on = b === e.target; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } } }, t)));
 const slider = (label, min, max, step, val, set, show = v => v) => { const out = h('span.field-unit', null, show(val)); return h('label.field', null, h('span.field-name.w', null, label), h('input.range', { type: 'range', min, max, step, value: val, 'aria-label': label, oninput: e => { set(+e.target.value); out.textContent = show(+e.target.value); } }), out); };
@@ -397,7 +415,7 @@ function parallax() {
       sel('움직임', 'move', [['orbit', '빙글'], ['sway', '좌우'], ['nod', '위아래'], ['zoom', '다가가기']]), sel('기준', 'base', [['subj', '인물 고정 (배경이 움직임)'], ['bg', '배경 고정 (인물이 움직임)']]),
       h('label.field', null, h('span.field-name.w', null, '세기'), h('input.range', { type: 'range', min: 10, max: 100, value: O.amt, 'aria-label': '세기', oninput: e => { O.amt = +e.target.value; } })),
       sel('길이', 'secs', [[1.5, '1.5초'], [2, '2초'], [3, '3초'], [4, '4초']], true), sel('빠르기', 'fps', [[10, '초당 10장'], [12, '초당 12장'], [15, '초당 15장'], [24, '초당 24장']], true),
-      sel('크기 (긴 쪽)', 'size', SZ.map(v => { const t = [v === big ? '원래 크기' : '', v === Math.min(720, big) ? '미리보기 크기' : ''].filter(Boolean).join('·'); return [v, `${v}px${t ? ` (${t})` : ''}`]; }), true),
+      sel('크기 (긴 쪽)', 'size', SZ.map(v => { const t = [v === big ? '원래 크기' : '', v === Math.min(720, big) ? '미리 보기 크기' : ''].filter(Boolean).join('·'); return [v, `${v}px${t ? ` (${t})` : ''}`]; }), true),
       h('p.dlg-text', null, /lama/.test(P.by) ? '인물 뒤 배경은 AI가 메웠어요. 세기가 크면 메운 자리가 흐릿하게 보일 수 있어요.' : '세기가 크면 가장자리가 어색해질 수 있어요.'))),
       buttons: [{ label: '닫기' }, { label: '영상 작업실로 보내기', primary: true, run: () => { send(); } }] });
     raf = requestAnimationFrame(loop);
@@ -497,13 +515,17 @@ function runChip() {
     !j.stop && j.canStop && h('button.st-cell.st-btn', { title: `${j.title} 멈추기`, onclick: () => stopJob(j) }, '멈추기'));
 }
 
+// 팩 설명은 쉬운 말로 보여 주고, 모델 이름(skytnt/anime-seg, LaMa 같은 것)은 마우스를 올리면 보여요 (검수 105)
+const PLAIN = { bg: '애니 캐릭터만 따내서 배경을 지워요', sr: '그림을 크게 키우면서 또렷하게 해요 (빠르게·고화질)', erase: '칠한 곳을 둘레에 맞게 메워서 지워요 (애니·만화용)',
+  interp: '움짤 장면 사이를 새로 그려 부드럽게 해요', depth: '그림의 앞뒤 거리를 재요 (배경 흐림·입체 움짤)', text: '그림 속 글자 자리를 찾아요 (페이지 번역에서 글자 부분만 보낼 때)',
+  outline: "옷, 팔, 다리 같은 부위와 물건의 윤곽을 더 정확하게 따는 큰 모델이에요. 설정의 고르기 윤곽 모델을 '큰 모델'로 바꾸면 써요", detect: '애니 그림에서 사람, 머리, 손의 자리를 찾아요. 사람별로 나누기에서 조각을 만들 때 써요' };
 // 설정 창의 'AI 팩' 칸
 export async function packsPane(redraw) {
   const st = await packState(), dl = canDownload();
   return [
     h('p.set-note', null, dl ? 'AI 도구가 쓰는 모델 묶음이에요. 필요한 것만 받아 두면 돼요. 그림은 이 컴퓨터 안에서만 처리해요.' : 'AI 도구가 쓰는 모델 묶음이에요. HTML판은 팩을 스스로 받을 수 없어서, 내려받은 파일을 넣어 줘야 해요. 그림은 이 컴퓨터 안에서만 처리해요.'),
     h('div.btn-row', null, h('a.btn', { href: PACK_PAGE, target: '_blank', rel: 'noopener' }, '팩 받는 곳 열기'),
-      h('button.btn', { onclick: async () => { const fs = await pickPackFiles(); if (!fs.length) return; const b = busy('파일을 확인하는 중이에요.'); const r = await packAdd(fs); b.done(r.added.length ? `팩 파일 ${r.added.length}개를 넣었어요.` : '맞는 팩 파일이 없어요.', r.added.length ? '' : 'err'); redraw(); } }, '받은 파일 넣기')),
+      h('button.btn', { onclick: async () => { const fs = await pickPackFiles(); if (!fs.length) return; const b = busy('파일을 확인하는 중이에요.'); const r = await packAdd(await unpackZips(fs)); b.done(r.added.length ? `팩 파일 ${r.added.length}개를 넣었어요.` : '맞는 팩 파일이 없어요.', r.added.length ? '' : 'err'); redraw(); } }, '받은 파일 넣기')),
     window.__TAURI__ && window.__TAURI__.dialog && h('b', null, 'AI 팩 저장 폴더'),
     window.__TAURI__ && window.__TAURI__.dialog && h('div.disk-pick', null,
       h('p.set-note', null, packDirOf() ? h('code.disk-path', null, packDirOf()) : '기본 자리 (C 드라이브의 사용자 폴더 안)', ' 팩은 모두 합치면 1GB가 넘어요. 바꾸면 이미 받은 팩도 새 폴더로 옮겨요.'),
@@ -511,18 +533,18 @@ export async function packsPane(redraw) {
         h('button.btn', { onclick: async () => { const T = window.__TAURI__, d = await T.dialog.open({ directory: true, title: 'AI 팩을 둘 폴더' }); if (!d) return; const to = await T.path.join(String(d), '포테 스튜디오 AI 팩'); if (to === packDirOf()) return; await moveTo(to); redraw(); } }, '다른 폴더 고르기'),
         packDirOf() && h('button.btn', { onclick: async () => { await moveTo(''); redraw(); } }, '기본 자리로'))),
     h('b', null, '처리 장치'),
-    h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드(WebGPU)가 되면 그쪽으로 빠르게 해요. 안 되면 CPU로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+    h('div.choice', { role: 'radiogroup', 'aria-label': '처리 장치' }, [['auto', '자동 (그래픽카드 먼저)', '그래픽카드를 쓸 수 있으면 그쪽으로 빠르게 해요. 안 되면 CPU(컴퓨터의 기본 계산 장치)로 해요.'], ['cpu', 'CPU만', '결과가 이상하거나(흰칠이 엉뚱한 곳에 찍히는 등) 멈추면 이걸로 바꿔 보세요. 느리지만 어느 PC에서나 같게 나와요.']].map(([v, t, d]) => h('label.choice-item' + ((settings.get('aiDevice') || 'auto') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'aidev', checked: (settings.get('aiDevice') || 'auto') === v, onchange: () => { settings.set('aiDevice', v); aiReset(null, true); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
     h('p.set-note', null, aiDevice() ? `지금은 ${aiDevice()}로 처리하고 있어요.` : 'AI 도구를 처음 쓸 때 처리 장치를 골라요.' + (self.crossOriginIsolated ? ' CPU로 할 때는 여러 스레드로 나눠서 빨리 해요.' : '')),
-    h('b', null, '윤곽 모델'),
-    h('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '작은 모델이에요. 금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '정밀하게', '큰 모델이에요. 옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 정밀 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
-    h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요.'),
+    h('b', null, '고르기 윤곽 모델'),
+    h('div.choice', { role: 'radiogroup' }, [['fast', '작은 모델', '금방 끝나고 기본 팩만 있으면 돼요.'], ['big', '큰 모델', '옷, 팔, 다리 같은 부위를 훨씬 잘 나눠요. 큰 윤곽 팩(약 300MB)이 필요하고, 그림을 처음 읽을 때 더 걸려요.']].map(([v, t, d]) => h('label.choice-item' + (settings.get('samModel') === v ? '.on' : ''), null, h('input', { type: 'radio', name: 'samm', checked: settings.get('samModel') === v, onchange: () => { settings.set('samModel', v); aiReset(); redraw(); } }), h('span', null, h('b', null, t), h('small', null, d))))),
+    h('p.set-note', null, 'AI로 고르기, 캐릭터 움직이기의 부위 나누기, 자동 흰칠이 이 모델로 윤곽을 따요. 흰칠의 빠른·정밀 모양 모델은 자동 흰칠 창에서 따로 골라요.'),
     ...minePane(redraw),
     ...(labOn('character') ? rigPane(redraw) : []),
     h('div.packs', null, Object.entries(MAN.packs).map(([k, p]) => h('div.pack' + (st[k] ? '.on' : ''), null,
-      h('div', null, h('b', null, p.label), h('small', null, p.desc)),
+      h('div', { title: PLAIN[k] ? '모델: ' + p.desc : null }, h('b', null, p.label), h('small', null, PLAIN[k] || p.desc)),
       h('span.pack-size', null, mb(p.size)),
       st[k] ? h('button.btn.small', { onclick: async () => { await packDel(k); aiReset(); redraw(); } }, '지우기')
-        : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}을 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
+        : dl ? h('button.btn.small', { disabled: packsInFlight(idsOfPack(k)).length > 0, title: '받는 동안에도 다른 일을 할 수 있어요. 진행은 상태 줄에 보여요.', onclick: async () => { const p0 = fetchPacks(idsOfPack(k), p.label); redraw(); if (await p0) toast(`${p.label}${jo(p.label, '을/를')} 받았어요.`); redraw(); } }, packsInFlight(idsOfPack(k)).length ? '받는 중' : '받기')
           : h('button.btn.small', { title: '파일 이름을 눌러 받고, 받은 파일을 끌어다 놓는 창을 열어요', onclick: async () => { await ensureModels(idsOfPack(k), '', true); redraw(); } }, '넣기')))),
   ].filter(Boolean);   // 설치판에만 있는 칸은 HTML판에서 빼요
 }
@@ -606,7 +628,7 @@ function censorDialog() {
   const draw = () => box.replaceChildren(
     H('p.dlg-text', null, '그림 속 성기를 찾아 그 윤곽대로 가려요. 윤곽이 잘 안 따지는 곳은 더 가까이, 더 넓게, 자리를 옮겨 가며 다시 봐요. 결과는 새 레이어로 올라가서 끄고 켜거나 지울 수 있어요. 그림은 이 컴퓨터 안에서만 처리해요.'),
     H('label.field', { title: '보이는 그대로는 그림판의 모든 레이어를 합친 그림에서 찾아서, 다른 레이어에 드러난 곳도 놓치지 않아요. 고른 레이어는 그 레이어 그림만 봐요 (열린 그림판 모두에서는 고른 레이어가 없는 그림판은 바탕 그림을 봐요). 일괄 처리와 컷 작업실은 늘 보이는 그대로 찾아요.' }, H('span.field-name.w', null, '찾을 그림'), H('select.text', { 'aria-label': '찾을 그림', onchange: e => set('src', e.target.value) }, [['view', '보이는 그대로 (그림판 전체)'], ['layer', '고른 레이어만']].map(([v, t]) => H('option', { value: v, selected: k.src === v }, t)))),
-    H('div.choice', { role: 'radiogroup' }, [['fast', '빠르게', '가벼운 모델로 모양을 따요. 대부분 이걸로 충분해요.'], ['precise', '정밀하게', '큰 모델이라 모양이 더 정확하고 항문도 잘 찾아요. 몇 배 느려요.']].map(([v, t, d]) => H('label.choice-item' + (k.model === v ? '.on' : ''), null, H('input', { type: 'radio', name: 'czm', checked: k.model === v, onchange: () => set('model', v) }), H('span', null, H('b', null, t), H('small', null, d))))),
+    H('div.choice', { role: 'radiogroup' }, [['fast', '빠른 모양 모델', '가벼운 모델로 모양을 따요. 대부분 이걸로 충분해요.'], ['precise', '정밀 모양 모델', '큰 모델이라 모양이 더 정확하고 항문도 잘 찾아요. 몇 배 느려요. 흰칠 정밀 팩이 필요해요.']].map(([v, t, d]) => H('label.choice-item' + (k.model === v ? '.on' : ''), null, H('input', { type: 'radio', name: 'czm', checked: k.model === v, onchange: () => set('model', v) }), H('span', null, H('b', null, t), H('small', null, d))))),
     H('div.btn-row', null, chk('male', '남성 성기'), chk('female', '여성 성기'), chk('anus', '항문')),
     H('label.check', { title: '멀리서 그린 장면이나 손에 가려 작게 나온 것을 더 잘 찾아요. 시간은 몇 배 걸려요. 꺼 두어도, 하나도 못 찾았을 때는 알아서 한 번 더 꼼꼼히 찾아요.' }, H('input', { type: 'checkbox', checked: !!k.small, onchange: e => set('small', e.target.checked) }), '작게 나온 것도 찾기 (느려요)'),
     rng('sens', '민감도', 0, 100, ''), rng('pad', '여유', 0, 12, ''),
@@ -625,7 +647,7 @@ async function iopFetch(path, opt = {}, ms = 8000, base = iopCfg().url, who = 'I
   // 설치판은 앱의 연결 기능으로 보내요 (웹 화면에서 이 PC 안 주소로 바로 보내는 것을 막는 경우가 있어서). 안 되면 보통 방식으로
   const T = window.__TAURI__, go = async () => { if (T && T.http && T.http.fetch) { try { return await T.http.fetch(u, { ...opt, signal: ac.signal }); } catch (e) { if (e.name === 'AbortError') throw e; } } return fetch(u, { ...opt, signal: ac.signal }); };
   try { const r = await go(); if (!r.ok) { let msg = 'HTTP ' + r.status; try { const j = await r.json(); msg += ' ' + (j.detail || j.errors || JSON.stringify(j)).toString().slice(0, 200); } catch { } throw new Error(msg); } return r; }
-  catch (e) { if (us && us.aborted) throw new Error('stop'); if (e.name === 'AbortError') throw new Error(`${who}가 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
+  catch (e) { if (us && us.aborted) throw new Error('stop'); if (e.name === 'AbortError') throw new Error(`${who}${jo(who, '이/가')} 제때 답하지 않았어요.`); if (e instanceof TypeError) throw new Error(`${who}에 연결하지 못했어요. 켜져 있는지, 주소가 맞는지 봐 주세요.`); throw e; }
   finally { clearTimeout(t); }
 }
 export const iopModel = async () => (await (await iopFetch('/api/v1/model')).json());

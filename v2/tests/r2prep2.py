@@ -3,7 +3,7 @@
 - 원본 덮어쓰기에서는 형식·이름은 그대로, 크기만 줄여요 (백업도 그대로)
 - 'NAI 정보'를 남기기 → 지우기로 바꾸면 준비 값이 같아도 다시 올려요 (프롬프트가 남은 파일을 건너뛰지 않게)
 - 남기기 + 줄이기면 프롬프트가 남지 않을 수 있다고 알려요
-- 긴 쪽이 16383px보다 긴 그림은 WebP로 바꾸지 않아요 (크롬은 더 긴 WebP를 몰래 잘라요)"""
+- 긴 쪽이 16383px보다 긴 그림은 WebP로 바꾸지 않아요 (크롬은 더 긴 WebP를 몰래 잘라요). 아주 긴 그림은 긴 쪽 줄이기를 좁은 쪽에 맞춰요 (검수 6)"""
 import importlib.util, io, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -73,7 +73,7 @@ def main():
         check(im.size == (1024, 683), f'긴 쪽이 1024로 줄었어요 {im.size}')
         check(im.getpixel((1000, 300))[3] == 0 and im.getpixel((40, 300))[3] == 255, '좌우를 뒤집은 그대로 투명한 곳(오른쪽)이 남아요')
         check(not stealth_left(o['EC2/02.webp']['body']), '숨은 프롬프트는 지웠어요 (기본은 지우기)')
-        check(opened(o['EC2/03.webp']['body']).size == (12, 1024), '아주 긴 그림도 1024로 줄이면 WebP로 바꿔요')
+        check('EC2/03.webp' not in o and o.get('EC2/03.png', {}).get('body') == tall, '아주 긴 그림(200×17000)은 긴 쪽 줄이기로 12×1024 막대가 되지 않아요: 폭이 1024보다 작아 그대로, 너무 길어서 원래 PNG로 (검수 6)')
         page.click('.dlg-foot .btn:first-child'); page.wait_for_selector('.r2-dep', state='detached')
 
         print('2. NAI 정보를 남기기로 올린 뒤 지우기로 바꾸면 다시 올려요')

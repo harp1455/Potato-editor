@@ -2,6 +2,7 @@
 import { state, commit, emit, onChange, patchMedia, forgetPrompts, addMedia, addAvMedia, isAvMedia, ensureFolder, folders, folderById, folderDesc, folderPath, mediaBlob, replaceMediaBlob, idb } from './store.js';
 import { hasMeta, metaQuick, stripMeta, sortItems, byName, extFor, isAvFile, avKind } from './files.js';
 import { settings } from './settings.js';
+import { jo } from './josa.js';
 import { naiPrompt } from './naimeta.js';
 
 // 넣을 때 알아 두는 것: NAI 정보가 들었는지(meta), 들었으면 보관함 찾기용으로 줄인 프롬프트(prompt: 태그만, 1500글자까지). addMedia에 바로 넘겨요:
@@ -25,15 +26,21 @@ export async function addFile(file, folder, extra = {}) {
 export async function importItems(items, base = null, onStep, how = 'reuse') {
   const made = [], failed = []; items = sortItems(items);
   const dup = how === 'off' || !items.length ? null : await import('../ui/dupes.js').then(d => d.askDupes(items, how, base)).catch(() => null);
+  const pairs = [], got = new Map();   // 이름만 달라 새로 넣은 같은 그림 [새 그림, 보관함의 그림 | 함께 넣은 앞 그림] (알림에서 '보관함 것 쓰기'·'하나만 남기기'로 바꿀 수 있게)
   for (let i = 0; i < items.length; i++) {
     const { file, dir } = items[i], old = dup && dup.have.get(file);
     if (old) { if (how === 'reuse') made.push(old); }
-    else try { made.push(await addFile(file, ensureFolder(dir, base))); }
+    else if (dup && dup.self && dup.self.has(file)) { /* 함께 넣는 것과 똑같아서 건너뛰어요 */ }
+    else try {
+      const m = await addFile(file, ensureFolder(dir, base)); made.push(m); got.set(file, m);
+      if (dup && dup.near && dup.near.has(file)) pairs.push([m, dup.near.get(file)]);
+    }
     catch (_) { failed.push(file.name); }
     if (onStep) onStep(i + 1, items.length);
   }
-  if (dup) dup.after();
-  return { made, failed, same: dup ? dup.have.size : 0 };
+  if (dup && dup.twin) for (const [f, k] of dup.twin) if (got.has(f) && got.has(k)) pairs.push([got.get(f), got.get(k)]);   // 함께 넣은 똑같은 것 [뺄 것, 남길 것]
+  if (dup) dup.after(pairs);
+  return { made, failed, same: dup ? dup.have.size + (dup.self ? dup.self.size : 0) : 0 };
 }
 
 export const mediaIn = (fid, deep = true) => { const set = fid ? (deep ? folderDesc(fid) : new Set([fid])) : null; return state.project.media.filter(m => !m.hidden && (set ? set.has(m.folder) : deep || !m.folder)); };
@@ -95,7 +102,7 @@ export function mediaUses(ids) {
 const USE_TEXT = [['layers', '그림판 레이어'], ['cuts', '컷'], ['pics', '스티커'], ['scenes', '영상 장면'], ['overs', '장면 위에 얹은 그림'], ['rigs', '움직임 장면의 원본'], ['recipes', "일괄 처리 '내 방법'"], ['snap', '일괄 처리에 담아 둔 그림판']];
 export const useText = u => USE_TEXT.filter(([k]) => u[k]).map(([k, t]) => (k === 'snap' ? t : `${t} ${u[k]}개`)).join(', ');
 // 보관함에서 빼기 창의 풀이: 쓰는 곳에서도 지우면 무엇이 어떻게 되는지 (쓰는 곳에 맞춰서만)
-const eun = w => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 ? '은' : '는'; };   // 받침이 있으면 '은'
+const eun = w => jo(w, '은/는');   // 받침이 있으면 '은' (숫자·영어는 읽는 소리로)
 export function useHow(u) {
   const gone = [u.layers && '레이어', u.pics && '스티커', u.scenes > u.frames && '장면', u.overs && '얹은 그림'].filter(Boolean);
   // [이어 쓸 때, 끝낼 때]

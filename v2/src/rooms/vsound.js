@@ -4,6 +4,7 @@ import { h, clamp } from '../ui/dom.js';
 import { state, commit, idb } from '../core/store.js';
 import { addCmd, run } from '../core/cmd.js';
 import { dialog, toast, busy } from '../ui/overlay.js';
+import { withJo } from '../core/josa.js';
 
 let R = null;   // 작업실이 건네준 것 { V, inRoom, seqOf, total, picks, curItem, audioBuffer, focusItem, maxDur, tracksOf, ownTracks }
 export const soundInit = api => { R = api; };
@@ -15,6 +16,28 @@ const sceneOfTrack = (s, a) => (String(a.id).startsWith('ca:') ? (s.scenes || []
 export function soundOff(s, a) { if (a.mute) return true; const x = s && sceneOfTrack(s, a); return !!(x && (x.mute || s.smute)); }   // s.smute = 장면 줄 이름표의 '장면 소리 모두 끄기'
 // 미리 볼 때의 크기: 소리 크기 × 서서히(0~1) × 전체 크기. 브라우저는 1보다 크게 틀지 못해서 1에서 멈춰요 (내보낼 때는 그대로 곱해요)
 export const liveVol = (s, a, fade) => (soundOff(s, a) ? 0 : clamp((a.vol ?? 1) * clamp(fade, 0, 1) * masterOf(s), 0, 1));
+// ---- 넣기 전에 한 번 풀어 보기 (검수 36: 열 수 없는 소리 파일을 아무 말 없이 받아 빈 막대만 남던 것) ----
+// 풀리면 { len(초), peaks(파형 800칸) }, 안 풀리면 null. 파형은 소리 줄에 처음 그릴 때 그대로 써요 (같은 파일을 두 번 풀지 않게)
+export const PEAKS = new Map();   // 소리 id → { len, peaks }
+export async function soundCheck(blob) {
+  try {
+    const ac = new OfflineAudioContext(1, 1, 48000), buf = await ac.decodeAudioData(await blob.arrayBuffer());
+    if (!buf || !buf.length) return null;
+    const d = buf.getChannelData(0), N = 800, st = Math.max(1, Math.floor(d.length / N)), peaks = new Float32Array(N);
+    for (let k = 0; k < N; k++) { let m = 0; for (let q = k * st, e = Math.min(d.length, q + st); q < e; q += 8) { const v = Math.abs(d[q]); if (v > m) m = v; } peaks[k] = m; }
+    return { len: buf.duration, peaks };
+  } catch (_) { return null; }
+}
+// 열 수 없는 소리 파일 알림 (오류 기록에도 남아요)
+export const badSounds = L => L.length && toast(`${withJo(`${L.slice(0, 3).map(x => `'${x}'`).join(', ')}${L.length > 3 ? ` 외 ${L.length - 3}개` : ''}`, '은/는')} 열 수 없는 소리 파일이라 넣지 않았어요. 고장 났거나 이 컴퓨터가 모르는 형식이에요. mp3·wav·m4a 파일로 다시 넣어 주세요.`, 'err');
+// MP4로 내보낸 뒤 알림 끝에 붙는 소리 말 (검수 14: 실제로 섞인 소리가 없어도 '소리도 넣었어요'라고 하던 것)
+// mix = 섞을 때 센 것 { n(섞인 소리 수), bad(열 수 없던 소리 파일 이름) }, audio = 섞은 소리(없으면 null), noAudio = 저장 도구가 소리를 못 넣었는지
+export function soundNote(mix, audio, noAudio) {
+  const bad = (mix && mix.bad) || [], badT = bad.length ? `${withJo(`'${bad[0]}'${bad.length > 1 ? ` 외 ${bad.length - 1}개` : ''}`, '은/는')} 열 수 없는 소리 파일이라 빠졌어요.` : '';
+  if (!audio) return ' 소리 없이 화면만 저장했어요.' + (badT ? ' ' + badT : ' (소리를 꺼 두었거나, 넣은 영상에 소리가 없어요.)');
+  if (noAudio) return ' 이 컴퓨터에서는 소리를 넣지 못해서 화면만 저장했어요.';
+  return ' 소리도 넣었어요.' + (badT ? ' ' + badT : '');
+}
 // 내보낼 때: 다 섞은 소리에 전체 크기를 곱해요
 export function masterMix(s, buf) { const k = masterOf(s); if (!buf || k === 1) return buf; for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] *= k; } return buf; }
 

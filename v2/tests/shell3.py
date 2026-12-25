@@ -169,7 +169,7 @@ with sync_playwright() as pw:
     P(page, FAKE); P(page, "__potato.ai.AI_LIMIT.grace = 300; F.hang = 2500")
     P(page, "__potato.state.project.sel = __potato.state.project.canvases[0].layers[0].id; __potato.emit()")
     P(page, "__potato.run('ai.up2f')"); page.wait_for_selector('.status .st-job')
-    menu(page, '파일', '바로 전 작업으로'); page.wait_for_selector('.dlg >> text=AI 작업 1개가 도는 중이에요')
+    menu(page, '파일', '최근 작업 > 바로 전 작업으로'); page.wait_for_selector('.dlg >> text=AI 작업 1개가 도는 중이에요')   # 검수 24: 바로 전 작업으로는 '최근 작업 ▸' 안에
     t = page.locator('.dlg').inner_text(); assert '지금 도는 일: 화질 2배로 키우기 (빠르게)' in t and '%' in t, t; shot(page, '30-ask')
     page.click('.dlg-foot >> text=기다리기'); page.wait_for_timeout(300); assert P(page, "__potato.state.project.id") == pa
     wait_toast(page, '하던 일이 끝났어요. 이제 다른 작업으로 바꿀 수 있어요', 15000)
@@ -433,11 +433,12 @@ with sync_playwright() as pw:
     assert P(page, "document.querySelectorAll('.bin-tree .media').length") == 1
     page.keyboard.press('Control+Backquote'); page.wait_for_function("__potato.state.project.id === '%s'" % pc); page.wait_for_timeout(300)
     assert P(page, "document.querySelector('.bin-find input').value") == '' and P(page, "document.querySelectorAll('.bin-tree .media').length") == 14 and not P(page, "!!document.querySelector('.bin-hits')")
-    # 파일 메뉴: 차례 바꾸기 셋이 한데 모이고, 찾기는 그 뒤에
+    # 파일 메뉴: 찾기와 차례 바꾸기 셋은 '보관함 관리 ▸' 작은 메뉴 하나에 모이고, 차례 바꾸기 셋은 한데 맨 끝에 (검수 24: 1280×720 화면에 파일 메뉴가 다 들어가게)
     page.click('.mb-item >> text=파일'); items = P(page, "[...document.querySelectorAll('.menu .menu-item, .menu button')].map(e => e.textContent)"); page.keyboard.press('Escape')
-    assert any('보관함에서 찾기' in t for t in items) and any('보관함 차례 바꾸기' in t for t in items), items   # 차례 바꾸기 셋은 옆으로 펼치는 작은 메뉴 하나에 모였어요
-    page.click('.mb-item >> text=파일'); page.click('.menu-more >> text=보관함 차례 바꾸기'); sub = page.locator('.menu-sub .menu-item').all_inner_texts(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
-    assert [t.split('\n')[0] for t in sub] == ['보관함을 이름 차례로 (1, 2, 10)', '보관함을 넣은 차례로', '보관함을 큰 그림부터'], sub
+    assert any('보관함 관리' in t for t in items) and not any('보관함 차례 바꾸기' in t for t in items), items
+    page.click('.mb-item >> text=파일'); page.click('.menu-more >> text=보관함 관리'); sub = page.locator('.menu-sub .menu-item').all_inner_texts(); page.keyboard.press('Escape'); page.keyboard.press('Escape')
+    sub = [t.split('\n')[0] for t in sub]
+    assert '보관함에서 찾기 (이름·폴더·프롬프트)' in sub and sub[-3:] == ['보관함을 이름 차례로 (1, 2, 10)', '보관함을 넣은 차례로', '보관함을 큰 그림부터'], sub
     assert not errs, errs
 
     page.dblclick('.bin-tree .media >> nth=0'); page.wait_for_function("__potato.state.project.canvases.length === 1")

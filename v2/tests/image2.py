@@ -96,7 +96,7 @@ with sync_playwright() as pw:
     key('Control+Shift+z'); key('Control+Shift+z'); page.wait_for_timeout(150)
     assert P(page, FLAT + "(200, 255)")[0] < 40 and P(page, FLAT + "(340, 35)")[0] < 40, '다시 하기로 두 붓질이 모두 돌아와야 해요'
     # 그림판을 지운 것도 되돌려요 (그 탭이 다시 보여요)
-    page.click('.doc-tab:has-text("나") .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function("__potato.state.project.canvases.length === 1")
+    page.click('.doc-tab:has-text("나") .icon-btn'); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function("__potato.state.project.canvases.length === 1")
     key('Control+z'); assert P(page, "__potato.state.project.canvases.length") == 2 and P(page, AC + ".name") == '나'
 
     # ---- 고른 곳 되돌리기: Shift로 잘못 더한 것만 되돌리고, 앞선 붓질은 그대로. Esc로 풀고 Ctrl+Z로 다시 ----
@@ -302,8 +302,8 @@ with sync_playwright() as pw:
     key('Alt+1'); page.wait_for_timeout(200)
 
     # ---- 그림판이 하나도 없을 때 여러 장을 끌어다 놓으면 그림마다 탭으로 (한 그림판에 쌓이지 않게) ----
-    page.click('.doc-tab.on .doc-tab-name', button='right'); page.click('.menu-item >> text=다른 그림판 모두 지우기'); page.click('.dlg-foot >> text=지우기')
-    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 0")
+    page.click('.doc-tab.on .doc-tab-name', button='right'); page.click('.menu-item >> text=다른 그림판 모두 닫기'); page.click('.dlg-foot >> text=모두 닫기')
+    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function(CV + ".length === 0")
     P(page, """(async () => { const mk = async (n, col) => { const c = document.createElement('canvas'); c.width = 50; c.height = 40; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, 50, 40); return new File([await new Promise(r => c.toBlob(r))], n, { type: 'image/png' }); };
       const dt = new DataTransfer(); dt.items.add(await mk('ㄱ.png', '#f00')); dt.items.add(await mk('ㄴ.png', '#0f0'));
       document.querySelector('.viewport-wrap').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); })()""")
@@ -661,7 +661,7 @@ with sync_playwright() as pw:
     P(page, "(() => { %s.layers[0].locked = true; __potato.store.commit('잠그기'); })()" % AC); n3 = P(page, "__potato.store.history.items.length")
     P(page, "__potato.run('layer.mergeVisible')"); page.wait_for_selector('.toast >> text=잠긴 레이어는 합칠 수 없어요'); assert P(page, "__potato.store.history.items.length") == n3
     # 보고 있던 탭을 지우면 그 자리의 다음 그림판이 보여요 (맨 앞으로 튀지 않게)
-    tab('나'); page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 2")
+    tab('나'); page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function(CV + ".length === 2")
     assert P(page, AC + ".name") == '다', P(page, AC + ".name")
     shot(page, '90-review')
     assert not errs, errs
@@ -699,7 +699,7 @@ with sync_playwright() as pw:
     assert ncv() == n5 and P(page, "__potato.state.project.canvases.every(c => c.layers.every(l => __potato.state.project.media.some(m => m.id === l.mediaId)))"), (ncv(), labels()[-3:])
     # 지운 탭을 Ctrl+Z로 살린 뒤 그 탭에서 다른 탭 일 너머의 붓질을 되돌려도 탭이 다시 사라지지 않아요
     tab('나'); stroke((20, 150), (120, 160)); tab('가'); stroke((40, 250), (200, 260)); tab('나')
-    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=지우기'); page.wait_for_function(CV + ".length === 1")
+    page.click('.doc-tab.on .icon-btn'); page.click('.dlg-foot >> text=그림판 닫기'); page.wait_for_function(CV + ".length === 1")
     key('Control+z'); assert ncv() == 2 and P(page, AC + ".name") == '나'
     key('Control+z'); assert ncv() == 2 and P(page, AC + ".name") == '나' and P(page, FLAT + "(70, 155)")[2] > 200, (ncv(), labels()[-3:])
     key('Control+Shift+z'); assert P(page, FLAT + "(70, 155)")[2] < 40; tab('가')

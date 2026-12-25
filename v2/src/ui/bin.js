@@ -1,12 +1,14 @@
 // 보관함 패널: 폴더 나무, 끌어서 옮기기, 폴더째 넣기·저장, NAI 정보 지우기, 찾기(이름·폴더·프롬프트)와 거르기
 // 두 번 누르기·Enter·우클릭은 지금 작업실에 맞게 해요 (이미지: 레이어로, 컷: 컷으로, 영상: 장면으로)
 import { h, icon, fmtKeys } from './dom.js';
+import { jo } from '../core/josa.js';
 import { state, emit, onChange, folders, folderById, folderPath, commit, isAvMedia } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, cmd, canRun, keyName, keysOf } from '../core/cmd.js';
 import { fromDrop, fromPicker, saveFiles, expandItems } from '../core/files.js';
 import { importItems, mediaIn, moveMedia, moveFolder, newFolder, renameFolder, deleteFolder, removeMedia, mediaUses, usedIds, usedAmong, useText, useHow, renameMedia, sortMedia, collectFiles, stripMedia, sharedIds, checkMeta, metaChecked, promptsLeft } from '../core/library.js';
 import { placeMedias, openMedias } from '../rooms/image.js';
+import { editedIds } from '../rooms/edited.js';
 import { showMenu, toast, busy, askText, confirmBox, dialog } from './overlay.js';
 
 const closed = new Set();
@@ -42,7 +44,7 @@ export async function importInto(items, base = null) {
   const what = [np && `그림 ${np}장`, nv && `영상 ${nv}개`, na && `소리 ${na}개`].filter(Boolean).join(', ');
   if (made.length) commit(made.length > 1 ? `${what} 넣기` : nv ? '영상 넣기' : na ? '소리 넣기' : '그림 넣기');
   const dirs = new Set(items.map(i => i.dir).filter(Boolean)).size;
-  const msg = made.length ? `${what}을 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
+  const msg = made.length ? `${what}${jo(what, '을/를')} 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
   if (b) b.done(msg); else if (failed.length === 0 && (made.length > 1 || nv || na)) toast(msg);
   if (failed.length) toast(`열 수 없는 파일 ${failed.length}개는 건너뛰었어요.`, 'err');
   return made;
@@ -174,7 +176,7 @@ const target = (el, fid) => {
 };
 
 // 썸네일 표시: 고른 차례 번호(2장 넘게 골랐을 때), '사용 중'(그림판·컷·장면에서 쓰는 그림), '투명'(배경이 투명한 그림)
-let USED = new Set(), ORDER = new Map(), HIT = null;   // HIT: 찾기·거르기에 맞는 그림 id (찾지 않으면 null)
+let USED = new Set(), EDITED = new Set(), ORDER = new Map(), HIT = null;   // EDITED: 이미지 작업실 그림판에서 고친 그림 (검수 1번: 컷·일괄 처리에 원래 그림이 나가지 않게 알아보도록)   // HIT: 찾기·거르기에 맞는 그림 id (찾지 않으면 null)
 const tag = (t, cls, title) => h('span.media-tag' + (cls ? '.' + cls : ''), { title }, t);
 // '투명' 알아보기: 작은 미리보기로 한 번만, 쉬는 틈에 몇 장씩 (수백 장이어도 화면이 멈추지 않게)
 const alpha = new Map(), alphaQ = new Set(); let alphaOn = false;
@@ -202,11 +204,11 @@ async function alphaWork() {
 // 컷 작업실에서 '한 번 누르면 놓기'(8.x 방식)를 켰는지 (설정 → 화면)
 const quickPlace = () => room() === 'cut' && settings.get('binClick') === 'place';
 function mediaEl(m, siblings) {
-  const on = picked.has(m.id), no = ORDER.get(m.id), used = USED.has(m.id), r = room(), isA = isAvMedia(m) ? false : m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
+  const on = picked.has(m.id), no = ORDER.get(m.id), ed = EDITED.has(m.id), used = USED.has(m.id), r = room(), isA = isAvMedia(m) ? false : m.alpha != null ? m.alpha : alphaOf(m.id);   // 넣을 때 알아 둔 '투명'(m.alpha)이 먼저, 예전 그림은 미리보기로
   const av = isAvMedia(m), kindWord = m.type === 'audio' ? '소리' : '영상';
   const twiceHint = av ? (r === 'video' ? (m.type === 'audio' ? '두 번 누르면 재생 막대 자리에 소리로 들어가요' : '두 번 누르면 영상 클립으로 들어가요') : '영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요') : r === 'cut' ? (quickPlace() ? '누르면 컷으로 놓여요' : '두 번 누르면 컷으로 놓여요') : r === 'video' ? '두 번 누르면 장면으로 들어가요' : r === 'batch' ? '두 번 누르면 이미지 작업실에서 열어요' : '두 번 누르면 레이어로 올라가요';
   return h('button.media' + (on ? '.on' : ''), {
-    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${av ? `${kindWord} ${durText(m.dur)}${m.w ? ` · ${m.w} × ${m.h}` : ''}` : `${m.w} × ${m.h}`}` + (m.meta ? '\nNAI 정보가 들어 있어요' : '') + (used ? '\n그림판·컷·장면에서 쓰는 중이에요' : '') + (isA ? '\n배경이 투명한 그림이라 컷 위에 놓으면 그 컷에 겹쳐져요' : '') + `\n${twiceHint}. F2 이름 바꾸기, Delete 보관함에서 빼기`,
+    draggable: 'true', 'data-id': m.id, 'aria-pressed': String(on), title: `${m.name}\n${av ? `${kindWord} ${durText(m.dur)}${m.w ? ` · ${m.w} × ${m.h}` : ''}` : `${m.w} × ${m.h}`}` + (m.meta ? '\nNAI 정보가 들어 있어요' : '') + (used ? '\n그림판·컷·장면에서 쓰는 중이에요' : '') + (ed ? '\n이미지 작업실 그림판에서 고쳤어요 (흰칠 등). 보관함의 원래 그림에는 고친 것이 없어요' : '') + (isA ? '\n배경이 투명한 그림이라 컷 위에 놓으면 그 컷에 겹쳐져요' : '') + `\n${twiceHint}. F2 이름 바꾸기, Delete 보관함에서 빼기`,
     onclick: e => {
       const twice = lastClick.id === m.id && Date.now() - lastClick.t < 450, mod = e.shiftKey || e.ctrlKey || e.metaKey; lastClick = { id: m.id, t: Date.now() }; lastFold = m.folder || null;
       if (twice && !mod) { lastClick = { id: null, t: 0 }; if (!quickPlace()) place([m.id]); return; }   // 세 번째 누르기는 새로 세요
@@ -251,7 +253,7 @@ function mediaEl(m, siblings) {
     },
   }, h('span.media-pic', null, h('img', { src: state.thumbs.get(m.id) || '', alt: '', loading: 'lazy' }),
     no && h('span.media-order', { 'aria-label': `${no}번째로 고름` }, String(no)),
-    h('span.media-tags', null, av && tag(`${kindWord} ${durText(m.dur)}`, 'av', `${kindWord} 파일이에요. 영상 작업실에서 써요`), used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), !av && isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
+    h('span.media-tags', null, av && tag(`${kindWord} ${durText(m.dur)}`, 'av', `${kindWord} 파일이에요. 영상 작업실에서 써요`), used && tag('사용 중', 'used', '그림판·컷·장면에서 쓰는 그림이에요'), ed && tag('그림판에서 고침', 'edited', '이미지 작업실 그림판에서 고친 그림이에요. 컷에 놓거나 일괄 처리할 때 고친 대로 쓸 수 있어요'), !av && isA && tag('투명', 'alpha', '배경이 투명한 그림이에요. 그림이 든 컷 위에 놓으면 그 컷에 겹쳐져요'))),
   m.meta && h('span.media-meta', { 'aria-label': 'NAI 정보 있음' }), h('span.media-name', null, m.name));
 }
 const grid = list => { if (HIT) list = list.filter(m => HIT.has(m.id)); return list.length ? h('div.media-grid', null, list.map(m => mediaEl(m, list))) : null; };
@@ -325,15 +327,18 @@ function hitSet() {
 // 보관함에 지금 보이는 그림 (찾는 중이면 찾은 것만, 보이는 차례대로)
 const shownNow = (fid = null) => { const L = shown(fid); return finding() ? L.filter(m => (HIT || hitSet()).has(m.id)) : L; };
 const setQ = o => { Object.assign(Q, o); shutF.clear(); emit(); };
-// 보관함에서 그림들을 찾아 보여 줘요 (같은 그림 알림): 찾기·거르기를 풀고, 든 폴더를 펴고, 골라 두고 첫 그림으로 가서 잠깐 반짝여요
-export function showMedia(ids) {
+// 보관함에서 그림들을 찾아 보여 줘요 (같은 그림 알림): 찾기에 가려졌으면 찾기를 풀고, 든 폴더를 펴고, 골라 두고 첫 그림으로 가서 잠깐 반짝여요.
+// pick = false(그림을 열거나 놓을 때)면 보관함이 보일 때 반짝이기만 해요: 골라 둔 그림·찾기·접은 폴더·왼쪽 판은 그대로예요 (검수 21번)
+export function showMedia(ids, { pick = true } = {}) {
   const ms = ids.map(mediaOf).filter(m => m && !m.hidden); if (!ms.length) return;
-  if (finding()) clearFind();
-  for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) closed.delete(f.id);
-  picked.clear(); ms.forEach(m => picked.add(m.id)); anchor = ms[0].id; lastFold = ms[0].folder || null; emit();
   const vis = () => { const el = document.querySelector('.bin-panel'); return !!(el && el.offsetParent); };
-  if (!vis()) { const t = document.querySelector('.zone-tab[data-panel="media"]'); if (t) t.click(); }
-  setTimeout(() => { const at = id => document.querySelector(`.bin-panel .media[data-id="${id}"]`), first = at(ms[0].id); if (!first) return; first.scrollIntoView({ block: 'nearest' }); for (const m of ms) { const e = at(m.id); if (e) { e.classList.remove('dup-flash'); void e.offsetWidth; e.classList.add('dup-flash'); } } }, 120);
+  if (pick) {
+    if (finding()) { const H = hitSet(); if (ms.some(m => !H.has(m.id))) clearFind(); }   // 찾은 것 안에 다 보이면 찾기는 그대로
+    for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) closed.delete(f.id);
+    picked.clear(); ms.forEach(m => picked.add(m.id)); anchor = ms[0].id; lastFold = ms[0].folder || null; emit();
+    if (!vis()) { const t = document.querySelector('.zone-tab[data-panel="media"]'); if (t) t.click(); }
+  } else if (!vis()) return;
+  setTimeout(() => { const at = id => document.querySelector(`.bin-panel .media[data-id="${id}"]`), first = ms.map(m => at(m.id)).find(Boolean); if (!first) return; if (pick) first.scrollIntoView({ block: 'nearest' }); for (const m of ms) { const e = at(m.id); if (e) { e.classList.remove('dup-flash'); void e.offsetWidth; e.classList.add('dup-flash'); } } }, 120);
 }
 export function clearFind() { Object.assign(Q, Q0); shutF.clear(); emit(); const i = document.querySelector('.bin-find input'); if (i) i.value = ''; }
 // 적는 동안에는 보관함 전체를 다시 그리지 않고 찾기 칸만 두고 나머지를 바꿔요 (잠깐 쉬었다가: 그림이 수천 장이어도 글자가 밀리지 않게)
@@ -343,7 +348,7 @@ function refind0() {
   const el = document.querySelector('.bin-panel'), tree = el && el.querySelector('.bin-tree'), at = el && el.querySelector('.bin-find'); if (!tree || !at) return;
   const inp = at.querySelector('input'); if (inp && inp.value !== Q.text) inp.value = Q.text;   // 적는 사이 작업을 바꾸면 찾기가 풀리니 칸도 비워요
   [...picked].forEach(id => { if (!state.project.media.some(m => m.id === id && !m.hidden)) picked.delete(id); });
-  USED = usedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
+  USED = usedIds(); EDITED = editedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
   const all = mediaIn(null), foot = el.querySelector('.bin-foot');
   el.querySelectorAll('.bin-hits').forEach(x => x.remove()); at.after(...[hitsRow(all.length)].filter(Boolean));
   tree.replaceWith(treeEl()); if (foot) foot.remove(); if (all.length) el.append(footEl());
@@ -388,7 +393,7 @@ function findRow(n) {
 function hitsRow(n) {
   if (!finding()) return null;
   const k = HIT ? HIT.size : 0, left = Q.text.trim() ? promptsLeft() : 0, what = [Q.nai && 'NAI 정보 있음', Q.use === 'used' && '사용 중', Q.use === 'unused' && '안 쓰는 그림'].filter(Boolean);
-  return h('div.bin-hits', { role: 'status', style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:11px;color:var(--faint)' },
+  return h('div.bin-hits', { role: 'status', style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:calc(11px*var(--fs,1));color:var(--faint)' },
     h('span', { style: 'flex:1;min-width:0;line-height:1.35' }, `${n}장 가운데 ${k}장` + (what.length ? ' · ' + what.join(' · ') : '') + (left ? ` · 프롬프트를 읽는 중 (${left}장 남음)` : '')),
     k ? h('button.btn.small', { title: '찾은 그림을 모두 골라요 (Ctrl+A). Enter로 지금 작업실에 놓아요', onclick: () => run('bin.pickAll') }, '모두 고르기') : null,
     h('button.icon-btn.small', { title: '찾기·거르기 풀기', 'aria-label': '찾기·거르기 풀기', onclick: clearFind }, icon('close', 12)));
@@ -418,7 +423,7 @@ function treeEl() {
 let lastBase = '';
 const promptCount = () => state.project.media.reduce((a, m) => a + (m.prompt ? 1 : 0), 0);
 // 보관함에 안 보이는 그림(붓질·흰칠로 생긴 것)은 빼고 봐요: 붓질할 때마다 보관함 목록 전체를 다시 그리지 않게 (그림이 천 장이면 그것만으로 손이 밀려요)
-const baseKey = () => { const p = state.project, vis = p.media.filter(m => !m.hidden), vs = new Set(vis.map(m => m.id)); return JSON.stringify([p.id, room(), settings.get('binClick') || '', vis.map(m => [m.id, m.name, m.folder || 0, m.meta ? 1 : 0]), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], vis.reduce((a, m) => a + (state.thumbs.has(m.id) ? 1 : 0), 0), [...usedIds()].filter(id => vs.has(id)), finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
+const baseKey = () => { const p = state.project, vis = p.media.filter(m => !m.hidden), vs = new Set(vis.map(m => m.id)); return JSON.stringify([p.id, room(), settings.get('binClick') || '', vis.map(m => [m.id, m.name, m.folder || 0, m.meta ? 1 : 0]), folders().map(f => [f.id, f.name, f.parent || 0]), [...closed], vis.reduce((a, m) => a + (state.thumbs.has(m.id) ? 1 : 0), 0), [...usedIds()].filter(id => vs.has(id)), [...editedIds()], finding() ? [Q, [...shutF], Q.text.trim() ? [promptCount(), promptsLeft() > 0] : 0] : 0]); };
 // 찾기 칸에 초점이 있는 동안에는 패널 틀이 보관함을 다시 그리지 않아요 (적던 칸이 사라지지 않게). 그사이 그림이 들어오거나 빠지거나
 // 뒤에서 프롬프트가 더 적히면 찾기 칸은 두고 나머지만 그 자리에서 다시 맞춰요
 onChange(() => { const a = document.activeElement, el = a && a.closest && a.closest('.bin-find') && a.closest('.bin-panel'); if (el && state.project && el.binBase !== baseKey()) refind(); });
@@ -441,7 +446,7 @@ export const binPanel = {
   render(el) {
     const p = state.project, all = mediaIn(null);
     [...picked].forEach(id => { if (!p.media.some(m => m.id === id && !m.hidden)) picked.delete(id); });
-    USED = usedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
+    USED = usedIds(); EDITED = editedIds(); HIT = hitSet(); ORDER = new Map(picked.size > 1 ? [...picked].map((id, i) => [id, i + 1]) : []);
     const bar = h('div.bin-bar', { style: 'flex-wrap:wrap' },
       h('button.icon-btn', { title: '파일 넣기 (그림·영상·소리)', 'aria-label': '그림 넣기', onclick: () => pick(false) }, icon('imagePlus')),
       h('button.icon-btn', { title: '폴더째 넣기 (하위 폴더까지 그대로)', 'aria-label': '폴더째 넣기', onclick: () => pick(true) }, icon('folderIn')),

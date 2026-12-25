@@ -26,7 +26,7 @@
   --raise: #FFFFFF; --hover: #E6E7EA;
   --line: #D9DBDF; --edge: #C9CCD1;
   --text: #1E2023; --dim: #4B5058; --faint: #6A7079;
-  --potato: #B6781F; --potato-hi: #8F5D14; --potato-dk: #8F5D14; --potato-ink: #FFFFFF;
+  --potato: #8F5D14; --potato-hi: #7A4F10; --potato-dk: #7A4F10; --potato-ink: #FFFFFF;   /* 흰 글자와 대비 5.6:1 (주 단추·고른 도구) */
   --pick: #2F6FD6; --bad: #C44A38;
   --sel: #F4E8CE; --sel2: #F8F0DE;
   color-scheme: light;
@@ -50,7 +50,31 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .proj-btn:hover { background: var(--raise); color: var(--text); }
 .proj-name { width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 
-/* 작업실 바꾸기 (맨 위 가운데) */
+/* 작업실 바꾸기 (맨 위 가운데): 양쪽 칸을 같은 너비로 나눠 묶음이 작업실을 바꿔도 창 한가운데에 남아요 (검수 76) */
+.top { display: grid; grid-template-columns: 1fr auto 1fr; }
+.top-side { display: flex; align-items: center; gap: 4px; min-width: auto; height: 100%; }
+/* 좁은 창·큰 글씨(검수 75·76): 메뉴 이름은 꺾지 않아요. 모자라면 작업 이름(…로 줄임)과 '명령 찾기' 글자가 먼저 줄고,
+   그래도 모자랄 때만 한쪽 칸이 넓어지며 묶음이 조금 밀려요 (칸의 가장 작은 너비 = 줄지 않는 것들의 너비) */
+.mb-item { white-space: nowrap; }
+.top-side > .proj-btn { display: grid; grid-template-columns: minmax(0, max-content) auto; flex: 0 1 auto; min-width: 5.5em; }
+.top-side > .pal-chip { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content); flex: 0 1 190px; width: auto; }
+.pal-chip > .grow, .pal-chip > kbd { overflow: hidden; text-overflow: ellipsis; }
+.switch-item { white-space: nowrap; }
+/* 좁은 창: 사이를 줄여 한 줄에. 글씨 '아주 크게'여도 위쪽 줄만은 조금 덜 키워요 (메뉴·설정 단추가 창 밖으로 밀리지 않게) */
+@media (max-width: 1100px) { .mb-item { padding: 0 6px; } .switch-item { padding: 0 10px; } .top-chip { padding: 0 7px; } .top-side > .proj-btn { min-width: 3em; } :root[data-fs="1.3"] .top { --fs: 1.15; } }
+@media (max-width: 960px) { .top { gap: 2px; padding: 0 6px; } .brand { margin-right: 2px; } .pal-chip > kbd { display: none; } :root[data-fs] .top { --fs: 1; } }
+/* 그래도 모자라면 (ui/topfit.js가 실제 자리를 재서 단계를 정해요, 단계는 쌓여요): 묶음은 한가운데, 설정 단추는 창 안에 (검수 76) */
+.top[data-fit~="1"] .top-side > .pal-chip { grid-template-columns: auto minmax(0, 1fr); } .top[data-fit~="1"] .pal-chip > kbd { display: none; }
+.top[data-fit~="2"] .top-side > .proj-btn { min-width: 3em; }
+.top[data-fit~="3"] .top-side > .proj-btn { display: none; }
+/* 4·5: 좁은 창의 규칙(위 1100·960)과 같은 것을 더 넓은 창에서도 (창 폭이 1100을 넘는 순간 갑자기 달라지지 않게) */
+:root[data-fs="1.3"] .top[data-fit~="4"] { --fs: 1.15; } :root[data-fs="1.15"] .top[data-fit~="4"], :root[data-fs] .top[data-fit~="5"] { --fs: 1; }
+.top[data-fit~="4"] .mb-item { padding: 0 6px; } .top[data-fit~="4"] .switch-item { padding: 0 10px; } .top[data-fit~="4"] .top-chip { padding: 0 7px; }
+.top[data-fit~="5"] { gap: 2px; padding-left: 6px; } .top[data-fit~="5"]:not(:has(.win-btn)) { padding-right: 6px; } .top[data-fit~="5"] .brand { margin-right: 2px; }
+.top[data-fit~="6"] .top-side > .pal-chip { grid-template-columns: auto; flex: none; }
+.top[data-fit~="6"] .pal-chip > .grow { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* 돋보기만. 읽어 주는 이름 '명령 찾기'는 남아요 */
+.top[data-fit~="7"] { padding-left: 4px; } .top[data-fit~="7"]:not(:has(.win-btn)) { padding-right: 4px; } .top[data-fit~="7"] .brand { margin-right: 0; }
+.top[data-fit~="7"] .mb-item { padding: 0 4px; } .top[data-fit~="7"] .switch-item { padding: 0 7px; } .top[data-fit~="7"] .top-chip { padding: 0 6px; }
 .room-switch { display: flex; position: relative; gap: 2px; margin: 0; padding: 3px; background: var(--app); border: 1px solid var(--line); border-radius: var(--r2); }
 .sw-pill { position: absolute; left: 0; top: 3px; bottom: 3px; width: 0; border-radius: 6px; background: var(--potato); transition: transform 160ms var(--ease), width 160ms var(--ease); }
 .switch-item { position: relative; z-index: 1; height: 26px; padding: 0 16px; border-radius: 6px; color: var(--dim); font-size: 13px; transition: color 80ms var(--ease); }
@@ -130,7 +154,15 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 :root[data-theme="light"] .tool { color: var(--dim); }
 .tool:hover { background: var(--raise); color: var(--text); }
 .tool.on, .tool.on:hover { background: var(--potato); color: var(--potato-ink); }
+:root[data-theme="light"] .tool.on { color: var(--potato-ink); }   /* 밝은 화면의 '.tool' 글자색보다 앞서게: 고른 도구는 짙은 금색에 흰 그림 (5.6:1) */
 .tool-sep { width: 22px; height: 1px; margin: 4px 0; background: var(--line); }
+/* 도구 단추에 이름도 보이기 (설정 › 화면, 검수 75): 그림만 있던 도구 단추 옆에 이름을 적어요 (마우스를 올리지 않아도 보이게) */
+:root[data-names] .tools { width: auto; align-items: stretch; padding: 8px 6px; }
+:root[data-names] .tools > :not(.tool) { align-self: center; }
+:root[data-names] .tool { width: auto; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 10px 0 8px; }
+:root[data-names] .tool > svg { flex: none; }
+:root[data-names] .tool::after { content: attr(aria-label); font-size: calc(12px * var(--fs, 1)); white-space: nowrap; }
+:root[data-names] .tool[data-tip]::after { content: attr(data-tip); }
 .doc-tabs { height: 34px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .doc-tab { color: var(--faint); font-size: 12px; border-right: 1px solid var(--line); }
 .doc-tab.on { background: var(--app); color: var(--text); box-shadow: inset 0 2px 0 var(--potato); }
@@ -367,17 +399,18 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .mvk-main { display: grid; grid-template-columns: 128px minmax(0, 1fr) 300px; gap: 10px; align-items: start; }
 .mvk-tabs { display: flex; flex-direction: column; gap: 1px; max-height: min(58vh, 620px); overflow: auto; }
 .mvk-tab { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 8px; border: 0; border-radius: var(--r); background: none; color: var(--dim); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.mvk-tab:hover { background: var(--hover); color: var(--text); } .mvk-tab.on { background: var(--sel); color: var(--text); } .mvk-tab small { color: var(--faint); font-size: 10px; } .mvk-tab.none { opacity: .55; } .mvk-tab.sep { margin-top: 7px; }
+.mvk-tab:hover { background: var(--hover); color: var(--text); } .mvk-tab.on { background: var(--sel); color: var(--text); } .mvk-tab small { color: var(--faint); font-size: 11px; } .mvk-tab.none small { opacity: .7; } .mvk-tab.sep { margin-top: 7px; }
 .mvk-list { display: grid; gap: 6px; align-content: start; height: min(58vh, 620px); min-height: 200px; overflow: auto; padding: 2px; }   /* 칸을 바꿔도 창 크기가 그대로 */
 .mvk .vid-trg { max-height: none; overflow: visible; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); } .mvk .vid-pre { max-width: none; margin-top: 0; }
 .mvk-cell { position: relative; display: grid; min-width: 0; } .mvk-cell canvas { width: auto; height: auto; max-width: 100%; max-height: 190px; }
 .mvk-star { position: absolute; top: 5px; right: 5px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; line-height: 22px; cursor: pointer; opacity: .6; }
 .mvk-star[aria-pressed="true"] { color: #ffd24d; opacity: 1; } .mvk-cell:hover .mvk-star, .mvk-star:focus-visible { opacity: 1; }
-.mvk-kind { display: none; position: absolute; top: 5px; left: 5px; padding: 0 5px; border-radius: 3px; background: rgba(0,0,0,.62); color: #fff; font-size: 10px; font-style: normal; line-height: 16px; pointer-events: none; } .mvk-list.mixed .mvk-kind { display: block; }
+.mvk-kind { display: none; position: absolute; top: 5px; left: 5px; padding: 0 5px; border-radius: 3px; background: rgba(0,0,0,.62); color: #fff; font-size: 11px; font-style: normal; line-height: 16px; pointer-events: none; } .mvk-list.mixed .mvk-kind, .mvk-grid.mixed .mvk-kind { display: block; }
 .mvk-sec { font-size: 12px; font-weight: 600; color: var(--dim); margin: 4px 0 0; } .mvk-empty { color: var(--faint); padding: 24px 6px; line-height: 1.7; }
 .mvk-side { display: grid; gap: 6px; align-content: start; } .mvk-side .vid-trbig { max-width: 100%; max-height: 300px; justify-self: center; } .mvk-side select.text { flex: 1; min-width: 0; } .mvk-name { font-size: 13px; } .mvk-where { color: var(--faint); font-size: 11px; }
 @media (max-width: 960px) { .mvk-main { grid-template-columns: 110px minmax(0, 1fr); } .mvk-side { grid-column: 1 / -1; grid-row: 1; } .mvk-side .vid-trbig { max-width: 260px; } }
 /* 같은 그림 알림: 보관함에 이미 있던 그림을 잠깐 반짝여요 */
-.media.dup-flash { animation: pote-dup .7s var(--ease, ease) 3; }
-@keyframes pote-dup { 50% { box-shadow: inset 0 0 0 3px var(--potato); } }
-[data-calm] .media.dup-flash { animation: none; }
+.media.dup-flash::after { content: ''; position: absolute; inset: 0; border-radius: var(--r); box-shadow: inset 0 0 0 3px var(--potato); opacity: 0; pointer-events: none; animation: pote-dup .36s var(--ease, ease) 1; }   /* 한 번만 짧게 (검수 72번: 테두리를 흐리게 나타났다 사라지게, 그림자 색은 움직이지 않아요) */
+@keyframes pote-dup { 35% { opacity: 1; } }
+[data-calm] .media.dup-flash::after { animation: none; }
+.media-tag.edited { background: rgba(176, 92, 18, .92); }   /* 그림판에서 고친 그림 (검수 1번) */

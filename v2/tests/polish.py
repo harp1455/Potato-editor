@@ -110,7 +110,7 @@ def s5(pw):   # 없는 기능 안내: 뺀 기능은 사용법·설정·캐릭터
     H = P(page, TXT); heads = [t for t, _ in H]; allt = '\n'.join(t + '\n' + b for t, b in H)
     ok(not [t for t in heads if '직접 가르치기' in t or 'Training' in t], '사용법에 뺀 기능(흰칠 모델 가르치기·Training Studio) 장이 없어요', heads)
     ok('캐릭터 작업실' not in heads, '실험실에서 캐릭터를 끄면 사용법에 캐릭터 작업실 장이 없어요')
-    # '내 검열 모델' 칸 자체는 남은 기능이라 사용법(AI 도구)에 넣는 법이 있어요. 뺀 '직접 가르치기' 장의 글(결과 파일 이름)만 없어야 해요
+    # '내 흰칠 모델' 칸 자체는 남은 기능이라 사용법(AI 도구)에 넣는 법이 있어요. 뺀 '직접 가르치기' 장의 글(결과 파일 이름)만 없어야 해요
     for bad in ['내-찾기-모델.onnx', '정답 고치기', '학습 데이터', '그동안 그 영상의 소리는 꺼져요', '얹은 영상의 소리는 아직', '16가지\'(예능']: ok(bad not in allt, f"사용법에 '{bad}'이(가) 없어요", [l for l in allt.split('\n') if bad in l][:2])
     n = P(page, "__potato.video.TPRE.length"); ok(f'빠른 꾸미기 {n}가지' in allt, f'빠른 꾸미기 {n}가지로 적혀 있어요')
     ok(P(page, "__potato.cmdTitle ? __potato.cmdTitle('video.addStyled') : [...__potato.cmds()].find(c => c.id === 'video.addStyled').title") == f'꾸민 글자 얹기… (빠른 꾸미기 {n}가지)', '명령 이름도 같은 수예요')
@@ -118,7 +118,7 @@ def s5(pw):   # 없는 기능 안내: 뺀 기능은 사용법·설정·캐릭터
     P(page, "__potato.run('app.settings')"); page.wait_for_selector('.dlg'); page.click('.dlg >> text=실험실'); page.wait_for_timeout(150); lab = page.locator('.dlg').inner_text()
     ok('말소리를 받아 적고' not in lab and '박힌 자막' in lab, '영상 자막 번역 설명이 맞아요 (박힌 자막을 읽어요)')
     page.locator('.dlg button, .dlg [role=tab]').filter(has_text='AI 팩').first.click(); page.wait_for_timeout(200); ai = page.locator('.dlg').inner_text()
-    ok('내 검열 모델' in ai and '사용법의' not in ai, '내 검열 모델 칸은 그대로 두고 없는 안내만 빠졌어요'); ok('내 리깅 모델' not in ai, '캐릭터를 끄면 내 리깅 모델 칸이 없어요')
+    ok('내 흰칠 모델' in ai and '사용법의' not in ai, '내 흰칠 모델 칸은 그대로 두고 없는 안내만 빠졌어요'); ok('내 리깅 모델' not in ai, '캐릭터를 끄면 내 리깅 모델 칸이 없어요')
     done(br, page)
 
     br, page = start(pw, lab='{ character: true }'); P(page, PIC, [400, 600]); page.wait_for_timeout(200)

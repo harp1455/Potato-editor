@@ -96,7 +96,7 @@ export async function addOverClip(f) {
     const T = C.total(s), t0 = +(C.V.t >= T - 0.05 ? 0 : C.V.t).toFixed(2);
     const o = { id: uid('o'), clip: id, name: f.name, from: 0, cd: D, vw: v.videoWidth, vh: v.videoHeight, t0, dur: +Math.min(D, Math.max(0.5, T - t0)).toFixed(2), x: 50, y: 50, size: 40, opacity: 1 };
     (s.overs || (s.overs = [])).push(o); C.V.focus = { k: 'over', id: o.id }; ovOf(o); commit('영상 얹기');
-    b.done(`영상 '${f.name}'을 장면 위에 얹었어요 (${D.toFixed(1)}초). 미리보기에서 끌어 옮기고 모서리로 크기를 바꿔요. 영상의 소리도 같이 나와요 (레이어 줄의 스피커 단추로 꺼요).`); return o;
+    b.done(`영상 '${f.name}' 파일을 장면 위에 얹었어요 (${D.toFixed(1)}초). 미리 보기에서 끌어 옮기고 모서리로 크기를 바꿔요. 영상의 소리도 같이 나와요 (레이어 줄의 스피커 단추로 꺼요).`); return o;
   } catch (e) { b.done(e.message || '영상을 얹지 못했어요.', 'err'); return null; }
   finally { URL.revokeObjectURL(url); }
 }
@@ -107,10 +107,10 @@ export function overRows(U, s, o) {
   if (o.text != null) return [];
   const m = o.mask || null, what = o.clip ? '얹는 영상' : '얹는 그림', setM = (k, v) => { o.mask = { ...(o.mask || {}), [k]: v }; commit(what + ' 가리기'); };
   return [
-    ...(o.clip ? [h('div.field-row', null, U.num('영상의', +(o.from || 0).toFixed(2), 0.1, 0, v => { o.from = +clamp(v, 0, Math.max(0, (o.cd || 36000) - 0.05)).toFixed(3); commit('얹는 영상 시작 자리'); }, '초부터', '얹는 영상의 몇 초부터 쓸지'),
+    ...(o.clip ? [h('div.field-row', null, U.num('앞 자르기', +(o.from || 0).toFixed(2), 0.1, 0, v => { o.from = +clamp(v, 0, Math.max(0, (o.cd || 36000) - 0.05)).toFixed(3); commit('얹는 영상 시작 자리'); }, '초', '앞 자르기 (얹는 영상의 몇 초부터 쓸지)'),   // '초부터'는 단위 칸을 넘쳐 옆 글자를 덮어요 (검수 80). 아래 '시간'의 '시작'(언제 나타날지)과 헷갈리지 않게 다른 이름
         U.tick('짧으면 되풀이', o.loop, v => { if (v) o.loop = true; else delete o.loop; commit('얹는 영상 되풀이'); }, '얹은 시간이 영상보다 길면 처음부터 다시 틀어요 (먼지·빛 같은 무늬 영상에 좋아요)')),
       h('div.btn-row', null, U.btn('영상 길이에 맞추기', () => { o.dur = +Math.max(0.1, (o.cd || 1) - (o.from || 0)).toFixed(2); commit('얹는 영상 길이'); }, '영상이 한 번 끝나는 길이로 맞춰요')),
-      h('p.panel-note', null, `영상 '${o.name || ''}' (전체 ${(o.cd || 0).toFixed(1)}초). 얹은 영상의 소리는 나오지 않아요. 영상보다 길게 두면 마지막 화면에 머물러요.`)] : []),
+      h('p.panel-note', null, `영상 '${o.name || ''}' (전체 ${(o.cd || 0).toFixed(1)}초). 얹은 영상의 소리도 같이 나와요 (레이어 줄의 스피커 단추로 꺼요). 영상보다 길게 두면 마지막 화면에 머물러요.`)] : []),
     U.pickOne('섞는 법', o.blend || '', OBLEND, v => { if (v) o.blend = v; else delete o.blend; commit(what + ' 섞는 법'); }),
     o.blend ? h('p.panel-note', null, '검은 바탕의 빛·먼지·불꽃은 스크린이나 더하기, 흰 바탕의 종이·얼룩은 곱하기가 잘 어울려요.') : null,
     U.pickOne('가리기', (m && m.k) || '', MASKS, v => { if (v) o.mask = { ...(o.mask || {}), k: v }; else delete o.mask; commit(what + ' 가리기'); }),

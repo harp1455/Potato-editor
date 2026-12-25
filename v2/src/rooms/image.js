@@ -4,10 +4,12 @@ import { TEXT_STYLES, SFX_PRESETS, textLayout, drawLettering, glyphPieces } from
 import { FONTS, addFontFile, loadLocalFonts, localFonts, loadProjectFonts } from './cut.js';
 import { openFontStore, myFontGroups, isMyFont, storeOption, STORE_OPT } from '../ui/fontstore.js';
 import { h, icon, clamp, drag, fmtKeys } from '../ui/dom.js';
+import { foldText } from '../ui/dom.js';
 import { state, commit, emit, onChange, tick, canvasOf, layerOf, newCanvas, addLayer, addMedia, addMediaFast, uid, ensureBitmap, dropBitmap, history, jump, heldSay, heldWhat, setRoomUndo, mediaBlob, canRedo, redo, folderById, folderPath, folderDesc, pendRec, stamp, marked, putCanvas, keepFuture, wholeStep, wholeMove, areasOf, awayText, setFutureBusy } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { importItems } from '../core/library.js';
-import { fromDrop, fromPicker, isImage, isAvFile, clearStealth, download, saveFiles } from '../core/files.js';
+import { fromDrop, fromPicker, isImage, isAvFile, clearStealth, download, saveFiles, hasMeta, appApi } from '../core/files.js';
+import { logErr } from '../core/errlog.js';
 import { sel, selFor, selRect, selEllipse, selPoly, selWand, selMagic, selNone, selAll, selInvert, selGrow, selBounds, selUndo, selRedo, selUndoAt, selRedoAt, selSoft, selShift } from '../core/select.js';
 import { addCmd, run, keyName, keysOf, baseKey, cmds, roomOf, cmd, canRun } from '../core/cmd.js';
 import { CURVE0, curveAt, advOn, advRun, advCached, keyOf as advKey, preKey, cmOn, cubeWait, glMax, tidyAdv, CM_KEYS } from './adjfx.js';
@@ -18,7 +20,7 @@ export * as save from './imgsave.js';   // 시험용: __potato.image.save
 import { isChanged, unsavedChip, saveCanvases, saveChanged, saveDialog, watchSaves } from './imgsave.js';
 import { psdTake, psdRow, psdCmds } from './imgpsd.js';   // PSD 열기·PSD로 내보내기
 import { fitBake, fitField } from './imgfit.js';   // 용량 맞추기
-import { fitTail, WEBP_MAX } from '../core/fitsize.js';
+import { fitTail, fitMax, WEBP_MAX, tooBig } from '../core/fitsize.js';
 export * as psd from './imgpsd.js';   // 시험용: __potato.image.psd
 import { isEl, elHasText, elToPic, EL_PIC, seeThru, drawElLive, drawTail, tailDown, editEl, reEl, flipEl, addBubble, addShape, bubbleMenu, sfxMenu, shapeMenu, frameMenu, insertMenu, menuXY, toCutPage, aiTextLayers, txLayers } from './imgels.js';
 import { toast, showMenu, confirmBox, dialog, busy, askText } from '../ui/overlay.js';
@@ -537,17 +539,46 @@ async function importList0(items, { toCanvas = false, asNew = false, lib = false
   if (!items.length) { toast('그림 파일(PNG, JPG, WebP 등)만 넣을 수 있어요.', 'err'); return; }
   if (!toCanvas || !canvasOf()) keepRedo(state.project.activeCanvas);   // 새 탭·보관함에만 넣으면 지금 그림판은 그대로라 다시 하기도 남겨요 (보관함에 그림이 들어가기 전에)
   const b = items.length > 3 ? busy(`그림을 여는 중이에요. 0 / ${items.length}`) : null;
-  const { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)), lib ? 'skip' : 'reuse');   // 보관함에 이미 있는 그림: 보관함에만 넣을 때는 물어서 건너뛰고, 열 때는 그 그림으로 열어요
+  let { made, failed } = await importItems(items, null, b && ((i, n) => b.set(`그림을 여는 중이에요. ${i} / ${n}`)), lib ? 'skip' : 'reuse');   // 보관함에 이미 있는 그림: 보관함에만 넣을 때는 물어서 건너뛰고, 열 때는 그 그림으로 열어요
   if (b) b.done('');
-  failed.forEach(n => toast(`'${n}'은 열 수 없는 그림이에요.`, 'err'));
+  if (failed.length) toast(`'${failed[0]}'${failed.length > 1 ? ` 등 ${failed.length}개` : ''} 파일은 그림 파일이 아니거나 망가져서 열 수 없어요. 다른 파일을 골라 주세요.`, 'err');
   if (!made.length) return;
+  if (!lib && made.some(m => tooBig(m.w, m.h))) { const n0 = made.length; made = await bigOpen(made); if (!made.length) { commit(n0 > 1 ? `그림 ${n0}장 넣기` : '그림 넣기'); return; } }   // 너무 큰 그림은 줄여서 열지 물어요 (열지 않은 그림도 보관함에는 있어요)
   const label = made.length > 1 ? `그림 ${made.length}장 넣기` : '그림 넣기';
-  if (lib) { commit(label); toast(made.length > 1 ? `그림 ${made.length}장을 보관함에 넣었어요.` : `'${made[0].name}'을 보관함에 넣었어요.`); return; }
-  if (asNew || !canvasOf()) return openTabs(made, made.length > 1 ? `그림 ${made.length}장 열기` : '그림 열기');
+  if (lib) { commit(label); toast(made.length > 1 ? `그림 ${made.length}장을 보관함에 넣었어요.` : `'${made[0].name}' 그림을 보관함에 넣었어요.`); return; }
+  if (asNew || !canvasOf()) {   // 같은 그림이 벌써 그림판으로 열려 있으면 탭을 또 만들지 않고 그 그림판으로 가요 (검수 52번)
+    const P = state.project, open = new Map(made.map(m => [m.id, P.canvases.find(c => c.src === m.id)]).filter(x => x[1])), fresh = made.filter(m => !open.has(m.id));
+    if (fresh.length) openTabs(fresh, fresh.length > 1 ? `그림 ${fresh.length}장 열기` : '그림 열기'); else showCanvas([...open.values()][0].id);
+    if (open.size) toast(open.size > 1 ? `그림판으로 열려 있는 그림 ${open.size}장은 새로 열지 않았어요. 위쪽 탭에서 골라요.` : `'${[...open.values()][0].name}' 그림판이 이미 열려 있어서 ${fresh.length ? '새로 열지 않았어요. 위쪽 탭에서 골라요.' : '그 그림판으로 갔어요.'}`);
+    return;
+  }
   if (toCanvas) return putLayers(made, label);
   commit(label);
 }
 const mediaById = id => state.project.media.find(m => m.id === id && m.type !== 'video' && m.type !== 'audio');   // 보관함의 영상·소리 파일은 그림판에 못 올려요
+// 너무 큰 그림(브라우저가 그릴 수 있는 크기를 넘는 것): 열면 보이기는 해도 붓이 먹지 않고 저장·내보내기도 안 돼요. 열기 전에 줄여서 열지 물어요.
+// 줄이면 긴 쪽 32767px, 넓이 1억 4천4백만 화소(12000 × 12000) 안으로 줄인 새 그림('… (줄임)')을 보관함에 넣어 그것으로 열어요. 원래 그림은 보관함에 그대로예요
+const BIG_OK = 144e6, bigK = m => Math.min(1, Math.sqrt(BIG_OK / (m.w * m.h)), 32767 / Math.max(m.w, m.h));
+async function bigOpen(ms) {
+  const big = ms.filter(m => tooBig(m.w, m.h)), f = big[0], k = bigK(f), w = Math.max(1, Math.round(f.w * k)), hh = Math.max(1, Math.round(f.h * k));
+  const v = await new Promise(res => { let out = null; dialog({ title: '너무 큰 그림이에요', onClose: () => res(out), body: h('p.dlg-text', null, `${big.length > 1 ? `너무 큰 그림이 ${big.length}장 있어요 ('${f.name}' 등). 이렇게 큰 그림은` : `'${f.name}' 그림(${f.w} × ${f.h})은 너무 커서`} 이 앱에서 고치거나 저장할 수 없어요 (붓이 먹지 않고, 내보내기도 안 돼요). 줄여서 열까요? 줄이면 ${big.length > 1 ? '첫 그림은 ' : ''}${w} × ${hh} 크기가 되고, 원래 그림은 보관함에 그대로 남아요.`),
+    buttons: [{ label: '열지 않기' }, { label: '그대로 열기 (보기만)', run: () => { out = 'as'; } }, { label: '줄여서 열기', primary: true, run: () => { out = 'small'; } }] }); });
+  if (v === 'as') return ms;
+  if (v !== 'small') { toast(big.length > 1 ? `너무 큰 그림 ${big.length}장은 열지 않았어요. 보관함에 있어요.` : `'${f.name}' 그림은 열지 않았어요. 보관함에 있어요.`); return ms.filter(m => !big.includes(m)); }
+  const b = busy('큰 그림을 줄이는 중이에요.'), out = [];
+  for (const m of ms) {
+    if (!big.includes(m)) { out.push(m); continue; }
+    try {
+      const kk = bigK(m), W = Math.max(1, Math.round(m.w * kk)), H = Math.max(1, Math.round(m.h * kk)), nm = baseName(m.name) + ' (줄임).png';
+      const had = state.project.media.find(x => x.name === nm && (x.folder || null) === (m.folder || null) && x.w === W && x.h === H && !x.hidden && x.type !== 'video' && x.type !== 'audio'); if (had) { out.push(had); continue; }   // 전에 줄여 둔 그림이 보관함에 있으면 그것으로 열어요 (같은 그림을 또 만들지 않게)
+      const bmp = await createImageBitmap(await mediaBlob(m.id), { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), t = document.createElement('canvas'); t.width = W; t.height = H; t.getContext('2d').drawImage(bmp, 0, 0); bmp.close();
+      const blob = await new Promise(r => t.toBlob(r, 'image/png')); if (!blob) throw new Error('줄인 그림을 만들지 못했어요.');
+      out.push(await addMedia(new File([blob], nm, { type: 'image/png' }), m.folder || null));
+    } catch (e) { logErr('이미지 작업실', `'${m.name}' 그림을 줄여서 열지 못했어요. (${String((e && e.message) || e).slice(0, 120)})`); }
+  }
+  b.done(out.length < ms.length ? '큰 그림 몇 장은 줄이지 못해서 열지 않았어요. 보관함에 있어요. 자세한 것은 오류 기록에 있어요.' : '', out.length < ms.length ? 'err' : '');
+  return out;
+}
 const baseName = n => n.replace(/\.[a-z0-9]+$/i, '');
 // 그림마다 새 그림판(탭)으로 열고 첫 그림판을 보여요. c.src = 그 그림판을 연 그림 (내보낼 때 이름·폴더·원래 형식을 따라요)
 function openTabs(ms, label) {
@@ -616,44 +647,73 @@ async function sameAlpha(c, out, m) {
   for (let i = 3; i < d.length; i += 4) if (d[i] >= 250 && a[i] >= 250) d[i] = a[i];
   g.putImageData(id, 0, 0);
 }
-// 합친 그림(flat) 한 장을 파일로 굽기: k = 배율, q = 화질(JPG·WebP), keep = NAI 정보 남기기. 결과 { blob, n(지운 숨은 정보 화소 수), w, h }
-export async function bake(c, flat, ext, k, q, keep) {
+// 합친 그림(flat) 한 장을 파일로 굽기: k = 배율, q = 화질(JPG·WebP), keep = NAI 정보 남기기, pre = flat의 숨은 정보를 이미 지웠어요(용량 맞추기). 결과 { blob, n(지운 숨은 정보 화소 수), w, h }
+export async function bake(c, flat, ext, k, q, keep, pre = false) {
   const type = TYPE[ext] || 'image/png', jpg = type === 'image/jpeg', w = Math.max(1, Math.round(c.w * k)), hh = Math.max(1, Math.round(c.h * k));
   let out = flat, n = 0;
   if (type === 'image/webp' && Math.max(w, hh) > WEBP_MAX) throw new Error(`'${c.name}' 그림은 너무 길어서(긴 쪽 ${WEBP_MAX}px 넘음) WebP로 만들 수 없어요. 크기를 줄이거나 PNG·JPG로 저장해 주세요.`);   // 크롬은 더 긴 WebP를 알리지 않고 잘라요
   if (w !== flat.width || hh !== flat.height || jpg) { out = document.createElement('canvas'); out.width = w; out.height = hh; const g = out.getContext('2d'); g.imageSmoothingQuality = 'high'; if (jpg) { g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); } g.drawImage(flat, 0, 0, w, hh); }   // JPG는 투명한 곳이 흰색
   const src = keep && !jpg ? originOf(c) : null;
-  if (keep) { if (src) await sameAlpha(c, out, src); } else if (!jpg) n = clearStealth(out);
+  if (keep) { if (src) await sameAlpha(c, out, src); } else if (!jpg && !pre) n = clearStealth(out);
   let blob = await new Promise(r => out.toBlob(r, type, q / 100));
-  if (!blob) throw new Error('그림이 너무 커서 만들지 못했어요. 크기를 줄여 주세요.');
+  if (!blob) throw new Error(`'${c.name}' 그림은 너무 커서 만들지 못했어요. 크기를 줄여 주세요.`);
   if (src && src.meta && type === 'image/png') blob = await withText(blob, src);
   return { blob, n, w, h: hh };
 }
 // 저장: 한 장이면 파일 하나(설치판은 저장 창), 여러 장이면 고른 폴더나 ZIP. 저장했을 때만 알려요 (tail = NAI 정보 알림)
+// HTML판의 내려받기는 브라우저가 정한 다운로드 폴더로 가요 (설치판은 고른 곳을 따로 알려요)
+export const dlWhere = () => (appApi() ? '' : ' 브라우저의 다운로드 폴더에 있어요 (Ctrl+J로 볼 수 있어요).');
 async function saveOut(files, zipName, tail = '') {
-  if (files.length === 1) { const f = files[0], name = f.name.split('/').pop(); if (await download(f.blob, name)) { toast(`'${name}'로 내보냈어요.` + tail); return true; } return false; }
+  if (files.length === 1) { const f = files[0], name = f.name.split('/').pop(); if (await download(f.blob, name)) { toast(`'${name}'로 내보냈어요.` + dlWhere() + tail); return true; } return false; }
   const r = await saveFiles(files, zipName);
-  if (r) toast((r === 'dir' ? `그림 ${files.length}장을 고른 폴더에 저장했어요.` : `그림 ${files.length}장을 '${zipName}'으로 묶어 저장했어요.`) + tail);
+  if (r) toast((r === 'dir' ? `그림 ${files.length}장을 고른 폴더에 저장했어요.` : `그림 ${files.length}장을 '${zipName}'으로 묶어 저장했어요.` + dlWhere()) + tail);
   return !!r;
 }
-// 알림 끝말: 남기기를 골랐으면 남겼다고(JPG만 나갔으면 빼고), 지웠으면 정보가 있던 그림일 때만 지웠다고 (n = 지운 투명도 화소 수)
-export const naiTail = (list, files, keep, n) => keep ? (files.some(f => !/\.jpe?g$/i.test(f.name)) ? ' NAI 정보는 남겼어요.' : '') : n || list.some(c => (originOf(c) || {}).meta) ? ' NAI 정보는 지웠어요.' : '';
+// 알림 끝말: 남기기를 골랐으면 남겼다고(JPG만 나갔으면 빼고), 지웠으면 정보가 있던 그림일 때만 지웠다고 (n = 지운 투명도 화소 수).
+// 남기기인데 WebP·JPG가 되어 프롬프트가 빠진 그림(files[i].lost)은 남겼다고 하지 않고 따로 알려요
+const KIND_NAME = { webp: 'WebP', jpg: 'JPG', jpeg: 'JPG' };
+export function naiTail(list, files, keep, n) {
+  if (!keep) return n || list.some(c => (originOf(c) || {}).meta) ? ' NAI 정보는 지웠어요.' : '';
+  const lost = files.filter(f => f.lost), kept = files.filter(f => !f.lost && !/\.jpe?g$/i.test(f.name)).length;
+  if (!lost.length) return kept ? ' NAI 정보는 남겼어요.' : '';
+  if (kept) return ` NAI 정보는 남겼어요. 다만 PNG가 아닌 그림 ${lost.length}장(WebP·JPG)에는 프롬프트가 남지 않았어요.`;
+  if (files.length > 1) return ' PNG가 아닌 그림(WebP·JPG)이라 NAI 정보(프롬프트)가 남지 않았어요.';
+  const f = lost[0], t = KIND_NAME[((f.name.match(/\.([a-z]+)$/i) || [])[1] || '').toLowerCase()] || 'PNG가 아닌';
+  return f.fit && f.fit.type !== f.fit.type0 ? ` ${t}로 바뀐 그림이라 NAI 정보(프롬프트)는 남지 않았어요.` : ` ${t} 그림이라 NAI 정보(프롬프트)는 남지 않았어요. 남기려면 PNG로 저장해요.`;
+}
+// 남기기를 골랐는데 형식(WebP·JPG) 때문에 NAI 정보가 빠졌는지: 정보가 있던 그림일 때만 다 된 파일을 살펴봐요 (WebP는 투명도 끝 비트가 남았으면 남은 거예요)
+export const naiLost = async (c, blob, keep) => { if (!keep || !blob || blob.type === 'image/png') return false; const m = originOf(c); return !!(m && m.meta) && !await hasMeta(blob).catch(() => false); };
+// 막힌 그림판만 빼고 나머지는 내보내요. 막힌 것은 까닭과 함께 알려요 (첫 까닭은 알림에, 나머지는 오류 기록에). verb = '내보내' | '저장하'
+export const skipWhy = (c, e, verb) => { const m = String((e && e.message) || e || ''); return /[가-힣]/.test(m) ? (m.includes(`'${c.name}'`) ? m : `'${c.name}' 그림판: ${m}`) : `'${c.name}' 그림판을 ${verb}지 못했어요. (${m.slice(0, 120)})`; };
+export function tellSkipped(skipped, verb) {
+  if (!skipped.length) return;
+  const [a, ...rest] = skipped; rest.forEach(x => logErr('이미지 작업실', x));
+  toast(skipped.length === 1 ? a : `그림판 ${skipped.length}개는 ${verb}지 못했어요. ${a} 다른 ${rest.length}개의 까닭은 오류 기록에 남겼어요.`, 'err');
+}
 const exportOpt = () => ({ scope: 'cur', fmt: 'same', q: 92, k: 1, ...(settings.get('imgExport') || {}), meta: settings.get('meta') === 'keep' ? 'keep' : 'strip' });
 // 그림판들을 원래 이름으로 내보내요. 여러 장이면 그림판을 연 그림의 폴더 모양 그대로
 export const exportGuard = { ask: null };   // 내보내기 전에 물어볼 것 (자동 흰칠 검토: 확인하지 않은 그림판이 있으면). false면 내보내지 않아요
+let exporting = false;   // 내보내는 동안 또 누르면 두 번 만들지 않고 기다려 달라고 해요
 async function exportCanvases(list, o) {
   if (!list.length) return false;
+  if (exporting) { toast('그림판을 내보내는 중이에요. 다 되면 알려 드릴게요.'); return false; }
+  exporting = true; try { return await exportRun(list, o); } finally { exporting = false; }
+}
+async function exportRun(list, o) {
   if (exportGuard.ask && !await exportGuard.ask(list)) return false;
-  const many = list.length > 1, b = many ? busy(`그림판을 내보내는 중이에요. 0 / ${list.length}`) : null, files = []; let n = 0;
-  try {
-    for (const [i, c] of list.entries()) {
+  const many = list.length > 1, b = many || fitMax(o.cap) ? busy(many ? `그림판을 내보내는 중이에요. 0 / ${list.length}` : '그림을 용량에 맞추는 중이에요. 큰 그림은 조금 걸려요.') : null, files = [], outs = [], skipped = []; let n = 0;   // 용량 맞추기는 한 장이어도 몇 초 걸릴 수 있어서 알려요
+  for (const [i, c] of list.entries()) {
+    try {
       const src = originOf(c), ext = o.fmt === 'same' ? (extOf(src) || 'png').toLowerCase() : o.fmt, dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
       const r = await fitBake(c, await flatten(c), ext, o.k, o.q, o.meta === 'keep', o.cap); n += r.n;   // 용량 맞추기를 켰으면 화질·크기를 찾아요 (PNG를 바꿨으면 끝말도)
-      files.push({ name: dir + fileSafe(c.name) + '.' + r.ext, blob: r.blob, fit: r.fit }); if (b) b.set(`그림판을 내보내는 중이에요. ${i + 1} / ${list.length}`);
-    }
-  } catch (e) { if (b) b.done(e.message || '내보내지 못했어요.', 'err'); else toast(e.message || '내보내지 못했어요.', 'err'); return false; }
+      files.push({ name: dir + fileSafe(c.name) + '.' + r.ext, blob: r.blob, fit: r.fit, lost: r.lost }); outs.push(c);
+    } catch (e) { skipped.push(skipWhy(c, e, '내보내')); }   // 이 그림판만 빼고 나머지는 내보내요
+    if (b && many) b.set(`그림판을 내보내는 중이에요. ${i + 1} / ${list.length}`);
+  }
   if (b) b.done('');
-  return saveOut(files, fileSafe(state.project.name) + ' 그림판.zip', naiTail(list, files, o.meta === 'keep', n) + fitTail(files, o.cap));
+  tellSkipped(skipped, '내보내');
+  if (!files.length) return false;
+  return saveOut(files, fileSafe(state.project.name) + ' 그림판.zip', naiTail(outs, files, o.meta === 'keep', n) + fitTail(files, o.cap));
 }
 // Ctrl+E: 지금 그림판을 마지막에 고른 형식·크기·NAI 정보로 바로 내보내요 (처음에는 원래 형식, 원래 크기, NAI 정보 지우기)
 export const exportPng = () => exportCanvases(scopeList('cur'), exportOpt());
@@ -673,8 +733,8 @@ function exportDialog(scope) {
     h('div.field-row', null, pickField(O, '형식', 'fmt', [['same', `원래 형식${oe ? ` (${oe.toUpperCase()})` : ''}`], ['png', 'PNG (가장 깨끗함)'], ['jpg', 'JPG (작은 용량)'], ['webp', 'WebP (작고 선명)']], false, () => lossy()), pickField(O, '크기', 'k', [[0.5, '절반'], [1, '원래 크기'], [2, '2배']], true)),
     qrow, fit,
     pickField(O, 'NAI 정보', 'meta', metaOpts),
-    psdRow(() => scopeList(O.scope)),   // 레이어째 PSD로 내보내기
-    h('p.dlg-text', null, '내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요). 고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.'));
+    psdRow(() => scopeList(O.scope), () => O.meta),   // 레이어째 PSD로 내보내기 (NAI 정보 칸을 따라요)
+    h('p.dlg-text', null, foldText('내보내기는 고른 곳에 따로 만드는 사본이에요(고친 그림판 표시 ●는 그대로예요).', '고친 그림을 저장할 곳에 바로 반영하려면 저장(' + (fmtKeys(keysOf('file.saveChanged')) || '파일 메뉴') + ')을 써요. 그림판 이름으로 저장해요. 여러 장이면 보관함의 폴더 모양 그대로 고른 폴더나 ZIP 하나에 담아요. 화질은 JPG·WebP에만 쓰여요. NAI 정보는 그림 속에 숨은 프롬프트·설정값이에요. JPG는 늘 지워지고, 남기기는 그림을 옮기거나 키우지 않았을 때 가장 잘 남아요.')));
   dialog({ title: '그림판 내보내기', body, buttons: [{ label: '취소' }, { label: '내보내기', primary: true, run: () => {
     settings.set('imgExport', { scope: O.scope, fmt: O.fmt, q: O.q, k: O.k, cap: O.cap }); settings.set('meta', O.meta); exportCanvases(scopeList(O.scope), O);
   } }] });
@@ -689,15 +749,18 @@ function exportSet() {
   const go = async () => {
     const fmts = fmtsOf(), sizes = sizesOf(), { meta, ...rest } = O; settings.set('exportSet', rest); settings.set('meta', meta);
     const list = scopeList(O.scope); if (exportGuard.ask && !await exportGuard.ask(list)) return;
-    const many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = []; let n = 0;
-    try {
-      for (const [i, cv] of list.entries()) {
-        const flat = await flatten(cv), src = originOf(cv), dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
-        for (const pct of sizes) for (const ext of fmts) { const r = await bake(cv, flat, ext, pct / 100, O.q, meta === 'keep'); n += r.n; files.push({ name: `${dir}${fileSafe(cv.name)}${sizes.length > 1 || pct !== 100 ? ` ${r.w}x${r.h}` : ''}.${ext}`, blob: r.blob }); }
-        b.set(`그림을 만드는 중이에요. ${i + 1} / ${list.length}`);
-      }
-    } catch (e) { b.done(e.message || '내보내지 못했어요.', 'err'); return; }
-    b.done(''); saveOut(files, fileSafe(many ? state.project.name : c.name) + ' 묶음.zip', naiTail(list, files, meta === 'keep', n));
+    const many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = [], outs = [], skipped = []; let n = 0;
+    const skip = (cv, e) => { const w = skipWhy(cv, e, '내보내'); if (!skipped.includes(w)) skipped.push(w); };
+    for (const [i, cv] of list.entries()) {   // 막힌 것(너무 길어서 WebP가 안 되는 크기 등)만 빼고 나머지 그림판·크기·형식은 만들어요 (검수 45)
+      try {
+        const flat = await flatten(cv), src = originOf(cv), dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : ''; let made = 0;
+        for (const pct of sizes) for (const ext of fmts) { try { const r = await bake(cv, flat, ext, pct / 100, O.q, meta === 'keep'); n += r.n; files.push({ name: `${dir}${fileSafe(cv.name)}${sizes.length > 1 || pct !== 100 ? ` ${r.w}x${r.h}` : ''}.${ext}`, blob: r.blob, lost: await naiLost(cv, r.blob, meta === 'keep') }); made++; } catch (e) { skip(cv, e); } }
+        if (made) outs.push(cv);
+      } catch (e) { skip(cv, e); }
+      b.set(`그림을 만드는 중이에요. ${i + 1} / ${list.length}`);
+    }
+    b.done(''); tellSkipped(skipped, '내보내'); if (!files.length) return;
+    saveOut(files, fileSafe(many ? state.project.name : c.name) + ' 묶음.zip', naiTail(outs, files, meta === 'keep', n));
   };
   dialog({ title: '여러 크기·형식으로 내보내기', body: h('div.vid-form', null,
     pickField(O, '범위', 'scope', so),
@@ -1338,9 +1401,9 @@ export const imageRoom = {
       if (tabKey !== strip.k0) { strip.k0 = tabKey; strip.replaceChildren(...p.canvases.map(d => h('div.doc-tab' + (d.id === p.activeCanvas ? '.on' : ''), { role: 'tab', 'aria-selected': String(d.id === p.activeCanvas), style: 'flex:none', oncontextmenu: e => { e.preventDefault(); showCanvas(d.id); showMenu([...(d.from ? ['ai.toCut', '-'] : []), 'canvas.rename', 'canvas.dup', '-', 'file.saveCur', 'file.saveChanged', 'file.saveCfg', '-', 'file.export', 'file.exportDlg', '-', 'canvas.close', 'canvas.closeOthers'].map(id => id === '-' ? '-' : menuItem(id)), e.clientX, e.clientY); } },
         h('button.doc-tab-name', { title: `${d.name} (두 번 눌러 이름 바꾸기, 오른쪽 단추로 저장·복제·내보내기)`, onclick: () => { const twice = tabClick.id === d.id && Date.now() - tabClick.t < 450; tabClick = { id: d.id, t: Date.now() }; if (twice) run('canvas.rename'); else showCanvas(d.id); } }, d.czr ? h('span.tab-cz', { style: 'margin-right:4px;font-weight:700;color:' + (d.czr.ok ? 'var(--potato)' : '#e8862a'), title: d.czr.ok ? '자동 흰칠 확인 끝' : d.czr.missed ? `자동 흰칠 미처리 ${d.czr.missed}곳 · 직접 확인해 주세요` : d.czr.hit ? '자동 흰칠 확인 전' : d.czr.none ? '자동 흰칠: 아직 찾지 않았어요. 꼭 직접 봐 주세요' : '자동 흰칠: 가릴 곳을 못 찾았어요. 꼭 직접 봐 주세요' }, d.czr.ok ? '✓' : d.czr.hit && !d.czr.missed ? '•' : '!') : null, d.name),   // 자동 흰칠 검토 표시
         isChanged(d) ? h('span.doc-tab-dirty', { title: `고친 뒤 아직 저장하지 않았어요 (${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 저장)`, 'aria-label': '저장 안 함' }, '●') : null,   // 고친 그림판
-        h('button.icon-btn.small', { title: '그림판 지우기', 'aria-label': `${d.name} 지우기`, onclick: () => closeCanvas(d) }, icon('close', 12))))); }
+        h('button.icon-btn.small', { title: '그림판 닫기', 'aria-label': `${d.name} 닫기`, onclick: () => closeCanvas(d) }, icon('close', 12))))); }
       tabNav.replaceChildren(...[unsavedChip(), nTab > 1 && h('button.doc-step', { style: STEP + (at <= 0 ? ';opacity:.35;cursor:default' : ''), title: `앞 그림판 (${fmtKeys(keysOf('canvas.prev'))})`, 'aria-label': '앞 그림판', disabled: at <= 0, onclick: () => run('canvas.prev') }, h('span', { style: 'display:inline-grid;transform:scaleX(-1)' }, icon('chevron', 12))),
-        nTab > 1 && h('button.doc-count', { style: STEP + ';width:auto;min-width:44px;padding:0 4px;font-size:12px;font-variant-numeric:tabular-nums', title: '그림판 목록 (눌러서 바로 가기)', 'aria-label': `그림판 ${nTab}개 가운데 ${at + 1}번째. 눌러서 목록 보기`,
+        nTab > 1 && h('button.doc-count', { style: STEP + ';width:auto;min-width:44px;padding:0 4px;font-size:calc(12px*var(--fs,1));font-variant-numeric:tabular-nums', title: '그림판 목록 (눌러서 바로 가기)', 'aria-label': `그림판 ${nTab}개 가운데 ${at + 1}번째. 눌러서 목록 보기`,
           onclick: e => { const r = e.currentTarget.getBoundingClientRect(); showMenu([{ head: `그림판 ${nTab}개` }, ...p.canvases.map((d, i) => ({ label: `${i + 1}. ${d.name}`, checked: d.id === p.activeCanvas, run: () => showCanvas(d.id) }))], r.left, r.bottom + 2); } }, `${at + 1} / ${nTab}`),
         nTab > 1 && h('button.doc-step', { style: STEP + (at >= nTab - 1 ? ';opacity:.35;cursor:default' : ''), title: `다음 그림판 (${fmtKeys(keysOf('canvas.next'))})`, 'aria-label': '다음 그림판', disabled: at >= nTab - 1, onclick: () => run('canvas.next') }, icon('chevron', 12)),
         h('button.doc-tab-add', { title: '그림을 새 그림판(탭)으로 열어요. 여러 장을 고르면 그림마다 탭이 열려요. 그림을 탭 줄에 끌어다 놓아도 새 탭으로 열려요.', 'aria-label': '새 탭으로 그림 열기', onclick: () => run('file.open') }, icon('plus', 12))].filter(Boolean));
@@ -1442,12 +1505,13 @@ export const setMenuItem = f => { menuItem = f; };
 // 보관함 그림을 새 그림판(탭)으로 열어요. 여러 장이면 그림마다 탭 하나씩 (한 번에 MAX_TABS개까지)
 export function openMedias(ids) {
   const ms = ids.map(mediaById).filter(Boolean); if (!ms.length) return;
-  openTabs(ms, ms.length > 1 ? `그림 ${ms.length}장을 새 그림판으로 열기` : '새 그림판으로 열기');
-  if (settings.get('room') !== 'image') settings.set('room', 'image');   // 다른 작업실의 보관함에서 열었으면 연 그림판이 보이게
+  const go = L => { if (!L.length) return; openTabs(L, L.length > 1 ? `그림 ${L.length}장을 새 그림판으로 열기` : '새 그림판으로 열기'); if (settings.get('room') !== 'image') settings.set('room', 'image'); };   // 다른 작업실의 보관함에서 열었으면 연 그림판이 보이게
+  if (ms.some(m => tooBig(m.w, m.h))) bigOpen(ms).then(go, e => logErr('이미지 작업실', String((e && e.message) || e)));   // 너무 큰 그림은 그림 열기처럼 줄여서 열지 물어요 (보관함에서 두 번 누르기·'새 그림판으로 열기'·끌어 놓기)
+  else go(ms);
 }
 export const openMedia = mid => openMedias([mid]);
 // 보관함 그림을 지금 그림판에 레이어로 (그림판이 없으면 그 그림 크기로 만들어요)
-export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean); if (ms.length) putLayers(ms, ms.length > 1 ? `그림 ${ms.length}장을 레이어로 올리기` : '레이어로 올리기'); }
+export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean), go = L => { if (L.length) putLayers(L, L.length > 1 ? `그림 ${L.length}장을 레이어로 올리기` : '레이어로 올리기'); }; if (ms.length && !canvasOf() && tooBig(ms[0].w, ms[0].h)) bigOpen(ms).then(go, e => logErr('이미지 작업실', String((e && e.message) || e))); else go(ms); }   // 그림판이 없어서 그 그림 크기로 만들 때도 너무 크면 물어요
 export const placeMedia = mid => placeMedias([mid]);
 // 여러 장을 지금 그림판에 놓았을 때 고르는 작은 메뉴 (Esc나 바깥을 누르면 아무것도 안 넣어요)
 const askDrop = (n, x, y, layer, tabs) => showMenu([{ head: `그림 ${n}장을 어떻게 넣을까요?` }, { label: `그림마다 새 그림판으로 열기 (${n}장)`, run: tabs }, { label: `이 그림판에 레이어로 겹쳐 넣기 (${Math.min(n, 12)}장)`, run: layer }], x, y);
@@ -1470,10 +1534,10 @@ async function renameCanvas() {
 }
 async function closeOthers() {
   const c0 = canvasOf(), n = state.project.canvases.length - 1; if (!c0 || n < 1) return;
-  if (!await confirmBox('다른 그림판 지우기', `'${c0.name}'만 남기고 다른 그림판 ${n}개를 지울까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 살릴 수 있어요.`, '지우기', true)) return;
+  if (!await confirmBox('다른 그림판 닫기', `'${c0.name}'만 남기고 다른 그림판 ${n}개를 닫을까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 열 수 있어요.`, '모두 닫기', true)) return;
   keepRedo(state.project.activeCanvas);   // 남는 그림판의 다시 하기는 그대로 (그 뒤에 작업을 다시 읽어요)
   const p = state.project, c = canvasOf(); if (!c || p.canvases.length < 2) return;
-  const gone = p.canvases.filter(x => x !== c), k = gone.length; p.canvases = [c]; commit(`다른 그림판 ${k}개 지우기`); freePics(gone);
+  const gone = p.canvases.filter(x => x !== c), k = gone.length; p.canvases = [c]; commit(`다른 그림판 ${k}개 닫기`); freePics(gone);
 }
 // 고른 레이어를 다른 그림판에도 같은 자리에 넣어요 (8.x '다른 그림에도 넣기'). 그림판 크기가 다르면 비율에 맞춰 옮기고 줄이거나 키워요
 // 서명·워터마크·흰칠을 여러 장에 한 번에 넣을 때 좋아요. 그림판마다 Ctrl+Z로 그 그림판 것만 뺄 수 있어요
@@ -1499,11 +1563,14 @@ export const layerMenuIds = () => { const l = layerOf(), n = picked().length; if
 // 우클릭 메뉴에 넣을 '다른 그림판에도 넣기' 줄 (그림판이 둘 이상일 때만)
 export const shareIds = () => state.project.canvases.length > 1 && layerOf() ? ['layer.toAll', ...(sameFolder().length > 1 && sameFolder().length < state.project.canvases.length ? ['layer.toFolder'] : []), '-'] : [];
 async function closeCanvas(d) {
-  if (!await confirmBox('그림판 지우기', `'${d.name}' 그림판을 지울까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 살릴 수 있어요.${isChanged(d) ? ' 고친 것을 아직 파일로 저장하지 않았어요. 남기려면 취소하고 먼저 저장해요.' : ''}`, '지우기', true)) return;
+  // 고친 것을 아직 파일로 저장하지 않았으면 '저장하고 닫기'도 있어요 (저장을 취소했거나 못 했으면 닫지 않아요)
+  const ch = isChanged(d), v = await new Promise(res => { let out = null; dialog({ title: '그림판 닫기', onClose: () => res(out), body: h('p.dlg-text', null, `'${d.name}' 그림판을 닫을까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 열 수 있어요.${ch ? ' 고친 것을 아직 파일로 저장하지 않았어요.' : ''}`),
+    buttons: [{ label: '취소' }, ...(ch ? [{ label: '저장하고 닫기', primary: true, run: () => { out = 'save'; } }] : []), { label: '그림판 닫기', danger: true, run: () => { out = 'close'; } }] }); });
+  if (!v || (v === 'save' && !await saveCanvases([d]))) return;
   keepRedo(state.project.activeCanvas);   // 다른 탭을 지워도 보던 그림판의 다시 하기는 남겨요 (그 뒤에 작업을 다시 읽어요)
   const p = state.project, i = p.canvases.findIndex(c => c.id === d.id); if (i < 0) return; p.canvases = p.canvases.filter(c => c.id !== d.id);
   if (p.activeCanvas === d.id) { p.activeCanvas = (p.canvases[Math.min(i, p.canvases.length - 1)] || {}).id || null; p.sel = null; }   // 지운 탭 자리의 다음 그림판으로 (여러 장을 차례로 고치다 지워도 맨 앞으로 튀지 않게)
-  commit('그림판 지우기'); freePics([d]);
+  commit('그림판 닫기'); freePics([d]);
 }
 // 지운 그림판(되돌린 붓질)의 그림은 메모리에서 내려요: 다른 그림판·페이지·장면이 아직 쓰면 그대로 두고, 다시 쓰이면 저장된 것을 읽어 와요
 const picIds = c => (c && c.layers ? c.layers.flatMap(l => [l.mediaId, l.maskId]).filter(Boolean) : []);
@@ -1705,7 +1772,7 @@ function groupLayers() {
   const top = c.layers.indexOf(ps[ps.length - 1]), rest = c.layers.filter(l => !ps.includes(l)), at = c.layers.slice(0, top).filter(l => !ps.includes(l)).length;
   ps.forEach(l => { l.group = g.id; }); c.layers = [...rest.slice(0, at), ...ps, ...rest.slice(at)]; fixGroups(c);
   pickGroup(g.id, 'one', state.project.sel); commit('레이어 묶기');
-  toast(`레이어 ${ps.length}개를 '${g.name}'으로 묶었어요. 그림판에서 누르면 묶음째 골라지고 같이 움직여요. 하나만 고르려면 Alt를 누르고 눌러요.`);
+  toast(`레이어 ${ps.length}개를 한 묶음('${g.name}')으로 묶었어요. 그림판에서 누르면 묶음째 골라지고 같이 움직여요. 하나만 고르려면 Alt를 누르고 눌러요.`);
 }
 function ungroup() {
   const c = canvasOf(), gids = new Set(picked().map(l => l.group).filter(Boolean)); if (!c || !gids.size) { toast('고른 것 가운데 묶음이 없어요.'); return; }
@@ -1991,8 +2058,8 @@ export function registerImageCmds() {
   addCmd({ id: 'canvas.prevPg', title: '', room: 'image', keys: 'Ctrl+PageUp', enabled: manyCv, run: () => stepCanvas(-1) });
   addCmd({ id: 'canvas.rename', title: '그림판 이름 바꾸기…', menu: '파일', group: 'canvas', room: 'image', words: '탭 이름', enabled: cvHere, run: renameCanvas });
   addCmd({ id: 'canvas.dup', title: '그림판 복제', menu: '파일', group: 'canvas', room: 'image', words: '탭 복사', enabled: cvHere, run: dupCanvas });
-  addCmd({ id: 'canvas.close', title: '그림판 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기', enabled: cvHere, run: () => closeCanvas(canvasOf()) });
-  addCmd({ id: 'canvas.closeOthers', title: '다른 그림판 모두 지우기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기 나머지', enabled: manyCv, run: closeOthers });
+  addCmd({ id: 'canvas.close', title: '그림판 닫기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기 지우기', enabled: cvHere, run: () => closeCanvas(canvasOf()) });
+  addCmd({ id: 'canvas.closeOthers', title: '다른 그림판 모두 닫기', menu: '파일', group: 'canvas', room: 'image', words: '탭 닫기 나머지 지우기', enabled: manyCv, run: closeOthers });
   // 그림 한 장에 바로 얹기 (8.x 이미지 편집처럼): 말풍선·효과음·도형·카메라 틀. 컷 작업실의 그리기와 내 모양을 같이 써요. 레이어 메뉴 맨 위에 (긴 메뉴에서 찾기 쉽게)
   const elOk = () => inImage() && hasCanvas();
   const at0 = a => (a && typeof a.x === 'number' ? a : null);

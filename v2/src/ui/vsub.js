@@ -8,7 +8,7 @@ import { download } from '../core/files.js';
 import { toast as say, confirmBox, askText } from './overlay.js';
 import { moveSaved, dropMoved } from '../core/models.js';
 import { loadKey } from '../core/gkey.js';
-import { optionsHtml, noteOf, CUSTOM } from './modelpick.js';   // 요금이 보이는 모델 목록 (요금 계산과 같은 표)
+import { optionsHtml, noteOf, priceLine, CUSTOM } from './modelpick.js';   // 요금이 보이는 모델 목록 (요금 계산과 같은 표)
 
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const uid = () => Math.random().toString(36).slice(2, 10), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), r2 = v => Math.round(v * 100) / 100;
@@ -601,7 +601,7 @@ function vsRenderLeft() {
   if (!vs.file) { box.innerHTML = `<div class="sec"><p class="muted small" style="margin:0;line-height:1.6">영상에 박혀 있는 자막(따로 꺼낼 수 없는 자막)을 찾아 읽고 번역해요.<br><br>영상은 이 컴퓨터에서만 읽어요. 제미나이에는 <b>자막 글자 둘레만 남긴 흑백 조각</b>과 읽은 글만 보내고, 장면은 보내지 않아요. 그래서 어떤 장면이 나와도 거절되지 않고 자막만 번역돼요.</p></div>`; return; }
   const has = vs.lines.length > 0, read = vs.lines.some(l => l.src !== undefined), left = vs.lines.some(l => l.src === undefined || (l.src && l.ko == null)), dn = vsDone().length, B = vs.busy ? 'disabled' : '';
   const sl = (f, l) => `<div class="row"><span class="l">${l}</span><input type="range" min="0" max="100" step="1" data-f="${f}" value="${vsCfg[f]}" ${B}></div>`;
-  const mopt = cur => optionsHtml('text', cur, esc), mnote = ['readModel', 'trModel'].map(k => noteOf('text', 'vsub.' + k, vsCfg[k])).filter((t, i, a) => t && a.indexOf(t) === i).map(t => `<p class="muted small vs-mnote" role="status" style="margin:2px 0 4px">${esc(t)}</p>`).join('');
+  const mopt = cur => optionsHtml('text', cur, esc), mprice = k => { const t = priceLine('text', vsCfg[k]); return t ? `<p class="muted small vs-mprice" style="margin:0 0 4px">${esc(t)}</p>` : ''; }, mnote = ['readModel', 'trModel'].map(k => noteOf('text', 'vsub.' + k, vsCfg[k])).filter((t, i, a) => t && a.indexOf(t) === i).map(t => `<p class="muted small vs-mnote" role="status" style="margin:2px 0 4px">${esc(t)}</p>`).join('');
   const opt = (list, cur) => list.map(([a, b]) => `<option value="${a}" ${String(a) === String(cur) ? 'selected' : ''}>${b}</option>`).join('');
   box.innerHTML = `<div class="sec"><h3>① 자막 자리</h3><p class="muted small" style="margin:0 0 4px">자막이 나오는 장면으로 옮긴 뒤, 파란 점선 안에 자막이 다 들어오게 맞춰 주세요. 좁을수록 빠르고 정확해요.</p>
       ${sl('y0', '위')}${sl('y1', '아래')}${sl('x0', '왼쪽')}${sl('x1', '오른쪽')}
@@ -611,10 +611,10 @@ function vsRenderLeft() {
       <p class="muted small" style="margin:2px 0 0">구간은 '분:초'로 적어요. 비워 두면 영상 전체예요. 먼저 몇 분만 해 보고 전체를 돌리면 좋아요.</p></div>
     <div class="sec"><h3>② 번역</h3>
       <div class="row"><span class="l">원문</span><select data-f="src" ${B}>${opt(VS_SRC, vsCfg.src)}</select></div>
-      <div class="row"><span class="l">번역할 말</span><select data-f="dst" ${B}>${opt(VS_DST, vsCfg.dst)}</select></div>
-      <div class="row"><span class="l">읽기 모델</span><select data-f="readModel" ${B}>${mopt(vsCfg.readModel)}</select></div>
-      <div class="row"><span class="l">번역 모델</span><select data-f="trModel" ${B}>${mopt(vsCfg.trModel)}</select></div>
-      ${mnote}<p class="muted small" style="margin:2px 0 4px">읽기는 자막 조각 그림에서 글자를 옮겨 적는 일이라 3.8 Flash로 충분하고, 번역도 3.8 Flash면 자연스러워요. 더 매끄러운 번역이 필요하면 값이 더 드는 Gemini 4 Carbon을 골라요. 금액은 오늘 요금표로 어림한 값이에요.</p>
+      <div class="row"><span class="l">번역할 언어</span><select data-f="dst" ${B}>${opt(VS_DST, vsCfg.dst)}</select></div>
+      <div class="row"><span class="l">읽기 모델</span><select data-f="readModel" ${B}>${mopt(vsCfg.readModel)}</select></div>${mprice('readModel')}
+      <div class="row"><span class="l">번역 모델</span><select data-f="trModel" ${B}>${mopt(vsCfg.trModel)}</select></div>${mprice('trModel')}
+      ${mnote}<p class="muted small" style="margin:2px 0 4px">읽기는 자막 조각 그림에서 글자를 옮겨 적는 일이라 Gemini 3.8 Flash로 충분하고, 번역도 Gemini 3.8 Flash면 자연스러워요. 더 매끄러운 번역이 필요하면 값이 더 드는 Gemini 4 Carbon을 골라요. 금액은 오늘 요금표로 어림한 값이에요.</p>
       <details style="margin:6px 0"><summary class="small" style="cursor:pointer">용어집·말투 메모</summary>
         <p class="muted small" style="margin:6px 0 4px">한 줄에 하나씩 '원문 = 번역' (이름·호칭 등)</p><textarea data-f="gloss" rows="3" spellcheck="false" style="width:100%" placeholder="カイ = 카이&#10;先輩 = 선배" ${B}>${esc(vsCfg.gloss)}</textarea>
         <p class="muted small" style="margin:6px 0 4px">말투·관계 메모</p><textarea data-f="notes" rows="2" spellcheck="false" style="width:100%" placeholder="예: 둘은 연인, 서로 반말" ${B}>${esc(vsCfg.notes)}</textarea></details>

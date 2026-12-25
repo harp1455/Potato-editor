@@ -1,4 +1,4 @@
-# 정밀 윤곽 팩 만들기: SAM 2.1 (hiera base plus, Apache-2.0)의 ONNX를 받아 파일 하나로 합치고 gz로 묶어요.
+# 큰 윤곽 팩 만들기: SAM 2.1 (hiera base plus, Apache-2.0)의 ONNX를 받아 파일 하나로 합치고 gz로 묶어요.
 #   python v2/tools/make_outline_pack.py 나올폴더
 # 원본: https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX
 import gzip, hashlib, json, os, sys, urllib.request

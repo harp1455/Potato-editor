@@ -8,6 +8,7 @@ import { state, mediaBlob, ensureBitmap, addMedia, pinRefs, emit } from '../core
 import { settings } from '../core/settings.js';
 import { toast, dialog } from '../ui/overlay.js';
 import { isImage } from '../core/files.js';
+import { isApp } from '../core/cmd.js';
 import { fontStr } from '../core/lettering.js';
 import { fitOf, FIT0, FIT_PNG, MIN_Q } from '../core/fitsize.js';
 import { ADJ_LOOKS, myAdjLooks, cleanAdj, adjBase, fontSel } from './image.js';
@@ -17,20 +18,20 @@ import { loadProjectFonts } from './cut.js';
 import { loadMyFonts } from '../ui/fontstore.js';
 
 // ---- 값 ----
-// adj: on, bright·contrast·sat·temp(-100~100), look(프리셋 이름)·lookV(그 값, 프리셋을 지워도 그대로 써요), lut·lutN·lutA(필터 파일 id·이름·세기)
+// adj: on, bright·contrast·sat·temp(-100~100)·sharp(선명하게 0~100), look(프리셋 이름)·lookV(그 값, 프리셋을 지워도 그대로 써요), lut·lutN·lutA(필터 파일 id·이름·세기)
 // wm: on, kind(text 글자 / img 그림), text·font·bold·ts(글자 크기 %)·color·line(테두리), img·imgN(그림 id·이름)·is(그림 폭 %), op(진하기 %), pos(9곳), margin(여백 %), tile(바둑판)
-export const ADJ0 = Object.freeze({ on: false, bright: 0, contrast: 0, sat: 0, temp: 0, look: '', lookV: null, lut: '', lutN: '', lutA: 100 });
+export const ADJ0 = Object.freeze({ on: false, bright: 0, contrast: 0, sat: 0, temp: 0, sharp: 0, look: '', lookV: null, lut: '', lutN: '', lutA: 100 });
 export const WM0 = Object.freeze({ on: false, kind: 'text', text: '', font: '', bold: true, ts: 4, color: '#ffffff', line: true, img: '', imgN: '', is: 20, op: 60, pos: 'br', margin: 3, tile: false });
 export { FIT0 };
 const pick = (o, k, D) => ({ ...D, ...(o && o[k] && typeof o[k] === 'object' ? o[k] : {}) });
 export const adjOf = o => pick(o, 'adj', ADJ0);
 export const wmOf = o => pick(o, 'wm', WM0);
-const BASIC = [['bright', '밝기'], ['contrast', '대비'], ['sat', '채도'], ['temp', '색온도']];
+const BASIC = [['bright', '밝기'], ['contrast', '대비'], ['sat', '채도'], ['temp', '색온도'], ['sharp', '선명하게', 0]];   // 이미지 작업실 보정의 기본 다섯 가지와 같아요 (검수 64번). [값, 이름, 가장 작은 값(없으면 -100)]
 // 그릴 보정 값 (이미지 작업실의 보정과 같은 모양). 켜지 않았거나 바꾼 게 없으면 null. 색 맞추기·흐림은 그 그림에만 맞는 값이라 빼요
 export function adjValue(o) {
   const A = adjOf(o); if (!A.on) return null;
   const a = { ...(A.lookV && typeof A.lookV === 'object' ? A.lookV : {}) };
-  for (const [k] of BASIC) if (+A[k]) a[k] = clamp((+a[k] || 0) + clamp(+A[k], -100, 100), -100, 100);
+  for (const [k, , lo = -100] of BASIC) if (+A[k]) a[k] = clamp((+a[k] || 0) + clamp(+A[k], lo, 100), lo, 100);
   if (A.lut) { a.lut = A.lut; a.lutN = A.lutN; a.lutA = clamp(+A.lutA || 0, 0, 100); }
   for (const k of CM_KEYS) delete a[k]; delete a.blur;
   return cleanAdj(a, true);
@@ -67,7 +68,7 @@ export async function adjApply(c, o, seed = 'batch', px = 1) {
   const a = adjValue(o); if (!a) return c;
   if (a.lut) { await ensureBitmap(a.lut); if (!cubeOf(a.lut)) { warn('lut', `'${a.lutN || '필터'}' 필터 파일을 찾지 못해서 빼고 보정했어요. 보정 칸에서 다시 골라 주세요.`); delete a.lut; delete a.lutA; delete a.lutN; } }
   let out = adjBase(c, a);   // 밝기·대비·채도·색온도 같은 것은 그릴 때 필터로
-  if (advOn(a)) { const r = glOk() ? advTiles(out, a, seed, px) : null; if (r) out = r; else warn('gl', '이 컴퓨터에서는 그래픽카드 계산(WebGL2)을 쓸 수 없어서 필터 파일·프리셋의 일부 효과가 빠졌어요. 브라우저의 하드웨어 가속을 켜 주세요.'); }
+  if (advOn(a)) { const r = glOk() ? advTiles(out, a, seed, px) : null; if (r) out = r; else warn('gl', `이 컴퓨터에서는 필터 파일·프리셋의 일부 효과를 쓸 수 없어서 빼고 보정했어요. ${isApp() ? '그래픽 드라이버를 업데이트해 보세요.' : '브라우저 설정에서 하드웨어 가속을 켜 보세요.'}`); }   // 어려운 말 없이 (검수 93번)
   return out;
 }
 
@@ -105,10 +106,10 @@ async function stamp(W, S) {
   if (lw) { g.lineWidth = lw; g.lineJoin = 'round'; g.strokeStyle = lum(W.color) > 0.5 ? 'rgba(0,0,0,.7)' : 'rgba(255,255,255,.8)'; g.strokeText(text, x, y); }   // 밝은 글자는 어두운 테두리, 어두운 글자는 밝은 테두리 (어느 바탕에서도 읽히게)
   g.fillStyle = W.color || '#ffffff'; g.fillText(text, x, y); return t;
 }
-// c 위에 워터마크를 얹어요 (c를 고쳐요)
-export async function wmDraw(c, o) {
+// c 위에 워터마크를 얹어요 (c를 고쳐요). S0 = 크기를 셀 짧은 쪽 (미리 보기에서 긴 그림의 한 조각에 얹을 때 온 그림의 짧은 쪽을 줘요)
+export async function wmDraw(c, o, S0 = 0) {
   const W = wmOf(o); if (!W.on) return c;
-  const S = Math.min(c.width, c.height), st = await stamp(W, S); if (!st) return c;
+  const S = S0 || Math.min(c.width, c.height), st = await stamp(W, S); if (!st) return c;
   const g = c.getContext('2d'), pw = st.width, ph = st.height, mg = S * clamp(+W.margin || 0, 0, 30) / 100;
   g.save(); g.globalAlpha = clamp(+W.op || 0, 1, 100) / 100; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
   if (W.tile) {   // 바둑판: 비스듬히(30°) 줄마다 반 칸씩 엇갈려요. 그림 밖에 떨어지는 것은 그리지 않아요 (긴 웹툰도 빨리)
@@ -147,10 +148,10 @@ const toggle = (x, k, D, label, note) => h('label.batch-row', null, h('input', {
 export function fxRows(x) { return [...adjRows(x), ...wmRows(x), previewRow(x)].filter(Boolean); }
 
 function adjRows(x) {
-  const A = adjOf(x.B), out = [toggle(x, 'adj', ADJ0, '보정', '밝기·대비·채도·색온도를 모든 그림에 똑같이 바꿔요. 보정 프리셋이나 필터 파일(.cube)도 골라요. 크기를 맞춘 뒤 입히고, 흰칠은 그 위에 얹어서 하얀 그대로예요.')];
+  const A = adjOf(x.B), out = [toggle(x, 'adj', ADJ0, '보정', '밝기·대비·채도·색온도·선명하게를 모든 그림에 똑같이 바꿔요. 보정 프리셋이나 필터 파일(.cube)도 골라요. 크기를 맞춘 뒤 입히고, 흰칠은 그 위에 얹어서 하얀 그대로예요.')];
   if (!A.on) return out;
-  const grid = h('span', { style: 'display:grid;grid-template-columns:auto auto auto;gap:4px 8px;align-items:center' }, BASIC.flatMap(([k, t]) => [h('span', { style: 'font-size:12px;color:var(--dim)' }, t), ...slide(x, 'adj', ADJ0, k, t, -100, 100)]));
-  out.push(x.row('밝기·대비·채도·색온도', '가운데(0)가 그대로예요. 프리셋을 골랐으면 그 위에 더해요.', grid, h('button.btn.small', { title: '네 가지를 모두 0으로', onclick: () => put(x, 'adj', ADJ0, { bright: 0, contrast: 0, sat: 0, temp: 0 }, true) }, '0으로')));
+  const grid = h('span', { style: 'display:grid;grid-template-columns:auto auto auto;gap:4px 8px;align-items:center' }, BASIC.flatMap(([k, t, lo = -100]) => [h('span', { style: 'font-size:calc(12px*var(--fs,1));color:var(--dim)' }, t), ...slide(x, 'adj', ADJ0, k, t, lo, 100)]));
+  out.push(x.row('밝기·대비·채도·색온도·선명하게', '0이 그대로예요 (선명하게는 0에서 올려요). 프리셋을 골랐으면 그 위에 더해요.', grid, h('button.btn.small', { title: '다섯 가지를 모두 0으로', onclick: () => put(x, 'adj', ADJ0, { bright: 0, contrast: 0, sat: 0, temp: 0, sharp: 0 }, true) }, '0으로')));
   const looks = ADJ_LOOKS.map(([n, v]) => ({ n, v })), mine = myAdjLooks().map(l => ({ n: l.name, v: l.v })), known = !A.look || [...looks, ...mine].some(l => l.n === A.look);
   const lookSel = h('select.text', { 'aria-label': '보정 프리셋', 'data-k': 'adj.look', onchange: e => { const [g, i] = e.target.value.split(':'), L = g === 'b' ? looks[+i] : g === 'm' ? mine[+i] : null; if (g === 'k') return; put(x, 'adj', ADJ0, { look: L ? L.n : '', lookV: L ? JSON.parse(JSON.stringify(L.v)) : null }, true); } },
     h('option', { value: '' }, '안 써요'), known ? null : h('option', { value: 'k:', selected: true }, `${A.look} (저장해 둔 값)`),
@@ -167,7 +168,7 @@ function lutFile(x) {
   const inp = h('input', { type: 'file', accept: '.cube,text/plain' });
   inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return; let L;
-    try { L = parseCube(await f.text()); } catch (e) { toast(e && e.message === '1d' ? '1D 필터는 못 써요. 3D 필터(.cube)를 넣어 주세요.' : '.cube 파일을 읽지 못했어요. 3D LUT(.cube) 파일인지 봐 주세요.', 'err'); return; }
+    try { L = parseCube(await f.text()); } catch (e) { toast(e && e.message === '1d' ? '이 필터 파일은 쓸 수 없는 종류예요. 보정 프로그램에서 색 보정용으로 내보낸 다른 .cube 파일을 넣어 주세요.' : `'${f.name}' 파일을 필터로 읽지 못했어요. 보정 프로그램에서 내보낸 .cube 필터 파일인지 봐 주세요.`, 'err'); return; }   // 어려운 말 없이 (검수 93번)
     const name = f.name.replace(/\.cube$/i, '').trim().slice(0, 30) || '필터';
     const m = await addMedia(new File([await cubePng(L)], name + '.cube.png', { type: 'image/png' }), null, { hidden: true, lut: L.n });
     settings.set('adjLuts', [{ id: m.id, name }, ...myLuts().filter(v => v.name !== name)].slice(0, 40)); emit();
@@ -205,7 +206,7 @@ function pickFromBin(x) {
   if (!ms.length) { toast('보관함에 그림이 없어요. \'파일에서…\'로 골라 주세요.'); return; }
   let d = null;
   const card = m => h('button.bub-pre', { title: m.name, 'aria-label': m.name, style: 'background:var(--well);color:var(--dim)', onclick: () => { d.close(); put(x, 'wm', WM0, { img: m.id, imgN: m.name }, true); } },
-    h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }), h('span', { style: 'display:block;font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, m.name));
+    h('img', { src: state.thumbs.get(m.id) || '', alt: '', style: 'width:100%;height:74px;object-fit:contain;display:block;pointer-events:none' }), h('span', { style: 'display:block;font-size:calc(11px*var(--fs,1));line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px' }, m.name));
   d = dialog({ title: '워터마크로 얹을 그림 고르기', wide: true, body: h('div', { style: 'display:grid;gap:10px;max-height:64vh;overflow:auto' }, h('p.dlg-text', null, '투명한 바탕의 로고 그림이 가장 깔끔해요.'), h('div.bub-grid', { style: 'grid-template-columns:repeat(5,1fr)' }, ms.map(card))), buttons: [{ label: '닫기' }] });
 }
 // 파일에서 고르기: 보관함에 숨겨 넣어 두고 이 컴퓨터에서 계속 써요 (필터 파일처럼)
@@ -220,35 +221,53 @@ function pickFile(x) {
 }
 
 // ---- 미리 보기: 처리할 첫 그림에 보정·워터마크만 입혀 봐요 (AI 일은 빼고). 막대를 끄는 동안에도 바로 바뀌어요 ----
-const PV = { cv: null, cap: null, seq: 0, key: '', base: null, full: [1, 1], t: 0 };
+// 미리 볼 그림은 앞·뒤 단추로 골라요 (PV.at = 대상 안의 차례). 아주 긴 그림은 다 줄이면 가는 띠가 돼서, 폭에 맞춰 워터마크가 얹히는 쪽만 잘라 보여요 (검수 47번)
+const PV = { cv: null, cap: null, nav: null, seq: 0, key: '', base: null, full: [1, 1], crop: null, at: 0, t: 0 };
+const LONG = 2.2;   // 긴 쪽이 짧은 쪽의 이만큼 넘으면 조각으로 보여요
 function previewRow(x) {
   if (!adjOf(x.B).on && !wmOf(x.B).on) return null;
   if (!PV.cv) { PV.cv = h('canvas', { width: 1, height: 1, 'data-k': 'fxPreview', 'aria-label': '보정·워터마크 미리 보기', style: 'display:block;max-width:100%;margin-top:6px;border-radius:3px;background:repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0/16px 16px' }); PV.cap = h('small'); }
+  const L = x.list ? x.list() : [x.first()].filter(Boolean), n = L.length; PV.at = Math.max(0, Math.min(PV.at, n - 1));
+  const go = d => { PV.at = (PV.at + d + n) % n; PV.nav.querySelector('[data-k="fxPvAt"]').textContent = `${PV.at + 1} / ${n}`; pv(x, 0); };
+  PV.nav = n > 1 ? h('span.batch-chips', { role: 'group', 'aria-label': '미리 볼 그림' }, h('button.btn.small', { title: '앞 그림으로 미리 보기', 'aria-label': '앞 그림으로 미리 보기', 'data-k': 'fxPvPrev', onclick: () => go(-1) }, '◀'),
+    h('span', { 'data-k': 'fxPvAt', style: 'font-size:calc(12px*var(--fs,1));color:var(--dim);min-width:44px;text-align:center' }, `${PV.at + 1} / ${n}`), h('button.btn.small', { title: '다음 그림으로 미리 보기', 'aria-label': '다음 그림으로 미리 보기', 'data-k': 'fxPvNext', onclick: () => go(1) }, '▶')) : null;
   pv(x, 0);
-  return h('div.batch-row', null, h('span'), h('span', null, h('b', null, '미리 보기'), PV.cap, PV.cv), h('span'));
+  return h('div.batch-row', null, h('span'), h('span', null, h('b', null, '미리 보기'), PV.cap, PV.cv), PV.nav || h('span'));
+}
+// 긴 그림에서 볼 조각 [x, y, w, h]: 폭(또는 높이) 그대로 짧은 쪽의 0.75배 길이만큼. 워터마크가 위면 위, 아래면 아래, 가운데·바둑판이면 가운데
+function cropOf(w, hh, W) {
+  const tall = hh >= w, S = Math.min(w, hh), L = Math.round(S * 0.75), p = W.on && !W.tile ? W.pos : 'mc', at = (tall ? p[0] : p[1]), len = tall ? hh : w;
+  const o = at === 't' || at === 'l' ? 0 : at === 'b' || at === 'r' ? len - L : Math.round((len - L) / 2);
+  return tall ? [0, o, w, L] : [o, 0, L, hh];
 }
 function pv(x, ms = 50) { clearTimeout(PV.t); PV.t = setTimeout(() => paintPv(x), ms); }
 const shrinkTo = (c, W, H) => { const k = Math.min(1, W / c.width, H / c.height), t = mk(Math.round(c.width * k), Math.round(c.height * k)), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, t.width, t.height); return t; };
 export const previewState = () => ({ busy: !!PV.t, key: PV.key, w: PV.cv ? PV.cv.width : 0, h: PV.cv ? PV.cv.height : 0, seq: PV.seq, text: PV.cap ? PV.cap.textContent : '' });   // 시험용
 async function paintPv(x) {
   PV.t = 0; const tok = ++PV.seq; if (!PV.cv || !PV.cv.isConnected) return;
-  const B = x.B, m = x.first(); if (!m) { PV.cap.textContent = '처리할 그림이 없어요.'; return; }
-  const R = B.follow ? x.ref() : null, key = m.id + '|' + (R ? JSON.stringify(R.c) : '');
+  const B = x.B, L = x.list ? x.list() : [x.first()].filter(Boolean), m = L[Math.max(0, Math.min(PV.at, L.length - 1))]; if (!m) { PV.cap.textContent = '처리할 그림이 없어요.'; return; }
+  const R = B.follow ? x.ref() : null, W = wmOf(B), key = m.id + '|' + (R ? JSON.stringify(R.c) : '') + '|' + (x.edKey ? x.edKey(m) : '') + '|' + (W.on && !W.tile ? W.pos : 'mc');
   try {
-    if (PV.key !== key) { const blob = await mediaBlob(m.id); if (!blob) throw new Error('그림 파일이 없어요.'); const full = await x.prep(R, m, blob); if (tok !== PV.seq) return; PV.base = shrinkTo(full, 440, 300); PV.full = [full.width, full.height]; PV.key = key; }
+    if (PV.key !== key) {
+      const blob = await mediaBlob(m.id); if (!blob) throw new Error('그림 파일이 없어요.'); let full = await x.prep(R, m, blob); if (tok !== PV.seq) return;
+      PV.full = [full.width, full.height]; PV.crop = null;
+      if (Math.max(full.width, full.height) > LONG * Math.min(full.width, full.height)) { const [cx, cy, cw, ch] = PV.crop = cropOf(full.width, full.height, W), t = mk(cw, ch); t.getContext('2d').drawImage(full, -cx, -cy); full = t; }
+      PV.base = shrinkTo(full, 440, 300); PV.key = key;
+    }
     let c = mk(PV.base.width, PV.base.height); c.getContext('2d').drawImage(PV.base, 0, 0);
-    c = await adjApply(c, B, 'batch', PV.full[0] / c.width); await wmDraw(c, B);
+    const k = (PV.crop ? PV.crop[2] : PV.full[0]) / c.width;   // 조각 1칸이 다 된 그림 몇 칸인지
+    c = await adjApply(c, B, 'batch', k); await wmDraw(c, B, PV.crop ? Math.min(...PV.full) / k : 0);
     if (tok !== PV.seq) return;
     PV.cv.width = c.width; PV.cv.height = c.height; PV.cv.getContext('2d').drawImage(c, 0, 0);
-    PV.cap.textContent = `'${m.name}'에 입혀 본 모습이에요. 보정과 워터마크만 보여요 (배경 지우기·선화 같은 AI 일은 빼고).`;
+    PV.cap.textContent = `'${m.name}'에 입혀 본 모습이에요. 보정과 워터마크만 보여요 (배경 지우기·선화 같은 AI 일은 빼고).` + (PV.crop ? ' 아주 긴 그림이라 워터마크가 얹히는 쪽만 잘라 보여요.' : '');
   } catch (e) { if (tok === PV.seq) PV.cap.textContent = e.message || '미리 보지 못했어요.'; }
 }
 
-// '저장'의 용량 맞추기 칸. png = PNG로 나갈 수 있는지 (그때만 'PNG면' 칸이 나와요)
+// '저장'의 용량 맞추기 칸. png = PNG로 나갈 수 있는지 (그때만 'PNG가 넘을 때' 칸이 나와요)
 export function fitRows(x, png) {
   const F = fitOf(x.B.cap), set = patch => { x.B.cap = { ...F, ...patch }; x.keep(); x.update(); };
   return [h('label.batch-row', null, h('input', { type: 'checkbox', checked: F.on, 'data-k': 'cap.on', onchange: e => set({ on: e.target.checked }) }),
     h('span', null, h('b', null, '용량 맞추기'), h('small', null, F.on ? `JPG·WebP는 넘는 그림만 화질을 낮춰 맞추고, 화질 ${MIN_Q}으로도 넘으면 크기를 조금 줄여요. 넘는 파일은 만들지 않아요.` : '올리는 곳의 용량 제한에 맞춰요. 넘는 그림만 화질을 낮추거나 크기를 조금 줄여요.')),
     h('span.batch-ctl', null, h('input.num.batch-num', { type: 'number', min: 0.05, max: 500, step: 0.1, value: F.mb, disabled: !F.on, 'aria-label': '용량 (MB 이하)', 'data-k': 'cap.mb', onchange: e => set({ mb: Math.round(clamp(+e.target.value || F.mb, 0.05, 500) * 100) / 100 }) }), h('span', null, 'MB 이하'))),
-  F.on && png && x.row('PNG면', 'PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.', h('select.text', { 'aria-label': 'PNG가 넘을 때', 'data-k': 'cap.png', onchange: e => set({ png: e.target.value }) }, FIT_PNG.map(([v, t]) => h('option', { value: v, selected: F.png === v }, t))))].filter(Boolean);
+  F.on && png && x.row('PNG가 넘을 때', 'PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.', h('select.text', { 'aria-label': 'PNG가 넘을 때', 'data-k': 'cap.png', onchange: e => set({ png: e.target.value }) }, FIT_PNG.map(([v, t]) => h('option', { value: v, selected: F.png === v }, t))))].filter(Boolean);
 }
