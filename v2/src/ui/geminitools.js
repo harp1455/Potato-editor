@@ -14,6 +14,7 @@ import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { modelPick } from './modelpick.js';   // 요금이 보이는 모델 고르기
 import { hasKey } from '../core/gkey.js';
 import { modelName } from '../core/models.js';   // 화면에는 모델 이름만 (영어 코드는 쓰지 않아요)
+import { mbText } from '../core/fitsize.js';   // 크기 글 (앱 어디서나 하나로, 검수 98)
 
 export const DUB_MODELS = [['gemini-3.8-flash-tts', '3.8 Flash (연기를 잘해요)'], ['gemini-3.8-flash-lite-tts', '3.8 Flash-Lite (빠르고 싸요)']];
 const VOICES = [['Charon', '남', '또렷한'], ['Puck', '남', '밝은'], ['Fenrir', '남', '들뜬'], ['Orus', '남', '단단한'], ['Enceladus', '남', '숨소리 섞인'], ['Iapetus', '남', '맑은'], ['Umbriel', '남', '느긋한'], ['Algieba', '남', '부드러운'], ['Algenib', '남', '거친'], ['Rasalgethi', '남', '차분히 설명하는'], ['Alnilam', '남', '단호한'], ['Schedar', '남', '고른'], ['Achird', '남', '친근한'], ['Zubenelgenubi', '남', '편한'], ['Sadachbia', '남', '생기 있는'], ['Sadaltager', '남', '지적인'],
@@ -488,7 +489,7 @@ function videoDialog(from) {
     const on = v.id === open, src = on ? await urlOf(v) : '', tag = sub || kids ? `v${v.ver || 1}` : '', draft = !v.res || OMNI.draft.includes(v.res), noIid = !v.iid, why = noIid ? '예전에 만든 영상이라 이어서 고칠 수 없어요' : '';
     const fb = (kind, label, tip, dis) => h('button.btn.small' + (fol && fol.id === v.id && fol.kind === kind ? '.on' : ''), { disabled: noIid || dis, title: why || tip, onclick: () => { fol = fol && fol.id === v.id && fol.kind === kind ? null : { id: v.id, kind }; paint(); } }, label);
     return h('div.aiv-item' + (on ? '.on' : '') + (sub ? '.sub' : ''), { 'data-vid': v.id },
-      h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, sub ? `${tag} · ${KINDS[v.kind] || '다듬은 판'}` : (tag ? `${v.name} (${tag})` : v.name)), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${resName(v.res)}${v.sec ? `, ${v.sec}초` : ''}, ${(v.size / 1048576).toFixed(1)}MB${v.usd ? `, 약 ${money(v.usd)}` : ''}`)),
+      h('div.aiv-head', null, h('button.aiv-name', { 'aria-expanded': String(on), onclick: () => { open = on ? null : v.id; paint(); } }, sub ? `${tag} · ${KINDS[v.kind] || '다듬은 판'}` : (tag ? `${v.name} (${tag})` : v.name)), h('span.aiv-meta', null, when(v.at)), h('span.grow'), h('span.aiv-meta', null, `${v.ratio}, ${resName(v.res)}${v.sec ? `, ${v.sec}초` : ''}, ${mbText(v.size)}${v.usd ? `, 약 ${money(v.usd)}` : ''}`)),
       on ? (src ? h('video.vid-out', { src, controls: true, loop: true, autoplay: true, muted: true, playsinline: true }) : h('p.aiv-text', null, '영상 파일을 찾지 못했어요.')) : null,
       on ? h('p.aiv-prompt', null, v.prompt || '(움직임 설명 없음)') : null, on && v.note ? h('p.aiv-text', null, v.note) : null,
       on ? h('div.btn-row.wrap', null,

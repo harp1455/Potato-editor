@@ -8,6 +8,7 @@ import { jobs } from './core/ai.js';
 import { sel } from './core/select.js';
 import { showMenu, closeMenu, cmdItem, toast, dialog, confirmBox, palette, busy, setErrUi, askText, actToast, focusActToast } from './ui/overlay.js';
 import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js';
+import { mbText as fitMb } from './core/fitsize.js';   // 크기 글 (검수 98)
 import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
 import { menuOf, menusFor, aiCmds, subOf } from './ui/menus.js';
 import { PANELS } from './ui/panels.js';
@@ -89,7 +90,7 @@ function registerCmds() {
   addCmd({ id: 'view.full', title: '전체 화면', menu: '보기', keys: 'F11', checked: () => !!document.fullscreenElement, run: async () => { const T = window.__TAURI__; try { if (T && T.window) { const w = T.window.getCurrentWindow(); await w.setFullscreen(!(await w.isFullscreen())); } else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (_) { toast('전체 화면으로 바꾸지 못했어요.', 'err'); } } });
   addCmd({ id: 'help.guide', title: '사용법', menu: '도움말', keys: 'F1', run: helpDialog });
   addCmd({ id: 'help.changes', title: '업데이트 기록', menu: '도움말', run: () => { const u = 'https://github.com/harp1455/Potato-editor/releases', T = window.__TAURI__; if (T && T.opener && T.opener.openUrl) T.opener.openUrl(u); else window.open(u, '_blank', 'noopener'); } });
-  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = ((r.bytes + g.bytes) / 1048576).toFixed(1); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}MB를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
+  addCmd({ id: 'file.tidy', title: '안 쓰는 그림 정리', menu: '파일', words: '용량 청소 붓 그리기 임시 저장 공간', run: async () => { const b = busy('안 쓰는 그림을 찾는 중이에요.'), r = await tidyMedia(), g = await gcBlobs().catch(() => ({ n: 0, bytes: 0 })), n = r.n + g.n, mb = fitMb(r.bytes + g.bytes); b.done(n ? `안 쓰는 그림과 조각 ${n}개를 지워 ${mb}를 비웠어요. 보관함에 보이는 그림과 되돌리기에 필요한 그림은 그대로예요.` : '지울 것이 없어요. 보관함에서 뺀 그림이나 붓으로 그린 흔적 같은 안 쓰는 그림은 켤 때와 작업을 지울 때도 저절로 정리돼요.'); } });
   addCmd({ id: 'help.errors', title: '오류 기록…', menu: '도움말', words: '로그 log 에러 거절', run: errDialog });
   // 단추 달린 알림('그래도 새로 넣기' 등)에 키보드로 가요. 명령 찾기가 떠 있는 동안 알림은 기다려요 (검수 71)
   addCmd({ id: 'view.toastAct', title: '방금 뜬 알림의 단추로 가기', menu: null, words: '알림 단추 알림 버튼 토스트 그래도 새로 넣기 키보드 누르기', enabled: () => !!actToast(), run: focusActToast });
@@ -640,7 +641,7 @@ function swatchDialog() {
 // ---------- 작업 ----------
 // 때: 오늘 14:20 / 어제 14:20 / 3월 2일 14:20 (8.x와 같아요)
 const when = t => { const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1); const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === now.toDateString() ? `오늘 ${hm}` : d.toDateString() === y.toDateString() ? `어제 ${hm}` : `${d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '년 ' : ''}${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`; };
-const mbText = n => n < 1048576 ? '1MB 미만' : n < 1073741824 ? Math.round(n / 1048576) + 'MB' : (n / 1073741824).toFixed(1) + 'GB';
+const mbText = n => fitMb(n);   // 크기 글은 앱 어디서나 하나로 (1MB = 1,000,000바이트, core/fitsize.js, 검수 98)
 const whatIn = p => [p.media && `그림 ${p.media}장`, p.pages && `페이지 ${p.pages}쪽`, p.scenes && `장면 ${p.scenes}개`, p.canvases && `그림판 ${p.canvases}개`].filter(Boolean).join(' · ') || '빈 작업';
 const uniqName = (base, names) => { const S = new Set(names); if (!S.has(base)) return base; let n = 2; while (S.has(`${base} ${n}`)) n++; return `${base} ${n}`; };
 const plain = n => /^새 작업( \d+)?$/.test(n || '');

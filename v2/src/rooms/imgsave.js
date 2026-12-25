@@ -2,10 +2,10 @@
 // 내보내기(Ctrl+E)는 다른 곳에 따로 만드는 사본이고, 저장은 '고친 그림판'을 기억해 두었다가 Ctrl+S 한 번에 그 폴더로 반영해요.
 // 고친 그림판: 그림판 내용(크기·바탕·레이어 값)의 짧은 서명이 마지막으로 저장한 때(저장한 적 없으면 연 때)와 다른 그림판. 서명은 작업에 남아서 다시 켜도 이어져요
 import { h, fmtKeys } from '../ui/dom.js';
-import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath } from '../core/store.js';
+import { state, emit, onChange, patchMedia, history, heldWhat, idb, folderPath, shaOf, shaKnown, mediaBlob } from '../core/store.js';
 import { settings } from '../core/settings.js';
 import { keysOf } from '../core/cmd.js';
-import { appApi, writeInto, download, saveFiles, fileThere } from '../core/files.js';
+import { appApi, writeInto, download, saveFiles, fileInfo, cleanRel } from '../core/files.js';
 import { toast, dialog, busy } from '../ui/overlay.js';
 import { logErr } from '../core/errlog.js';
 import { flatten, originOf, extOf, fileSafe, naiTail, exportGuard, pickField, FW, metaOpts, skipWhy, tellSkipped, dlWhere } from './image.js';
@@ -47,14 +47,16 @@ export async function pickTarget() {
   if (T) {
     let dir = null; try { dir = await T.dialog.open({ directory: true, title: '그림을 저장할 폴더 고르기', defaultPath: (target() || {}).path || undefined }); } catch (e) { toast('폴더 고르는 창을 열지 못했어요. (' + String((e && e.message) || e).slice(0, 80) + ')', 'err'); return false; }
     if (!dir || Array.isArray(dir)) return false;
-    patchMedia(null, { saveTo: { name: leafOf(dir), path: dir } }); return true;
+    const was = target(); patchMedia(null, { saveTo: { name: leafOf(dir), path: dir, ...(was && was.path === dir && was.mine ? { mine: was.mine } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면 앱이 써 둔 파일 목록은 그대로
   }
   if (!window.showDirectoryPicker) return false;
   let d = null;
   try { d = await window.showDirectoryPicker({ id: 'potato-save', mode: 'readwrite' }); }
   catch (e) { if (!e || e.name !== 'AbortError') toast('폴더를 고르지 못했어요. 이 폴더는 브라우저가 막아 둔 곳일 수 있어요. 다른 폴더를 골라 주세요.', 'err'); return false; }
+  let old = handles.get(pid); if (!old) try { old = await idb.get('blobs', 'save:' + pid); } catch (_) { /* 없어요 */ }
+  let same = false; try { same = !!(old && old.isSameEntry && await old.isSameEntry(d)); } catch (_) { /* 다른 폴더로 봐요 */ }
   handles.set(pid, d); try { await idb.put('blobs', 'save:' + pid, d); } catch (_) { /* 이번 실행 동안만 기억해요 */ }
-  patchMedia(null, { saveTo: { name: d.name } }); return true;
+  const was = target(); patchMedia(null, { saveTo: { name: d.name, ...(same && was && was.mine ? { mine: was.mine } : {}) } }); return true;   // 같은 폴더를 다시 골랐으면(허락을 다시 받을 때 등) 앱이 써 둔 파일 목록은 그대로
 }
 // 저장할 곳에 쓸 수 있는지. gesture = 사람이 누른 때라 허락을 다시 물어도 돼요. 결과 { to } 또는 { why: none | perm | gone }
 async function access(gesture) {
@@ -88,7 +90,7 @@ export function saveDialog(go = false) {
       can ? pickField(O, '같은 이름', 'clash', [['over', '덮어쓰기 (고친 것이 그 자리에 바로)'], ['num', '번호 붙여 새로 ((2), (3)…)']]) : null,
       chk('dirs', '보관함 폴더 모양대로 하위 폴더 만들기', '폴더째 연 그림은 보관함의 폴더 이름으로 하위 폴더를 만들어 그 안에 저장해요'),
       chk('auto', '고칠 때마다 바로 저장 (손을 멈추고 2초 뒤)', '저장할 폴더를 골랐을 때만 돼요. 고친 그림판을 한 장씩 조용히 저장해요. 자동 흰칠을 확인하지 않은 그림판과 AI 일이 도는 동안은 기다려요.', !can),
-      h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요 (같은 이름의 파일을 처음 덮어쓸 때와, 덮어쓰면 NAI 정보가 지워지거나 크기가 줄어들 때는 먼저 물어요). 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
+      h('p.dlg-text', null, `저장은 그림판 이름으로 고른 폴더에 바로 써요. 처음 그림을 연 폴더를 고르면 고친 그림이 원래 파일 자리에 그대로 반영돼요 (같은 이름의 파일을 처음 덮어쓸 때와, 처음 연 원래 그림을 덮으면서 NAI 정보가 지워지거나 크기가 줄어들 때는 먼저 물어요. 앱이 저장해 둔 파일은 묻지 않고 새것으로 바꿔요). 고친 그림판은 탭 이름 옆에 ●가 붙고, ${fmtKeys(keysOf('file.saveChanged')) || '고친 그림판 모두 저장'}로 한 번에 저장해요. 다른 곳에 따로 한 장 만들 때는 내보내기(${fmtKeys(keysOf('file.export')) || '파일 메뉴'})를 써요.`));
     const keep = () => settings.set('imgSave', { fmt: O.fmt, q: O.q, k: O.k, meta: O.meta, suffix: String(O.suffix || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40), clash: O.clash, dirs: !!O.dirs, auto: !!O.auto && can, cap: O.cap, overOk: saveOpt().overOk });
     const d = dialog({ title: '그림 저장 설정', body, onClose: () => res(ok), buttons: [{ label: '취소' }, { label: go ? '저장하기' : '확인', primary: true, run: () => {
       keep(); armAuto();
@@ -124,6 +126,23 @@ async function run1(list, auto) {
   }
   return write(list, saveOpt(), auto);
 }
+// 앱이 저장할 곳에 써 둔 파일: 저장할 곳(작업의 saveTo)에 이름 → 크기로 적어 둬요 (다시 켜도 이어져요). 크기가 그대로면 앱이 쓴 그대로라 묻지 않고 덮어요
+const MINE_MAX = 2000;
+const mineOf = (t, rel, there) => { const m = (t && t.mine) || {}, k = cleanRel(rel).toLowerCase(); return k in m && (there.size == null || m[k] === there.size); };
+function keepMine(t, wrote) {
+  const cur = target(); if (!cur || !t || !Object.keys(wrote).length || cur.name !== t.name || cur.path !== t.path) return;   // 그사이 저장할 곳을 바꿨으면 적지 않아요
+  const m = { ...(cur.mine || {}) }; for (const k in wrote) { delete m[k]; m[k] = wrote[k]; }   // 새로 쓴 것을 뒤로 (너무 많으면 오래된 것부터 잊어요)
+  const ks = Object.keys(m); for (const k of ks.slice(0, Math.max(0, ks.length - MINE_MAX))) delete m[k];
+  patchMedia(null, { saveTo: { ...cur, mine: m } });
+}
+// 덮을 파일이 그림판을 연 원래 그림인지: 끝말(형식)이 같고 크기·내용이 같으면. 크기나 내용을 못 읽으면 원래 그림일 수 있다고 보고 물어요
+const extNorm = e => String(e || '').toLowerCase().replace('jpeg', 'jpg');
+async function isOrig(src, rel, there) {
+  if (!src || extNorm(extOf(src)) !== extNorm((String(rel).match(/\.([^./]+)$/) || [])[1])) return false;   // PNG를 WebP로 바꿔 쓴 파일 등은 원래 그림이 아니에요
+  if (there.size == null) return true;
+  if (!src.size || there.size !== src.size) return false;
+  try { const a = shaKnown(src) || await shaOf(await mediaBlob(src.id)), b = await shaOf(await there.blob()); return !a || !b || a === b; } catch (_) { return true; }
+}
 async function write(list, O, quiet) {
   const can = canDir(), keep = O.meta === 'keep', t = target();
   let to = null;
@@ -140,7 +159,7 @@ async function write(list, O, quiet) {
   }
   busyN++; emit();
   const many = list.length > 1, b = !quiet && (many || fitMax(O.cap)) ? busy(many ? `그림을 저장하는 중이에요. 0 / ${list.length}` : '그림을 용량에 맞춰 저장하는 중이에요. 큰 그림은 조금 걸려요.') : null, done = {}, files = [], outs = [], used = new Set(), skipped = []; let n = 0, bumped = 0, err = null, stop = null;
-  const okd = new Set(O.overOk || []); let num = O.clash === 'num';   // 덮어써도 된다고 답한 것, 이번 저장은 번호 붙여 새로
+  const okd = new Set(O.overOk || []), wrote = {}; let num = O.clash === 'num';   // 덮어써도 된다고 답한 것, 이번 저장은 번호 붙여 새로, 이번에 쓴 파일(이름 → 크기)
   try {
     for (const [i, c] of list.entries()) {
       const s = sigOf(c), src = originOf(c), ext = (O.fmt === 'same' ? extOf(src) || 'png' : O.fmt).toLowerCase();
@@ -150,9 +169,13 @@ async function write(list, O, quiet) {
       let rel = dir + fileSafe(c.name + (O.suffix || '')) + '.' + r.ext, k = 2; const base = rel;
       while (used.has(rel.toLowerCase())) rel = base.replace(/(\.[^./]+)$/, m => `(${k++})${m}`);   // 한 번에 저장하는 그림판끼리 이름이 같으면 서로 덮지 않게
       used.add(rel.toLowerCase());
-      if (to && !num) {   // 같은 이름의 파일을 덮어쓰기 전에: 처음 한 번, 그리고 NAI 정보가 지워지거나 크기가 줄어드는 덮어쓰기는 답하기 전까지 물어요
-        const kinds = ['over', ...(src && src.meta && (!keep || r.lost) ? ['nai'] : []), ...(O.k < 1 || (r.fit && r.fit.k < 1) ? ['small'] : [])];
-        if (kinds.some(x => !okd.has(x)) && await fileThere(to, rel)) {
+      // 같은 이름의 파일을 덮어쓰기 전에: 처음 한 번, 그리고 그림판을 연 원래 그림을 덮으면서 NAI 정보가 지워지거나 크기가 줄어드는 덮어쓰기는 답하기 전까지 물어요.
+      // 앱이 이 저장할 곳에 써 둔 파일(지난 저장)은 묻지 않고 덮어요 (바로 저장이 두 번째부터 멈추지 않게)
+      const there = to && !num && ['over', 'nai', 'small'].some(x => !okd.has(x)) ? await fileInfo(to, rel) : null;
+      if (there && !mineOf(t, rel, there)) {
+        const orig = await isOrig(src, rel, there);
+        const kinds = ['over', ...(orig && src.meta && (!keep || r.lost) ? ['nai'] : []), ...(orig && (O.k < 1 || (r.fit && r.fit.k < 1)) ? ['small'] : [])];
+        if (kinds.some(x => !okd.has(x))) {
           if (quiet) { stop = 'ask'; break; }   // 바로 저장은 묻지 않아요: 손으로 저장할 때 물어요
           const a = await askOver(t ? t.name : '', rel.split('/').pop(), kinds, r, list.length - i - 1);
           if (!a) { stop = 'cancel'; break; }
@@ -160,11 +183,12 @@ async function write(list, O, quiet) {
           else { kinds.forEach(x => okd.add(x)); const keepOk = a === 'always' ? kinds : kinds.filter(x => x === 'over'); if (keepOk.some(x => !(saveOpt().overOk || []).includes(x))) settings.set('imgSave', { ...saveOpt(), overOk: [...new Set([...(saveOpt().overOk || []), ...keepOk])] }); }   // 같은 이름 덮어쓰기는 한 번 답하면 다음부터 묻지 않아요
         }
       }
-      if (to) { const got = await writeInto(to, rel, r.blob, !num); if (got !== rel) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit, lost: r.lost }); used.add(got.toLowerCase()); }
+      if (to) { const got = await writeInto(to, rel, r.blob, !num); if (got !== cleanRel(rel)) bumped++; files.push({ name: got, blob: r.blob, fit: r.fit, lost: r.lost }); used.add(got.toLowerCase()); wrote[got.toLowerCase()] = r.blob.size; }   // '..' 같은 이상한 폴더 이름을 뺀 것은 번호를 붙인 게 아니에요
       else files.push({ name: rel, blob: r.blob, fit: r.fit, lost: r.lost });
       done[c.id] = s; outs.push(c); if (b && many) b.set(`그림을 저장하는 중이에요. ${i + 1} / ${list.length}`);
     }
   } catch (e) { err = e; }
+  if (to) keepMine(t, wrote);
   if (b) b.done('');
   if (!quiet) tellSkipped(skipped, '저장하');
   else if (skipped.length) { skipped.forEach(x => logErr('이미지 작업실', '바로 저장: ' + x)); autoStop = 'err'; }   // 바로 저장은 알림 없이 기록에만, 표시는 '쉬고 있어요'
@@ -172,6 +196,7 @@ async function write(list, O, quiet) {
   if (!to && files.length && !err) ok = files.length === 1 ? await download(files[0].blob, files[0].name.split('/').pop()) : !!await saveFiles(files, fileSafe(state.project.name) + ' 그림판.zip');   // 폴더에 못 쓰는 브라우저: 내려받기
   if (to || ok) putSigs(Object.fromEntries(Object.entries(done)));   // 쓴 것만 '저장함'으로 (그사이 또 고쳤으면 그대로 ● 이에요)
   busyN--; if (ok && !stop && !skipped.length) autoStop = null; if (stop === 'ask') autoStop = 'ask'; emit();
+  if (!quiet && !autoStop && files.length) armAuto(300);   // 손으로 저장해서 기다리던 것이 풀렸으면 바로 저장도 다시 돌아요 (남은 고친 그림판이 있으면)
   const nm = to ? (t ? t.name : '') : '', saved = Object.keys(done).length;
   if (err) {
     const gone = err && (err.name === 'NotFoundError' || /not ?found|no such|cannot find|os error 2|os error 3/i.test(String(err.message || err)));

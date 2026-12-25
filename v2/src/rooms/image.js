@@ -568,10 +568,11 @@ async function bigOpen(ms) {
   for (const m of ms) {
     if (!big.includes(m)) { out.push(m); continue; }
     try {
-      const kk = bigK(m), W = Math.max(1, Math.round(m.w * kk)), H = Math.max(1, Math.round(m.h * kk));
+      const kk = bigK(m), W = Math.max(1, Math.round(m.w * kk)), H = Math.max(1, Math.round(m.h * kk)), nm = baseName(m.name) + ' (줄임).png';
+      const had = state.project.media.find(x => x.name === nm && (x.folder || null) === (m.folder || null) && x.w === W && x.h === H && !x.hidden && x.type !== 'video' && x.type !== 'audio'); if (had) { out.push(had); continue; }   // 전에 줄여 둔 그림이 보관함에 있으면 그것으로 열어요 (같은 그림을 또 만들지 않게)
       const bmp = await createImageBitmap(await mediaBlob(m.id), { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), t = document.createElement('canvas'); t.width = W; t.height = H; t.getContext('2d').drawImage(bmp, 0, 0); bmp.close();
       const blob = await new Promise(r => t.toBlob(r, 'image/png')); if (!blob) throw new Error('줄인 그림을 만들지 못했어요.');
-      out.push(await addMedia(new File([blob], baseName(m.name) + ' (줄임).png', { type: 'image/png' }), m.folder || null));
+      out.push(await addMedia(new File([blob], nm, { type: 'image/png' }), m.folder || null));
     } catch (e) { logErr('이미지 작업실', `'${m.name}' 그림을 줄여서 열지 못했어요. (${String((e && e.message) || e).slice(0, 120)})`); }
   }
   b.done(out.length < ms.length ? '큰 그림 몇 장은 줄이지 못해서 열지 않았어요. 보관함에 있어요. 자세한 것은 오류 기록에 있어요.' : '', out.length < ms.length ? 'err' : '');
@@ -747,15 +748,18 @@ function exportSet() {
   const go = async () => {
     const fmts = fmtsOf(), sizes = sizesOf(), { meta, ...rest } = O; settings.set('exportSet', rest); settings.set('meta', meta);
     const list = scopeList(O.scope); if (exportGuard.ask && !await exportGuard.ask(list)) return;
-    const many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = []; let n = 0;
-    try {
-      for (const [i, cv] of list.entries()) {
-        const flat = await flatten(cv), src = originOf(cv), dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : '';
-        for (const pct of sizes) for (const ext of fmts) { const r = await bake(cv, flat, ext, pct / 100, O.q, meta === 'keep'); n += r.n; files.push({ name: `${dir}${fileSafe(cv.name)}${sizes.length > 1 || pct !== 100 ? ` ${r.w}x${r.h}` : ''}.${ext}`, blob: r.blob, lost: await naiLost(cv, r.blob, meta === 'keep') }); }
-        b.set(`그림을 만드는 중이에요. ${i + 1} / ${list.length}`);
-      }
-    } catch (e) { b.done(e.message || '내보내지 못했어요.', 'err'); return; }
-    b.done(''); saveOut(files, fileSafe(many ? state.project.name : c.name) + ' 묶음.zip', naiTail(list, files, meta === 'keep', n));
+    const many = list.length > 1, b = busy(`그림을 만드는 중이에요. 0 / ${list.length}`), files = [], outs = [], skipped = []; let n = 0;
+    const skip = (cv, e) => { const w = skipWhy(cv, e, '내보내'); if (!skipped.includes(w)) skipped.push(w); };
+    for (const [i, cv] of list.entries()) {   // 막힌 것(너무 길어서 WebP가 안 되는 크기 등)만 빼고 나머지 그림판·크기·형식은 만들어요 (검수 45)
+      try {
+        const flat = await flatten(cv), src = originOf(cv), dir = many && src && src.folder ? folderPath(src.folder).split('/').map(fileSafe).join('/') + '/' : ''; let made = 0;
+        for (const pct of sizes) for (const ext of fmts) { try { const r = await bake(cv, flat, ext, pct / 100, O.q, meta === 'keep'); n += r.n; files.push({ name: `${dir}${fileSafe(cv.name)}${sizes.length > 1 || pct !== 100 ? ` ${r.w}x${r.h}` : ''}.${ext}`, blob: r.blob, lost: await naiLost(cv, r.blob, meta === 'keep') }); made++; } catch (e) { skip(cv, e); } }
+        if (made) outs.push(cv);
+      } catch (e) { skip(cv, e); }
+      b.set(`그림을 만드는 중이에요. ${i + 1} / ${list.length}`);
+    }
+    b.done(''); tellSkipped(skipped, '내보내'); if (!files.length) return;
+    saveOut(files, fileSafe(many ? state.project.name : c.name) + ' 묶음.zip', naiTail(outs, files, meta === 'keep', n));
   };
   dialog({ title: '여러 크기·형식으로 내보내기', body: h('div.vid-form', null,
     pickField(O, '범위', 'scope', so),
@@ -1500,12 +1504,13 @@ export const setMenuItem = f => { menuItem = f; };
 // 보관함 그림을 새 그림판(탭)으로 열어요. 여러 장이면 그림마다 탭 하나씩 (한 번에 MAX_TABS개까지)
 export function openMedias(ids) {
   const ms = ids.map(mediaById).filter(Boolean); if (!ms.length) return;
-  openTabs(ms, ms.length > 1 ? `그림 ${ms.length}장을 새 그림판으로 열기` : '새 그림판으로 열기');
-  if (settings.get('room') !== 'image') settings.set('room', 'image');   // 다른 작업실의 보관함에서 열었으면 연 그림판이 보이게
+  const go = L => { if (!L.length) return; openTabs(L, L.length > 1 ? `그림 ${L.length}장을 새 그림판으로 열기` : '새 그림판으로 열기'); if (settings.get('room') !== 'image') settings.set('room', 'image'); };   // 다른 작업실의 보관함에서 열었으면 연 그림판이 보이게
+  if (ms.some(m => tooBig(m.w, m.h))) bigOpen(ms).then(go, e => logErr('이미지 작업실', String((e && e.message) || e)));   // 너무 큰 그림은 그림 열기처럼 줄여서 열지 물어요 (보관함에서 두 번 누르기·'새 그림판으로 열기'·끌어 놓기)
+  else go(ms);
 }
 export const openMedia = mid => openMedias([mid]);
 // 보관함 그림을 지금 그림판에 레이어로 (그림판이 없으면 그 그림 크기로 만들어요)
-export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean); if (ms.length) putLayers(ms, ms.length > 1 ? `그림 ${ms.length}장을 레이어로 올리기` : '레이어로 올리기'); }
+export function placeMedias(ids) { const ms = ids.map(mediaById).filter(Boolean), go = L => { if (L.length) putLayers(L, L.length > 1 ? `그림 ${L.length}장을 레이어로 올리기` : '레이어로 올리기'); }; if (ms.length && !canvasOf() && tooBig(ms[0].w, ms[0].h)) bigOpen(ms).then(go, e => logErr('이미지 작업실', String((e && e.message) || e))); else go(ms); }   // 그림판이 없어서 그 그림 크기로 만들 때도 너무 크면 물어요
 export const placeMedia = mid => placeMedias([mid]);
 // 여러 장을 지금 그림판에 놓았을 때 고르는 작은 메뉴 (Esc나 바깥을 누르면 아무것도 안 넣어요)
 const askDrop = (n, x, y, layer, tabs) => showMenu([{ head: `그림 ${n}장을 어떻게 넣을까요?` }, { label: `그림마다 새 그림판으로 열기 (${n}장)`, run: tabs }, { label: `이 그림판에 레이어로 겹쳐 넣기 (${Math.min(n, 12)}장)`, run: layer }], x, y);
@@ -1557,7 +1562,10 @@ export const layerMenuIds = () => { const l = layerOf(), n = picked().length; if
 // 우클릭 메뉴에 넣을 '다른 그림판에도 넣기' 줄 (그림판이 둘 이상일 때만)
 export const shareIds = () => state.project.canvases.length > 1 && layerOf() ? ['layer.toAll', ...(sameFolder().length > 1 && sameFolder().length < state.project.canvases.length ? ['layer.toFolder'] : []), '-'] : [];
 async function closeCanvas(d) {
-  if (!await confirmBox('그림판 닫기', `'${d.name}' 그림판을 닫을까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 열 수 있어요.${isChanged(d) ? ' 고친 것을 아직 파일로 저장하지 않았어요. 남기려면 취소하고 먼저 저장해요.' : ''}`, '그림판 닫기', true)) return;
+  // 고친 것을 아직 파일로 저장하지 않았으면 '저장하고 닫기'도 있어요 (저장을 취소했거나 못 했으면 닫지 않아요)
+  const ch = isChanged(d), v = await new Promise(res => { let out = null; dialog({ title: '그림판 닫기', onClose: () => res(out), body: h('p.dlg-text', null, `'${d.name}' 그림판을 닫을까요? 보관함의 그림은 그대로 남고, 되돌리기로 다시 열 수 있어요.${ch ? ' 고친 것을 아직 파일로 저장하지 않았어요.' : ''}`),
+    buttons: [{ label: '취소' }, ...(ch ? [{ label: '저장하고 닫기', primary: true, run: () => { out = 'save'; } }] : []), { label: '그림판 닫기', danger: true, run: () => { out = 'close'; } }] }); });
+  if (!v || (v === 'save' && !await saveCanvases([d]))) return;
   keepRedo(state.project.activeCanvas);   // 다른 탭을 지워도 보던 그림판의 다시 하기는 남겨요 (그 뒤에 작업을 다시 읽어요)
   const p = state.project, i = p.canvases.findIndex(c => c.id === d.id); if (i < 0) return; p.canvases = p.canvases.filter(c => c.id !== d.id);
   if (p.activeCanvas === d.id) { p.activeCanvas = (p.canvases[Math.min(i, p.canvases.length - 1)] || {}).id || null; p.sel = null; }   // 지운 탭 자리의 다음 그림판으로 (여러 장을 차례로 고치다 지워도 맨 앞으로 튀지 않게)

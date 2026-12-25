@@ -1,5 +1,5 @@
-# 그림판 저장 시험: 고친 그림판 표시(●·저장 안 한 그림판 N), Ctrl+S는 고친 것만 저장할 곳에 바로(같은 이름은 처음 한 번 묻고 덮어쓰기), 번호 붙여 새로,
-# NAI 정보 남기기(저장의 기본, 검수 2번)·지우기(덮어쓰면 지워지니 물어요), 형식·크기·뒤에 붙일 말, 저장하면 표시가 사라지고 다시 켜도 이어져요, 고칠 때마다 바로 저장,
+# 그림판 저장 시험: 고친 그림판 표시(●·저장 안 한 그림판 N), Ctrl+S는 고친 것만 저장할 곳에 바로(같은 이름은 덮어쓰기, 원래 그림을 처음 덮을 때만 물어요), 번호 붙여 새로,
+# NAI 정보 남기기(저장의 기본, 검수 2번)·지우기, 형식·크기·뒤에 붙일 말, 저장하면 표시가 사라지고 다시 켜도 이어져요, 고칠 때마다 바로 저장,
 # 자동 흰칠 검토 묻기, 허락을 못 받았을 때, 다른 작업실의 Ctrl+S, 저장 안 한 그림판 지우기·작업 바꾸기 알림, 폴더를 못 고르는 브라우저(내려받기)  (python3 -I tests/save.py)
 import base64, gzip, json, os, struct, sys, tempfile, zlib
 from playwright.sync_api import sync_playwright
@@ -104,9 +104,9 @@ with sync_playwright() as pw:
     g1 = read(page, '내 그림/가.png'); assert g1[:8] == b'\x89PNG\r\n\x1a\n' and 'Comment' in texts(g1) and P(page, STEALTH + "('내 그림/가.png')") is True, texts(g1)
     assert dots(page) == [] and chip(page) == '' and P(page, "PICKS") == 1 and P(page, "__potato.state.project.saveTo.name") == '내 그림'
 
-    # 4) 둘을 고치고 Ctrl+S: 고친 것만, 같은 이름은 덮어써요 (번호가 붙지 않아요). 같은 이름을 처음 덮어쓸 때만 한 번 물어요
+    # 4) 둘을 고치고 Ctrl+S: 고친 것만, 같은 이름은 덮어써요 (번호가 붙지 않아요). 앱이 저장해 둔 파일이라 묻지 않고 바로 (원래 그림을 처음 덮을 때만 물어요: b18_g1·b18_g1b)
     edit(page, '가'); edit(page, '나'); assert dots(page) == ['가', '나'] and '2' in chip(page)
-    clear_toasts(page); key(page, 'Control+s'); page.wait_for_selector('.dlg >> text=원래 파일을 덮어쓸까요?'); page.click('.dlg-foot >> text=덮어쓰기'); wait_toast(page, "그림 2장을 '내 그림'에 저장했어요")
+    clear_toasts(page); key(page, 'Control+s'); wait_toast(page, "그림 2장을 '내 그림'에 저장했어요")
     assert files(page) == ['내 그림/가.png', '내 그림/나.png'], files(page)
     assert read(page, '내 그림/가.png') != g1 and dots(page) == [] and P(page, "PICKS") == 1 and page.locator('.dlg').count() == 0
     # 지금 그림판만 (Alt+S), 열린 그림판 모두 (Ctrl+Alt+S)
@@ -154,8 +154,7 @@ with sync_playwright() as pw:
     nb = read(page, '내 그림/나.png'); edit(page, '나'); page.wait_for_function("!document.querySelector('.doc-tab .doc-tab-dirty') || [...document.querySelectorAll('.doc-tab')].every(t => !t.querySelector('.doc-tab-dirty') || t.textContent.includes('가'))", timeout=8000)
     page.wait_for_timeout(300); assert read(page, '내 그림/나.png') != nb and dots(page) == ['가'], dots(page)
     page.wait_for_timeout(900); assert dots(page) == ['가'] and read(page, '내 그림/가.png') == before   # 검토 안 한 '가'는 그대로
-    key(page, 'Control+s'); page.click('.dlg-foot >> text=그래도 저장하기')
-    page.wait_for_selector('.dlg >> text=NAI 정보(프롬프트·설정)가 지워져요'); page.check('.dlg [aria-label="다음부터 이런 덮어쓰기는 묻지 않기"]'); page.click('.dlg-foot >> text=덮어쓰기')   # 지우기로 덮어쓰면 NAI 정보가 사라져서 물어요
+    key(page, 'Control+s'); page.click('.dlg-foot >> text=그래도 저장하기')   # '가.png'는 앱이 저장해 둔 파일이라 NAI 정보를 지워 덮어도 묻지 않아요 (원래 그림일 때만 물어요)
     page.wait_for_function("document.querySelectorAll('.doc-tab-dirty').length === 0", timeout=8000)
     assert read(page, '내 그림/가.png') != before
     cfg(page, **{'고칠 때마다 바로 저장 (손을 멈추고 2초 뒤)': False}); P(page, "(() => { delete %s.czr; __potato.store.commit('검토 끝'); })()" % CV('가'))
@@ -166,7 +165,8 @@ with sync_playwright() as pw:
     P(page, "DENY = false"); page.click('.toast .toast-act >> text=다른 폴더 고르기'); wait_toast(page, "그림 1장('다.png')"); assert dots(page) == []
 
     # 12) 탭 줄의 '저장 안 한 그림판' 단추를 눌러도 저장해요
-    edit(page, '나'); edit(page, '다'); clear_toasts(page); page.click('.doc-unsaved'); wait_toast(page, "그림 2장을 '내 그림'에 저장했어요"); assert chip(page) == ''
+    # (방금 '다른 폴더 고르기'로 새로 고른 폴더라 앱이 써 둔 파일인지 몰라요: 같은 이름은 처음 한 번 물어요. 가짜 폴더는 같은 폴더인지 견주지 못해요)
+    edit(page, '나'); edit(page, '다'); clear_toasts(page); page.click('.doc-unsaved'); page.wait_for_selector('.dlg >> text=원래 파일을 덮어쓸까요?'); page.click('.dlg-foot >> text=덮어쓰기'); wait_toast(page, "그림 2장을 '내 그림'에 저장했어요"); assert chip(page) == ''
 
     # 13) 메뉴: 이미지 작업실의 Ctrl+S는 그림 저장이라 '지금 저장'(작업)에는 키를 적지 않아요. 다른 작업실의 Ctrl+S는 작업 저장 그대로
     page.click('.mb-item >> text=파일'); menu = page.locator('.menu').inner_text(); page.keyboard.press('Escape')
