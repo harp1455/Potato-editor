@@ -43,7 +43,7 @@ export async function importInto(items, base = null) {
   const what = [np && `그림 ${np}장`, nv && `영상 ${nv}개`, na && `소리 ${na}개`].filter(Boolean).join(', ');
   if (made.length) commit(made.length > 1 ? `${what} 넣기` : nv ? '영상 넣기' : na ? '소리 넣기' : '그림 넣기');
   const dirs = new Set(items.map(i => i.dir).filter(Boolean)).size;
-  const msg = made.length ? `${what}을 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
+  const msg = made.length ? `${what}${/개$/.test(what) ? '를' : '을'} 보관함에 넣었어요.` + (dirs ? ` 폴더 ${dirs}개 모양 그대로예요.` : '') + ((nv || na) && room() !== 'video' ? ' 영상·소리는 영상 작업실에서 두 번 누르거나 끌어 놓으면 들어가요.' : '') : '';
   if (b) b.done(msg); else if (failed.length === 0 && (made.length > 1 || nv || na)) toast(msg);
   if (failed.length) toast(`열 수 없는 파일 ${failed.length}개는 건너뛰었어요.`, 'err');
   return made;
@@ -326,15 +326,18 @@ function hitSet() {
 // 보관함에 지금 보이는 그림 (찾는 중이면 찾은 것만, 보이는 차례대로)
 const shownNow = (fid = null) => { const L = shown(fid); return finding() ? L.filter(m => (HIT || hitSet()).has(m.id)) : L; };
 const setQ = o => { Object.assign(Q, o); shutF.clear(); emit(); };
-// 보관함에서 그림들을 찾아 보여 줘요 (같은 그림 알림): 찾기·거르기를 풀고, 든 폴더를 펴고, 골라 두고 첫 그림으로 가서 잠깐 반짝여요
-export function showMedia(ids) {
+// 보관함에서 그림들을 찾아 보여 줘요 (같은 그림 알림): 찾기에 가려졌으면 찾기를 풀고, 든 폴더를 펴고, 골라 두고 첫 그림으로 가서 잠깐 반짝여요.
+// pick = false(그림을 열거나 놓을 때)면 보관함이 보일 때 반짝이기만 해요: 골라 둔 그림·찾기·접은 폴더·왼쪽 판은 그대로예요 (검수 21번)
+export function showMedia(ids, { pick = true } = {}) {
   const ms = ids.map(mediaOf).filter(m => m && !m.hidden); if (!ms.length) return;
-  if (finding()) clearFind();
-  for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) closed.delete(f.id);
-  picked.clear(); ms.forEach(m => picked.add(m.id)); anchor = ms[0].id; lastFold = ms[0].folder || null; emit();
   const vis = () => { const el = document.querySelector('.bin-panel'); return !!(el && el.offsetParent); };
-  if (!vis()) { const t = document.querySelector('.zone-tab[data-panel="media"]'); if (t) t.click(); }
-  setTimeout(() => { const at = id => document.querySelector(`.bin-panel .media[data-id="${id}"]`), first = at(ms[0].id); if (!first) return; first.scrollIntoView({ block: 'nearest' }); for (const m of ms) { const e = at(m.id); if (e) { e.classList.remove('dup-flash'); void e.offsetWidth; e.classList.add('dup-flash'); } } }, 120);
+  if (pick) {
+    if (finding()) { const H = hitSet(); if (ms.some(m => !H.has(m.id))) clearFind(); }   // 찾은 것 안에 다 보이면 찾기는 그대로
+    for (const m of ms) for (let f = folderById(m.folder), n = 0; f && n < 50; f = folderById(f.parent), n++) closed.delete(f.id);
+    picked.clear(); ms.forEach(m => picked.add(m.id)); anchor = ms[0].id; lastFold = ms[0].folder || null; emit();
+    if (!vis()) { const t = document.querySelector('.zone-tab[data-panel="media"]'); if (t) t.click(); }
+  } else if (!vis()) return;
+  setTimeout(() => { const at = id => document.querySelector(`.bin-panel .media[data-id="${id}"]`), first = ms.map(m => at(m.id)).find(Boolean); if (!first) return; if (pick) first.scrollIntoView({ block: 'nearest' }); for (const m of ms) { const e = at(m.id); if (e) { e.classList.remove('dup-flash'); void e.offsetWidth; e.classList.add('dup-flash'); } } }, 120);
 }
 export function clearFind() { Object.assign(Q, Q0); shutF.clear(); emit(); const i = document.querySelector('.bin-find input'); if (i) i.value = ''; }
 // 적는 동안에는 보관함 전체를 다시 그리지 않고 찾기 칸만 두고 나머지를 바꿔요 (잠깐 쉬었다가: 그림이 수천 장이어도 글자가 밀리지 않게)
