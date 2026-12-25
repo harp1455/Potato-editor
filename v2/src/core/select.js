@@ -87,7 +87,7 @@ export function selInvert() {
 export function selGrow(px) {
   const r = Math.min(1000, Math.round(Math.abs(+px || 0))); if (!sel.cv || !sel.any || !r) return;
   const up = px > 0, R = region(up ? r + 1 : 1, up); if (!R) return;
-  const g = field(R, up), rr = r * r; push();
+  const g = field(R, up, r + 1), rr = r * r; push();
   paintRegion(R, i => ((up ? g[i] <= rr : g[i] > rr) ? 255 : 0), true); touched();
 }
 // 고른 곳 모양 자체를 px만큼 번지게 (가장자리가 안팎으로 서서히 흐려져요). 위쪽 줄의 '경계 흐림'은 고른 곳으로 일을 할 때만 흐리고, 이것은 고른 곳을 바꿔요
@@ -103,32 +103,43 @@ export function selCopy() { if (!sel.cv || !sel.any) return null; const t = mk(s
 export function selStrokeMask(w, at = 'out') {
   w = Math.max(1, Math.min(500, +w || 1)); if (!sel.cv || !sel.any) return null;
   const R = region(Math.ceil(w) + 2, false); if (!R) return null;
-  const dOut = field(R, true), dIn = field(R, false), a = at === 'in' ? -w : at === 'mid' ? -w / 2 : 0, b = a + w;
+  const cap = Math.ceil(w) + 2, dOut = field(R, true, cap), dIn = field(R, false, cap), a = at === 'in' ? -w : at === 'mid' ? -w / 2 : 0, b = a + w;
   // sd = 경계에서 잰 거리 (안쪽은 -). 고른 화소와 안 고른 화소 사이가 0이에요
   return paintRegion(R, i => { const sd = R.on[i] ? 0.5 - Math.sqrt(dIn[i]) : Math.sqrt(dOut[i]) - 0.5, v = Math.min(sd - a, b - sd) + 0.5; return v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255); }, false);
 }
 
 // ---- 거리 재기 (넓히기·좁히기·테두리 선) ----
-const BIG = 1e10;
-// 제곱 거리 변환 (Felzenszwalb): g에서 0인 칸까지의 거리²로 제자리에서 바꿔요. 세로·가로로 한 번씩 훑어서 큰 그림도 금방이에요
-function edt(g, W, H) {
-  const n = Math.max(W, H), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
-  const line = len => {
-    let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
-    for (let q = 1; q < len; q++) {
-      const fq = f[q] + q * q; let p = v[k], s = (fq - f[p] - p * p) / (2 * (q - p));
-      while (s <= z[k]) { k--; p = v[k]; s = (fq - f[p] - p * p) / (2 * (q - p)); }
-      k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
-    }
-    k = 0; for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; const p = v[k], r = q - p; d[q] = r * r + f[p]; }
-  };
-  for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) f[y] = g[y * W + x]; line(H); for (let y = 0; y < H; y++) g[y * W + x] = d[y]; }
-  for (let y = 0, o = 0; y < H; y++, o += W) { for (let x = 0; x < W; x++) f[x] = g[o + x]; line(W); for (let x = 0; x < W; x++) g[o + x] = d[x]; }
+const BIG = 1e10, BIG32 = Math.fround(BIG);   // Float32Array에 담기면 BIG32가 돼요
+// 제곱 거리 변환 (Felzenszwalb)의 가로 차례: 줄마다 g(세로 거리²)를 그 줄에서 가장 가까운 칸까지의 거리²로 제자리에서 바꿔요
+function rowPass(g, W, H) {
+  const f = new Float64Array(W), d = new Float64Array(W), v = new Int32Array(W), z = new Float64Array(W + 1);
+  for (let o = 0, n = W * H; o < n; o += W) { if (!rowTwo(g, o, W)) rowEnv(g, o, W, f, d, v, z); }
+}
+// 0과 아주 먼 값(BIG)뿐인 줄(고른 곳 가운데 줄 등)은 가장 가까운 0까지 앞뒤로 한 번씩 훑기만 해요. 그런 줄이 아니면 false
+function rowTwo(g, o, W) {
+  for (let x = 0; x < W; x++) { const t = g[o + x]; if (t !== 0 && t !== BIG32) return false; }
+  let at = -1; for (let x = 0; x < W; x++) { if (g[o + x] === 0) at = x; else if (at >= 0) g[o + x] = (x - at) * (x - at); }
+  at = -1; for (let x = W - 1; x >= 0; x--) { const t = g[o + x]; if (t === 0) at = x; else if (at >= 0) { const r = (at - x) * (at - x); if (r < t) g[o + x] = r; } }
+  return true;
+}
+// 한 줄의 포물선 아래 끝 (f·d·v·z는 줄마다 다시 쓰는 일감 자리)
+function rowEnv(g, o, W, f, d, v, z) {
+  for (let x = 0; x < W; x++) f[x] = g[o + x];
+  let k = 0; v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+  for (let q = 1; q < W; q++) {
+    const fq = f[q] + q * q; let p = v[k], s = (fq - f[p] - p * p) / (2 * (q - p));
+    while (s <= z[k]) { k--; p = v[k]; s = (fq - f[p] - p * p) / (2 * (q - p)); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+  }
+  k = 0; for (let q = 0; q < W; q++) { while (z[k + 1] < q) k++; const p = v[k], r = q - p; g[o + q] = r * r + f[p]; }
 }
 // lim보다 진하게 고른 화소를 감싸는 네모 (d = 고른 곳 화소)
 function boxOf(d, lim) {
-  let x0 = sel.w, y0 = sel.h, x1 = -1, y1 = -1;
-  for (let y = 0; y < sel.h; y++) for (let x = 0, i = y * sel.w * 4 + 3; x < sel.w; x++, i += 4) if (d[i] > lim) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const W = sel.w, H = sel.h; let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0, i = 3; y < H; y++) {
+    let a = -1, b = -1; for (let x = 0; x < W; x++, i += 4) if (d[i] > lim) { if (a < 0) a = x; b = x; }
+    if (a >= 0) { if (a < x0) x0 = a; if (b > x1) x1 = b; if (y < y0) y0 = y; y1 = y; }
+  }
   return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 // 고른 곳 둘레 네모를 pad만큼 넓힌 곳과 그 안의 고른 화소 표 on (1 = 반 넘게 고른 화소. 그런 화소가 없으면 조금이라도 고른 화소).
@@ -138,18 +149,30 @@ function region(pad, clip) {
   let x0 = b.x - pad, y0 = b.y - pad, x1 = b.x + b.w + pad, y1 = b.y + b.h + pad;
   if (clip) { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(sel.w, x1); y1 = Math.min(sel.h, y1); }
   const W = x1 - x0, H = y1 - y0, on = new Uint8Array(W * H);
-  for (let y = Math.max(0, y0); y < Math.min(sel.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(sel.w, x1); x++) if (d[(y * sel.w + x) * 4 + 3] > lim) on[(y - y0) * W + x - x0] = 1;
+  const sw = sel.w, ya = Math.max(0, y0), yb = Math.min(sel.h, y1), xa = Math.max(0, x0), xb = Math.min(sw, x1);
+  for (let y = ya; y < yb; y++) for (let x = xa, s = (y * sw + xa) * 4 + 3, o = (y - y0) * W + xa - x0; x < xb; x++, s += 4, o++) if (d[s] > lim) on[o] = 1;
   return { x: x0, y: y0, W, H, on };
 }
 // on과 같은 크기의 거리² 표: toOn이면 고른 화소까지, 아니면 안 고른 화소까지
-function field(R, toOn) { const g = new Float32Array(R.W * R.H); for (let i = 0; i < g.length; i++) g[i] = (R.on[i] === 1) === toOn ? 0 : BIG; edt(g, R.W, R.H); return g; }
+// 세로 거리는 위에서 아래로, 아래에서 위로 한 번씩 줄 차례대로 훑어 재요 (메모리를 차례로 읽어서, 세로로 한 칸씩 건너뛰며 읽던 때보다
+// 긴 웹툰에서 훨씬 빨라요. 검수 67). 가로는 rowPass로 합쳐요.
+// cap = 알고 싶은 가장 먼 거리(px): 세로로 그보다 먼 칸은 아주 먼 값(BIG)으로 둬요. cap 안쪽 거리는 그대로 정확해서 넓히기·좁히기·테두리 선 결과는 같고,
+// 고른 곳 가운데 줄이 0과 BIG뿐이 되어 빨리 끝나요
+function field(R, toOn, cap = Infinity) {
+  const { W, H, on } = R, n = W * H, g = new Float32Array(n), hit = toOn ? 1 : 0, far = Math.min(W + H + 2, cap + 1);
+  for (let i = 0; i < W; i++) g[i] = on[i] === hit ? 0 : far;
+  for (let i = W; i < n; i++) g[i] = on[i] === hit ? 0 : g[i - W] + 1;
+  for (let i = n - W - 1; i >= 0; i--) { const b = g[i + W] + 1; if (b < g[i]) g[i] = b; }
+  for (let i = 0; i < n; i++) { const t = g[i]; g[i] = t >= far ? BIG : t * t; }
+  rowPass(g, W, H); return g;
+}
 // 네모 R 가운데 그림판 안쪽을 흰색·투명도 a(i)로 칠해요. toSel이면 고른 곳을 비우고 그 자리에, 아니면 칠한 곳만 감싼 새 캔버스로 돌려줘요 { x, y, cv } (칠한 곳이 없으면 null)
 function paintRegion(R, a, toSel) {
   const x0 = Math.max(0, R.x), y0 = Math.max(0, R.y), x1 = Math.min(sel.w, R.x + R.W), y1 = Math.min(sel.h, R.y + R.H);
   if (toSel) ctx().clearRect(0, 0, sel.w, sel.h);
   if (x1 <= x0 || y1 <= y0) return null;
-  const id = new ImageData(x1 - x0, y1 - y0), d = id.data; let q = 0, bx0 = x1, by0 = y1, bx1 = -1, by1 = -1;
-  for (let y = y0; y < y1; y++) for (let x = x0, i = (y - R.y) * R.W + x0 - R.x; x < x1; x++, i++, q += 4) { const v = a(i); if (v) { d[q] = d[q + 1] = d[q + 2] = 255; d[q + 3] = v; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; } }
+  const id = new ImageData(x1 - x0, y1 - y0), d = new Uint32Array(id.data.buffer), RW = R.W, RX = R.x, RY = R.y; let q = 0, bx0 = x1, by0 = y1, bx1 = -1, by1 = -1;   // 흰색 + 투명도 v를 한 번에 적어요 (화소 하나 = 4바이트, 투명도가 맨 끝)
+  for (let y = y0; y < y1; y++) for (let x = x0, i = (y - RY) * RW + x0 - RX; x < x1; x++, i++, q++) { const v = a(i); if (v) { d[q] = (v << 24 | 0xffffff) >>> 0; if (!toSel) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; } } }
   if (toSel) { ctx().putImageData(id, x0, y0); return null; }
   if (bx1 < 0) return null;
   const c = mk(bx1 - bx0 + 1, by1 - by0 + 1); c.getContext('2d').putImageData(id, x0 - bx0, y0 - by0, bx0 - x0, by0 - y0, c.width, c.height); return { x: bx0, y: by0, cv: c };   // 레이어 그림을 넓힐 때 선이 있는 곳만큼만 넓히게
