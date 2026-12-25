@@ -1,51 +1,86 @@
 // 대사 한꺼번에 넣기의 셈 (화면 없이): 붙여넣은 대본을 읽고, 컷을 읽는 차례로 늘어놓고, 컷 안에 말풍선 자리를 잡아요.
 //  - 줄마다 말풍선 하나. 'A: 안녕', '민수 : 안녕', '민수：안녕', '[민수] 안녕'의 이름은 떼어 말하는 사람으로 기억해요
-//  - 'N:'·'내레이션:'은 해설 상자, 괄호로 감싼 '(…)'는 생각 말풍선
-//  - 빈 줄이나 '---'(또는 '#2', '2컷')은 다음 컷. 다음 줄을 더 들여 쓰면 앞 말풍선에 이어지는 줄이에요
+//  - AI가 쓴 꼴의 줄머리('- 민수:', '1. 민수:', '**민수:**')는 떼고 이름을 읽어요
+//  - 'N:'·'내레이션:'은 해설 상자, 괄호로 감싼 '(…)'는 생각 말풍선. '민수(속마음):', '(속마음) 민수:', '민수: (속마음) …', '(생각) …'도 생각 말풍선
+//  - 빈 줄이나 '---'(또는 '#2', '2컷')은 다음 컷. '# 1화'·'1화'·'S#3' 같은 제목·회차 줄도 말풍선으로 넣지 않고 다음 컷으로 읽어요
+//  - 다음 줄을 더 들여 쓰면 앞 말풍선에 이어지는 줄이에요 (이름이 붙은 줄은 들여 써도 새 말풍선)
+//  - 대사 없이 '[문이 열린다]'만 있는 줄은 이름이 아니라 지문이라 해설 상자로 넣어요
 
 const NAR = /^(n|na|nar|narr|narration|narrator|내레이션|나레이션|해설|자막|설명)$/i;   // 해설 상자로 넣을 이름
-const THINK = /^(독백|생각|속마음|마음의 ?소리)$/;   // 이름 자리에 이것이 오면 생각 말풍선
-const NOTE_THINK = /생각|속마음|독백|마음/;   // '민수(속마음): …'
-const SEP = /^\s*(?:-{3,}|={3,}|—{2,}|_{3,}|\*{3,}|#\s*\d+\s*|\[?\s*(?:컷|panel|Panel|PANEL)\s*\d+\s*\]?|\[?\s*\d+\s*(?:컷|번\s*컷)\s*\]?)\s*$/;
+const THINK = /^(독백|생각|속마음|속으로|마음의 ?소리)$/;   // 이름 자리에 이것이 오면 생각 말풍선
+const NOTE_THINK = /생각|속마음|속으로|독백|마음/;   // '민수(속마음): …', '민수 (속으로): …'
+// 줄 앞이나 대사 앞에 붙인 생각 표시: '(속마음) 민수: …', '민수: (속마음) …', '[생각] …'
+const THINK_TAG = /^[(（[【]\s*(?:독백|생각|속마음|속으로|마음의 ?소리|마음 ?속)\s*[)）\]】]\s*/;
+const SEP = /^\s*(?:-{3,}|(?:- ){2,}-|={3,}|—{2,}|_{3,}|\*{3,}|(?:\* ){2,}\*|#\s*\d+\s*|\[?\s*(?:컷|panel|Panel|PANEL)\s*\d+\s*\]?|\[?\s*\d+\s*(?:컷|번\s*컷)\s*\]?)\s*$/;
+// 제목·회차 줄: '# 1화', '## 체육관', '1화', '제2화 만남', '1화. 만남', '<2화>', '[3화]', 'S#3', 'S#1. 체육관', '씬 2', 'EP.1', 'Chapter 1'
+const TITLE = /^(?:#{1,6}\s+\S.*|S\s*#\s*\d+.*|[<〈《[【(（][^<>〈〉《》[\]【】()（）]{0,30}?\d+\s*화[^<>〈〉《》[\]【】()（）]{0,30}[>〉》\]】)）]|제\s*\d+\s*화(?:\s.*)?|\d+\s*화(?:\s*[.:：\-–—|]\s*.*)?|(?:씬|장면|scene|ep|episode|에피소드|chapter|챕터)\s*[.#]?\s*\d+(?:[\s.:：\-–—|].*)?)$/i;
 const BAD = '\\s:：\\[\\]【】()（）「」『』"\'“”‘’<>/';
 const WORD = `[^${BAD}]{1,12}`;
 // 이름: 대사 (이름은 한두 낱말, 쌍점 뒤는 비어도 돼요: '민수:' 다음 줄부터 민수의 대사)
 const CO = new RegExp(`^(${WORD}(?: ${WORD})?)\\s*(?:[(（]\\s*([^)）\\n]{1,10}?)\\s*[)）])?\\s*[:：]\\s*(.*)$`);
 const BR = /^[[【]\s*([^\]】\n]{1,16}?)\s*[\]】]\s*[:：]?\s*(.*)$/;   // [민수] 대사
+// AI가 쓴 대본의 줄머리: 목록 기호('- ', '* ', '• '), 번호('1. ', '2) ', '(3) ', '①'), 굵게('**민수:**', '**민수**:')
+const LEAD = /^(?:[-*+•·▪◦‣–]\s+|[•·▪◦‣]\s*|\d{1,3}\.\s+|\(?\d{1,3}\)\s*|[①-⑳]\s*)/;
+const BOLD = /^\*\*([^*\n]{1,24}?)\*\*/;
 const QUOTES = [['"', '"'], ['“', '”'], ['\'', '\''], ['‘', '’'], ['「', '」'], ['『', '』']];
 const unquote = t => { for (const [a, b] of QUOTES) if (t.length > 1 && t.startsWith(a) && t.endsWith(b) && !t.slice(1, -1).includes(b)) return t.slice(1, -1).trim(); return t; };
 // 통째로 괄호에 싸인 대사만 생각이에요 ('(웃음) 그래?'는 아니에요)
 const thought = t => { const m = /^[(（]([\s\S]*)[)）]$/.exec(t); return m && !/[)）]/.test(m[1]) ? m[1].trim() : null; };
+// 앞에 붙은 생각 표시를 떼요 (떼고 남는 글이 없으면 그대로)
+const thinkTag = t => { const m = THINK_TAG.exec(t); return m && t.slice(m[0].length).trim() ? t.slice(m[0].length).trim() : null; };
 const keyOf = n => n.replace(/\s+/g, ' ').trim().toLowerCase();
 const indent = s => (/^[\t \u3000]*/.exec(s)[0].replace(/\t/g, '    ').length);
+// 대괄호만 있는 줄이 이름보다 지문 같은지: 띄어 쓴 말, '~다'·'.'·'!'로 끝나는 말, 긴 말
+const stagey = n => /\s/.test(n) || /[다요.!?…~]$/.test(n) || n.length > 8;
 
 // 한 줄에서 이름 떼기. 시각(10:30)·주소(http://)·숫자만인 이름은 이름이 아니에요
-function nameOf(line) {
-  const t = line.trim(); let m = BR.exec(t);
-  if (m) return { name: m[1].trim(), note: '', text: m[2] };
+// 줄머리(목록 기호·번호·굵게)와 줄 앞의 생각 표시는 떼고 읽어요. plain: 이름이 아니라고 고른 이름 열쇠 (그 줄은 통째로 대사)
+function nameOf(line, plain) {
+  let t = line.trim(), think = false;
+  for (let k = 0; k < 3; k++) {   // '- **(속마음) 민수:**'처럼 겹쳐 붙어도
+    let u = t.replace(LEAD, '').replace(BOLD, '$1').trim(); const th = thinkTag(u); if (th != null) { think = true; u = th; }
+    if (u === t) break; t = u;
+  }
+  const no = n => plain && plain.has(keyOf(n));
+  let m = BR.exec(t);
+  if (m) return no(m[1]) ? null : { name: m[1].trim(), note: think ? '속마음' : '', text: m[2], br: true };
   m = CO.exec(t); if (!m) return null;
   const name = m[1].trim(), text = m[3];
-  if (/^\d+$/.test(name.replace(/\s/g, '')) || (/\d$/.test(name) && /^\d/.test(text)) || /^\/\//.test(text) || name.length > 14) return null;
-  return { name, note: (m[2] || '').trim(), text };
+  if (/^\d+$/.test(name.replace(/\s/g, '')) || (/\d$/.test(name) && /^\d/.test(text)) || /^\/\//.test(text) || name.length > 14 || no(name)) return null;
+  return { name, note: (m[2] || '').trim() || (think ? '속마음' : ''), text };
 }
 
-// 대본 읽기. o.names = false면 이름을 떼지 않아요 (줄 전체가 대사).
-// 돌려주는 것: { items: [{ text, who: 이름 열쇠('' = 이름 없음), name, kind: 'say' | 'nar' | 'think', blk: 몇 번째 덩어리 }], speakers: [{ key, name, n, nar }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지 }
+// 대본 읽기. o.names = false면 이름을 떼지 않아요 (줄 전체가 대사). o.plain: 이름으로 읽지 않을 이름들 ('그러니까 결론은: …' 같은 문장)
+// 돌려주는 것: { items: [{ text, who: 이름 열쇠('' = 이름 없음), name, kind: 'say' | 'nar' | 'think', blk: 몇 번째 덩어리, line: 대본의 몇 번째 줄(0부터), hd: 앞에서 이어받은 이름('민수:', 줄에 이름이 있으면 '') }],
+//   speakers: [{ key, name, n, nar }], blocks: 덩어리 수, cut: 컷 나누기를 적었는지, heads: 말풍선으로 넣지 않은 제목·회차 줄 }
 export function parseScript(raw, o = {}) {
-  const names = o.names !== false, items = [], speakers = new Map(); let blk = 0, seen = false, last = 'none', cur = null, prev = null;
+  const names = o.names !== false, plain = o.plain && o.plain.length ? new Set(o.plain.map(keyOf)) : null, items = [], speakers = new Map(), heads = [];
+  let blk = 0, seen = false, last = 'none', cur = null, prev = null;
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
   const brk = n => { if (seen) blk += n; };   // 첫 대사 앞의 나누기는 셈하지 않아요
-  for (const L of lines) {
+  const nameAt = L => (names ? nameOf(L, plain) : null);
+  const isSep = L => SEP.test(L) || TITLE.test(L.trim());
+  // 다음 줄이 이름 없는 대사인지 (대괄호 이름 줄 '[민수]' 다음에 그 사람 대사가 오는지)
+  const nextSays = ln => { for (let j = ln + 1; j < lines.length; j++) if (lines[j].trim()) return !isSep(lines[j]) && !nameAt(lines[j]); return false; };
+  const add = (it, L) => { items.push(it); prev = { it, ind: indent(L) }; seen = true; last = 'text'; };
+  for (let ln = 0; ln < lines.length; ln++) {
+    const L = lines[ln];
     if (!L.trim()) { if (last === 'text') { brk(1); last = 'blank'; } prev = null; continue; }   // 빈 줄 여러 개는 한 번만
-    if (SEP.test(L)) { if (last !== 'blank') brk(1); last = 'sep'; prev = null; continue; }   // 빈 줄 바로 뒤의 '---'는 같은 나누기
-    // 앞 말풍선보다 더 들여 쓴 줄은 그 말풍선의 다음 줄이에요
-    if (prev && last === 'text' && indent(L) > prev.ind) { prev.it.text += '\n' + L.trim(); continue; }
-    let text = L.trim(), who = cur, kind = 'say';
-    const nm = names ? nameOf(L) : null;
+    if (TITLE.test(L.trim())) heads.push(L.trim());   // 제목·회차 줄은 말풍선이 아니라 다음 컷
+    if (isSep(L)) { if (last !== 'blank') brk(1); last = 'sep'; prev = null; continue; }   // 빈 줄 바로 뒤의 '---'는 같은 나누기
+    const nm = nameAt(L);
+    // 앞 말풍선보다 더 들여 쓴 줄은 그 말풍선의 다음 줄이에요 (이름이나 생각 표시가 붙은 줄은 들여 써도 새 말풍선)
+    if (prev && last === 'text' && indent(L) > prev.ind && !nm && thinkTag(L.trim()) == null) { prev.it.text += '\n' + L.trim(); continue; }
+    let text = L.trim(), who = cur, kind = 'say', own = false;
     if (nm) {
-      if (!nm.text.trim()) { cur = { name: nm.name, note: nm.note }; prev = null; continue; }   // '민수:'만 있는 줄: 다음 줄부터 민수
-      who = { name: nm.name, note: nm.note }; cur = who; text = nm.text.trim();
+      if (!nm.text.trim()) {
+        // 대사 없는 대괄호 줄 '[문이 열린다]'가 이름보다 지문 같으면 해설 상자로 넣어요 (다음 줄의 말하는 사람은 그대로)
+        if (nm.br && !speakers.has(keyOf(nm.name)) && (stagey(nm.name) || !nextSays(ln))) { add({ text: nm.name, who: '', name: '', kind: 'nar', blk, line: ln, hd: '' }, L); continue; }
+        cur = { name: nm.name, note: nm.note }; prev = null; continue;   // '민수:'만 있는 줄: 다음 줄부터 민수
+      }
+      who = { name: nm.name, note: nm.note }; cur = who; text = nm.text.trim(); own = true;
     }
+    const tt = thinkTag(text); if (tt != null) { text = tt; kind = 'think'; }   // '민수: (속마음) …', '(생각) …'
     text = unquote(text);
     const th = thought(text); if (th != null) { text = th; kind = 'think'; }
     if (who && (NOTE_THINK.test(who.note) || THINK.test(who.name))) kind = 'think';
@@ -54,29 +89,43 @@ export function parseScript(raw, o = {}) {
     const key = who && !THINK.test(who.name) ? keyOf(who.name) : '';
     if (key && !speakers.has(key)) speakers.set(key, { key, name: who.name, n: 0, nar: kind === 'nar' });
     if (key) speakers.get(key).n++;
-    const it = { text, who: key, name: key ? speakers.get(key).name : '', kind, blk };
-    items.push(it); prev = { it, ind: indent(L) }; seen = true; last = 'text';
+    add({ text, who: key, name: key ? speakers.get(key).name : '', kind, blk, line: ln, hd: !own && who ? `${who.name}${who.note ? `(${who.note})` : ''}:` : '' }, L);
   }
-  return { items, speakers: [...speakers.values()], blocks: items.length ? items.at(-1).blk + 1 : 0, cut: items.some(i => i.blk > 0) };
+  return { items, speakers: [...speakers.values()], blocks: items.length ? items.at(-1).blk + 1 : 0, cut: items.some(i => i.blk > 0), heads };
 }
 
-// 컷을 읽는 차례로: 위에서 아래로 줄을 묶고(세로로 반 넘게 겹치면 같은 줄), 줄 안에서는 왼쪽부터(dir = 'rtl'이면 오른쪽부터).
-// 왼쪽 큰 컷 + 오른쪽 두 컷처럼 키가 다른 컷도 같은 줄로 묶여서 큰 컷 → 오른쪽 위 → 오른쪽 아래 차례예요
+// 컷을 읽는 차례로: 위에서 아래로 줄을 묶고(줄 안의 어느 컷과든 세로로 반 넘게 겹치면 같은 줄), 줄 안에서는 왼쪽부터(dir = 'rtl'이면 오른쪽부터).
+// 줄 안에서 위아래로 쌓인 컷(가로로 반 넘게 겹치는 컷)은 한 칸으로 보고 위에서 아래로 먼저 읽어요.
+// 그래서 '왼쪽 큰 컷 + 오른쪽 두 컷'은 큰 컷 → 오른쪽 위 → 오른쪽 아래, '왼쪽 두 컷 + 오른쪽 큰 컷'은 왼쪽 위 → 왼쪽 아래 → 큰 컷이에요
 // boxes: [{ x, y, w, h }] (돌린 컷은 둘레 상자). 돌려주는 것: 차례대로 늘어놓은 boxes의 번호
 export function readOrder(boxes, dir = 'ltr') {
   const idx = boxes.map((_, i) => i).sort((a, b) => boxes[a].y - boxes[b].y || boxes[a].x - boxes[b].x), rows = [];
+  const vov = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.5, hov = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > Math.min(a.w, b.w) * 0.5;
   for (const i of idx) {
-    const b = boxes[i], row = rows.find(r => { const a = boxes[r[0]], ov = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return ov > Math.min(a.h, b.h) * 0.5; });
+    const row = rows.find(r => r.some(j => vov(boxes[j], boxes[i])));
     if (row) row.push(i); else rows.push([i]);
   }
   rows.sort((r, q) => Math.min(...r.map(i => boxes[i].y)) - Math.min(...q.map(i => boxes[i].y)));
-  const s = dir === 'rtl' ? -1 : 1;
-  return rows.flatMap(r => r.sort((a, b) => s * ((boxes[a].x + boxes[a].w / 2) - (boxes[b].x + boxes[b].w / 2)) || boxes[a].y - boxes[b].y));
+  const s = dir === 'rtl' ? -1 : 1, cx = i => boxes[i].x + boxes[i].w / 2;
+  return rows.flatMap(r => {
+    const cols = [];
+    for (const i of r.sort((a, b) => s * (cx(a) - cx(b)) || boxes[a].y - boxes[b].y)) { const col = cols.find(c => c.some(j => hov(boxes[j], boxes[i]))); if (col) col.push(i); else cols.push([i]); }
+    return cols.flatMap(c => c.sort((a, b) => boxes[a].y - boxes[b].y));
+  });
 }
 
-// 대사마다 몇 번째 컷에 들어갈지: 컷 나누기를 적었으면 덩어리 차례대로(컷보다 많으면 남는 것은 마지막 컷에), 아니면 컷마다 고르게 나눠요
-export function assign(items, n, cut) {
+// 대사마다 몇 번째 컷에 들어갈지: 컷 나누기를 적었으면 덩어리 차례대로(컷보다 많으면 남는 것은 마지막 컷에), 아니면 컷마다 고르게 나눠요.
+// even = true면 덩어리가 컷보다 적을 때 빈 컷이 남지 않게, 대사가 많은 덩어리부터 컷을 더 줘서 덩어리 안에서 고르게 나눠요 (덩어리 차례와 경계는 그대로)
+export function assign(items, n, cut, even = false) {
   if (!n) return items.map(() => -1);
+  const B = items.length ? Math.max(...items.map(it => it.blk)) + 1 : 0;
+  if (cut && even && B < n) {
+    const c = Array(B).fill(0); for (const it of items) c[it.blk]++;
+    const p = Array(B).fill(1); let extra = n - B;
+    while (extra > 0) { let b = -1; for (let i = 0; i < B; i++) if (c[i] > p[i] && (b < 0 || c[i] / p[i] > c[b] / p[b])) b = i; if (b < 0) break; p[b]++; extra--; }
+    const at = [], k = Array(B).fill(0); p.reduce((a, v, i) => { at[i] = a; return a + v; }, 0);
+    return items.map(it => at[it.blk] + Math.floor(k[it.blk]++ * p[it.blk] / c[it.blk]));
+  }
   if (cut) return items.map(it => Math.min(it.blk, n - 1));
   return items.map((_, i) => Math.min(n - 1, Math.floor(i * n / items.length)));
 }
