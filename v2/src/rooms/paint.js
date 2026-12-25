@@ -140,7 +140,8 @@ const coverBox = (c, d, pad) => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; 
 // 가리기·고치기: 모양대로 흰칠·모자이크·흐림·도장·메우기 따위를 만들어 그리기 레이어에 얹어요. 원래 그림은 그대로예요
 async function applyCover(c, d, api) {
   const o = d.o, kind = o.cover, soft = !d.hard && o.csoft > 0 ? (o.cshape === 'brush' ? o.csize : 60) * o.csoft / 200 : 0;   // hard = 흰칠 채우기: 가장자리를 흐리지 않아요
-  const maskOf = blur => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); return m; };
+  // solid = 가리는 방식(흰칠·모자이크·흐리게): 붓 동그라미 안쪽은 늘 다 가리고, 부드러운 가장자리는 동그라미 바깥에만 생겨요 (검수 3번: 가장자리에서 밑그림이 비치지 않게)
+  const maskOf = (blur, solid) => { const m = mkc(c.w, c.h), mg = m.getContext('2d'); if (blur > 0) mg.filter = `blur(${blur.toFixed(1)}px)`; coverPath(mg, d, '#000'); if (blur > 0 && solid) { mg.filter = 'none'; coverPath(mg, d, '#000'); } return m; };
   if (kind === 'aierase') {   // 칠한 곳을 고른 곳으로 바꿔서 AI 지우개에 맡겨요
     // AI 작업이 끝날 때까지 칠한 곳을 고른 곳으로 빌려 두고, 끝나면 고르던 곳을 그대로 돌려놔요
     const S = await import('../core/select.js'), { cmd } = await import('../core/cmd.js'); S.selFor(c); const back = S.selBorrow(maskOf(0));
@@ -153,7 +154,7 @@ async function applyCover(c, d, api) {
     S.g.save(); S.g.globalCompositeOperation = 'destination-out'; S.fromCanvas(S.g); S.g.drawImage(maskOf(soft), 0, 0); S.g.restore(); await S.done(COVER_LABEL.erase);
     if (wasText || wasEl) { const { toast } = await import('../ui/overlay.js'); toast(wasText ? TEXT_PIC : '말풍선·도형의 일부를 바꿔서 이제 그림이 됐어요. 다시 고치려면 Ctrl+Z로 되돌려요.'); } return;
   }
-  const m = maskOf(kind === 'heal' ? Math.max(soft, 2) : soft), out = mkc(c.w, c.h), g = out.getContext('2d'), k = Math.max(0.1, o.cstr / 50);
+  const m = maskOf(kind === 'heal' ? Math.max(soft, 2) : soft, HIDE_MODES.includes(kind)), out = mkc(c.w, c.h), g = out.getContext('2d'), k = Math.max(0.1, o.cstr / 50);
   if (kind === 'white') { g.fillStyle = o.ccolor; g.fillRect(0, 0, c.w, c.h); }
   else {
     const src = await api.flatten(c), size = Math.max(4, Math.round(Math.max(c.w, c.h) / (kind === 'mosaic' ? 60 : 50) * k));

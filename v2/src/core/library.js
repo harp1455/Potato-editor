@@ -25,15 +25,21 @@ export async function addFile(file, folder, extra = {}) {
 export async function importItems(items, base = null, onStep, how = 'reuse') {
   const made = [], failed = []; items = sortItems(items);
   const dup = how === 'off' || !items.length ? null : await import('../ui/dupes.js').then(d => d.askDupes(items, how, base)).catch(() => null);
+  const pairs = [], got = new Map();   // 이름만 달라 새로 넣은 같은 그림 [새 그림, 보관함의 그림 | 함께 넣은 앞 그림] (알림에서 '보관함 것 쓰기'·'하나만 남기기'로 바꿀 수 있게)
   for (let i = 0; i < items.length; i++) {
     const { file, dir } = items[i], old = dup && dup.have.get(file);
     if (old) { if (how === 'reuse') made.push(old); }
-    else try { made.push(await addFile(file, ensureFolder(dir, base))); }
+    else if (dup && dup.self && dup.self.has(file)) { /* 함께 넣는 것과 똑같아서 건너뛰어요 */ }
+    else try {
+      const m = await addFile(file, ensureFolder(dir, base)); made.push(m); got.set(file, m);
+      if (dup && dup.near && dup.near.has(file)) pairs.push([m, dup.near.get(file)]);
+    }
     catch (_) { failed.push(file.name); }
     if (onStep) onStep(i + 1, items.length);
   }
-  if (dup) dup.after();
-  return { made, failed, same: dup ? dup.have.size : 0 };
+  if (dup && dup.twin) for (const [f, k] of dup.twin) if (got.has(f) && got.has(k)) pairs.push([got.get(f), got.get(k)]);   // 함께 넣은 똑같은 것 [뺄 것, 남길 것]
+  if (dup) dup.after(pairs);
+  return { made, failed, same: dup ? dup.have.size + (dup.self ? dup.self.size : 0) : 0 };
 }
 
 export const mediaIn = (fid, deep = true) => { const set = fid ? (deep ? folderDesc(fid) : new Set([fid])) : null; return state.project.media.filter(m => !m.hidden && (set ? set.has(m.folder) : deep || !m.folder)); };

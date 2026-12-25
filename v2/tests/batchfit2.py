@@ -3,7 +3,7 @@ WebP는 한 변이 16383px까지라 크롬은 더 긴 그림을 알리지 않고
 잘린 WebP를 맞췄다고 내지 않고 까닭을 알려요. JPG로 바꾸기·크기 줄이기는 그대로 돼요.
 1) 계산: WebP로는 맞췄다고 하지 않고(why = tall), JPG로는 길이 그대로
 2) 그림판 내보내기 창: 알림에 까닭, 파일은 만들지 않아요
-3) 일괄 처리: 그 그림은 오류 기록에 까닭을 남기고 내지 않아요 (용량 맞추기를 끄고 WebP로 저장해도)"""
+3) 일괄 처리: 그 그림은 오류 기록과 끝 알림에 이름·까닭을 남기고 내지 않아요. 용량 맞추기를 끄고 WebP로 저장하면 R2 배포처럼 원래 형식(PNG)으로 저장하고 알려요 (베타 17 검수 46번)"""
 import os
 from playwright.sync_api import sync_playwright
 
@@ -86,18 +86,20 @@ def s3(pw):
     P(page, "ids => { __potato.picked.clear(); ids.forEach(i => __potato.picked.add(i)); }", [tid, sid])
     P(page, "p => __potato.settings.set('batch', { ...(__potato.settings.get('batch') || {}), ...p })", {'from': 'picked', 'out': 'bin', 'fmt': 'same', 'cap': {'on': True, 'mb': 0.1, 'png': 'webp'}})
     m0 = P(page, "__potato.state.project.media.length"); clear_toasts(page)
-    P(page, "__potato.run('batch.run')"); wait_toast(page, '하지 못해')
+    P(page, "__potato.run('batch.run')"); wait_toast(page, '하지 못했어요')
     page.wait_for_function("n => __potato.state.project.media.length >= n", arg=m0 + 1); page.wait_for_timeout(300)
     out = P(page, "n => __potato.state.project.media.slice(n).map(m => m.name)", m0)
     ok(out == ['작은그림.webp'], '긴 그림은 내지 않고, 작은 그림은 WebP로 맞춰요', out)
+    t = P(page, "[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' ')")
+    ok("'긴그림.png'(" in t and '너무 길어서' in t, '끝 알림에 못 한 그림 이름과 까닭이 나와요', t)
     log = P(page, "(() => { const k = Object.keys(localStorage).find(k => k.endsWith('.errlog')); return k ? JSON.parse(localStorage.getItem(k)).map(r => r.msg) : []; })()")
     ok(any('긴그림.png' in x and '너무 길어서' in x for x in log), '오류 기록에 그림 이름과 까닭', log[:3])
     P(page, "p => __potato.settings.set('batch', { ...(__potato.settings.get('batch') || {}), ...p })", {'fmt': 'image/webp', 'cap': {'on': False, 'mb': 5, 'png': 'shrink'}})
     m0 = P(page, "__potato.state.project.media.length"); clear_toasts(page); page.wait_for_timeout(1600)
-    P(page, "__potato.run('batch.run')"); wait_toast(page, '하지 못해')
-    page.wait_for_function("n => __potato.state.project.media.length >= n", arg=m0 + 1); page.wait_for_timeout(300)
-    out = P(page, "n => __potato.state.project.media.slice(n).map(m => m.name)", m0)
-    ok(out == ['작은그림.webp'], 'WebP로 저장할 때도 긴 그림은 잘린 채 내지 않아요', out)
+    P(page, "__potato.run('batch.run')"); wait_toast(page, '원래 형식으로 저장했어요')
+    page.wait_for_function("n => __potato.state.project.media.length >= n", arg=m0 + 2); page.wait_for_timeout(300)
+    out = P(page, "n => __potato.state.project.media.slice(n).map(m => [m.name, m.w, m.h])", m0)
+    ok(sorted(x[0] for x in out) == sorted(['긴그림.png', '작은그림.webp']) and [x for x in out if x[0] == '긴그림.png'][0][1:] == [W, H], 'WebP로 저장할 때 긴 그림은 잘린 WebP 대신 원래 형식(PNG) 그대로 길이를 지켜요', out)
     done(br, page)
 
 

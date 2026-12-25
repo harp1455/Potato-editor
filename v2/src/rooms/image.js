@@ -545,7 +545,12 @@ async function importList0(items, { toCanvas = false, asNew = false, lib = false
   if (!lib && made.some(m => tooBig(m.w, m.h))) { const n0 = made.length; made = await bigOpen(made); if (!made.length) { commit(n0 > 1 ? `그림 ${n0}장 넣기` : '그림 넣기'); return; } }   // 너무 큰 그림은 줄여서 열지 물어요 (열지 않은 그림도 보관함에는 있어요)
   const label = made.length > 1 ? `그림 ${made.length}장 넣기` : '그림 넣기';
   if (lib) { commit(label); toast(made.length > 1 ? `그림 ${made.length}장을 보관함에 넣었어요.` : `'${made[0].name}'을 보관함에 넣었어요.`); return; }
-  if (asNew || !canvasOf()) return openTabs(made, made.length > 1 ? `그림 ${made.length}장 열기` : '그림 열기');
+  if (asNew || !canvasOf()) {   // 같은 그림이 벌써 그림판으로 열려 있으면 탭을 또 만들지 않고 그 그림판으로 가요 (검수 52번)
+    const P = state.project, open = new Map(made.map(m => [m.id, P.canvases.find(c => c.src === m.id)]).filter(x => x[1])), fresh = made.filter(m => !open.has(m.id));
+    if (fresh.length) openTabs(fresh, fresh.length > 1 ? `그림 ${fresh.length}장 열기` : '그림 열기'); else showCanvas([...open.values()][0].id);
+    if (open.size) toast(open.size > 1 ? `그림판으로 열려 있는 그림 ${open.size}장은 새로 열지 않았어요. 위쪽 탭에서 골라요.` : `'${[...open.values()][0].name}' 그림판이 이미 열려 있어서 ${fresh.length ? '새로 열지 않았어요. 위쪽 탭에서 골라요.' : '그 그림판으로 갔어요.'}`);
+    return;
+  }
   if (toCanvas) return putLayers(made, label);
   commit(label);
 }
