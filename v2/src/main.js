@@ -605,8 +605,8 @@ function helpDialog() {
   const open = id => {
     const c = cmd(id); if (!c) return; if (d) d.close();
     const r = roomOfCmd(c); if (r && r !== settings.get('room')) settings.set('room', r);
-    // 못 여는 까닭은 그 명령이 아는 까닭(c.why, 예: R2 그림이 없어요)을 먼저 보여요. 없을 때만 늘 쓰는 글로
-    setTimeout(() => { if (canRun(c)) return run(id); const t = c.title.replace(/….*$/, ''), w = String((typeof c.why === 'function' ? c.why() : c.why) || '').trim();
+    // 못 여는 까닭은 그 명령이 아는 까닭(c.why, 예: R2 그림이 없어요)을 먼저, 없으면 지금 상태로 본 까닭(whyNot, ui/whynot.js)을 보여요. 둘 다 없을 때만 늘 쓰는 글로
+    setTimeout(() => { if (canRun(c)) return run(id); const t = c.title.replace(/….*$/, ''), w = String(whyNot(c) || '').trim();
       toast(`'${t}'${jo(t, '은/는')} 지금 열 수 없어요. ` + (w ? w.replace(/([^.!?])$/, '$1.') : '그림판·페이지·장면이 있을 때 써요. 사용법(F1)의 자세한 설명을 봐 주세요.')); }, 60);
   };
   const more = key => {
