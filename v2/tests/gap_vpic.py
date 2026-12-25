@@ -223,7 +223,7 @@ with sync_playwright() as pw:
         with page.expect_file_chooser() as fc: page.click('.vid-side >> text=영상 얹기… (영상 위에 영상)')
         fc.value.set_files(CLIP); page.wait_for_function("(%s.overs || []).length === 1 && !!%s.overs[0].clip" % (SQ, SQ), timeout=20000)
         o = P(page, SQ + ".overs[0]"); assert o['t0'] == 0.2 and abs(o['dur'] - 2) < 0.06 and o['size'] == 40 and (o['vw'], o['vh']) == (240, 160) and abs(o['cd'] - 2) < 0.06, o
-        assert P(page, "__potato.video.view().focus.k") == 'over' and '얹는 영상' in page.locator('.vid-side').inner_text() and '소리는 나오지 않아요' in page.locator('.vid-side').inner_text()
+        assert P(page, "__potato.video.view().focus.k") == 'over' and '얹는 영상' in page.locator('.vid-side').inner_text() and '소리도 같이 나와요' in page.locator('.vid-side').inner_text()
         assert 'clip:' + o['clip'] in P(page, "__potato.store.blobKeys(__potato.state.project)")   # 백업에도 들어가요
         # 얹은 영상은 0.2초부터: 영상 1.25초 = 12번 장. 가운데는 얹은 영상, 바깥은 장면
         a = frame(page, 1.45, [(0.5, 0.5), (0.1, 0.1)]); assert isGray(a[0], 12) and near(a[1], RED, 4), a
@@ -233,7 +233,7 @@ with sync_playwright() as pw:
         # 재생: 같이 틀어요
         P(page, "__potato.video.seek(0.3)"); P(page, "document.activeElement && document.activeElement.blur()"); page.keyboard.press('Space'); page.wait_for_timeout(600); page.keyboard.press('Space'); page.wait_for_timeout(200)
         # 시작 자리(영상의 0.5초부터) → 다섯 장 뒤, 되돌리기
-        P(page, "__potato.video.focusItem('over', %s.overs[0].id, false)" % SQ); page.fill('.vid-side input[aria-label="얹는 영상의 몇 초부터 쓸지"]', '0.5'); page.keyboard.press('Tab'); assert P(page, SQ + ".overs[0].from") == 0.5
+        P(page, "__potato.video.focusItem('over', %s.overs[0].id, false)" % SQ); page.fill('.vid-side input[aria-label*="얹는 영상의 몇 초부터 쓸지"]', '0.5'); page.keyboard.press('Tab'); assert P(page, SQ + ".overs[0].from") == 0.5
         assert isGray(frame(page, 0.55)[0], 8); undo(page); assert not P(page, SQ + ".overs[0].from") and isGray(frame(page, 0.55)[0], 3)
         # 길게 두면 마지막 화면에 머물고, 되풀이를 켜면 처음부터 다시
         P(page, "__potato.video.focusItem('over', %s.overs[0].id, false)" % SQ); page.fill('.vid-side input[aria-label="길이"]', '3'); page.keyboard.press('Tab'); assert P(page, SQ + ".overs[0].dur") == 3
