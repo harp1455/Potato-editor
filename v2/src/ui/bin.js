@@ -393,7 +393,7 @@ function findRow(n) {
 function hitsRow(n) {
   if (!finding()) return null;
   const k = HIT ? HIT.size : 0, left = Q.text.trim() ? promptsLeft() : 0, what = [Q.nai && 'NAI 정보 있음', Q.use === 'used' && '사용 중', Q.use === 'unused' && '안 쓰는 그림'].filter(Boolean);
-  return h('div.bin-hits', { role: 'status', style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:11px;color:var(--faint)' },
+  return h('div.bin-hits', { role: 'status', style: 'flex:1 0 100%;min-width:0;display:flex;gap:4px;align-items:center;padding:0 2px 3px;font-size:calc(11px*var(--fs,1));color:var(--faint)' },
     h('span', { style: 'flex:1;min-width:0;line-height:1.35' }, `${n}장 가운데 ${k}장` + (what.length ? ' · ' + what.join(' · ') : '') + (left ? ` · 프롬프트를 읽는 중 (${left}장 남음)` : '')),
     k ? h('button.btn.small', { title: '찾은 그림을 모두 골라요 (Ctrl+A). Enter로 지금 작업실에 놓아요', onclick: () => run('bin.pickAll') }, '모두 고르기') : null,
     h('button.icon-btn.small', { title: '찾기·거르기 풀기', 'aria-label': '찾기·거르기 풀기', onclick: clearFind }, icon('close', 12)));

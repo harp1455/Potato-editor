@@ -3,6 +3,7 @@
 // 할 일: 따라 하기·자동 흰칠·배경 지우기·선화·화질 키우기·크기. 자동 흰칠은 저장하기 전에 한 장씩 보고 고쳐요 (8.x의 '여러 장 한꺼번에 흰칠·저장' 창처럼). 확인 창 대신 그림판(탭)으로 열어
 // 이미지 작업실의 검토 줄에서 볼 수도 있어요. 그때는 다 본 뒤 '일괄 처리 마저 하기'로 나머지 일(배경·크기·형식·이름·받을 곳)을 해요.
 import { logErr } from '../core/errlog.js';
+import { jo } from '../core/josa.js';
 import { h, clamp, fmtKeys } from '../ui/dom.js';
 import { state, emit, commit, hold, uid, folders, folderById, folderPath, mediaBlob, addMedia, ensureFolder, pinRefs, newCanvas, addLayer, patchMedia, onChange } from '../core/store.js';
 import { settings } from '../core/settings.js';
@@ -562,7 +563,7 @@ function linePreview() {
     run: async (title, packs, body) => { if (!await AI.packs(packs)) return; try { await runJob(title + ' 미리 보기', (j, say) => body(j, say), { key: '일괄 선화:' + m.id }); } catch (e) { toast(e.message || '선을 따지 못했어요.', 'err'); } },
     pic: async () => { if (!pic) { const b = await mediaBlob(m.id); if (!b) throw new Error('그림 파일이 없어요'); pic = await prep(R, m, b); } return pic; }, key: 'batch:' + m.id, check: j => check(j),
     modes: LINES.map(([v, , tip, sh]) => [v, sh, tip]), cfg: { model: B.lineM, gain: +B.lineG || 1.4, mode: B.line || 'replace' }, ok: '이대로 쓰기', note: `'${m.name}' 그림으로 미리 봐요. '이대로 쓰기'를 누르면 일괄 처리의 선화가 이 값으로 바뀌어요. 굵은 선은 처음 고를 때 한 번 더 따요.`,
-    put: (_, mode, L) => { Object.assign(B, { line: mode, lineM: L.model, lineG: Math.round(L.gain * 10) / 10 }); keep(); emit(); toast(`일괄 처리의 선화를 '${(LINES.find(x => x[0] === mode) || ['', '선화'])[1]}', ${L.model === 'C' ? '굵은 선' : '가는 선'}, 진하기 ${L.gain.toFixed(1)}로 정했어요.`); },
+    put: (_, mode, L) => { Object.assign(B, { line: mode, lineM: L.model, lineG: Math.round(L.gain * 10) / 10 }); keep(); emit(); toast(`일괄 처리의 선화를 '${(LINES.find(x => x[0] === mode) || ['', '선화'])[1]}', ${L.model === 'C' ? '굵은 선' : '가는 선'}, 진하기 ${L.gain.toFixed(1)}${jo(L.gain.toFixed(1), '으로/로')} 정했어요.`); },
   });
 }
 // 담아 둔 그림판을 이미지 작업실에서 열어 보고 고쳐요 (맨 아래에는 처리할 첫 그림을 넣어요). 고친 뒤 '저장…'하면 방법이 바뀌어요

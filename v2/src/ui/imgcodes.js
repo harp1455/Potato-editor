@@ -1,6 +1,7 @@
 // 이미지 코드 폴더 정리 화면: 폴더 나누기 → 확정 → R2에 올리기 → 프롬프트 복사. R2 올리기(배포) 기능의 연장이에요.
 // 계산은 core/imgcodes.js, R2와 이야기하는 일은 기존 R2 코드(core/r2*.js, ui/r2.js)를 그대로 써요. 지침서: docs/pote-studio-image-folder-spec.md
 import { h } from './dom.js';
+import { jo } from '../core/josa.js';
 import { toast, dialog, confirmBox } from './overlay.js';
 import { state } from '../core/store.js';
 import { settings } from '../core/settings.js';
@@ -180,7 +181,7 @@ export function codesDialog(init = {}) {
       if (from.value) for (const a of T.assets.filter(x => x.folder === from.value && !x.gone)) C.addAsset(T, f.id, a.label);
       filter = f.id; keep(); draw();
     } }, '폴더 추가'),
-    (T.gone || []).length ? h('select.text.ic-back', { 'aria-label': '지운 폴더 되살리기', 'data-k': 'restore', title: '확정한 뒤 지운 폴더를 같은 코드로 되살려요. 번호는 쓰던 다음부터 이어져요', onchange: e => { const f = C.restoreFolder(T, e.target.value); if (f) { filter = f.id; toast(`'${f.code}' 폴더를 되살렸어요. 다음 번호는 ${C.pad(f.last + 1)}이에요.`); keep(); draw(); } } }, [h('option', { value: '' }, '지운 폴더 되살리기…'), ...T.gone.map(g => h('option', { value: g.code }, `${g.code} ${g.name}`))]) : null);
+    (T.gone || []).length ? h('select.text.ic-back', { 'aria-label': '지운 폴더 되살리기', 'data-k': 'restore', title: '확정한 뒤 지운 폴더를 같은 코드로 되살려요. 번호는 쓰던 다음부터 이어져요', onchange: e => { const f = C.restoreFolder(T, e.target.value); if (f) { filter = f.id; toast(`'${f.code}' 폴더를 되살렸어요. 다음 번호는 ${C.pad(f.last + 1)}${jo(C.pad(f.last + 1), '이에요/예요')}.`); keep(); draw(); } } }, [h('option', { value: '' }, '지운 폴더 되살리기…'), ...T.gone.map(g => h('option', { value: g.code }, `${g.code} ${g.name}`))]) : null);
   }
   function assetRow(a, pv, uses) {
     const p = pv.get(a.id), f = C.folderOf(T, a.folder), was = a.hist.at(-1) || (a.old ? C.pad(a.old) : ''), moved = a.cur && f && a.cur.code !== (f.ok || f.code);
@@ -262,7 +263,7 @@ export function codesDialog(init = {}) {
   function extWarn() {
     const names = T.assets.filter(a => !a.gone).map(a => chosen(a.id)).filter(Boolean).map(s => s.name), kinds = C.extKinds(names), want = T.suffix.replace(/^\./, '').toLowerCase().replace('jpeg', 'jpg');
     if (prepFor().to === 'webp') return mixedKinds(kinds).some(k => k !== 'webp') ? h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, `넣은 그림(${kinds.join(', ')})은 올릴 때 모두 WebP로 바꿔요. 움직이는 그림은 그대로예요.`) : null;
-    const msg = kinds.length > 1 ? `넣은 그림의 확장자가 섞여 있어요 (${kinds.join(', ')}). 'WebP로 맞추기'를 누르면 올릴 때 모두 WebP로 바꿔요.` : want && kinds.length && kinds[0] !== want ? `작품의 확장자는 .${want}인데 넣은 그림은 .${kinds[0]}이에요. 이대로면 이름만 .${want}로 올라가고 형식은 바뀌지 않아요.` : '';
+    const msg = kinds.length > 1 ? `넣은 그림의 확장자가 섞여 있어요 (${kinds.join(', ')}). 'WebP로 맞추기'를 누르면 올릴 때 모두 WebP로 바꿔요.` : want && kinds.length && kinds[0] !== want ? `작품의 확장자는 .${want}인데 넣은 그림은 .${kinds[0]}${jo(kinds[0], '이에요/예요')}. 이대로면 이름만 .${want}${jo(want, '으로/로')} 올라가고 형식은 바뀌지 않아요.` : '';
     return msg ? h('div.r2-row', null, h('p.dlg-text.ic-note', { 'data-k': 'extWarn' }, msg), h('button.btn.small', { 'data-act': 'toWebp', title: T.suffix && want !== 'webp' ? `작품의 확장자를 .webp로 바꾸고, 올릴 때 그림을 WebP로 바꿔요` : '올릴 때 그림을 모두 WebP로 바꿔요. 이름(주소)은 그대로예요', onclick: toWebp }, 'WebP로 맞추기')) : null;
   }
   async function toWebp() {

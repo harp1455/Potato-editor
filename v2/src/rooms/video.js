@@ -31,6 +31,7 @@ import { registerSoundCmds, liveVol, soundOff, masterMix, sceneSoundRows, soundR
 import { registerAutocapCmds } from '../ui/vautocap.js';   // 자동 자막
 import { registerCloneCmds } from '../ui/vclone.js';   // 영상에서 움직임 따오기
 import { registerDeck, openDeck, noteUse } from '../ui/mvdeck.js';   // MV 꾸미기 모음 (연출·꾸밈·프리셋·카메라를 한 창에서)
+import { jo } from '../core/josa.js';
 import { mbText, MB } from '../core/fitsize.js';   // 크기 글·MB 셈 (앱 어디서나 하나로, 검수 98)
 export * as mvdeck from '../ui/mvdeck.js';   // 시험용
 export * as vsound from './vsound.js';   // 시험용
@@ -1396,7 +1397,7 @@ function exportDialog() {
         const blob = await encodeFit(exportSrc(s, () => stop), fmt, { ...o, audio }, max, (p, tries) => { if (stop) return; bar.value = Math.round(p * 100); msg.textContent = (tries ? `용량에 맞추려고 줄여서 다시 만드는 중이에요 (${tries + 1}번째). ` : '파일을 만드는 중이에요. ') + `${Math.round(p * 100)}%`; });
         if (stop) throw new Error('stopped');
         pd.close(); const ok = await download(blob, file); if (!ok) return;
-        const less = [blob.tries > 0 && Math.max(blob.W, blob.H) < Math.max(...want) - 2 && `크기를 ${blob.W} × ${blob.H}로`, fmt === 'gif' && blob.colors && blob.colors < (o.colors || 256) && `색 수를 ${blob.colors}색으로`, fmt === 'webp' && blob.quality && blob.quality < o.quality && `화질을 ${blob.quality}로`].filter(Boolean);
+        const less = [blob.tries > 0 && Math.max(blob.W, blob.H) < Math.max(...want) - 2 && `크기를 ${blob.W} × ${blob.H}${jo(blob.H, '으로/로')}`, fmt === 'gif' && blob.colors && blob.colors < (o.colors || 256) && `색 수를 ${blob.colors}색으로`, fmt === 'webp' && blob.quality && blob.quality < o.quality && `화질을 ${blob.quality}${jo(blob.quality, '으로/로')}`].filter(Boolean);
         const au = !allTracks(s).length ? '' : fmt !== 'mp4' ? ' 움짤에는 소리가 들어가지 않아요.' : soundNote(mix, audio, blob.noAudio);   // 실제로 섞인 소리를 보고 알려요 (vsound.js)
         toast(`'${file}'로 내보냈어요 (${mbOf(blob.size)}${fmt !== 'mp4' ? `, ${blob.frames}장` : ''}).` + (less.length ? ` 용량에 맞추려고 ${less.join(', ')} 줄였어요.` : '') + (max && blob.size > max ? ` 그래도 ${O().mb}MB보다 커요. ${fmt === 'mp4' ? '크기(해상도)를 낮추거나 영상 길이를 줄여 보세요.' : '크기나 초당 장 수를 낮춰 보세요.'}` : '') + au);
       } catch (e) { pd.close(); const m = String(e && e.message); if (stop || m === 'stopped') toast('내보내기를 멈췄어요.'); else toast(m === 'nomp4' ? '이 컴퓨터에서는 MP4를 만들 수 없어요. WebP나 GIF로 저장해 주세요.' : '파일을 만들지 못했어요. ' + ((e && e.message) || ''), 'err'); }
@@ -1882,7 +1883,7 @@ export const videoRoom = {
         T ? fold('mine', myLooks().length ? `내 꾸밈 ${myLooks().length}가지` : '내 꾸밈', [h('div.vid-pre', null, myLooks().map(L => h('span.btn-row', { oncontextmenu: e => { e.preventDefault(); showMenu([{ label: '입히기', run: () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); } }, { label: '파일로 내보내기…', run: () => lookExport(L) }, { label: '꾸밈 파일 불러오기…', run: () => lookImport() }, '-', { label: '지우기', run: () => dropLook(L) }], e.clientX, e.clientY); } }, btn([lookChip(L), L.name], () => { wearLook(o, L); commit('내 꾸밈 입히기'); showOver(o); }, `'${L.name}' 꾸밈(색·테두리·후광·상자·움직임·글꼴)을 입히고 한 번 재생해 보여 줘요. 우클릭하면 파일로 내보내기`),
           h('button.icon-btn', { title: `'${L.name}' 꾸밈 지우기`, 'aria-label': `${L.name} 꾸밈 지우기`, onclick: () => dropLook(L) }, icon('trash'))))),
           h('div.btn-row', null, cbtn('지금 모양 저장…', 'video.saveLook'), cbtn('꾸밈 파일 불러오기…', 'video.lookImport'), deckBtn(btn, 'mine')), h('p.panel-note', null, '이 글자의 꾸밈을 이 컴퓨터에 저장해 두고 다른 글자·다른 작업에서 다시 써요. 글·크기·자리는 그대로 둬요. 꾸밈을 우클릭하면 파일로 내보내요.'),
-          myMotions().length ? [h('h3.sec', null, `내 움직임 ${myMotions().length}가지`), h('div.vid-pre', null, myMotions().map(m => h('span.btn-row', null, h('span', { style: 'font-size:12px;padding:0 4px', title: `${MKINDS[m.kind]} 목록에 있어요` }, `${m.name} · ${MKINDS[m.kind]}`), h('button.icon-btn', { title: `'${m.name}' 이름 바꾸기`, 'aria-label': `${m.name} 움직임 이름 바꾸기`, onclick: () => motionRename(m), style: 'font-size:11px;width:auto;padding:0 5px' }, '이름'), h('button.icon-btn', { title: `'${m.name}' 움직임 지우기`, 'aria-label': `${m.name} 움직임 지우기`, onclick: () => motionDrop(m) }, icon('trash')))))] : null], false) : null,
+          myMotions().length ? [h('h3.sec', null, `내 움직임 ${myMotions().length}가지`), h('div.vid-pre', null, myMotions().map(m => h('span.btn-row', null, h('span', { style: 'font-size:calc(12px*var(--fs,1));padding:0 4px', title: `${MKINDS[m.kind]} 목록에 있어요` }, `${m.name} · ${MKINDS[m.kind]}`), h('button.icon-btn', { title: `'${m.name}' 이름 바꾸기`, 'aria-label': `${m.name} 움직임 이름 바꾸기`, onclick: () => motionRename(m), style: 'font-size:calc(11px*var(--fs,1));width:auto;padding:0 5px' }, '이름'), h('button.icon-btn', { title: `'${m.name}' 움직임 지우기`, 'aria-label': `${m.name} 움직임 지우기`, onclick: () => motionDrop(m) }, icon('trash')))))] : null], false) : null,
         !o.clip ? beatRows(PU,s,o) : null,
         T ? mvTextRows(PU,s,o) : null,
         T ? fontSel(o, '글자') : null,

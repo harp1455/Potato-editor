@@ -76,11 +76,11 @@ export function registerCoverFit() {
 export function coverFitRow(o = {}) {
   const s = shapeNow() || { pad: 0, soft: 0 }, ok = canShape(), k = id => fmtKeys(keysOf(id)) || '단축키 없음';
   const b = (label, title, f, off) => h('button.btn.small', { title, 'aria-label': title, disabled: !ok || !!off, onclick: f, style: 'min-width:26px;padding:0 6px' }, label);
-  const val = (v, what) => h('span', { style: 'font-size:12px;min-width:18px;text-align:center;font-variant-numeric:tabular-nums', 'aria-label': `${what} ${v}` }, String(v));
+  const val = (v, what) => h('span', { style: 'font-size:calc(12px*var(--fs,1));min-width:18px;text-align:center;font-variant-numeric:tabular-nums', 'aria-label': `${what} ${v}` }, String(v));
   return h('div.cfit', { role: 'group', 'aria-label': '흰칠 넓히기·흐리게', style: 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;' + (o.style || '') },
-    h('span', { style: 'font-size:12px;color:var(--dim)', title: '가린 곳 바깥으로 여유를 더 둬요. 모자라게 가려졌을 때 눌러요' }, '여유'),
+    h('span', { style: 'font-size:calc(12px*var(--fs,1));color:var(--dim)', title: '가린 곳 바깥으로 여유를 더 둬요. 모자라게 가려졌을 때 눌러요' }, '여유'),
     b('−', `흰칠 여유 좁히기 (${k('cover.padDown')})`, () => shapeCovers({ pad: -STEP }, LABEL.padDown), !s.pad), val(s.pad, '여유'), b('+', `흰칠 여유 넓히기 (${k('cover.padUp')})`, () => shapeCovers({ pad: STEP }, LABEL.padUp)),
-    h('span', { style: 'font-size:12px;color:var(--dim);margin-left:6px', title: '흰칠의 바깥 경계를 부드럽게 흐려요. 가린 안쪽은 그대로예요' }, '흐리게'),
+    h('span', { style: 'font-size:calc(12px*var(--fs,1));color:var(--dim);margin-left:6px', title: '흰칠의 바깥 경계를 부드럽게 흐려요. 가린 안쪽은 그대로예요' }, '흐리게'),
     b('−', `흰칠 가장자리 덜 흐리게 (${k('cover.softDown')})`, () => shapeCovers({ soft: -STEP }, LABEL.softDown), !s.soft), val(s.soft, '흐리게'), b('+', `흰칠 가장자리 더 흐리게 (${k('cover.softUp')})`, () => shapeCovers({ soft: STEP }, LABEL.softUp)),
     (s.pad || s.soft) ? b('처음으로', '넓히고 흐리게 한 것을 처음 흰칠로 돌려요', () => shapeCovers({ reset: true }, LABEL.reset)) : null);
 }

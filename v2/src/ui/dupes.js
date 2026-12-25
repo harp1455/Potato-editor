@@ -25,7 +25,7 @@ const show = (ms, pick = true) => import('./bin.js').then(b => b.showMedia && b.
 function ask(rows, total, what, cnt, r2 = false, rest = [what, cnt]) {
   const n = rows.length, nn = `${n}${cnt}`, inBin = rows.filter(([, m]) => !m.with).length;
   return new Promise(res => {
-    const list = h('ul', { style: 'margin:6px 0 10px;padding-left:18px;font-size:12px;line-height:1.6;max-height:160px;overflow:auto' }, ...rows.slice(0, 6).map(([name, m]) => { const at = m.folder ? folderPath(m.folder) : ''; return h('li', null, `'${name}'`, h('span', { style: 'color:var(--faint)' }, m.with ? ` → 함께 넣는 '${m.with}'` : ` → 보관함의 '${m.name}'${at ? ` (${at})` : ''}`)); }), n > 6 && h('li', { style: 'color:var(--faint)' }, `외 ${n - 6}${cnt}`));
+    const list = h('ul', { style: 'margin:6px 0 10px;padding-left:18px;font-size:calc(12px*var(--fs,1));line-height:1.6;max-height:160px;overflow:auto' }, ...rows.slice(0, 6).map(([name, m]) => { const at = m.folder ? folderPath(m.folder) : ''; return h('li', null, `'${name}'`, h('span', { style: 'color:var(--faint)' }, m.with ? ` → 함께 넣는 '${m.with}'` : ` → 보관함의 '${m.name}'${at ? ` (${at})` : ''}`)); }), n > 6 && h('li', { style: 'color:var(--faint)' }, `외 ${n - 6}${cnt}`));
     const head = inBin === n ? `이미 보관함에 있는 ${what} ${nn}${jo(nn, '이', '가')} 있어요.` : !inBin ? `함께 넣는 ${what} 가운데 똑같은 ${what} ${nn}${jo(nn, '이', '가')} 있어요.` : `이미 보관함에 있거나 함께 넣는 것과 똑같은 ${what} ${nn}${jo(nn, '이', '가')} 있어요.`;
     const tail = r2 ? `건너뛰면 R2의 그 ${what}${jo(what, '은', '는')} '아직 안 가져옴'으로 남고, 이 폴더에서 고쳐 배포할 때 빠져요. 가져오면 R2의 폴더 자리 그대로 보관함에 들어가요.`
       : `건너뛰면 그 ${what}${jo(what, '은', '는')} 넣지 않고${inBin ? ', 보관함에 있는 것을 골라 보여 드려요' : ' 하나만 넣어요'}. 이름이 달라도 내용이 똑같은 파일이에요.`;

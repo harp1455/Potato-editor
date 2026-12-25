@@ -31,7 +31,7 @@ export function fitField(O, pngNow, save = false) {
   function sync() {
     const p = F.on && pngNow(); mb.disabled = !F.on; pngRow.hidden = !p; note.hidden = !F.on;
     const jw = `JPG·WebP는 넘을 때만 화질을 낮춰 맞추고, 화질 ${MIN_Q}으로도 넘으면 크기를 조금 줄여요. 다 되면 용량을 알려 드려요.`;   // PNG일 때 긴 설명은 '자세히'로 (검수 105)
-    note.replaceChildren(p ? foldText('PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 NAI 정보(프롬프트 글)는 남지 않아요.', `바꾸면 파일 이름 끝도 .webp·.jpg로 바뀌어요.${save ? ' 크기를 줄이면 줄인 그림이 같은 이름으로 저장돼요 (원래 파일 자리에 덮어쓰기 전에 한 번 물어요).' : ''} ${jw}`) : jw);
+    note.replaceChildren(p ? foldText('PNG는 화질로는 용량이 줄지 않아요. 넘을 때 크기를 줄일지, WebP·JPG로 바꿀지 골라요. 바꾸면 NAI 정보(프롬프트 글)는 남지 않아요.', `파일 이름 끝도 .webp·.jpg로 바뀌어요.${save ? ' 크기를 줄이면 줄인 그림이 같은 이름으로 저장돼요 (원래 파일 자리에 덮어쓰기 전에 한 번 물어요).' : ''} ${jw}`) : jw);
   }
   el.sync = sync; sync(); return el;
 }

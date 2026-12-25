@@ -84,10 +84,12 @@ const toastsBox = () => {
   return toastBox;
 };
 // 창이 떠 있으면 알림을 창과 겹치지 않는 자리로 옮겨요 (창의 확인·취소를 가리거나 누름을 가로채지 않게, 검수 20):
-// 늘 자리(아래) → 창 아래 빈 곳 → 창 위 빈 곳 → 창 옆 빈 곳(아래쪽) → 어디도 좁으면 창 제목 줄 안 (확인·취소와 ×는 가리지 않아요)
+// 늘 자리(아래) → 창 아래 빈 곳 → 창 위 빈 곳 → 창 옆 빈 곳(아래쪽) → 모두 다 놓을 곳이 없으면 가장 새 알림 하나만 한 줄로:
+// 창 아래·위 빈 곳 → 창 제목 줄 안 (확인·취소와 ×는 가리지 않아요). 가려진 오류 알림은 그동안 시간이 가지 않고 기다려요 (검수 20)
 export function placeToasts() {
   if (!toastBox) return;
-  const s = toastBox.style; s.top = s.bottom = s.left = s.width = s.transform = s.justifyItems = ''; toastBox.classList.remove('tuck');
+  const s = toastBox.style; s.top = s.bottom = s.left = s.width = s.transform = s.justifyItems = ''; toastBox.classList.remove('tuck', 'cover');
+  for (const t of toastBox.children) delete t.dataset.more;
   const box = [...document.querySelectorAll('.dlg-back > .dlg')].at(-1); if (!box || !toastBox.childElementCount) return;
   const r = box.getBoundingClientRect(), need = toastBox.offsetHeight + 8, below = innerHeight - r.bottom;
   if (below >= need + 40) return;   // 늘 자리(아래에서 40px)여도 창과 겹치지 않아요
@@ -95,13 +97,17 @@ export function placeToasts() {
   if (r.top >= need) { s.bottom = 'auto'; s.top = Math.max(4, (r.top - need + 8) / 2) + 'px'; return; }
   const right = innerWidth - r.right >= r.left, w = Math.min(520, (right ? innerWidth - r.right : r.left) - 16);
   if (w >= 240) { s.width = w + 'px'; s.transform = 'none'; s.justifyItems = right ? 'start' : 'end'; s.left = (right ? r.right + 8 : r.left - 8 - w) + 'px'; return; }
-  // 창 제목 줄 안에 가장 새 알림 하나만 한 줄로 (나머지는 창을 닫으면 다시 보여요). 제목 글자 오른쪽 빈 곳에 두고, 좁으면 제목 위에.
-  // 알림 몸은 누름을 받지 않고 단추만 받아서, 창의 탭·칸·제목을 가로채지 않아요 (작은 창에서 알림이 여럿일 때 창 안을 덮던 것, 검수 20)
+  // 가장 새 알림 하나만 한 줄로 (기다리는 알림 수는 앞에 '+2'처럼). 이것이 사라지거나 창을 닫으면 다음 것이 보여요.
+  // 알림 몸은 누름을 받지 않고 단추만 받아서, 창의 탭·칸·제목을 가로채지 않아요 (작은 창에서 알림이 여럿일 때 창 안을 덮던 것, 검수 20). 오류 알림은 눌러서 오류 기록을 열 수 있어요
   toastBox.classList.add('tuck');
+  const wait = toastBox.querySelectorAll(':scope > .toast:not(.out)').length - 1; if (wait > 0) toastBox.lastElementChild.dataset.more = '+' + wait;
+  const one = toastBox.offsetHeight + 8;
+  if (below >= one || r.top >= one) { s.width = Math.min(520, innerWidth - 16) + 'px'; if (below >= one) s.bottom = Math.max(4, (below - one + 8) / 2) + 'px'; else { s.bottom = 'auto'; s.top = Math.max(4, (r.top - one + 8) / 2) + 'px'; } return; }   // 창 아래·위에 한 줄 놓을 곳이 있으면 창 밖에
+  // 창 제목 줄 안: 제목 글자 오른쪽 빈 곳에 두고, 좁으면 제목 위에 (그때는 오류 알림도 누름을 받지 않아요)
   const head = box.querySelector(':scope > .dlg-head'), hr = head && head.offsetHeight ? head.getBoundingClientRect() : null, shut = hr && head.querySelector(':scope > .icon-btn'), h2 = hr && head.querySelector('h2');
   const end = (shut ? shut.getBoundingClientRect().left : r.right) - 8;
   let from = r.left + 8; if (h2 && h2.textContent) { const g = document.createRange(); g.selectNodeContents(h2); from = Math.max(from, g.getBoundingClientRect().right + 16); }
-  if (end - from < 220) from = r.left + 8;   // 제목 옆이 좁으면 제목 위에 (제목은 누르는 곳이 아니에요)
+  if (end - from < 220) { from = r.left + 8; toastBox.classList.add('cover'); }   // 제목 옆이 좁으면 제목 위에 (제목은 누르는 곳이 아니에요)
   const x = Math.max(4, from), tw = Math.max(120, Math.min(520, end - x)); s.bottom = 'auto'; s.transform = 'none'; s.justifyItems = 'end'; s.left = x + 'px'; s.width = tw + 'px';
   s.top = (hr ? Math.max(2, hr.top + (hr.height - toastBox.offsetHeight) / 2) : 4) + 'px';   // 제목 줄이 없는 창(명령 찾기 등)은 화면 맨 위
 }
@@ -127,7 +133,7 @@ export function toast(text, kind = '', act = null) {
   let left = Math.min(15000, (kind === 'err' ? 5000 : 3200) + (act ? 3000 : 0) + Math.max(0, String(text).length - 30) * 55), held = false;
   const tick = () => {
     if (!t.isConnected) return;
-    if (t.matches(':hover') || t.contains(document.activeElement) || (act && document.querySelector('.dlg-back'))) held = true;
+    if (t.matches(':hover') || t.contains(document.activeElement) || (act && document.querySelector('.dlg-back')) || (kind === 'err' && !t.getClientRects().length)) held = true;   // 오류 알림은 한 줄로 접혀 가려진 동안 기다려요 (검수 20)
     else { if (held) { held = false; left = Math.max(left, 2500); } left -= 250; }
     if (left <= 0) leave(); else setTimeout(tick, 250);
   };

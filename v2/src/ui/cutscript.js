@@ -144,7 +144,7 @@ export function scriptDialog(K) {
     if (!R.items.length) { prev.replaceChildren(h('p.panel-note', null, '대사를 적으면 어느 컷에 어떻게 들어가는지 여기에 보여요.'), ...plainRows); return; }
     const row = key => { const s = R.P.speakers.find(x => x.key === key), c = R.who[key], set = (k, v) => { (who[key] || (who[key] = {}))[k] = v; paint(); }, label = s ? s.name : '이름 없는 대사';
       return h('div.cs-who', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0' },
-        h('span', { style: 'min-width:96px;font-weight:600;font-size:12px;display:inline-flex;align-items:center' }, s ? dot(col(key)) : '', `${label} (${s ? s.n : R.items.filter(bare).length})`),
+        h('span', { style: 'min-width:96px;font-weight:600;font-size:calc(12px*var(--fs,1));display:inline-flex;align-items:center' }, s ? dot(col(key)) : '', `${label} (${s ? s.n : R.items.filter(bare).length})`),
         h('select.text', { 'aria-label': `${label} 말풍선 종류`, style: 'flex:1 1 0;min-width:110px', onchange: ev => set('st', ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: c.st === v }, t))),
         h('select.text', { 'aria-label': `${label} 글꼴`, style: 'flex:1 1 0;min-width:90px', onchange: ev => set('font', ev.target.value) }, fonts().map(([v, t]) => h('option', { value: v, selected: (c.font ?? 'keep') === v }, t))),
         s && s.nar ? '' : h('select.text', { 'aria-label': `${label} 꼬리 방향`, title: '말풍선 꼬리가 향할 쪽이에요. 이 사람이 컷의 어느 쪽에 있는지에 맞춰 고르면 다음에도 기억해요', style: 'flex:0 0 auto;width:auto;min-width:0', onchange: ev => set('tail', ev.target.value) }, TAILS.map(([v, t]) => h('option', { value: v, selected: (c.tail || 'auto') === v }, t))),
@@ -159,7 +159,7 @@ export function scriptDialog(K) {
       h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, miniMap(pg, R),
         h('div.el-list', { role: 'list', 'aria-label': '넣을 대사', style: 'flex:1;max-height:260px;overflow:auto' }, groups.flatMap(([j, l]) => [
           h('div', { style: row0 + 'padding:4px 6px;font-weight:600' }, j < 0 ? '컷이 없어서 화면에 보이는 곳부터 아래로 놓아요' : `${j + 1}번 컷`),
-          ...l.map(([it]) => h('div.cs-line', { role: 'listitem', style: row0 + 'padding:2px 6px 2px 14px;white-space:pre-wrap' }, h('span', { style: 'font-size:12px;font-weight:600;display:inline-flex;align-items:center' }, it.who ? dot(col(it.who)) : '', (it.name || (it.kind === 'nar' ? '지문' : '이름 없음')) + tag(it)), ' ' + it.text))]))),
+          ...l.map(([it]) => h('div.cs-line', { role: 'listitem', style: row0 + 'padding:2px 6px 2px 14px;white-space:pre-wrap' }, h('span', { style: 'font-size:calc(12px*var(--fs,1));font-weight:600;display:inline-flex;align-items:center' }, it.who ? dot(col(it.who)) : '', (it.name || (it.kind === 'nar' ? '지문' : '이름 없음')) + tag(it)), ' ' + it.text))]))),
       heads.length ? h('p.panel-note', null, `제목·회차 줄 ${heads.length}개(${heads.slice(0, 2).map(t => `'${t}'`).join(', ')}${heads.length > 2 ? ' 등' : ''})는 말풍선으로 넣지 않고 다음 컷으로 넘겨요. `,
         h('button.btn.small', { title: '제목처럼 보이는 줄도 대사라면 눌러요. 그 줄들을 말풍선으로 넣어요', onclick: () => { O.titles = false; paint(); } }, '대사로 넣기')) : '',
       !O.titles && parseScript(ta.value, { names: O.names, plain: O.plain }).heads.length ? h('p.panel-note', null, '제목·회차 줄도 말풍선으로 넣어요. ', h('button.btn.small', { onclick: () => { O.titles = true; paint(); } }, '제목 줄은 빼기')) : '',

@@ -11,6 +11,7 @@ import { errLog, errClear, errText, logErr, noteDetail } from './core/errlog.js'
 import { mbText as fitMb } from './core/fitsize.js';   // 크기 글 (검수 98)
 import { renderDock, updatePanels, isRendering, togglePanel, hasPanel, folded, foldZone, focusOn, toggleFocus } from './ui/dock.js';
 import { menuOf, menusFor, aiCmds, subOf } from './ui/menus.js';
+import { topFit } from './ui/topfit.js';   // 위쪽 줄: 자리가 모자라면 덜 중요한 것부터 줄여요 (검수 76)
 import { whyNot } from './core/cmd.js';
 import './ui/whynot.js';   // 흐린 명령의 까닭: 명령마다 적지 않은 것은 지금 상태를 보고 알려요 (검수 57)
 import { PANELS } from './ui/panels.js';
@@ -146,6 +147,7 @@ function build() {
     h('div.top-side', null, h('div.brand', { title: APP_NAME + ' ' + VERSION }, h('span.brand-mark', { 'aria-hidden': 'true' })), els.menubar, els.proj, h('span.grow')),
     els.switch, h('div.top-side.end', null, h('span.grow'), els.pal, els.send, els.out, els.gear, ...winButtons()));
   // 설치판: 윈도우 제목 줄이 없어서 이 위 막대가 대신해요. 빈 곳을 끌면 창이 옮겨지고, 두 번 누르면 최대화·되돌리기
+  els.fit = topFit(top);
   if (winApi()) { top.dataset.tauriDragRegion = ''; top.querySelectorAll('.grow, .brand, .top-side').forEach(x => { x.dataset.tauriDragRegion = ''; }); }
   els.work = h('div.work');
   els.center = h('main.center');
@@ -237,6 +239,7 @@ function renderChrome() {
   els.gear.title = sk ? `설정 (${sk})` : '설정';
   const oc = outCmd(); els.out.title = oc ? oc.title : '내보내기'; els.out.disabled = !oc; els.out.textContent = cur === 'batch' ? '일괄 처리 시작' : '내보내기';   // 일괄 처리 작업실에서는 하는 일 그대로 (검수 60번)
   els.send.hidden = !(SEND[cur] || []).some(id => cmd(id));
+  els.fit();
 }
 
 function renderStatus() {
@@ -263,7 +266,7 @@ function holdChip() {
 
 function refresh() {
   els.proj.replaceChildren(h('span.proj-name', null, state.project.name), icon('chev', 12)); els.proj.title = `작업: ${state.project.name} (누르면 최근 작업·작업 목록, 바로 전 작업 ${fmtKeys(keysOf('file.nextProject'))})`;
-  document.title = state.project.name + ' - ' + APP_NAME;
+  document.title = state.project.name + ' - ' + APP_NAME; els.fit();   // 작업 이름이 바뀌었을 때만 다시 재요
   if (live && live.update) live.update();
   updatePanels(); renderStatus();
 }
@@ -276,7 +279,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function applyMotion() { document.documentElement.toggleAttribute('data-calm', settings.get('motion') === false || calm.matches); }
 // 글씨 크기: 메뉴·창·패널의 글씨를 1배·1.15배·1.3배로 (검수 75). 그림판·영상 화면의 크기는 그대로예요
 const FONT_SCALES = [['1', '보통', '처음 크기예요.'], ['1.15', '크게', '메뉴·창·패널의 글씨를 조금 키워요.'], ['1.3', '아주 크게', '글씨를 더 키워요. 좁은 화면에서는 긴 이름이 잘려 보일 수 있어요.']];
-function applyFont() { const v = String(settings.get('fontScale') || 1), fs = FONT_SCALES.some(([k]) => k === v) ? v : '1', r = document.documentElement; r.style.setProperty('--fs', fs); r.dataset.fs = fs; r.toggleAttribute('data-names', !!settings.get('toolNames')); }   // data-fs = 좁은 창의 위쪽 줄용, data-names = 도구 단추에 이름도 보이기
+function applyFont() { const v = String(settings.get('fontScale') || 1), fs = FONT_SCALES.some(([k]) => k === v) ? v : '1', r = document.documentElement; r.style.setProperty('--fs', fs); r.dataset.fs = fs; r.toggleAttribute('data-names', !!settings.get('toolNames')); if (els.fit) els.fit(); }   // data-fs = 좁은 창의 위쪽 줄용, data-names = 도구 단추에 이름도 보이기
 // 사용법: 처음 쓰는 사람이 어디서 무엇을 하는지 한눈에 보게. 위쪽 찾기 칸으로 줄을 거르고, 차례 단추로 그 칸으로 바로 가요.
 // 단축키는 내가 바꾼 키로 보여요 (K). 헷갈리기 쉬운 키는 '알아 두면 좋은 키'에 모아요
 // 뺀 기능과 꺼 둔 실험실의 장은 사용법에도 안 보여요
@@ -911,7 +914,7 @@ async function selfUpdate() {
   let up = null; try { up = await T.updater.check(); } catch (_) { return false; }
   if (!up) return false;
   const msg = h('p.dlg-text', { role: 'status' }, '\u00a0'), bar = h('div.job-bar', null, h('span', { style: 'width:0%' }));
-  const d = dialog({ title: '새 판이 나왔어요', body: h('div.vid-form', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${up.version}이에요. 받아서 설치한 뒤 ${APP_NAME}가 잠깐 닫혔다가 새 판으로 다시 열려요. 작업은 그대로 남아요.`), bar, msg),
+  const d = dialog({ title: '새 판이 나왔어요', body: h('div.vid-form', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${up.version}${jo(up.version, '이에요/예요')}. 받아서 설치한 뒤 ${APP_NAME}가 잠깐 닫혔다가 새 판으로 다시 열려요. 작업은 그대로 남아요.`), bar, msg),
     buttons: [{ label: '나중에' }, { label: '지금 업데이트', primary: true, run: () => { go(); return false; } }] });
   let busyNow = false;
   const go = async () => {
@@ -937,7 +940,7 @@ async function checkUpdate(quiet) {
     const res = await fetch('https://api.github.com/repos/harp1455/Potato-editor/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } }); if (!res.ok) throw new Error(String(res.status));
     const top = (await res.json()).filter(r => /^pote-v2\./.test(r.tag_name) && !r.draft).sort((a, b) => newer(a.tag_name, b.tag_name) ? -1 : 1)[0];
     settings.set('updSeen', Date.now());
-    if (top && newer(top.tag_name.replace(/^pote-v/, ''), VERSION)) { dialog({ title: '새 판이 나왔어요', body: h('div', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${top.tag_name.replace(/^pote-v/, '')}이에요. 받는 곳에서 설치 파일이나 HTML 파일을 받아 주세요. 작업은 그대로 남아요.`)), buttons: [{ label: '나중에' }, { label: '받는 곳 열기', primary: true, run: () => { window.open(top.html_url, '_blank', 'noopener'); } }] }); return true; }
+    if (top && newer(top.tag_name.replace(/^pote-v/, ''), VERSION)) { dialog({ title: '새 판이 나왔어요', body: h('div', null, h('p.dlg-text', null, `지금 쓰는 판은 ${VERSION}, 새 판은 ${top.tag_name.replace(/^pote-v/, '')}${jo(top.tag_name.replace(/^pote-v/, ''), '이에요/예요')}. 받는 곳에서 설치 파일이나 HTML 파일을 받아 주세요. 작업은 그대로 남아요.`)), buttons: [{ label: '나중에' }, { label: '받는 곳 열기', primary: true, run: () => { window.open(top.html_url, '_blank', 'noopener'); } }] }); return true; }
     if (!quiet) toast('지금 쓰는 판이 가장 새 판이에요.');
   } catch (_) { if (!quiet) toast('새 판이 있는지 확인하지 못했어요. 인터넷 연결을 확인해 주세요.', 'err'); }
   return false;

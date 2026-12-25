@@ -192,6 +192,8 @@ body[data-mode="single"] .rail { display: none; }
 .toasts.tuck > .toast { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding-top: 5px; padding-bottom: 5px; pointer-events: none; }
 .toasts.tuck .toast-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .toasts.tuck .toast-act { pointer-events: auto; }
+.toasts.tuck:not(.cover) > .toast.err { pointer-events: auto; }   /* 오류 알림은 눌러서 오류 기록을 열어요 (제목 글자 위에 놓였을 때만 빼고) */
+.toasts.tuck > .toast[data-more]::before { content: attr(data-more); flex: none; font-weight: 700; opacity: .75; }   /* 기다리는 알림 수 */
 
 .pal-dlg { width: 560px; align-self: start; margin-top: 8vh; } .pal-dlg .dlg-head { display: none; } .pal-dlg .dlg-body { padding: 0; }
 .pal-input { width: 100%; height: 42px; padding: 0 16px; background: transparent; border: 0; border-bottom: 1px solid var(--line); font-size: 14px; outline: 0; }
