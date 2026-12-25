@@ -8,6 +8,7 @@
 60. 일괄 처리 작업실의 위 단추 글자는 '일괄 처리 시작'
 64. 일괄 처리 보정에 '선명하게' 막대
 93. 필터 파일 오류 알림에 'WebGL2'·'1D'·'3D LUT' 같은 말이 없어요"""
+import importlib.util
 import io
 import sys
 from pathlib import Path
@@ -20,7 +21,8 @@ P = lambda page, js, a=None: page.evaluate(js, a)
 FAIL = []
 MEDIA = "__potato.state.project.media.filter(m => !m.hidden)"
 AC = "__potato.state.project.canvases.find(c => c.id === __potato.state.project.activeCanvas)"
-LONG = Path('/home/claude/b17-samples/웹툰_긴그림_800x18000.png')
+spec = importlib.util.spec_from_file_location('samples', HERE / 'samples.py'); samples = importlib.util.module_from_spec(spec); spec.loader.exec_module(samples)
+LONG_NAME, LONG_BYTES = samples.LONG_NAME, samples.long_png()
 
 
 def ok(c, what, *more):
@@ -179,13 +181,12 @@ def anim_long(pw):
     raw = P(page, "async id => { const b = await __potato.store.mediaBlob(id), u = new Uint8Array(await b.arrayBuffer()); return String.fromCharCode(...u.subarray(0, Math.min(u.length, 4096))); }", out[0][0]) if out else ''
     ok(len(out) == 1 and 'ANMF' in raw, '손볼 것이 없으면 움직이는 그대로 나가요', out)
     # ---- 46. 긴 그림은 WebP 대신 원래 형식으로 ----
-    if not LONG.exists(): print('  (긴 그림 견본이 없어서 46·47번은 건너뛰어요)'); br.close(); return
-    lid = P(page, ADD, [LONG.name, list(LONG.read_bytes()), 'image/png'])
+    lid = P(page, ADD, [LONG_NAME, list(LONG_BYTES), 'image/png'])
     sid = P(page, MAKE, [[['작은.png', 300, 200, 'rgb(90,140,200)']], {'lib': True}])['작은.png']
     out = run_bin(page, [lid, sid], extra={'fmt': 'image/webp', 'wm': {'on': False}, 'meta': 'strip'})
     names = set(n for _, n in out)
     ok(names == {'작은.webp', '웹툰_긴그림_800x18000.png'}, 'WebP로 못 만드는 긴 그림은 원래 형식(PNG)으로 저장해요 (검수 46번)', names)
-    ok('원래 형식으로 저장했어요' in toasts(page) and LONG.name in toasts(page), '어느 그림을 원래 형식으로 했는지 알려요', toasts(page))
+    ok('원래 형식으로 저장했어요' in toasts(page) and LONG_NAME in toasts(page), '어느 그림을 원래 형식으로 했는지 알려요', toasts(page))
     out = run_bin(page, [lid, sid], extra={'fmt': 'same', 'cap': {'on': True, 'mb': 0.05, 'png': 'webp'}})
     t = toasts(page)
     ok("1장은 하지 못했어요: '웹툰_긴그림_800x18000.png'(" in t and '너무 길어서' in t, '못 한 그림은 끝 알림에 이름과 까닭이 나와요', t)
@@ -196,7 +197,7 @@ def anim_long(pw):
     P(page, SETB, {'from': 'picked', 'wm': {'on': True, 'kind': 'text', 'text': '@포테스튜디오', 'pos': 'br'}}); page.wait_for_selector('[data-k="fxPreview"]')
     page.wait_for_function("(() => { const s = __potato.fit.fx.previewState(); return !s.busy && s.text.includes('입혀 본'); })()"); page.wait_for_timeout(300)
     st = P(page, "__potato.fit.fx.previewState()")
-    ok(st['w'] >= 300 and '잘라' in st['text'] and LONG.name in st['text'], '아주 긴 그림은 워터마크 쪽만 잘라 크게 보여요 (검수 47번)', st)
+    ok(st['w'] >= 300 and '잘라' in st['text'] and LONG_NAME in st['text'], '아주 긴 그림은 워터마크 쪽만 잘라 크게 보여요 (검수 47번)', st)
     br_px = P(page, "(() => { const c = document.querySelector('[data-k=fxPreview]'), g = c.getContext('2d'), d = g.getImageData(Math.round(c.width * 0.6), Math.round(c.height * 0.8), Math.round(c.width * 0.38), Math.round(c.height * 0.18)).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) n++; return n; })()")
     ok(br_px > 20, '잘라 본 조각에 워터마크가 보여요', br_px)
     page.click('[data-k="fxPvNext"]'); page.wait_for_function("(() => { const s = __potato.fit.fx.previewState(); return !s.busy && s.text.includes('작은.png'); })()")

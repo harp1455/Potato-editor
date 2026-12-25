@@ -16,6 +16,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('samples', HERE / 'samples.py'); samples = importlib.util.module_from_spec(spec); spec.loader.exec_module(samples)
 PAGE = 'file://' + str(HERE.parent.parent / 'dist' / 'v2' / 'index.html')
 P = lambda page, js, a=None: page.evaluate(js, a)
 FAIL = []
@@ -113,8 +114,8 @@ def main(pw):
     ok([m['name'] for m in P(page, MEDIA)[n3:]] == ['바.png'], '건너뛰면 같은 것은 넣지 않고 하나만 넣어요', [m['name'] for m in P(page, MEDIA)[n3:]])
     ok('2장은 건너뛰었어요' in toasts(page), '건너뛴 수를 알려요', toasts(page))
     # ---- 97. 소리 파일: 창 제목과 토씨 ----
-    mp3 = Path('/home/claude/b17-samples/시험소리_20초.mp3')
-    if mp3.exists():
+    snd_dir = tempfile.mkdtemp(); mp3 = Path(snd_dir) / '시험소리.wav'; mp3.write_bytes(samples.sound_wav())
+    if True:
         P(page, "__potato.settings.set('room', 'cut')"); page.wait_for_selector('[aria-label="그림 넣기"]'); clear_toasts(page)
         with page.expect_file_chooser() as fc: P(page, "document.querySelector('[aria-label=\"그림 넣기\"]').click()")
         fc.value.set_files([str(mp3)]); page.wait_for_function("__potato.state.project.media.some(m => m.type === 'audio')", timeout=30000); page.wait_for_timeout(500)

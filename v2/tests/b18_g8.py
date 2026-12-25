@@ -9,10 +9,11 @@
 #   8) 2차 검증에서 남은 것: 사용법 '새로 생긴 것'의 자세히가 모두 제자리로(86), 백업 알림 조사·넣은 것만 말하기, 설정만 든 ZIP을
 #      같은 PC에 들여오면 바꿀 것이 없다고 알리기, 설정 칸 보기의 크기 단위, 설정 한 벌 더에 제미나이 키를 적지 않기
 #   python3 -I tests/b18_g8.py [번호…]
-import base64, os, re, sys, tempfile
+import base64, importlib.util, os, re, sys, tempfile
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location('samples', os.path.join(HERE, 'samples.py')); samples = importlib.util.module_from_spec(spec); spec.loader.exec_module(samples)
 PAGE = os.environ.get('POTE_PAGE') or 'file://' + os.path.join(HERE, '..', '..', 'dist', 'v2', 'index.html')   # POTE_PAGE: 고치기 전 판과 견줄 때
 TMP = tempfile.mkdtemp()
 BLANK = os.path.join(TMP, 'blank.html'); open(BLANK, 'w').write('<!doctype html><title>blank</title>')
@@ -190,7 +191,7 @@ def s5(br):   # 검수 122
     STUB = """window.__log = []; window.__fns = {}; window.__TAURI__ = { core: { invoke: async (c, a) => { __log.push(c); return null; } }, event: { listen: async (n, f) => { __fns[n] = f; return () => {}; } } };"""
     app = App(br, STUB); A = app.open(fake=False)
     A.wait_for_function("__log.includes('close_guard') && !!__fns['pote-before-close']"); ok(True, "켜면 듣기를 붙인 뒤 'close_guard'로 닫기 전에 알려 달라고 해요")
-    png = base64.b64encode(open('/home/claude/b17-samples/char_A_01.png', 'rb').read()).decode() if os.path.exists('/home/claude/b17-samples/char_A_01.png') else None
+    png = base64.b64encode(samples.char_png()).decode()
     P(A, """async b64 => { let f; if (b64) f = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], '그림.png', { type: 'image/png' }); else { const c = document.createElement('canvas'); c.width = 64; c.height = 48; f = new File([await new Promise(r => c.toBlob(r))], '그림.png', { type: 'image/png' }); }
       await __potato.image.importFiles([f], { asNew: true }); }""", png)
     P(A, "__potato.settings.set('theme', 'light'); __potato.settings.set('newW', 4321)")
