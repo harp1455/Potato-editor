@@ -11,6 +11,7 @@ import { settings } from '../core/settings.js';
 import { addCmd, run, keysOf, baseKey, cmd, canRun } from '../core/cmd.js';
 import { saveFiles, download, canvasBlob } from '../core/files.js';
 import { generate } from '../api/gemini.js';
+import { modelName } from '../core/models.js';   // 예상 금액 줄에는 모델 이름만 (영어 코드는 쓰지 않아요)
 import { estTx, estTrImg, estDraft, estText, estMix, costRun, spentText } from '../core/cost.js';
 import { dialog, toast, busy, showMenu, askText, confirmBox } from '../ui/overlay.js';
 import { SHAPES, LINES, TAILS, PRESETS, drawBubbles, inBubble, insetOf } from '../core/bubble.js';
@@ -574,7 +575,7 @@ function trEstParts(T, pg) {
 }
 function trEst(T, pg) {
   const E = trEstParts(T, pg), parts = [...(E.n ? [['tr', E.tx]] : []), ...(E.pieces ? [['trImg', E.img]] : [])];
-  return parts.length ? estMix(E.md, parts, [E.n ? `대사 ${E.n}줄` : '', E.pieces ? `그림 ${E.pieces}조각` : '', '모델 ' + E.md].filter(Boolean).join(', ')) : '';
+  return parts.length ? estMix(E.md, parts, [E.n ? `대사 ${E.n}줄` : '', E.pieces ? `그림 ${E.pieces}조각` : '', '모델 ' + modelName(E.md)].filter(Boolean).join(', ')) : '';
 }
 function translateDialog() {
   const T = { lang: 'Korean', all: false, tone: '', ...(settings.get('tr') || {}) }, pg = pageOf(); if (!pg) return; flush();
@@ -630,7 +631,7 @@ export async function draftLines(pg, note, ai) {
 }
 function draftDialog() {
   const pg = pageOf(), ta = h('textarea.text.area', { rows: 4, 'aria-label': '장면 설명', placeholder: '예: 오랜만에 만난 두 사람. 한 명은 반가워하고 한 명은 어색해해요. 말투는 반말.', value: settings.get('draftNote') || '' });
-  const nb = pg.els.filter(e => e.type === 'bubble').length, md = settings.get('textModel'), dEst = () => estText(estDraft(md, nb, ta.value), `모델 ${md}`, 'draft', md), est = h('p.panel-note.api-est', null, dEst()); ta.addEventListener('change', () => { est.textContent = dEst(); });
+  const nb = pg.els.filter(e => e.type === 'bubble').length, md = settings.get('textModel'), dEst = () => estText(estDraft(md, nb, ta.value), `모델 ${modelName(md)}`, 'draft', md), est = h('p.panel-note.api-est', null, dEst()); ta.addEventListener('change', () => { est.textContent = dEst(); });
   dialog({ title: '대사 초안', body: h('div.vid-form', null, h('p.dlg-text', null, `이 페이지에 놓인 말풍선 ${nb}개에 들어갈 대사를 제미나이가 써 줘요. 지금 적힌 대사는 새 대사로 바뀌어요(되돌릴 수 있어요).`), ta, nb ? est : ''),
     buttons: [{ label: '취소' }, { label: '대사 받기', primary: true, run: () => { settings.set('draftNote', ta.value); (async () => { const b = busy('제미나이가 대사를 쓰는 중이에요.', { stop: true }), cr = costRun('draft', md, estDraft(md, nb, ta.value), 'write'); try { const n = await draftLines(pg, ta.value.trim(), b.ai), used = spentText(cr.end(true)); commit('대사 초안'); b.done(`말풍선 ${n}개에 대사를 채웠어요.` + (used ? ` ${used}.` : '')); } catch (e) { const used = spentText(cr.end(false)); b.done((e.message || '대사를 받지 못했어요.') + (used ? ` ${used}.` : ''), e.code === 'stop' ? '' : 'err'); } })(); } }] });
 }
@@ -991,7 +992,7 @@ export function aiTextDialog(src) {
   const ctx = src ? src.ctx : pg.els.filter(o => isTx(o) && !es.includes(o) && String(o.text || '').trim()).map(o => o.text), one = es.length === 1, out = h('div.tx-out', { 'aria-live': 'polite' }), btns = [], ctl = new AbortController();   // 창을 닫으면 보낸 요청도 끊어요
   // 예상 금액: 한 줄이면 후보 셋을 받으니 세 줄만큼, 여러 줄이면 고른 대사만큼. 같은 페이지 대사(문맥)와 용어집도 같이 보내요
   const txEst0 = () => estTx(settings.get('textModel'), [one ? [es[0].text, es[0].text, es[0].text] : es.map(e => e.text)], ctx.slice(0, 40).join('\n') + trRules());
-  const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${settings.get('textModel')}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
+  const txEstText = () => estText(txEst0(), `한 번 누를 때마다, 모델 ${modelName(settings.get('textModel'))}`, 'tx', settings.get('textModel')), est = h('p.panel-note.api-est', null, txEstText());
   const put = (vals, label, L) => { let srcN = 0; if (src) src.put(vals, label); else { es.forEach((e, i) => { if (pg.els.includes(e) && typeof vals[i] === 'string' && vals[i].trim()) { const was = [e.x, e.y, e.w, e.h]; if (L && isMine(e)) { if (putLang(e, L, vals[i], autoFit)) settle(pg, e, was, fitLang); } else { if (putShown(e, vals[i])) srcN++; autoFit(e); } } }); if (L) switchAll(pages(), L, fitLang); commit(label); } d.close(); toast('바꿨어요. 마음에 안 들면 Ctrl+Z' + (L ? ` 지금 ${nameKo(L)}로 보고 있어요. 원문은 그대로 남아 있어요.` : '') + (srcN ? ` 아직 ${nameKo(viewOf(pages()))} 번역이 없는 대사${es.length > 1 ? ` ${srcN}개` : ''}는 원문을 다듬었어요.` : '')); };   // 컷 페이지에서 다른 말로 옮기면 그 말 칸에 (원문은 그대로)
   const go = async (act, req) => {
     const label = act && !TX_DO[act] ? '대사 번역' : '대사 다듬기', Lt = !src && act && !TX_DO[act] ? codeOf(act) : null; btns.forEach(b => { b.disabled = true; }); const say = h('p.panel-note', null, '제미나이가 생각하는 중이에요…'); out.replaceChildren(say);

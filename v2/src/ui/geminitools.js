@@ -13,8 +13,9 @@ import { download, saveFiles, clearStealth } from '../core/files.js';
 import { dialog, toast, busy, confirmBox } from './overlay.js';
 import { modelPick } from './modelpick.js';   // 요금이 보이는 모델 고르기
 import { hasKey } from '../core/gkey.js';
+import { modelName } from '../core/models.js';   // 화면에는 모델 이름만 (영어 코드는 쓰지 않아요)
 
-export const DUB_MODELS = [['gemini-3.8-flash-tts', '3.8 Flash (연기력 좋음)'], ['gemini-3.8-flash-lite-tts', '3.8 Flash-Lite (빠르고 쌈)']];
+export const DUB_MODELS = [['gemini-3.8-flash-tts', '3.8 Flash (연기를 잘해요)'], ['gemini-3.8-flash-lite-tts', '3.8 Flash-Lite (빠르고 싸요)']];
 const VOICES = [['Charon', '남', '또렷한'], ['Puck', '남', '밝은'], ['Fenrir', '남', '들뜬'], ['Orus', '남', '단단한'], ['Enceladus', '남', '숨소리 섞인'], ['Iapetus', '남', '맑은'], ['Umbriel', '남', '느긋한'], ['Algieba', '남', '부드러운'], ['Algenib', '남', '거친'], ['Rasalgethi', '남', '차분히 설명하는'], ['Alnilam', '남', '단호한'], ['Schedar', '남', '고른'], ['Achird', '남', '친근한'], ['Zubenelgenubi', '남', '편한'], ['Sadachbia', '남', '생기 있는'], ['Sadaltager', '남', '지적인'],
   ['Kore', '여', '단단한'], ['Zephyr', '여', '밝은'], ['Leda', '여', '앳된'], ['Aoede', '여', '산뜻한'], ['Callirrhoe', '여', '느긋한'], ['Autonoe', '여', '밝은'], ['Despina', '여', '부드러운'], ['Erinome', '여', '맑은'], ['Laomedeia', '여', '경쾌한'], ['Achernar', '여', '여린'], ['Gacrux', '여', '성숙한'], ['Pulcherrima', '여', '당찬'], ['Vindemiatrix', '여', '다정한'], ['Sulafat', '여', '따뜻한']];
 const EMO = [['', '말투 없음'], ['calm and composed', '차분하게'], ['warm and affectionate', '다정하게'], ['cheerful and bright', '기쁘게'], ['excited and energetic', '신나게'], ['angry, sharp', '화내며'], ['suppressing anger, tense and low', '화를 참으며'], ['cold and curt', '차갑게'], ['sad and subdued', '슬프게'], ['tearful, voice trembling', '울먹이며'], ['whispering softly', '속삭이듯'], ['languid, drowsy, slow', '나른하게'], ['shy and hesitant', '수줍게'], ['playful, teasing', '장난스럽게'], ['surprised, startled', '놀라서'], ['frightened, shaky voice', '겁먹은'], ['out of breath', '숨차게'], ['low, husky, intimate', '낮게 깔아서'], ['mocking, sneering', '비웃듯'], ['firm and commanding', '단호하게'], ['exhausted, weary', '지친'], ['neutral narrator', '내레이션']];
@@ -344,7 +345,7 @@ function pickPic(title) {
 // 1.1 모델을 쓰던 설정은 한 번만 1.2로 바꿔요 (구글이 2026-12-03부터 1.1 요청을 1.2로 보내고 1.2 요금으로 받아요)
 export function vidSettings() {
   const s = { ...(settings.get('vid') || {}) };
-  if (OMNI.old.test(s.model || '') && !s.m12) { s.model = OMNI.model; s.m12 = true; settings.set('vid', s); toast('AI 영상 모델을 gemini-omni-1.2-flash로 바꿨어요. 구글이 12월 3일부터 1.1 요청도 1.2로 보내고 1.2 요금으로 받아서, 바꿔도 손해는 없어요.'); }
+  if (OMNI.old.test(s.model || '') && !s.m12) { s.model = OMNI.model; s.m12 = true; settings.set('vid', s); toast(`AI 영상 모델을 ${modelName(OMNI.model)} 모델로 바꿨어요. 구글이 2026년 12월 3일부터 1.1 요청도 1.2로 보내고 1.2 요금으로 받아서, 바꿔도 손해는 없어요.`); }
   return s;
 }
 const thumb = pic => { const k = 72 / Math.max(pic.width, pic.height), t = document.createElement('canvas'); t.width = Math.max(1, Math.round(pic.width * k)); t.height = Math.max(1, Math.round(pic.height * k)); t.getContext('2d').drawImage(pic, 0, 0, t.width, t.height); return t; };
@@ -428,7 +429,7 @@ function videoDialog(from) {
         h('label.field', null, h('span.field-name.w', null, '화질'), h('select.text', { 'aria-label': '화질', onchange: e => { V.res = e.target.value; showSend(); } }, RESES.map(([g, L]) => h('optgroup', { label: g }, L.map(([v, t]) => h('option', { value: v, selected: V.res === v }, t)))))),
         h('p.aiv-text', null, '처음에는 초안(360p·720p)으로 움직임을 보고, 마음에 드는 영상만 오른쪽에서 \'고화질로 완성하기\'를 누르면 돈이 덜 들어요. 1080p·4K는 구글이 늘려서 만든 화질이에요.'), est),
       sendBox,
-      h('details.aiv-adv', null, h('summary', null, '고급'), modelPick({ use: 'video', slot: 'vid', label: '영상 모델', value: V.model, nameCls: '.w', onChange: v => { V.model = v || OMNI.model; showSend(); } }), h('p.aiv-text', null, `기본은 ${OMNI.model} 모델이에요. 목록에 없는 모델은 '직접 입력…'으로 이름을 적어요.`)),
+      h('details.aiv-adv', null, h('summary', null, '고급'), modelPick({ use: 'video', slot: 'vid', label: '영상 모델', value: V.model, nameCls: '.w', onChange: v => { V.model = v || OMNI.model; showSend(); } }), h('p.aiv-text', null, `기본은 ${modelName(OMNI.model)} 모델이에요. 목록에 없는 모델은 '직접 입력…'으로 이름을 적어요.`)),
       h('button.btn.primary', { onclick: go }, '영상 만들기'),
       h('p.dlg-text', null, '영상은 결제를 연결한 키에서만 만들 수 있고 요금이 커요. 만드는 동안 이 창을 닫아도 계속 만들어지고, 다 되면 알려 드려요. 구글의 영상 거름막은 끌 수 없어서 수위 있는 그림은 거절될 수 있어요.'));
     drawPre(); showSend();

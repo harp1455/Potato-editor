@@ -102,7 +102,7 @@ function waitHint(res, j) {
 // 상태 번호 → 쉬운 말 (다시 해도 안 됐을 때)
 function failOf(res, j, day) {
   const msg = String((j && j.error && j.error.message) || '');
-  if (res.status === 400 && /API key|API_KEY/i.test(msg)) return new ApiError('key', 'API 키가 맞지 않아요. 키를 다시 확인해 주세요.');
+  if (res.status === 400 && /API key|API_KEY/i.test(msg)) return Object.assign(new ApiError('key', 'API 키가 맞지 않아요. 키를 다시 확인해 주세요.'), { wrongKey: true });   // 키 자체가 틀림 (모델과 상관없어요: 자동 자막이 '이 키로 못 쓰는 모델'로 기억하지 않게)
   if (res.status === 401 || res.status === 403) return new ApiError('key', '이 API 키로는 쓸 수 없어요. 권한이 없거나 막힌 키예요.');
   if (res.status === 429) return new ApiError('quota', day ? '오늘 쓸 수 있는 사용량 한도를 다 썼어요. 내일 다시 하거나 다른 모델을 골라 주세요.' : '지금은 사용량 한도에 걸렸어요. 잠시 뒤에 다시 해 주세요.', msg);
   if (res.status === 404) return new ApiError('model', '이 모델을 찾지 못했어요. 설정에서 다른 모델을 골라 주세요.', msg);

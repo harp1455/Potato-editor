@@ -30,9 +30,9 @@ import { download, fromDrop, expandItems, setOpener, isZip, isJob } from './core
 import { costOf, money, totals, krw } from './core/cost.js';
 import { registerLiquify, makeField, stroke, warp } from './ui/liquify.js';
 import { check, generate, buildBody, buildInteraction, speak, animate, SAFETY_CATEGORIES, RETRY, usageLog, usageAll, usageClear, setUseTag } from './api/gemini.js';
-import { geminiKey, setKey as setGeminiKey, loadKey, keyNote } from './core/gkey.js';   // 제미나이 키: 설치판은 보안 저장소에
+import { geminiKey, setKey as setGeminiKey, loadKey, keyNote, keyPlace, keepMode, setKeep } from './core/gkey.js';   // 제미나이 키: 설치판은 보안 저장소에
 import { modelPick } from './ui/modelpick.js';   // 요금이 보이는 모델 고르기
-import { moveModels } from './core/models.js';
+import { moveModels, modelName } from './core/models.js';
 
 const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 const ROOMS = [imageRoom, cutRoom, videoRoom, batchRoom, characterRoom];
@@ -434,7 +434,7 @@ function helpSections() {
       ['장면 넘김', '장면 사이 ◇를 누르면(키보드 Enter도 돼요) 넘김 고르기 창이 떠요. 칸마다 앞뒤 장면으로 보여 주고(마우스를 올리면 움직여요), 한글 이름으로 찾아요(예: 밀기, 하트). 누르면 바로 들어가고 위에서 크게 봐요. 옆으로 밀기·위로 밀기·번쩍도 있어요. \'모든 장면 사이에 같게\', \'넘김 없애기\'도 있어요. 새 장면은 서서히 0.4초로 넘어오고, 영상 설정의 \'새 장면 넘김\'에서 바꿔요.'],
       ['소리 다듬기', `소리 막대를 고르면 오른쪽 칸에서 '점점 크게'·'점점 작게'로 서서히 커지고 작아지게 할 수 있어요. 막대에 세모로 보여요. '이 소리 끄기'는 지우지 않고 잠깐 꺼요. 영상 장면은 '이 장면 소리 끄기'(${K('video.muteScene')})로 그 장면 소리만 끄고, 영상 설정의 '전체 소리'로 모든 소리 크기를 한꺼번에 바꿔요.`],
       ['박자에 장면 맞추기', `음악을 넣고 '박자 찾기'를 누르면 소리 막대에 박자 눈금이 생겨요. '박자에 장면 맞추기…'(${K('video.beatSync')})는 장면이 바뀌는 때를 가장 가까운 박자로 옮겨요. 고른 장면만 또는 모든 장면, 박자마다 또는 2·4박자마다 맞출 수 있어요.`],
-      ['자동 자막', "'자동 자막…'은 넣은 소리의 말을 받아쓰기 전용 모델(gemini-transcribe-1)이 낱말마다 시각을 붙여 받아 적고, 말하는 때에 맞춰 자막으로 나눠 넣어요. 말이 잠깐 쉬거나 말하는 사람이 바뀌면 자막을 나누고, 한 자막은 두 줄까지예요. 이 모델을 쓸 수 없으면 예전 방식(글 모델이 받아 적기)으로 스스로 바꾸고, 끝나면 어느 쪽으로 했는지 알려 드려요. 소리 1분에 5원쯤이에요. 소리 하나만 고르거나 영상 전체 소리의 한 구간만 들을 수 있고, 다른 언어로 번역해서 넣을 수도 있어요. 소리만 보내고 화면은 보내지 않아요. 제미나이 키가 있어야 해요."],
+      ['자동 자막', "'자동 자막…'(자막·글자 메뉴 › 더 얹기·자막, 또는 오른쪽 AI 칸)은 넣은 소리의 말을 받아쓰기 전용 모델(Gemini Transcribe 1)이 낱말마다 시각을 붙여 받아 적고, 말하는 때에 맞춰 자막으로 나눠 넣어요. 말이 잠깐 쉬거나 말하는 사람이 바뀌면 자막을 나누고, 한 자막은 두 줄까지예요. 이 모델을 쓸 수 없으면 예전 방식(글 모델이 받아 적기)으로 스스로 바꾸고, 끝나면 어느 쪽으로 했는지 알려 드려요. 소리 1분에 5원쯤이에요. 소리 하나만 고르거나 영상 전체 소리의 한 구간만 들을 수 있고, 다른 언어로 번역해서 넣을 수도 있어요. 소리만 보내고 화면은 보내지 않아요. 제미나이 키가 있어야 해요."],
       ['장면 색 보정', `장면을 고르면 오른쪽 '색 보정'에서 밝기·대비·채도·색온도를 바꾸거나 프리셋과 필터 파일(.cube)을 입힐 수 있어요. 마음에 드는 보정은 ${K('video.adjCopy')}로 복사해 다른 장면에 ${K('video.adjPaste')}로 붙이거나 '보정을 모든 장면에 같게'로 한 번에 맞춰요.`],
       ['서서히 바뀌는 빠르기', "영상·움짤 장면은 '서서히 바뀌는 빠르기'로 점점 빠르게·느리게 만들 수 있고, 장면 길이는 저절로 맞춰져요. 그 영상의 소리도 함께 빨라지고 느려져요(높낮이도 바뀌어요)."],
       ['영상 위에 영상·섞는 법', "'영상 얹기'로 영상 위에 영상을 올려요. 얹은 그림·영상은 '섞는 법'(곱하기·스크린·더하기)과 '가리기'(동그라미·부드러운 가장자리)로 빛·먼지·필름 느낌을 겹칠 수 있어요. 얹은 영상의 소리도 함께 나오고, 줄 이름표의 스피커 단추로 꺼요."],
@@ -533,9 +533,9 @@ function helpSections() {
       ['AI 영상: 초안 → 다듬기 → 완성', "돈을 아끼려면 먼저 초안(360p·720p, 1초에 약 30~95원)으로 움직임을 봐요. 마음에 들면 오른쪽에서 '말로 고치기'(바꿀 곳만 말하면 나머지는 그대로), '뒤로 이어 만들기'(한 번에 3~10초, 모두 30초까지)로 다듬고, 마지막에 '고화질로 완성하기'로 1080p·4K를 만들어요(1080p·4K는 구글이 늘려 만든 화질이에요). 다듬은 판은 v2, v3…로 원래 영상 아래에 남아요. 구글 서버에 영상 기록이 지워져 이어서 다듬을 수 없으면 '같은 설정으로 새로 만들기'를 눌러요. 이때는 움직임이 처음과 달라져요."],
       ['더빙·AI 영상 멈추기', '더빙과 AI 영상을 만드는 동안에도 되돌리기를 쓸 수 있어요. 상태 줄의 멈추기를 누르면 바로 멈춰요.'],
       ['바쁘거나 끊길 때', '구글 쪽이 붐비거나 인터넷이 잠깐 끊기면 몇 초 뒤 스스로 세 번까지 다시 보내요. 하루 한도를 다 쓴 것처럼 기다려도 안 되는 때는 바로 알려 줘요. 번역·초안·그림 고치기처럼 오래 걸리는 일은 알림의 멈추기를 누르면 멈춰요. 이미 보낸 요청은 금액이 나올 수 있어요.'],
-      ["모델 고르기", "설정 > AI와 API의 글 모델, 말로 그림 고치기, AI 더빙, AI 영상(고급), 영상 자막 번역의 읽기·번역 모델은 목록에서 골라요. 맨 위가 추천 모델이고, 이름 옆에 '1K 그림 한 장 약 …원'처럼 대략의 값이 보여요. 목록에 없는 모델은 맨 아래 '직접 입력…'을 골라 이름을 적어요. 구글이 끝낸 모델은 목록에 없고, 쓰던 모델이 끝났으면 앱을 켤 때 한 번 추천 모델로 바꾸고 알려 드려요."],
-      ["제미나이 키 보관", "설치판(윈도우·맥)에서는 제미나이 키를 이 PC의 보안 저장소(윈도우 자격 증명 관리자, 맥 키체인)에 넣어 두고, 앱 설정·백업·오류 기록에는 남기지 않아요. 예전에 넣은 키는 앱을 켤 때 스스로 옮겨요. HTML판·리눅스판처럼 보안 저장소가 없으면 예전처럼 이 컴퓨터의 앱 설정에 두고, 키 칸 아래에 어디에 두었는지 알려 드려요."],
-      ["말로 그림 고치기", "바꾸고 싶은 것을 글로 적으면 제미나이가 그림을 고쳐 줘요. 기본 모델은 나노 바나나 3이고, 1K 그림 한 장 값이 예전 기본 모델의 절반쯤이에요. 창의 그림 모델 목록에서 다른 모델을 고를 수 있고, 보내기 전에 한 장 값이 보여요."],
+      ["모델 고르기", "글 모델은 설정 > AI와 API에서 골라요. 말로 그림 고치기, AI 더빙, AI 영상(고급), 영상 자막 번역(읽기·번역 모델)은 그 창 안의 모델 목록에서 골라요(이 넷은 설정 > 실험실에서 켜면 보여요). 맨 위가 추천 모델이고, 이름 옆과 칸 아래에 '보통 크기 그림 한 장 약 …원'처럼 대략의 값이 보여요. 목록에 없는 모델은 맨 아래 '직접 입력…'을 골라 이름을 적어요. 구글이 끝낸 모델은 목록에 없고, 쓰던 모델이 끝났으면 앱을 켤 때 한 번 추천 모델로 바꾸고 알려 드려요."],
+      ["제미나이 키 보관", "설치판(윈도우·맥)에서는 제미나이 키를 이 컴퓨터의 보안 저장소(윈도우 자격 증명 관리자, 맥 키체인)에 넣어 두고, 앱 설정·백업·오류 기록에는 남기지 않아요. 예전에 넣은 키는 앱을 켤 때 스스로 옮겨요. 리눅스판처럼 보안 저장소가 없으면 예전처럼 이 컴퓨터의 앱 설정에 둬요. HTML판은 키 칸 아래에서 '이 브라우저에 저장'과 '이 창에만 기억'(창을 닫거나 새로 고치면 잊어요) 가운데 골라요. HTML판에서는 이 컴퓨터에서 파일로 연 다른 HTML 파일도 브라우저에 저장된 키와 보관함 그림을 읽을 수 있어서, 여러 사람이 쓰는 컴퓨터라면 '이 창에만 기억'을 고르거나 설치판을 써 주세요. 키 칸 아래에 어디에 두었는지 알려 드려요."],
+      ["말로 그림 고치기", "설정 > 실험실에서 '말로 그림 고치기'를 켜면 이미지 작업실의 AI 칸과 명령 찾기에 보여요. 바꾸고 싶은 것을 글로 적으면 제미나이가 그림을 고쳐 줘요. 기본 모델은 나노 바나나 3이고, 보통 크기 그림 한 장 값이 예전 기본 모델의 절반쯤이에요. 창의 그림 모델 목록에서 다른 모델을 고를 수 있고, 보내기 전에 한 장 값이 보여요."],
       ["영상 자막 번역", "실험실에서 켜는 '영상 자막 번역'은 영상 화면에 박힌 자막 글자를 읽어 번역해요. 말소리는 듣지 않아요(말을 받아 적으려면 영상 작업실의 자동 자막을 써요). 번역 모델은 Gemini 3.8 Flash가 기본이고, 더 잘 번역하려면 Gemini 4 Carbon을 골라요. 번역한 자막은 영상 위에 보여 주고 SRT·ASS 자막 파일이나 자막을 입힌 MP4로 저장해요."]]],
   ].filter(([t]) => !HELP_IF[t] || HELP_IF[t]());
 }
@@ -963,6 +963,7 @@ function settingsDialog(tab = 'screen') {
         h('h3', null, '구글 제미나이 API 키'),
         h('input.text.wide', { type: 'password', value: geminiKey(), placeholder: 'AIza…', autocomplete: 'off', 'aria-label': 'API 키', onchange: e => setGeminiKey(e.target.value).then(() => tab === 'api' && pane.isConnected && show('api')) }),
         h('p.set-note.key-place', null, keyNote()),   // 키를 어디에 두었는지 (설치판: 보안 저장소)
+        keyPlace().why === 'web' ? radio('keyKeep', keepMode(), [['save', '이 브라우저에 저장', '다음에 열어도 키가 남아 있어요.'], ['tab', '이 창에만 기억', '어디에도 저장하지 않아요. 창을 닫거나 새로 고치면 잊어서 다시 넣어야 해요.']], setKeep) : null,   // HTML판만: 키를 어디에 둘지
         modelPick({ use: 'text', slot: 'textModel', label: '글 모델', value: settings.get('textModel'), onChange: v => settings.set('textModel', v) }),
         h('div.btn-row', null, h('button.btn', { onclick: async e => { e.target.disabled = true; out.textContent = '확인하는 중이에요.'; try { await check(); out.textContent = '연결됐어요. 안전 설정을 끈 요청을 서버가 받았어요.'; } catch (err) { out.textContent = err.message; } e.target.disabled = false; } }, '연결 확인')), out,
         h('h3', null, '사용 기록'),
@@ -1000,7 +1001,7 @@ function settingsDialog(tab = 'screen') {
 // ---------- 시작 ----------
 async function start() {
   applyTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
-  loadKey(); for (const [k, a, b] of moveModels()) setTimeout(() => toast(`${k}로 고른 ${a} 모델은 구글이 끝내서, 추천하는 ${b} 모델로 바꿨어요. 설정 > AI와 API에서 바꿀 수 있어요.`), 600);   // 키를 미리 읽고, 끝난 모델은 한 번만 옮겨요
+  loadKey(); for (const [k, a, b] of moveModels()) setTimeout(() => toast(`${k}로 고른 ${modelName(a)} 모델은 구글이 끝내서, 추천하는 ${modelName(b)} 모델로 바꿨어요. 설정 > AI와 API에서 바꿀 수 있어요.`), 600);   // 키를 미리 읽고, 끝난 모델은 한 번만 옮겨요
   setUseTag(() => state.project && state.project.name);   // API 기록에 작업 이름을 붙여요
   applyMotion(); calm.addEventListener('change', applyMotion); settings.on(k => { if (k === 'motion') applyMotion(); if (k === 'theme') applyTheme(); });
   swatchList();

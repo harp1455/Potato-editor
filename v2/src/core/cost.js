@@ -3,14 +3,13 @@
 import { NS } from './brand.js';
 import { settings } from './settings.js';
 import { usageLog } from '../api/gemini.js';
-import { priceTable, REC } from './models.js';
-// [모델 이름, [[이날까지(그날 포함), 입력, 출력, 그림 출력] …]] 마지막 줄은 그 뒤로 계속. 위에서부터 맞는 첫 줄을 써요
-const PRICES = priceTable();
+import { priceOf, REC } from './models.js';
+// 요금 줄: [[이날까지(그날 포함), 입력, 출력, 그림 출력] …] 마지막 줄은 그 뒤로 계속. 구글이 다른 모델로 보내는 모델은 그 모델의 요금으로 (models.js priceOf)
 const dayOf = t => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // 기록 한 줄 → 달러 (요금을 모르는 모델은 null)
 export function costOf(row) {
-  const P = PRICES.find(p => p[0].test(String(row.model || ''))); if (!P) return null;
-  const day = dayOf(row.t), r = P[1].find(x => !x[0] || day <= x[0]) || P[1].at(-1);
+  const day = dayOf(row.t), P = priceOf(row.model, day); if (!P) return null;
+  const r = P.find(x => !x[0] || day <= x[0]) || P.at(-1);
   const out = row.out || 0, pic = r[3] ? Math.min(out, row.img || (row.sum ? 0 : out)) : 0;   // 그림 토큰을 따로 안 적은 예전 기록은 받은 것을 모두 그림으로 봐요
   return ((row.in || 0) * r[1] + (out - pic + (row.th || 0)) * r[2] + pic * (r[3] || 0)) / 1e6;
 }
