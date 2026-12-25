@@ -224,7 +224,7 @@ function renderChrome() {
   const pk = fmtKeys(keysOf('view.palette')), sk = fmtKeys(keysOf('app.settings'));
   els.pal.title = pk ? `명령 찾기 (${pk})` : '명령 찾기'; els.palKbd.textContent = pk.replace(/ \+ /g, ' '); els.palKbd.hidden = !pk;
   els.gear.title = sk ? `설정 (${sk})` : '설정';
-  const oc = outCmd(); els.out.title = oc ? oc.title : '내보내기'; els.out.disabled = !oc;
+  const oc = outCmd(); els.out.title = oc ? oc.title : '내보내기'; els.out.disabled = !oc; els.out.textContent = cur === 'batch' ? '일괄 처리 시작' : '내보내기';   // 일괄 처리 작업실에서는 하는 일 그대로 (검수 60번)
   els.send.hidden = !(SEND[cur] || []).some(id => cmd(id));
 }
 

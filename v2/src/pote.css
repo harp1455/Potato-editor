@@ -381,3 +381,4 @@ body[data-nostatus] .app { grid-template-rows: 44px 1fr 0; }
 .media.dup-flash { animation: pote-dup .7s var(--ease, ease) 3; }
 @keyframes pote-dup { 50% { box-shadow: inset 0 0 0 3px var(--potato); } }
 [data-calm] .media.dup-flash { animation: none; }
+.media-tag.edited { background: rgba(176, 92, 18, .92); }   /* 그림판에서 고친 그림 (검수 1번) */

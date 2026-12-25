@@ -5,6 +5,7 @@ import { logErr } from '../core/errlog.js';
 import { h, icon, clamp, drag } from '../ui/dom.js';
 import { state, commit, emit, tick, uid, ensureBitmap, addMedia, hold, mediaBlob, ensureFolder } from '../core/store.js';
 import { picked, pics, picOnly, sourcePick } from '../ui/bin.js';
+import { swapEdited } from './edited.js';   // 그림판에서 고친(흰칠한) 그림은 고친 대로 놓을지 물어요 (검수 1번)
 import { hosts } from '../ui/hosts.js';
 import { settings } from '../core/settings.js';
 import { addCmd, run, keysOf, baseKey, cmd, canRun } from '../core/cmd.js';
@@ -713,7 +714,7 @@ const grewSay = r => { if (r.grew) toast(`${r.filled.length ? `빈 컷 ${r.fille
 const manyLabel = r => (r.filled.length && r.made.length ? '빈 컷 채우기 · 그림으로 컷 만들기' : r.filled.length ? '빈 컷 채우기' : '그림으로 컷 만들기');
 // 보관함 그림 놓기: 컷을 골라 뒀으면 그 컷에 담고(투명한 그림은 겹쳐요), 여러 장이면 빈 컷부터 채우고 남는 것은 화면 가운데에서 아래로 새 컷으로
 export async function placeInCut(ids) {
-  const pg = pageOf(); if (!pg) { toast('먼저 페이지를 만들어 주세요.'); return false; } const e = elOf(), list = picOnly(ids); if (!list.length) return false;
+  const pg = pageOf(); if (!pg) { toast('먼저 페이지를 만들어 주세요.'); return false; } const e = elOf(), list = await swapEdited(picOnly(ids)); if (!list || !list.length) return false;
   for (const id of list) await alphaOf(id);
   if (list.length === 1 && e && e.type === 'panel') { const r = await putInPanel(pg, e, list[0]); if (r) commit(r === 'layer' ? '그림 겹치기' : '컷에 그림 담기'); return !!r; }
   const r = placeMany(pg, list, null, { from: e && e.type === 'panel' && !e.mediaId ? e : null, fill: list.length > 1 }); setSel([...r.filled, ...r.made].map(n => n.id)); commit(manyLabel(r)); grewSay(r); return true;   // 한 장은 예전처럼 새 컷으로
@@ -763,7 +764,7 @@ function stackDialog() {
     h('div.btn-row', { role: 'radiogroup', 'aria-label': '놓을 곳' }, radio('end', rest ? '지금 내용 아래에 이어서' : blanks ? '이 페이지에' : '이 페이지 맨 위부터'), radio('new', '새 페이지에')),
     blanks ? h('label.check', null, h('input', { type: 'checkbox', checked: O.clear, onchange: ev => { O.clear = ev.target.checked; } }), `그림 없는 빈 컷 ${blanks}개는 지우고 쌓기`) : null,
     h('p.set-note', null, '여백 0, 테두리 0이면 요즘 웹툰처럼 칸 없이 이어져요. 그림 비율은 그대로예요.')),
-    buttons: [{ label: '취소' }, { label: '배치하기', primary: true, run: () => {
+    buttons: [{ label: '취소' }, { label: '배치하기', primary: true, run: () => { const ms0 = ms.slice(); swapEdited(ms0.map(m => m.id)).then(sw => { if (!sw) return; const ms = sw.map(mediaOf).filter(Boolean);   // 그림판에서 고친 그림은 물어요
       settings.set('cutStack', { v: 2, m: O.m, gap: O.gap, bw: O.bw }); let pg = pg0;
       if (O.where === 'new') { pg = { id: uid('g'), name: `${pages().length + 1}쪽`, w: pg0.w, h: 1000, bg: pg0.bg || '#ffffff', els: [] }; pages().splice(pages().indexOf(pg0) + 1, 0, pg); state.project.activePage = pg.id; }
       else if (O.clear) pg.els = pg.els.filter(e => !blank(e));
@@ -771,7 +772,7 @@ function stackDialog() {
       for (const m of ms) { const hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'panel', x: O.m, y, w, h: hh, mediaId: m.id, ix: 0, iy: 0, is: 1, ...panelLook(pg), bw: O.bw }; pg.els.push(n); made.push(n); ensureBitmap(m.id); y += hh + O.gap; }
       const end = Math.ceil(y - O.gap + O.m); pg.h = start > 0 ? Math.max(pg.h, end) : end;   // 맨 위부터 쌓으면 페이지 높이를 내용에 꼭 맞춰요
       setSel([]); if (start > 0) reveal([made[0]]); else V.fitted = null; commit('세로로 자동 배치'); toast(`그림 ${ms.length}장을 쌓았어요. ${O.where === 'new' ? '새 페이지' : '페이지'}는 ${pg.w} × ${pg.h}이 됐어요.`);
-    } }] });
+    }); } }] });
 }
 // ---- 내보내기: 조각마다 따로 그려요 (8.x처럼). 아주 긴 웹툰도, 2배로도 페이지 전체를 한 장에 그리지 않아요 ----
 // 이 크롬이 한 장으로 만들 수 있는 크기: 한 변 65535, 넓이 약 2억 6천만 화소. WebP는 16383보다 길면 몰래 줄여 버려서 그보다 짧게 나눠요
@@ -1311,10 +1312,11 @@ export const cutRoom = {
       if (e.dataTransfer.files && e.dataTransfer.files.length) { placeFiles(e.dataTransfer.files, p); return; }   // 컴퓨터의 그림 파일
       const sfx = e.dataTransfer.getData('application/x-potato-sfx'); if (sfx) { const [pk, i] = sfx.split('|'); import('../ui/sfxpanel.js').then(m => m.placeSfx(pk, +i, p)); return; }   // 효과음 패널에서 끌어온 것
       const id = e.dataTransfer.getData('application/x-potato-media'); if (!id) return; let ids = [id]; try { ids = JSON.parse(e.dataTransfer.getData('application/x-potato-medias')) || ids; } catch (_) { /* 한 장만 */ } ids = picOnly(ids); if (!ids.length) { toast('영상·소리 파일은 영상 작업실에서 써요.'); return; }
+      ids = await swapEdited(ids.slice(0, 20)); if (!ids) return;
       const over = panelAt(pg, p), shiftK = e.shiftKey, altK = e.altKey; for (const mid of ids.slice(0, 20)) await alphaOf(mid);
       // 그림이 든 컷 위: Shift를 누르고 놓거나 배경이 투명한 그림(누끼)이면 그 컷에 겹쳐요. Alt를 누르고 놓으면 바탕 그림을 바꿔요
       if (over && over.mediaId && !altK && (shiftK || ids.every(mid => (mediaOf(mid) || {}).alpha))) { let n = 0; for (const mid of ids.slice(0, 9)) if (addLayer(over, mid, p)) n++; if (n) { V.sel = over.id; V.more = null; commit('그림 겹치기'); toast(shiftK ? '그 컷 위에 그림을 겹쳤어요. 오른쪽 겹친 그림에서 골라 옮기고 키워요.' : '배경이 투명한 그림이라 그 컷 위에 겹쳤어요. 바탕 그림을 바꾸려면 Alt를 누른 채 놓아요.'); } return; }
-      if (over && ids.length === 1 && !shiftK) { await putInPanel(pg, over, id, p, 'base'); V.sel = over.id; V.more = null; commit('컷에 그림 담기'); return; }
+      if (over && ids.length === 1 && !shiftK) { await putInPanel(pg, over, ids[0], p, 'base'); V.sel = over.id; V.more = null; commit('컷에 그림 담기'); return; }
       // 빈 곳에 놓으면 그림 비율대로 새 컷이 생겨요 (여러 장이면 아래로 차례로). 투명한 그림은 테두리·바탕 없이
       // 여러 장을 빈 컷 위에 놓으면 그 빈 컷부터 번호 차례대로 채우고, 남는 그림만 아래로 새 컷이 돼요
       const blank = over && !over.mediaId, put = placeMany(pg, ids.slice(0, 20).filter(mediaOf), blank ? null : p, { from: blank ? over : null, fill: blank });
@@ -1433,7 +1435,7 @@ export const cutRoom = {
               T.mediaId && rng('그림 회전', 'ir', T, { min: -180, max: 180 }),
               T.mediaId && rng('진하기 %', 'io', T, { min: 0, max: 100, step: 5, def: 1, view: 100, aria: '그림 진하기' }),
               T.mediaId && h('label.check', null, h('input', { type: 'checkbox', checked: !!T.ifx, onchange: ev => setT('ifx', ev.target.checked, '좌우 뒤집기') }), '좌우 뒤집기'),
-              h('div.btn-row', null, h('button.btn.small', { disabled: !e.mediaId || !picked.size, title: '보관함에서 고른 그림을 이 컷 위에 겹쳐요. 그림을 Shift를 누른 채 컷에 끌어다 놓아도 돼요.', onclick: () => { let n = 0; for (const id of pics().slice(0, 9)) if (addLayer(e, id)) n++; if (n) commit('그림 겹치기'); } }, '고른 그림 겹치기')),
+              h('div.btn-row', null, h('button.btn.small', { disabled: !e.mediaId || !picked.size, title: '보관함에서 고른 그림을 이 컷 위에 겹쳐요. 그림을 Shift를 누른 채 컷에 끌어다 놓아도 돼요.', onclick: async () => { const ids = await swapEdited(pics().slice(0, 9)); if (!ids) return; let n = 0; for (const id of ids) if (addLayer(e, id)) n++; if (n) commit('그림 겹치기'); } }, '고른 그림 겹치기')),
             ].filter(Boolean); })(),
           h('div.btn-row', null, h('button.btn.small' + (V.pan === e.id ? '.primary' : ''), { disabled: !e.mediaId, title: '켜 두면 컷 안의 그림을 끌어 옮기고 휠로 키워요. 컷을 두 번 눌러도 돼요.', onclick: () => { V.pan = V.pan === e.id ? null : e.id; emit(); } }, V.pan === e.id ? '그림 옮기기 끝내기' : '그림 옮기기'), h('button.btn.small', { disabled: !e.mediaId, onclick: () => { dropCz(pg, e); e.mediaId = null; commit('그림 빼기'); } }, '그림 빼기')),
           ...aiSec(e),   // AI (컷 속 그림에: 배경 지우기·화질·선화·자동 흰칠·이미지 작업실에서 고치기)
@@ -1704,11 +1706,11 @@ export function registerCutCmds() {
   addCmd({ id: 'cut.centerX', title: '고른 것을 한 덩어리로 페이지 가로 가운데로', menu: '컷', group: 'el', words: '정렬 가운데 맞추기 center', enabled: () => on() && movable().length > 0, run: () => { const pg = pageOf(), ms = movable(), b = boxOf(ms.filter(o => !o.cz).length ? ms.filter(o => !o.cz) : ms), dx = Math.round(pg.w / 2 - (b.x + b.w / 2)); if (!dx) return; ms.forEach(o => shift(o, dx, 0)); commit('한 덩어리로 가운데로'); } });
   addCmd({ id: 'cut.snap', title: '자석 (옮길 때 맞춰 붙기)', menu: '컷', group: 'view', checked: () => settings.get('cutSnap') !== false, run: () => settings.set('cutSnap', settings.get('cutSnap') === false) });
   // 스티커: 보관함에서 고른 그림을 페이지에 자유롭게 놓아요 (효과음 그림 등)
-  addCmd({ id: 'cut.addPic', title: '보관함에서 고른 그림을 스티커로 넣기', menu: '컷', group: 'el', words: '효과음 이미지 sticker', enabled: () => !!pageOf() && picked.size > 0, run: () => { const pg = pageOf(); let k = 0; for (const id of pics().slice(0, 12)) { const m = state.project.media.find(x => x.id === id); if (!m) continue; const w = Math.round(Math.min(pg.w * 0.35, m.w)), hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'pic', mediaId: id, x: Math.round(pg.w / 2 - w / 2 + k * 24), y: Math.round(pg.h / 2 - hh / 2 + k * 24), w, h: hh }; pg.els.push(n); V.sel = n.id; ensureBitmap(id); k++; } commit('스티커 넣기'); } });
+  addCmd({ id: 'cut.addPic', title: '보관함에서 고른 그림을 스티커로 넣기', menu: '컷', group: 'el', words: '효과음 이미지 sticker', enabled: () => !!pageOf() && picked.size > 0, run: async () => { const ids = await swapEdited(pics().slice(0, 12)), pg = pageOf(); if (!ids || !pg) return; let k = 0; for (const id of ids) { const m = state.project.media.find(x => x.id === id); if (!m) continue; const w = Math.round(Math.min(pg.w * 0.35, m.w)), hh = Math.round(w * m.h / m.w), n = { id: uid('e'), type: 'pic', mediaId: id, x: Math.round(pg.w / 2 - w / 2 + k * 24), y: Math.round(pg.h / 2 - hh / 2 + k * 24), w, h: hh }; pg.els.push(n); V.sel = n.id; ensureBitmap(id); k++; } commit('스티커 넣기'); } });
   // 효과음 팩 (8.x처럼): ZIP이나 그림 여러 장을 왼쪽 효과음 탭에 넣어요. 작업과 따로 이 컴퓨터에 남아서 다른 작업에서도 바로 써요
   addCmd({ id: 'cut.sfxPack', title: '효과음 팩 넣기… (ZIP·그림, 효과음 탭에 남아요)', menu: '컷', group: 'el', words: '효과음 sfx 스티커 zip 묶음', run: pickSfxFiles });
   // 고른 그림으로 컷 채우기: 이 페이지에 빈 컷(견본 등)이 있으면 번호 차례대로 그 컷부터 채워요. 남는 그림(빈 컷이 없으면 전부)은 그 수만큼 컷을 알아서 나눈 새 페이지로
-  addCmd({ id: 'cut.auto', title: '고른 그림으로 컷 채우기 (빈 컷부터, 남으면 새 페이지)', menu: '컷', group: 'page', words: '레이아웃 자동 나누기 빈 컷 채우기 견본 자동 배치', enabled: () => picked.size > 0, run: () => { const all = pics().map(id => state.project.media.find(m => m.id === id)).filter(Boolean), ref = pageOf() || { w: 1600, h: 2264 }, PAT = { 1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [2, 1, 2], 6: [2, 2, 2], 7: [2, 3, 2], 8: [3, 2, 3] }; let made = 0;
+  addCmd({ id: 'cut.auto', title: '고른 그림으로 컷 채우기 (빈 컷부터, 남으면 새 페이지)', menu: '컷', group: 'page', words: '레이아웃 자동 나누기 빈 컷 채우기 견본 자동 배치', enabled: () => picked.size > 0, run: async () => { const sw = await swapEdited(pics()); if (!sw) return; const all = sw.map(id => state.project.media.find(m => m.id === id)).filter(Boolean), ref = pageOf() || { w: 1600, h: 2264 }, PAT = { 1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [2, 1, 2], 6: [2, 2, 2], 7: [2, 3, 2], 8: [3, 2, 3] }; let made = 0;
     const pg0 = pageOf(), bl = pg0 ? blankPanels(pg0) : [], fill = Math.min(bl.length, all.length), ms = all.slice(fill); bl.slice(0, fill).forEach((e, i) => setBase(pg0, e, all[i].id));
     for (let s0 = 0; s0 < ms.length; s0 += 8) { const part = ms.slice(s0, s0 + 8), rows = PAT[part.length], pg = { id: uid('g'), name: `${pages().length + 1}쪽`, w: ref.w, h: ref.h, bg: '#ffffff', els: [] }, m = Math.round(Math.min(pg.w, pg.h) * 0.04), gap = Math.round(m * 0.6);
       // 줄 높이는 그 줄 그림들이 세로로 긴 만큼 더 줘요
