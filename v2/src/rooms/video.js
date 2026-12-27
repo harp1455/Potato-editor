@@ -1119,7 +1119,7 @@ export const TPRE = [
   ['경첩 퇴장', { color: '#ffffff', sc: '#111111', sw: 10, ain: ['rollIn', 0.8], aout: ['hinge', 1.6] }],
 ];
 export const LOOKS = ['color', 'sc', 'sw', 'bold', 'glow', 'glowColor', 'box', 'boxColor', 'boxA', 'per', 'gap', 'order', 'tfx', 'ain', 'aloop', 'aout'];
-function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] of Object.entries(P)) o[k] = Array.isArray(v) ? { n: v[0], d: v[1] } : v; }
+export function applyPre(o, P) { for (const k of LOOKS) delete o[k]; for (const [k, v] of Object.entries(P)) o[k] = Array.isArray(v) ? { n: v[0], d: v[1] } : v; }
 // 내 꾸밈 (8.x '내 스타일'처럼): 글자의 색·테두리·후광·상자·움직임·글꼴을 이름 붙여 이 컴퓨터에 저장하고, 다른 글자·다른 작업에서 한 번에 입혀요 (글·크기·자리는 빼요)
 export const myLooks = () => settings.get('videoLooks') || [];
 // 이 작업에 넣은 글꼴 파일을 쓰면 그 파일 이름표(ff)도 같이 담아서, 다른 작업에서 입힐 때 글꼴 파일도 따라가요

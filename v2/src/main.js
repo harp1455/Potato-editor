@@ -1,3 +1,4 @@
+import { mcpPanel } from './mcp.js';
 import { NS, APP_NAME } from './core/brand.js';
 import { h, icon, fmtKeys } from './ui/dom.js';
 import { settings } from './core/settings.js';
@@ -1029,7 +1030,7 @@ function keysPane() {
   ];
 }
 function settingsDialog(tab = 'screen') {
-  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['packs', 'AI 팩'], ['backup', '백업'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
+  const TABS = [['screen', '화면'], ['api', 'AI와 API'], ['mcp', 'AI 연결(MCP)'], ['packs', 'AI 팩'], ['backup', '백업'], ['lab', '실험실'], ['keys', '단축키'], ['about', '정보']];
   const nav = h('div.set-nav', { role: 'tablist' }), pane = h('div.set-pane');
   const d = dialog({ title: '설정', wide: true, body: h('div.set', null, nav, pane), buttons: [{ label: '닫기', primary: true }] , onClose: stopKeyWait });
   const radio = (name, cur, opts, on) => h('div.choice', { role: 'radiogroup' }, opts.map(([v, title, desc]) => h('label.choice-item' + (v === cur ? '.on' : ''), null,
@@ -1072,6 +1073,7 @@ function settingsDialog(tab = 'screen') {
         h('p.set-note', null, '안전 설정을 꺼도 구글에는 끌 수 없는 거름막이 따로 있어요. 그래서 일부 요청은 여전히 거절될 수 있고, 그때는 어디서 왜 막혔는지 알려 드려요.'),
       ];
     },
+    mcp: () => [h('h3', null, 'AI 연결(MCP)'), mcpPanel()],
     keys: () => keysPane(),
     backup: () => backupPane(() => tab === 'backup' && pane.isConnected && show('backup')),
     lab: () => [

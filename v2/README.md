@@ -11,3 +11,7 @@
 - `src/ui` 패널 배치(dock), 패널(panels), 메뉴·창·명령 찾기(overlay)
 - `src/rooms` 작업실. 지금은 이미지만 동작하고 나머지는 안내 화면
 - `src/api/gemini.js` 제미나이로 가는 모든 요청이 지나는 통로 (안전 설정 끔 + 성인 창작 안내문 먼저)
+
+## AI 연결
+
+[로컬 MCP 설정·도구·검사](mcp/README.md)
